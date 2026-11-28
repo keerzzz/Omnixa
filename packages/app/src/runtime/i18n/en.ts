@@ -1688,6 +1688,8 @@ export const dict = {
   "home.memory.error.action": "Could not complete the action: {{message}}",
   "home.memory.error.sourceMissing": "The source session is no longer available on this server.",
   "home.memory.error.notEditable": "This memory is no longer editable. Refresh to see its current status.",
+  "home.memory.error.versionUnsupported":
+    "This server does not support versioned memory review. Upgrade the server to confirm or edit memories.",
   "session.workflow.title": "Workflow run",
   "session.workflow.reload": "Reload workflow",
   "session.workflow.offline": "The server is disconnected. Reconnect to refresh or control this workflow.",

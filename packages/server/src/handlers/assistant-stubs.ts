@@ -1,4 +1,4 @@
-import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { PersonalMemory } from "@omnixa/core/session/personal-memory"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
@@ -21,20 +21,26 @@ const failClosed = (group: string, name: string) =>
 export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
   Effect.gen(function* () {
     const memories = yield* PersonalMemory.Service
+    const conflict = (error: PersonalMemory.RevisionConflictError) =>
+      new ConflictError({ message: error.message, resource: "personal_memory" })
     return handlers
       .handle("memory.list", () => memories.list())
       .handle("memory.pending", () => memories.listPending())
-      .handle("memory.confirm", ({ params }) =>
+      .handle("memory.confirm", ({ params, query }) =>
         Effect.gen(function* () {
-          const confirmed = yield* memories.confirm(params.id)
+          const confirmed = yield* memories
+            .confirm(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!confirmed)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not pending` })
           return confirmed
         }),
       )
-      .handle("memory.reject", ({ params }) =>
+      .handle("memory.reject", ({ params, query }) =>
         Effect.gen(function* () {
-          const rejected = yield* memories.reject(params.id)
+          const rejected = yield* memories
+            .reject(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!rejected)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not pending` })
           return rejected
@@ -42,14 +48,16 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
       )
       .handle("memory.edit", ({ params, payload }) =>
         Effect.gen(function* () {
-          const edited = yield* memories.edit({ id: params.id, ...payload })
+          const edited = yield* memories.edit({ id: params.id, ...payload }).pipe(Effect.mapError(conflict))
           if (!edited) return yield* new InvalidRequestError({ message: `Memory ${params.id} not found` })
           return edited
         }),
       )
-      .handle("memory.remove", ({ params }) =>
+      .handle("memory.remove", ({ params, query }) =>
         Effect.gen(function* () {
-          const removed = yield* memories.remove(params.id)
+          const removed = yield* memories
+            .remove(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!removed)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not confirmed` })
           return removed

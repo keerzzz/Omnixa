@@ -13,7 +13,7 @@ import {
 import { mockOmnixaServer } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import type { PersonalMemoryInfo } from "@omnixa/client/promise"
-import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import type { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Composition } from "@omnixa/schema/composition"
@@ -98,6 +98,7 @@ for (const copy of [
         trustLevel: "high",
         sensitivityLevel: "low",
         status: "pending",
+        revision: 1,
         sourceSessionID: "ses_memory_source",
         createdAt: 1,
         updatedAt: 1,
@@ -109,12 +110,13 @@ for (const copy of [
         trustLevel: "low",
         sensitivityLevel: "medium",
         status: "pending",
+        revision: 1,
         createdAt: 1,
         updatedAt: 1,
       },
     ]
 
-    const state = { unreadable: false }
+    const state = { unreadable: false, staleConflictOnce: true }
     const calls: string[] = []
     await mockWorkspace(page, {
       name: "Memory Consumer",
@@ -124,21 +126,35 @@ for (const copy of [
         state.unreadable ? new InvalidRequestError({ message: "Memory temporarily unavailable" }) : undefined,
       onMemoryAction(action, id, body) {
         calls.push(action)
-        const item = memory.find((item) => item.id === id)
+        const index = memory.findIndex((item) => item.id === id)
+        const item = index >= 0 ? memory[index] : undefined
 
         if (!item) return new InvalidRequestError({ message: "Memory not found" })
+
+        if (action === "confirm" && id === "pm_first" && state.staleConflictOnce) {
+          state.staleConflictOnce = false
+          memory[index] = { ...item, content: "Prefer precise updates v2", sensitivityLevel: "high", revision: 2, updatedAt: 2 }
+          return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
+        }
+
+        if (body?.expectedRevision !== undefined && body.expectedRevision !== item.revision) {
+          return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
+        }
+
+        const nextRevision = (item.revision ?? 1) + 1
 
         if (action === "confirm") {
           state.unreadable = true
 
-          return { ...item, status: "confirmed", updatedAt: 2 }
+          return { ...item, status: "confirmed", revision: nextRevision, updatedAt: 2 }
         }
 
-        if (action === "reject") return { ...item, status: "rejected", updatedAt: 3 }
+        if (action === "reject") return { ...item, status: "rejected", revision: nextRevision, updatedAt: 3 }
 
-        if (action === "remove") return { ...item, status: "deleted", updatedAt: 4 }
+        if (action === "remove") return { ...item, status: "deleted", revision: nextRevision, updatedAt: 4 }
 
-        if (body?.content !== undefined) return { ...item, content: body.content, updatedAt: 3 }
+        if (body && "content" in body && body.content !== undefined)
+          return { ...item, content: body.content, revision: nextRevision, updatedAt: 3 }
 
         return new InvalidRequestError({ message: "Invalid edit" })
       },
@@ -149,11 +165,13 @@ for (const copy of [
       .getByRole("navigation", { name: copy.modes, exact: true })
       .getByRole("button", { name: copy.assistant, exact: true })
       .click()
-    await page.getByRole("button", { name: copy.memory, exact: true }).press("Enter")
     const inspector = page.getByRole("region", { name: copy.memory, exact: true })
     const first = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
     const second = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_second`, exact: true })
     await expect(first.getByText(memory[0].content, { exact: true })).toBeVisible()
+    await first.getByRole("button", { name: copy.confirm, exact: true }).click()
+    await expect(inspector.getByRole("alert")).toContainText("Memory revision conflict")
+    await expect(first.getByText("Prefer precise updates v2", { exact: true })).toBeVisible()
     await first.getByRole("button", { name: copy.confirm, exact: true }).click()
     await expect(inspector.getByRole("alert")).toContainText("Memory temporarily unavailable")
     await expect(first.getByRole("button", { name: copy.confirm, exact: true })).toHaveCount(0)
@@ -175,7 +193,7 @@ for (const copy of [
     await page.screenshot({ path: testInfo.outputPath("memory-narrow.png") })
     await first.getByRole("button", { name: copy.source, exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_memory_source$/)
-    expect(calls).toEqual(["confirm", "edit", "reject", "remove"])
+    expect(calls).toEqual(["confirm", "confirm", "edit", "reject", "remove"])
   })
 
   test(`MC09 Hub shows location-owned task progress and opens the actual owning Session (${copy.locale})`, async ({

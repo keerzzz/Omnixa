@@ -103,3 +103,50 @@ it.live("serves authenticated personal memory lifecycle using the existing gener
     expect(yield* fixture.llm.requests()).toHaveLength(0)
   }),
 )
+
+it.live("rejects stale expectedRevision with 409 conflict without promoting or mutating", () =>
+  Effect.gen(function* () {
+    const fixture = yield* AssetHttpFixture.setup({
+      prefix: "omnixa-personal-memory-cas-http-",
+      assetDirectory: ".omnixa",
+      files: [],
+      model: Model.Ref.make({ id: Model.ID.make("memory-fixture"), providerID: Provider.ID.make("test") }),
+    })
+    const memories = Context.get(
+      yield* Layer.build(
+        PersonalMemory.layer.pipe(
+          Layer.provide([Layer.succeed(Database.Service, fixture.database), Layer.succeed(Bus.Service, fixture.bus)]),
+        ),
+      ),
+      PersonalMemory.Service,
+    )
+    const v1 = yield* memories.propose({
+      content: "v1 preference",
+      source: "explicit",
+      trustLevel: "high",
+      sensitivityLevel: "low",
+    })
+    const v2Response = yield* fixture.request(`/memory/${v1.id}`, {
+      body: { content: "v2 sensitive preference", sensitivityLevel: "high", expectedRevision: v1.revision },
+    })
+    expect(v2Response.status).toBe(200)
+    const v2 = (yield* Effect.promise(() => v2Response.json())) as PersonalMemorySchema.Info
+    expect(v2.revision).toBe(2)
+    expect(v2.status).toBe("pending")
+
+    const staleConfirm = yield* fixture.request(`/memory/${v1.id}/confirm?expectedRevision=${v1.revision}`, {
+      method: "POST",
+    })
+    expect(staleConfirm.status).toBe(409)
+    expect(yield* memories.listConfirmed()).toEqual([])
+    expect((yield* memories.listPending())[0]?.content).toBe("v2 sensitive preference")
+
+    const freshConfirm = yield* fixture.request(`/memory/${v1.id}/confirm?expectedRevision=${v2.revision}`, {
+      method: "POST",
+    })
+    expect(freshConfirm.status).toBe(200)
+    const confirmed = (yield* Effect.promise(() => freshConfirm.json())) as PersonalMemorySchema.Info
+    expect(confirmed.status).toBe("confirmed")
+    expect(confirmed.revision).toBe(3)
+  }),
+)

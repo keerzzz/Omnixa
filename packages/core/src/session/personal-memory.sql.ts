@@ -21,6 +21,7 @@ export const PersonalMemoryTable = sqliteTable(
     source_session_id: text(),
     source_message_id: text(),
     created_by: text(),
+    revision: integer().notNull().default(1),
     confirmed_at: integer(),
     ...Timestamps,
   },

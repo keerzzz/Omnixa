@@ -2434,12 +2434,13 @@ export type PersonalMemoryInfo = {
   trustLevel: MemoryTrustLevel
   sensitivityLevel: MemorySensitivityLevel
   status: MemoryStatus
-  sourceSessionID?: string | undefined
-  sourceMessageID?: string | undefined
-  createdBy?: string | undefined
-  confirmedAt?: number | undefined
-  createdAt: number
-  updatedAt: number
+  sourceSessionID?: string | null
+  sourceMessageID?: string | null
+  createdBy?: string | null
+  revision?: number
+  confirmedAt?: number | "Infinity" | "-Infinity" | "NaN" | null
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
 export type KBNoteDanglingLink = { sourceNoteID: KBNoteID; sourceTitle: string; targetTitle: string }
@@ -20390,11 +20391,17 @@ export type MemoryListOutput = Array<PersonalMemoryInfo>
 
 export type MemoryPendingOutput = Array<PersonalMemoryInfo>
 
-export type MemoryConfirmInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryConfirmInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryConfirmOutput = PersonalMemoryInfo
 
-export type MemoryRejectInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryRejectInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryRejectOutput = PersonalMemoryInfo
 
@@ -20404,22 +20411,34 @@ export type MemoryEditInput = {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["content"]
   readonly trustLevel?: {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["trustLevel"]
   readonly sensitivityLevel?: {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["sensitivityLevel"]
+  readonly expectedRevision?: {
+    readonly content?: string | undefined
+    readonly trustLevel?: ("high" | "medium" | "low") | undefined
+    readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
+  }["expectedRevision"]
 }
 
 export type MemoryEditOutput = PersonalMemoryInfo
 
-export type MemoryRemoveInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryRemoveInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryRemoveOutput = PersonalMemoryInfo
 

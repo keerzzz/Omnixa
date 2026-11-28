@@ -1,4 +1,10 @@
-import type { MemoryEditInput, PersonalMemoryInfo } from "@omnixa/client/promise"
+import type {
+  MemoryConfirmInput,
+  MemoryEditInput,
+  MemoryRejectInput,
+  MemoryRemoveInput,
+  PersonalMemoryInfo,
+} from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
 import { Select } from "@omnixa/ui/select"
 import { TextField } from "@omnixa/ui/text-field"
@@ -69,6 +75,7 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
       content: string
       trustLevel: PersonalMemoryInfo["trustLevel"]
       sensitivityLevel: PersonalMemoryInfo["sensitivityLevel"]
+      expectedRevision?: number
     }
     removal?: PersonalMemoryInfo
   }>({ loading: false, status: "all", search: "" })
@@ -97,8 +104,10 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
   const editable = () => {
     const item = memories()?.find((entry) => entry.id === state.editor?.id)
 
-    return item?.status === "pending" || item?.status === "confirmed"
+    return (item?.status === "pending" || item?.status === "confirmed") && item.revision !== undefined
   }
+  const versioned = (item: PersonalMemoryInfo) => item.revision !== undefined
+  const unversioned = createMemo(() => memories()?.some((item) => item.revision === undefined) ?? false)
 
   async function load() {
     if (!current() || !connected()) return
@@ -116,12 +125,22 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
     }
   }
 
-  async function update(action: MemoryAction, input: MemoryEditInput) {
+  async function update(
+    action: MemoryAction,
+    input: MemoryConfirmInput | MemoryRejectInput | MemoryEditInput | MemoryRemoveInput,
+  ) {
     if (!current() || !connected() || state.pending) return
     setState({ pending: action, actionError: undefined, acknowledged: undefined })
 
     try {
-      const acknowledged = await props.context.data.memory[action](input)
+      const acknowledged =
+        action === "confirm"
+          ? await props.context.data.memory.confirm(input as MemoryConfirmInput)
+          : action === "reject"
+            ? await props.context.data.memory.reject(input as MemoryRejectInput)
+            : action === "edit"
+              ? await props.context.data.memory.edit(input as MemoryEditInput)
+              : await props.context.data.memory.remove(input as MemoryRemoveInput)
 
       if (!current()) return
       setState({ acknowledged, editor: undefined, removal: undefined })
@@ -227,6 +246,11 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
             </p>
           )}
         </Show>
+        <Show when={unversioned()}>
+          <p data-slot="memory-feedback" role="status">
+            {language.t("home.memory.error.versionUnsupported")}
+          </p>
+        </Show>
         <Show when={state.acknowledged}>
           {(item) => (
             <p data-slot="memory-feedback" role="status">
@@ -316,8 +340,8 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                 <Button
                   type="button"
                   size="small"
-                  disabled={!connected() || !!state.pending}
-                  onClick={() => void update("remove", { id: item().id })}
+                  disabled={!connected() || !!state.pending || !versioned(item())}
+                  onClick={() => void update("remove", { id: item().id, expectedRevision: item().revision })}
                 >
                   {language.t("home.memory.remove.confirm")}
                 </Button>
@@ -385,8 +409,8 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                         <Button
                           type="button"
                           size="small"
-                          disabled={!connected() || !!state.pending}
-                          onClick={() => void update("confirm", { id: item.id })}
+                          disabled={!connected() || !!state.pending || !versioned(item)}
+                          onClick={() => void update("confirm", { id: item.id, expectedRevision: item.revision })}
                         >
                           {language.t("home.memory.confirm")}
                         </Button>
@@ -394,8 +418,8 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                           type="button"
                           size="small"
                           variant="ghost"
-                          disabled={!connected() || !!state.pending}
-                          onClick={() => void update("reject", { id: item.id })}
+                          disabled={!connected() || !!state.pending || !versioned(item)}
+                          onClick={() => void update("reject", { id: item.id, expectedRevision: item.revision })}
                         >
                           {language.t("home.memory.reject")}
                         </Button>
@@ -405,7 +429,7 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                           type="button"
                           size="small"
                           variant="ghost"
-                          disabled={!connected() || !!state.pending}
+                          disabled={!connected() || !!state.pending || !versioned(item)}
                           onClick={() =>
                             setState({
                               editor: {
@@ -413,6 +437,7 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                                 content: item.content,
                                 trustLevel: item.trustLevel,
                                 sensitivityLevel: item.sensitivityLevel,
+                                expectedRevision: item.revision,
                               },
                               removal: undefined,
                               actionError: undefined,
@@ -427,7 +452,7 @@ function MemoryInspectorContent(props: InspectorProps & { owner: ServerCtx; api:
                           type="button"
                           size="small"
                           variant="ghost"
-                          disabled={!connected() || !!state.pending}
+                          disabled={!connected() || !!state.pending || !versioned(item)}
                           onClick={() => setState({ removal: item, editor: undefined, actionError: undefined })}
                         >
                           {language.t("home.memory.remove")}

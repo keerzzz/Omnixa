@@ -40,6 +40,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`source_session_id\` text,
           \`source_message_id\` text,
           \`created_by\` text,
+          \`revision\` integer DEFAULT 1 NOT NULL,
           \`confirmed_at\` integer,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL

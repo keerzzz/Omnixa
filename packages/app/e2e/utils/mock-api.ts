@@ -343,15 +343,17 @@ const Group = HttpApiGroup.make("mock")
   .add(
     HttpApiEndpoint.post("memory.confirm", "/memory/:id/confirm", {
       params: { id: Schema.String },
+      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
       success: Json,
-      error: TaskErrors,
+      error: [InvalidRequestError, ConflictError],
     }),
   )
   .add(
     HttpApiEndpoint.post("memory.reject", "/memory/:id/reject", {
       params: { id: Schema.String },
+      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
       success: Json,
-      error: TaskErrors,
+      error: [InvalidRequestError, ConflictError],
     }),
   )
   .add(
@@ -359,14 +361,15 @@ const Group = HttpApiGroup.make("mock")
       params: { id: Schema.String },
       payload: MemoryEditPayload,
       success: Json,
-      error: TaskErrors,
+      error: [InvalidRequestError, ConflictError],
     }),
   )
   .add(
     HttpApiEndpoint.post("memory.remove", "/memory/:id/remove", {
       params: { id: Schema.String },
+      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
       success: Json,
-      error: TaskErrors,
+      error: [InvalidRequestError, ConflictError],
     }),
   )
   .add(HttpApiEndpoint.get("hub.list", "/agent-task", { query: Query, success: Json }))

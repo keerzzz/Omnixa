@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "78f17207-74b9-4ae8-b591-01ad9987da15",
-  "prevIds": ["3b2bcae4-c745-4320-adf7-ab12e4ca8a89"],
+  "id": "479a7de6-17b1-4d67-b36a-175bc9695ce9",
+  "prevIds": ["78f17207-74b9-4ae8-b591-01ad9987da15"],
   "ddl": [
     {
       "name": "kb_link",
@@ -427,6 +427,16 @@
       "default": null,
       "generated": null,
       "name": "created_by",
+      "entityType": "columns",
+      "table": "personal_memory"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "1",
+      "generated": null,
+      "name": "revision",
       "entityType": "columns",
       "table": "personal_memory"
     },

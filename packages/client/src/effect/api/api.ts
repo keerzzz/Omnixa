@@ -2605,11 +2605,11 @@ export type MemoryListOperation<E = never> = () => Effect.Effect<MemoryListOutpu
 export type MemoryPendingOutput = ReadonlyArray<PersonalMemory.Info>
 export type MemoryPendingOperation<E = never> = () => Effect.Effect<MemoryPendingOutput, E>
 
-export type MemoryConfirmInput = { readonly id: PersonalMemory.ID }
+export type MemoryConfirmInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryConfirmOutput = PersonalMemory.Info
 export type MemoryConfirmOperation<E = never> = (input: MemoryConfirmInput) => Effect.Effect<MemoryConfirmOutput, E>
 
-export type MemoryRejectInput = { readonly id: PersonalMemory.ID }
+export type MemoryRejectInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryRejectOutput = PersonalMemory.Info
 export type MemoryRejectOperation<E = never> = (input: MemoryRejectInput) => Effect.Effect<MemoryRejectOutput, E>
 
@@ -2618,11 +2618,12 @@ export type MemoryEditInput = {
   readonly content?: string | undefined
   readonly trustLevel?: PersonalMemory.TrustLevel | undefined
   readonly sensitivityLevel?: PersonalMemory.SensitivityLevel | undefined
+  readonly expectedRevision?: number | undefined
 }
 export type MemoryEditOutput = PersonalMemory.Info
 export type MemoryEditOperation<E = never> = (input: MemoryEditInput) => Effect.Effect<MemoryEditOutput, E>
 
-export type MemoryRemoveInput = { readonly id: PersonalMemory.ID }
+export type MemoryRemoveInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryRemoveOutput = PersonalMemory.Info
 export type MemoryRemoveOperation<E = never> = (input: MemoryRemoveInput) => Effect.Effect<MemoryRemoveOutput, E>
 

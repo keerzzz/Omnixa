@@ -3780,12 +3780,16 @@ const EndpointMemoryPending = (raw: RawClient["memory"]) => () =>
 
 const EndpointMemoryConfirm = (raw: RawClient["memory"]) => (input: MemoryConfirmInput) =>
   preserveEffect<MemoryConfirmOutput>()(
-    raw["memory.confirm"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["memory.confirm"]({ params: { id: input["id"] }, query: { expectedRevision: input["expectedRevision"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointMemoryReject = (raw: RawClient["memory"]) => (input: MemoryRejectInput) =>
   preserveEffect<MemoryRejectOutput>()(
-    raw["memory.reject"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["memory.reject"]({ params: { id: input["id"] }, query: { expectedRevision: input["expectedRevision"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const EndpointMemoryEdit = (raw: RawClient["memory"]) => (input: MemoryEditInput) =>
@@ -3796,13 +3800,16 @@ const EndpointMemoryEdit = (raw: RawClient["memory"]) => (input: MemoryEditInput
         content: input["content"],
         trustLevel: input["trustLevel"],
         sensitivityLevel: input["sensitivityLevel"],
+        expectedRevision: input["expectedRevision"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
 const EndpointMemoryRemove = (raw: RawClient["memory"]) => (input: MemoryRemoveInput) =>
   preserveEffect<MemoryRemoveOutput>()(
-    raw["memory.remove"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["memory.remove"]({ params: { id: input["id"] }, query: { expectedRevision: input["expectedRevision"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const adaptGroupMemory = (raw: RawClient["memory"]) => ({

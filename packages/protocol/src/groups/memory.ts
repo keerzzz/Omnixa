@@ -1,13 +1,18 @@
 import { PersonalMemory } from "@omnixa/schema/personal-memory"
+import { PositiveInt } from "@omnixa/schema/schema"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { InvalidRequestError } from "../errors.js"
+import { ConflictError, InvalidRequestError } from "../errors.js"
 import { Authorization } from "../middleware/authorization.js"
 import { InstanceContext, WorkspaceRouting } from "../middleware/workspace-routing.js"
 import { described } from "./metadata.js"
 
 // Fork-retained instance-scoped surface (see prompt-asset.ts for the conventions).
 const root = "/memory"
+
+const OptionalExpectedRevision = Schema.optional(
+  Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+)
 
 export const MemoryGroup = HttpApiGroup.make("memory")
   .add(
@@ -34,7 +39,10 @@ export const MemoryGroup = HttpApiGroup.make("memory")
   .add(
     HttpApiEndpoint.post("memory.confirm", `${root}/:id/confirm`, {
       params: Schema.Struct({ id: PersonalMemory.ID }),
-      error: InvalidRequestError,
+      query: Schema.Struct({
+        expectedRevision: OptionalExpectedRevision,
+      }),
+      error: [InvalidRequestError, ConflictError],
       success: described(PersonalMemory.Info, "The confirmed memory entry"),
     }).annotateMerge(
       OpenApi.annotations({
@@ -46,7 +54,10 @@ export const MemoryGroup = HttpApiGroup.make("memory")
   .add(
     HttpApiEndpoint.post("memory.reject", `${root}/:id/reject`, {
       params: Schema.Struct({ id: PersonalMemory.ID }),
-      error: InvalidRequestError,
+      query: Schema.Struct({
+        expectedRevision: OptionalExpectedRevision,
+      }),
+      error: [InvalidRequestError, ConflictError],
       success: described(PersonalMemory.Info, "The rejected memory entry"),
     }).annotateMerge(
       OpenApi.annotations({
@@ -58,11 +69,12 @@ export const MemoryGroup = HttpApiGroup.make("memory")
   .add(
     HttpApiEndpoint.post("memory.edit", `${root}/:id`, {
       params: Schema.Struct({ id: PersonalMemory.ID }),
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       payload: Schema.Struct({
         content: Schema.optional(Schema.String),
         trustLevel: Schema.optional(PersonalMemory.TrustLevel),
         sensitivityLevel: Schema.optional(PersonalMemory.SensitivityLevel),
+        expectedRevision: Schema.optional(PositiveInt),
       }),
       success: described(PersonalMemory.Info, "The edited memory entry"),
     }).annotateMerge(
@@ -75,7 +87,10 @@ export const MemoryGroup = HttpApiGroup.make("memory")
   .add(
     HttpApiEndpoint.post("memory.remove", `${root}/:id/remove`, {
       params: Schema.Struct({ id: PersonalMemory.ID }),
-      error: InvalidRequestError,
+      query: Schema.Struct({
+        expectedRevision: OptionalExpectedRevision,
+      }),
+      error: [InvalidRequestError, ConflictError],
       success: described(PersonalMemory.Info, "The deleted memory entry"),
     }).annotateMerge(
       OpenApi.annotations({

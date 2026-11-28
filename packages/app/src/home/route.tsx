@@ -112,7 +112,7 @@ export function Home() {
                   {language.t("home.hub.title")}
                 </Button>
               </Show>
-              <Show when={home.mode.current() === undefined || home.mode.current() === "assistant"}>
+              <Show when={home.mode.current() === undefined}>
                 <Button
                   type="button"
                   size="small"
@@ -142,11 +142,16 @@ export function Home() {
                   </Show>
                   <Show
                     when={
-                      consumers.memory && (home.mode.current() === undefined || home.mode.current() === "assistant")
+                      home.mode.current() === "assistant" ||
+                      (consumers.memory && home.mode.current() === undefined)
                     }
                   >
                     <Suspense>
-                      <MemoryInspector context={context} active={consumers.memory} openSource={open} />
+                      <MemoryInspector
+                        context={context}
+                        active={home.mode.current() === "assistant" || consumers.memory}
+                        openSource={open}
+                      />
                     </Suspense>
                   </Show>
                 </>

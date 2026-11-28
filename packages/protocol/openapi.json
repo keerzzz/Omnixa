@@ -22008,6 +22008,21 @@
               "$ref": "#/components/schemas/PersonalMemory.ID"
             },
             "required": true
+          },
+          {
+            "name": "expectedRevision",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -22051,6 +22066,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "summary": "Confirm a memory proposal"
@@ -22068,6 +22093,21 @@
               "$ref": "#/components/schemas/PersonalMemory.ID"
             },
             "required": true
+          },
+          {
+            "name": "expectedRevision",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -22108,6 +22148,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -22171,6 +22221,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "summary": "Edit a memory entry",
@@ -22209,6 +22269,17 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "expectedRevision": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -22231,6 +22302,21 @@
               "$ref": "#/components/schemas/PersonalMemory.ID"
             },
             "required": true
+          },
+          {
+            "name": "expectedRevision",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "security": [],
@@ -22271,6 +22357,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -57252,6 +57348,10 @@
             ],
             "description": "Who created the entry (agent id or user)"
           },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
           "confirmedAt": {
             "anyOf": [
               {
@@ -64108,6 +64208,53 @@
         "type": "string",
         "enum": ["not-sent", "rejected", "ambiguous", "accepted", "unknown"]
       },
+      "SessionAttempt.GatewayAttemptEncoded": {
+        "type": "object",
+        "properties": {
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "correlationID": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "usage": {
+            "$ref": "#/components/schemas/TokenUsage.Info"
+          },
+          "quote": {
+            "$ref": "#/components/schemas/ModelSource.Quote"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Money.USD"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": ["ordinal"],
+        "additionalProperties": false
+      },
       "SessionAttempt.InfoEncoded": {
         "type": "object",
         "properties": {
@@ -64255,6 +64402,12 @@
               "cost": {
                 "$ref": "#/components/schemas/Money.USD"
               },
+              "gatewayAttempts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionAttempt.GatewayAttemptEncoded"
+                }
+              },
               "failure": {
                 "type": "object",
                 "properties": {
@@ -64374,12 +64527,21 @@
             "properties": {
               "source": {
                 "type": "string",
-                "enum": ["response-headers"]
+                "enum": ["response-headers", "response-stream", "route-trace"]
               },
               "provider": {
                 "type": "string"
               },
               "model": {
+                "type": "string"
+              },
+              "session": {
+                "type": "string"
+              },
+              "attempt": {
+                "type": "string"
+              },
+              "routeID": {
                 "type": "string"
               }
             },

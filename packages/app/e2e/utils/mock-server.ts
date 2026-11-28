@@ -325,8 +325,9 @@ export interface MockServerConfig {
     id: string,
     body:
       | Schema.Schema.Type<HttpApiEndpoint.Payload<(typeof MockApi.groups.mock.endpoints)["memory.edit"]>>
+      | { readonly expectedRevision?: number }
       | undefined,
-  ) => PersonalMemoryInfo | InvalidRequestError | Promise<PersonalMemoryInfo | InvalidRequestError>
+  ) => PersonalMemoryInfo | InvalidRequestError | ConflictError | Promise<PersonalMemoryInfo | InvalidRequestError | ConflictError>
   meta?: Record<string, MetaAgentRead>
   projectMemory?: Record<string, MetaAgentMemoryRecord[]>
   cacheDiagnostics?: Record<string, SessionInstanceCacheDiagnostics>
@@ -1169,7 +1170,7 @@ function mockHandlers(
         ),
       )
 
-      if (result instanceof InvalidRequestError) return yield* result
+      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
       return Schema.decodeUnknownSync(LegacyDelegationState)(result ?? value)
     })
@@ -1192,7 +1193,7 @@ function mockHandlers(
       if (!config.onMemoryAction) return yield* new InvalidRequestError({ message: "Memory action is not configured" })
       const result = yield* Effect.promise(() => Promise.resolve(config.onMemoryAction?.(action, id, body)))
 
-      if (result instanceof InvalidRequestError) return yield* result
+      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
       if (!result) return yield* new InvalidRequestError({ message: "Memory not found" })
       const position = config.memory?.findIndex((item) => item.id === id) ?? -1
@@ -1238,7 +1239,7 @@ function mockHandlers(
         return yield* new InvalidRequestError({ message: "Schedule mutation is not configured" })
       const result = yield* Effect.promise(() => Promise.resolve(config.onScheduleMutation?.(input)))
 
-      if (result instanceof InvalidRequestError) return yield* result
+      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
       if (!result) return yield* new InvalidRequestError({ message: "Schedule mutation returned no acknowledgement" })
 
@@ -1725,10 +1726,16 @@ function mockHandlers(
       )
       .handle("memory.list", () => memoryRead())
       .handle("memory.pending", () => memoryRead(true))
-      .handle("memory.confirm", ({ params }) => memoryAction("confirm", params.id, undefined))
-      .handle("memory.reject", ({ params }) => memoryAction("reject", params.id, undefined))
+      .handle("memory.confirm", ({ params, query }) =>
+        memoryAction("confirm", params.id, { expectedRevision: query.expectedRevision }),
+      )
+      .handle("memory.reject", ({ params, query }) =>
+        memoryAction("reject", params.id, { expectedRevision: query.expectedRevision }),
+      )
       .handle("memory.edit", ({ params, payload }) => memoryAction("edit", params.id, payload))
-      .handle("memory.remove", ({ params }) => memoryAction("remove", params.id, undefined))
+      .handle("memory.remove", ({ params, query }) =>
+        memoryAction("remove", params.id, { expectedRevision: query.expectedRevision }),
+      )
       .handle("hub.list", ({ query }) =>
         Effect.succeed((config.tasks ?? []).filter((task) => !!taskSession(task.sessionID, query))),
       )
@@ -1819,7 +1826,7 @@ function mockHandlers(
             Promise.resolve(config.onDelegationResult?.({ ...params, ...query })),
           )
 
-          if (result instanceof InvalidRequestError) return yield* result
+          if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
           return result
         }),
@@ -2685,7 +2692,7 @@ function mockHandlers(
               return yield* new InvalidRequestError({ message: "Task cancellation is not configured" })
             const result = yield* Effect.promise(() => Promise.resolve(config.onTaskCancelOperation?.(ctx.params)))
 
-            if (result instanceof InvalidRequestError) return yield* result
+            if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
             if (!result)
               return yield* new InvalidRequestError({ message: "Task cancellation returned no acknowledgement" })
