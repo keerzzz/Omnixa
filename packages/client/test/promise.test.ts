@@ -52,6 +52,7 @@ test("exposes every standard HTTP API group", () => {
     "custom-composition",
     "memory",
     "kb",
+    "notebook",
     "schedule",
     "import-parser",
     "agent-task",
