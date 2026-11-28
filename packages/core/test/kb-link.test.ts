@@ -29,6 +29,39 @@ describe("KBLink.extractWikilinks", () => {
   test("keeps titles with spaces and CJK characters", () => {
     expect(KBLink.extractWikilinks("见 [[项目计划]] 与 [[Q3 目标]]")).toEqual(["项目计划", "Q3 目标"])
   })
+
+  test("ignores fenced code, inline code, escaped brackets, and embeds (S2)", () => {
+    const content = [
+      "Real [[Target]] and [[Target|Alias]].",
+      "Inline `[[InInline]]` ignored.",
+      "Escaped \\[[EscapedOne]] and \\[\\[EscapedTwo\\]\\] ignored.",
+      "Embed ![[Diagram.png]] and ![[EmbeddedNote]] ignored.",
+      "```md",
+      "[[InBacktickFence]]",
+      "```",
+      "~~~",
+      "[[InTildeFence]]",
+      "~~~",
+      "After [[Second]].",
+    ].join("\n")
+    expect(KBLink.extractWikilinks(content)).toEqual(["Target", "Second"])
+  })
+
+  test("extractWikilinkOccurrences keeps repeated occurrences with line and excerpt (S2)", () => {
+    const content = [
+      "First mention of [[B]] in intro.",
+      "Ignored `[[B]]` in inline code.",
+      "Second mention of [[B#Details|details]] in conclusion.",
+    ].join("\n")
+    const occurrences = KBLink.extractWikilinkOccurrences(content)
+    expect(occurrences).toHaveLength(2)
+    expect(occurrences[0]?.title).toBe("B")
+    expect(occurrences[0]?.line).toBe(1)
+    expect(occurrences[0]?.excerpt).toBe("First mention of [[B]] in intro.")
+    expect(occurrences[1]?.title).toBe("B")
+    expect(occurrences[1]?.line).toBe(3)
+    expect(occurrences[1]?.excerpt).toBe("Second mention of [[B#Details|details]] in conclusion.")
+  })
 })
 
 describe("KBLink.detectDangling", () => {

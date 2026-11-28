@@ -2641,7 +2641,7 @@ export type KbListInput = { readonly scope?: KBNote.NoteScope | undefined; reado
 export type KbListOutput = ReadonlyArray<KBNote.Note>
 export type KbListOperation<E = never> = (input?: KbListInput) => Effect.Effect<KbListOutput, E>
 
-export type KbGetInput = { readonly id: KBNote.NoteID }
+export type KbGetInput = { readonly id: KBNote.NoteID; readonly scope?: KBNote.NoteScope | undefined }
 export type KbGetOutput = KBNote.Note
 export type KbGetOperation<E = never> = (input: KbGetInput) => Effect.Effect<KbGetOutput, E>
 
@@ -2670,12 +2670,13 @@ export type KbRemoveInput = { readonly id: KBNote.NoteID }
 export type KbRemoveOutput = void
 export type KbRemoveOperation<E = never> = (input: KbRemoveInput) => Effect.Effect<KbRemoveOutput, E>
 
-export type KbBacklinksInput = { readonly id: KBNote.NoteID }
+export type KbBacklinksInput = { readonly id: KBNote.NoteID; readonly scope?: KBNote.NoteScope | undefined }
 export type KbBacklinksOutput = ReadonlyArray<KBNote.Note>
 export type KbBacklinksOperation<E = never> = (input: KbBacklinksInput) => Effect.Effect<KbBacklinksOutput, E>
 
+export type KbDanglingInput = { readonly scope?: KBNote.NoteScope | undefined }
 export type KbDanglingOutput = ReadonlyArray<KBNote.DanglingLink>
-export type KbDanglingOperation<E = never> = () => Effect.Effect<KbDanglingOutput, E>
+export type KbDanglingOperation<E = never> = (input?: KbDanglingInput) => Effect.Effect<KbDanglingOutput, E>
 
 export type KbSearchInput = {
   readonly query: string

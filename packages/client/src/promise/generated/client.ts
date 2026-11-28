@@ -441,6 +441,7 @@ import type {
   KbRemoveOutput,
   KbBacklinksInput,
   KbBacklinksOutput,
+  KbDanglingInput,
   KbDanglingOutput,
   KbSearchInput,
   KbSearchOutput,
@@ -30442,6 +30443,7 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/kb/${encodeURIComponent(input.id)}`,
+            query: { scope: input["scope"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
@@ -30462,7 +30464,7 @@ export function make(options: ClientOptions) {
               format: input["format"],
             },
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30474,7 +30476,7 @@ export function make(options: ClientOptions) {
             path: `/kb/${encodeURIComponent(input.id)}`,
             body: { title: input["title"], content: input["content"], tags: input["tags"], aliases: input["aliases"] },
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30495,15 +30497,23 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/kb/${encodeURIComponent(input.id)}/backlinks`,
+            query: { scope: input["scope"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,
           },
           requestOptions,
         ),
-      dangling: (requestOptions?: RequestOptions) =>
+      dangling: (input?: KbDanglingInput, requestOptions?: RequestOptions) =>
         request<KbDanglingOutput>(
-          { method: "GET", path: `/kb/dangling`, successStatus: 200, declaredStatuses: [400, 401, 404], empty: false },
+          {
+            method: "GET",
+            path: `/kb/dangling`,
+            query: { scope: input?.["scope"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
           requestOptions,
         ),
       search: (input: KbSearchInput, requestOptions?: RequestOptions) =>

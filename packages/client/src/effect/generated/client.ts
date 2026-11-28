@@ -443,6 +443,7 @@ import type {
   KbRemoveOutput,
   KbBacklinksInput,
   KbBacklinksOutput,
+  KbDanglingInput,
   KbDanglingOutput,
   KbSearchInput,
   KbSearchOutput,
@@ -3862,7 +3863,11 @@ const EndpointKbList = (raw: RawClient["kb"]) => (input?: KbListInput) =>
   )
 
 const EndpointKbGet = (raw: RawClient["kb"]) => (input: KbGetInput) =>
-  preserveEffect<KbGetOutput>()(raw["kb.get"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)))
+  preserveEffect<KbGetOutput>()(
+    raw["kb.get"]({ params: { id: input["id"] }, query: { scope: input["scope"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
 
 const EndpointKbCreate = (raw: RawClient["kb"]) => (input: KbCreateInput) =>
   preserveEffect<KbCreateOutput>()(
@@ -3893,11 +3898,15 @@ const EndpointKbRemove = (raw: RawClient["kb"]) => (input: KbRemoveInput) =>
 
 const EndpointKbBacklinks = (raw: RawClient["kb"]) => (input: KbBacklinksInput) =>
   preserveEffect<KbBacklinksOutput>()(
-    raw["kb.backlinks"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["kb.backlinks"]({ params: { id: input["id"] }, query: { scope: input["scope"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
-const EndpointKbDangling = (raw: RawClient["kb"]) => () =>
-  preserveEffect<KbDanglingOutput>()(raw["kb.dangling"]({}).pipe(Effect.mapError(mapClientError)))
+const EndpointKbDangling = (raw: RawClient["kb"]) => (input?: KbDanglingInput) =>
+  preserveEffect<KbDanglingOutput>()(
+    raw["kb.dangling"]({ query: { scope: input?.["scope"] } }).pipe(Effect.mapError(mapClientError)),
+  )
 
 const EndpointKbSearch = (raw: RawClient["kb"]) => (input: KbSearchInput) =>
   preserveEffect<KbSearchOutput>()(

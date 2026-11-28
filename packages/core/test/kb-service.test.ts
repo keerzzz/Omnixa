@@ -428,3 +428,76 @@ describe("KBService atomicity", () => {
     }),
   )
 })
+
+describe("KBService AC10 & AC11 isolation and recovery", () => {
+  it.effect("filters personal scope before FTS ranking and limit so project notes cannot crowd out personal quota", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const dir = base()
+      yield* kb.create({ title: "Proj1", content: "roadmap alpha roadmap", scope: "project", baseDir: dir })
+      yield* kb.create({ title: "Proj2", content: "roadmap beta roadmap", scope: "project", baseDir: dir })
+      yield* kb.create({ title: "Proj3", content: "roadmap gamma roadmap", scope: "project", baseDir: dir })
+      yield* kb.create({ title: "Personal1", content: "roadmap personal alpha one", scope: "global", baseDir: dir })
+      yield* kb.create({ title: "Personal2", content: "roadmap personal alpha two", scope: "global", baseDir: dir })
+
+      const hits = yield* kb.search("alpha roadmap", { scope: "global", limit: 2 })
+      expect(hits.map((n) => n.title).sort()).toEqual(["Personal1", "Personal2"])
+      expect(hits.every((n) => n.scope === "global")).toBe(true)
+    }),
+  )
+
+  it.effect("scopes listDangling and countDangling to personal scope", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const dir = base()
+      yield* kb.create({ title: "ProjA", content: "[[ProjMissing]]", scope: "project", baseDir: dir })
+      yield* kb.create({ title: "PersA", content: "[[PersMissing]]", scope: "global", baseDir: dir })
+
+      expect((yield* kb.listDangling({ scope: "global" })).map((d) => d.targetTitle)).toEqual(["PersMissing"])
+      expect(yield* kb.countDangling({ scope: "global" })).toBe(1)
+    }),
+  )
+
+  it.effect("does not fall back across scopes when a single candidate exists only in another scope", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const dir = base()
+      yield* kb.create({ title: "ProjectSecret", content: "secret", scope: "project", baseDir: dir })
+      const personal = yield* kb.create({
+        title: "PersonalNote",
+        content: "Links to [[ProjectSecret]].",
+        scope: "global",
+        baseDir: dir,
+      })
+
+      const links = yield* kb.linksFrom(personal.id)
+      expect(links).toHaveLength(1)
+      expect(links[0]?.dangling).toBe(true)
+      expect(links[0]?.targetNoteID).toBeUndefined()
+    }),
+  )
+
+  it.effect("preserves indexed content when an existing mirror file becomes unreadable (S3)", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const fsService = yield* FSUtil.Service
+      const dir = base()
+      yield* fsService.writeWithDirs(`${dir}/Keep.md`, "Original indexed [[Target]]").pipe(Effect.orDie)
+      yield* fsService.writeWithDirs(`${dir}/Target.md`, "target").pipe(Effect.orDie)
+      expect(yield* kb.syncFromDirectory(dir, "global")).toBe(2)
+
+      const before = (yield* kb.list({ scope: "global" })).find((n) => n.title === "Keep")!
+      expect(before.content).toBe("Original indexed [[Target]]")
+
+      // Make Keep.md unreadable so readFileStringSafe returns undefined (S3).
+      yield* Effect.promise(() => fs.chmod(`${dir}/Keep.md`, 0o000))
+      const synced = yield* kb
+        .syncFromDirectory(dir, "global")
+        .pipe(Effect.ensuring(Effect.promise(() => fs.chmod(`${dir}/Keep.md`, 0o644).catch(() => undefined))))
+
+      expect(synced).toBe(1)
+      const after = yield* kb.get(before.id)
+      expect(after?.content).toBe("Original indexed [[Target]]")
+    }),
+  )
+})

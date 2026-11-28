@@ -106,8 +106,8 @@ export interface Interface {
   readonly linksFrom: (id: KBNote.NoteID) => Effect.Effect<ReadonlyArray<KBNote.Link>>
   /** Backlinks: notes that link TO the given note (single-sided + derived). */
   readonly backlinks: (id: KBNote.NoteID) => Effect.Effect<ReadonlyArray<KBNote.Note>>
-  readonly listDangling: () => Effect.Effect<ReadonlyArray<KBNote.DanglingLink>>
-  readonly countDangling: () => Effect.Effect<number>
+  readonly listDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<ReadonlyArray<KBNote.DanglingLink>>
+  readonly countDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<number>
   /**
    * Rebuild the index from the `.md` files in a knowledge-base directory
    * (file = content source of truth, ADR-14 §2). Used by the file watcher
@@ -172,11 +172,9 @@ export const layer = Layer.effect(
       const candidates = index.byTitle.get(title)
       if (candidates && candidates.length > 0) {
         if (scope !== undefined) {
-          const same = candidates.find((c) => c.scope === scope)
-          if (same) return same.id
+          return candidates.find((c) => c.scope === scope)?.id
         }
-        // One candidate binds regardless of scope; two candidates (one per
-        // scope) with no matching scope stay unresolved rather than guessing.
+        // Only resolve when scope is unspecified and title is unambiguous.
         if (candidates.length === 1) return candidates[0].id
         return undefined
       }
@@ -580,7 +578,11 @@ export const layer = Layer.effect(
           const ftsRows = yield* db
             .all<{
               note_id: KBNote.NoteID
-            }>(sql`SELECT note_id FROM kb_note_fts WHERE kb_note_fts MATCH ${query} ORDER BY rank LIMIT ${limit}`)
+            }>(
+              options?.scope
+                ? sql`SELECT fts.note_id FROM kb_note_fts fts JOIN kb_note n ON n.id = fts.note_id WHERE fts.kb_note_fts MATCH ${query} AND n.scope = ${options.scope} ORDER BY fts.rank LIMIT ${limit}`
+                : sql`SELECT note_id FROM kb_note_fts WHERE kb_note_fts MATCH ${query} ORDER BY rank LIMIT ${limit}`,
+            )
             .pipe(
               Effect.catchCause((cause: Cause.Cause<unknown>) => {
                 // Degrade ONLY FTS5 query syntax errors (bad user input) to the
@@ -663,28 +665,33 @@ export const layer = Layer.effect(
       }),
     )
 
-    const listDangling = Effect.fn("KBService.listDangling")(() =>
-      Effect.gen(function* () {
-        const rows = yield* db.select().from(KBLinkTable).where(eq(KBLinkTable.dangling, true)).all().pipe(Effect.orDie)
-        const result: KBNote.DanglingLink[] = []
-        for (const row of rows) {
-          const source = yield* db
-            .select()
-            .from(KBNoteTable)
-            .where(eq(KBNoteTable.id, row.source_note_id))
-            .get()
+    const listDangling = Effect.fn("KBService.listDangling")(
+      (options?: { readonly scope?: KBNote.NoteScope }) =>
+        Effect.gen(function* () {
+          const rows = yield* db
+            .select({
+              sourceNoteID: KBNoteTable.id,
+              sourceTitle: KBNoteTable.title,
+              targetTitle: KBLinkTable.target_title,
+            })
+            .from(KBLinkTable)
+            .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
+            .where(
+              options?.scope
+                ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
+                : eq(KBLinkTable.dangling, true),
+            )
+            .all()
             .pipe(Effect.orDie)
-          if (!source) continue
-          result.push(
-            new KBNote.DanglingLink({
-              sourceNoteID: source.id,
-              sourceTitle: source.title,
-              targetTitle: row.target_title,
-            }),
+          return rows.map(
+            (row) =>
+              new KBNote.DanglingLink({
+                sourceNoteID: row.sourceNoteID,
+                sourceTitle: row.sourceTitle,
+                targetTitle: row.targetTitle,
+              }),
           )
-        }
-        return result
-      }),
+        }),
     )
 
     const syncFromDirectory = Effect.fn("KBService.syncFromDirectory")((dir: string, scope: KBNote.NoteScope) =>
@@ -697,7 +704,11 @@ export const layer = Layer.effect(
         const importOne = Effect.fn("KBService.syncImportOne")((file: { name: string; type: string }) =>
           Effect.gen(function* () {
             const title = file.name.slice(0, -3)
-            const content = (yield* fs.readFileStringSafe(`${dir}/${file.name}`).pipe(Effect.orDie)) ?? ""
+            const content = yield* fs.readFileStringSafe(`${dir}/${file.name}`).pipe(Effect.orDie)
+            if (content === undefined) {
+              yield* Effect.logWarning("skipping unreadable note file", { file: file.name })
+              return 0
+            }
             const existing = yield* db
               .select()
               .from(KBNoteTable)
@@ -764,16 +775,22 @@ export const layer = Layer.effect(
       }),
     )
 
-    const countDangling = Effect.fn("KBService.countDangling")(() =>
-      Effect.gen(function* () {
-        const rows = yield* db
-          .select({ id: KBLinkTable.id })
-          .from(KBLinkTable)
-          .where(eq(KBLinkTable.dangling, true))
-          .all()
-          .pipe(Effect.orDie)
-        return rows.length
-      }),
+    const countDangling = Effect.fn("KBService.countDangling")(
+      (options?: { readonly scope?: KBNote.NoteScope }) =>
+        Effect.gen(function* () {
+          const rows = yield* db
+            .select({ id: KBLinkTable.id })
+            .from(KBLinkTable)
+            .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
+            .where(
+              options?.scope
+                ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
+                : eq(KBLinkTable.dangling, true),
+            )
+            .all()
+            .pipe(Effect.orDie)
+          return rows.length
+        }),
     )
 
     return Service.of({

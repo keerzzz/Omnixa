@@ -20552,7 +20552,10 @@ export type KbListInput = {
 
 export type KbListOutput = Array<KBNoteNote>
 
-export type KbGetInput = { readonly id: { readonly id: string }["id"] }
+export type KbGetInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"]
+}
 
 export type KbGetOutput = KBNoteNote
 
@@ -20643,9 +20646,14 @@ export type KbRemoveInput = { readonly id: { readonly id: string }["id"] }
 
 export type KbRemoveOutput = void
 
-export type KbBacklinksInput = { readonly id: { readonly id: string }["id"] }
+export type KbBacklinksInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"]
+}
 
 export type KbBacklinksOutput = Array<KBNoteNote>
+
+export type KbDanglingInput = { readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"] }
 
 export type KbDanglingOutput = Array<KBNoteDanglingLink>
 
