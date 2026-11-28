@@ -446,6 +446,29 @@ import type {
   KbDanglingOutput,
   KbSearchInput,
   KbSearchOutput,
+  NotebookListOutput,
+  NotebookCreateInput,
+  NotebookCreateOutput,
+  NotebookGetInput,
+  NotebookGetOutput,
+  NotebookSourcesInput,
+  NotebookSourcesOutput,
+  NotebookSearchSourcesInput,
+  NotebookSearchSourcesOutput,
+  NotebookAddTextSourceInput,
+  NotebookAddTextSourceOutput,
+  NotebookGetSourceInput,
+  NotebookGetSourceOutput,
+  NotebookReviseSourceInput,
+  NotebookReviseSourceOutput,
+  NotebookGetVersionInput,
+  NotebookGetVersionOutput,
+  NotebookRemoveSourceInput,
+  NotebookRemoveSourceOutput,
+  NotebookNotesInput,
+  NotebookNotesOutput,
+  NotebookSaveNoteInput,
+  NotebookSaveNoteOutput,
   SchedulePendingInput,
   SchedulePendingOutput,
   ScheduleListInput,
@@ -3884,6 +3907,96 @@ const adaptGroupKb = (raw: RawClient["kb"]) => ({
   search: EndpointKbSearch(raw),
 })
 
+const EndpointNotebookList = (raw: RawClient["notebook"]) => () =>
+  preserveEffect<NotebookListOutput>()(raw["notebook.list"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointNotebookCreate = (raw: RawClient["notebook"]) => (input: NotebookCreateInput) =>
+  preserveEffect<NotebookCreateOutput>()(
+    raw["notebook.create"]({ payload: { title: input["title"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookGet = (raw: RawClient["notebook"]) => (input: NotebookGetInput) =>
+  preserveEffect<NotebookGetOutput>()(
+    raw["notebook.get"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookSources = (raw: RawClient["notebook"]) => (input: NotebookSourcesInput) =>
+  preserveEffect<NotebookSourcesOutput>()(
+    raw["notebook.sources"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookSearchSources = (raw: RawClient["notebook"]) => (input: NotebookSearchSourcesInput) =>
+  preserveEffect<NotebookSearchSourcesOutput>()(
+    raw["notebook.searchSources"]({ params: { id: input["id"] }, query: { query: input["query"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointNotebookAddTextSource = (raw: RawClient["notebook"]) => (input: NotebookAddTextSourceInput) =>
+  preserveEffect<NotebookAddTextSourceOutput>()(
+    raw["notebook.addTextSource"]({
+      params: { id: input["id"] },
+      payload: { title: input["title"], content: input["content"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookGetSource = (raw: RawClient["notebook"]) => (input: NotebookGetSourceInput) =>
+  preserveEffect<NotebookGetSourceOutput>()(
+    raw["notebook.getSource"]({ params: { id: input["id"], sourceID: input["sourceID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointNotebookReviseSource = (raw: RawClient["notebook"]) => (input: NotebookReviseSourceInput) =>
+  preserveEffect<NotebookReviseSourceOutput>()(
+    raw["notebook.reviseSource"]({
+      params: { id: input["id"], sourceID: input["sourceID"] },
+      payload: { content: input["content"], title: input["title"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookGetVersion = (raw: RawClient["notebook"]) => (input: NotebookGetVersionInput) =>
+  preserveEffect<NotebookGetVersionOutput>()(
+    raw["notebook.getVersion"]({ params: { id: input["id"], versionID: input["versionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointNotebookRemoveSource = (raw: RawClient["notebook"]) => (input: NotebookRemoveSourceInput) =>
+  preserveEffect<NotebookRemoveSourceOutput>()(
+    raw["notebook.removeSource"]({ params: { id: input["id"], sourceID: input["sourceID"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
+  )
+
+const EndpointNotebookNotes = (raw: RawClient["notebook"]) => (input: NotebookNotesInput) =>
+  preserveEffect<NotebookNotesOutput>()(
+    raw["notebook.notes"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookSaveNote = (raw: RawClient["notebook"]) => (input: NotebookSaveNoteInput) =>
+  preserveEffect<NotebookSaveNoteOutput>()(
+    raw["notebook.saveNote"]({
+      params: { id: input["id"] },
+      payload: { title: input["title"], content: input["content"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupNotebook = (raw: RawClient["notebook"]) => ({
+  list: EndpointNotebookList(raw),
+  create: EndpointNotebookCreate(raw),
+  get: EndpointNotebookGet(raw),
+  sources: EndpointNotebookSources(raw),
+  searchSources: EndpointNotebookSearchSources(raw),
+  addTextSource: EndpointNotebookAddTextSource(raw),
+  getSource: EndpointNotebookGetSource(raw),
+  reviseSource: EndpointNotebookReviseSource(raw),
+  getVersion: EndpointNotebookGetVersion(raw),
+  removeSource: EndpointNotebookRemoveSource(raw),
+  notes: EndpointNotebookNotes(raw),
+  saveNote: EndpointNotebookSaveNote(raw),
+})
+
 const EndpointSchedulePending = (raw: RawClient["schedule"]) => (input?: SchedulePendingInput) =>
   preserveEffect<SchedulePendingOutput>()(
     raw["schedule.pending"]({ query: { directory: input?.["directory"], workspace: input?.["workspace"] } }).pipe(
@@ -5991,6 +6104,7 @@ const adaptClient = (raw: RawClient) => ({
   "custom-composition": adaptGroupCustomComposition(raw["custom-composition"]),
   memory: adaptGroupMemory(raw["memory"]),
   kb: adaptGroupKb(raw["kb"]),
+  notebook: adaptGroupNotebook(raw["notebook"]),
   schedule: adaptGroupSchedule(raw["schedule"]),
   "import-parser": adaptGroupImportParser(raw["import-parser"]),
   "agent-task": adaptGroupAgentTask(raw["agent-task"]),

@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "479a7de6-17b1-4d67-b36a-175bc9695ce9",
-  "prevIds": ["78f17207-74b9-4ae8-b591-01ad9987da15"],
+  "id": "f057517b-b3c9-4217-bfe6-ae1cba61e183",
+  "prevIds": ["479a7de6-17b1-4d67-b36a-175bc9695ce9"],
   "ddl": [
     {
       "name": "kb_link",
@@ -10,6 +10,26 @@
     },
     {
       "name": "kb_note",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_note",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_segment",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_source",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_source_version",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook",
       "entityType": "tables"
     },
     {
@@ -339,6 +359,306 @@
       "name": "time_updated",
       "entityType": "columns",
       "table": "kb_note"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "title",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "content",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_updated",
+      "entityType": "columns",
+      "table": "notebook_note"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "version_id",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "source_id",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "ordinal",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "text",
+      "entityType": "columns",
+      "table": "notebook_segment"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "title",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "current_version_id",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "1",
+      "generated": null,
+      "name": "current_version",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "deleted_at",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_updated",
+      "entityType": "columns",
+      "table": "notebook_source"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "source_id",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "version",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "content",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_source_version"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "title",
+      "entityType": "columns",
+      "table": "notebook"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_updated",
+      "entityType": "columns",
+      "table": "notebook"
     },
     {
       "type": "text",
@@ -4662,6 +4982,83 @@
       "table": "kb_link"
     },
     {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_note_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_note"
+    },
+    {
+      "columns": ["version_id"],
+      "tableTo": "notebook_source_version",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_segment_version_id_notebook_source_version_id_fk",
+      "entityType": "fks",
+      "table": "notebook_segment"
+    },
+    {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_segment_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_segment"
+    },
+    {
+      "columns": ["source_id"],
+      "tableTo": "notebook_source",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_segment_source_id_notebook_source_id_fk",
+      "entityType": "fks",
+      "table": "notebook_segment"
+    },
+    {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_source_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_source"
+    },
+    {
+      "columns": ["source_id"],
+      "tableTo": "notebook_source",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_source_version_source_id_notebook_source_id_fk",
+      "entityType": "fks",
+      "table": "notebook_source_version"
+    },
+    {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_source_version_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_source_version"
+    },
+    {
       "columns": ["schedule_id"],
       "tableTo": "schedule",
       "columnsTo": ["id"],
@@ -5072,6 +5469,41 @@
     {
       "columns": ["id"],
       "nameExplicit": false,
+      "name": "notebook_note_pk",
+      "table": "notebook_note",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "notebook_segment_pk",
+      "table": "notebook_segment",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "notebook_source_pk",
+      "table": "notebook_source",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "notebook_source_version_pk",
+      "table": "notebook_source_version",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "notebook_pk",
+      "table": "notebook",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
       "name": "personal_memory_pk",
       "table": "personal_memory",
       "entityType": "pks"
@@ -5408,6 +5840,74 @@
       "name": "kb_note_updated_idx",
       "entityType": "indexes",
       "table": "kb_note"
+    },
+    {
+      "columns": [
+        {
+          "value": "notebook_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_note_notebook_idx",
+      "entityType": "indexes",
+      "table": "notebook_note"
+    },
+    {
+      "columns": [
+        {
+          "value": "version_id",
+          "isExpression": false
+        },
+        {
+          "value": "ordinal",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_segment_version_idx",
+      "entityType": "indexes",
+      "table": "notebook_segment"
+    },
+    {
+      "columns": [
+        {
+          "value": "notebook_id",
+          "isExpression": false
+        },
+        {
+          "value": "deleted_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_source_notebook_idx",
+      "entityType": "indexes",
+      "table": "notebook_source"
+    },
+    {
+      "columns": [
+        {
+          "value": "source_id",
+          "isExpression": false
+        },
+        {
+          "value": "version",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_source_version_source_idx",
+      "entityType": "indexes",
+      "table": "notebook_source_version"
     },
     {
       "columns": [

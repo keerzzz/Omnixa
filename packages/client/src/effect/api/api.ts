@@ -60,6 +60,7 @@ import type { CustomProfile } from "@omnixa/schema/custom-profile"
 import type { Composition } from "@omnixa/schema/composition"
 import type { PersonalMemory } from "@omnixa/schema/personal-memory"
 import type { KBNote } from "@omnixa/schema/kb-note"
+import type { Notebook } from "@omnixa/schema/notebook"
 import type { Schedule } from "@omnixa/schema/schedule"
 import type { ImportParser } from "@omnixa/schema/import-parser"
 import type { SessionTask } from "@omnixa/schema/session-task"
@@ -2693,6 +2694,89 @@ export interface KbApi<E = never> {
   readonly backlinks: KbBacklinksOperation<E>
   readonly dangling: KbDanglingOperation<E>
   readonly search: KbSearchOperation<E>
+}
+
+export type NotebookListOutput = ReadonlyArray<Notebook.Info>
+export type NotebookListOperation<E = never> = () => Effect.Effect<NotebookListOutput, E>
+
+export type NotebookCreateInput = { readonly title: string }
+export type NotebookCreateOutput = Notebook.Info
+export type NotebookCreateOperation<E = never> = (input: NotebookCreateInput) => Effect.Effect<NotebookCreateOutput, E>
+
+export type NotebookGetInput = { readonly id: Notebook.ID }
+export type NotebookGetOutput = Notebook.Info
+export type NotebookGetOperation<E = never> = (input: NotebookGetInput) => Effect.Effect<NotebookGetOutput, E>
+
+export type NotebookSourcesInput = { readonly id: Notebook.ID }
+export type NotebookSourcesOutput = ReadonlyArray<Notebook.Source>
+export type NotebookSourcesOperation<E = never> = (
+  input: NotebookSourcesInput,
+) => Effect.Effect<NotebookSourcesOutput, E>
+
+export type NotebookSearchSourcesInput = { readonly id: Notebook.ID; readonly query: string }
+export type NotebookSearchSourcesOutput = ReadonlyArray<Notebook.Source>
+export type NotebookSearchSourcesOperation<E = never> = (
+  input: NotebookSearchSourcesInput,
+) => Effect.Effect<NotebookSearchSourcesOutput, E>
+
+export type NotebookAddTextSourceInput = { readonly id: Notebook.ID; readonly title: string; readonly content: string }
+export type NotebookAddTextSourceOutput = Notebook.SourceDetail
+export type NotebookAddTextSourceOperation<E = never> = (
+  input: NotebookAddTextSourceInput,
+) => Effect.Effect<NotebookAddTextSourceOutput, E>
+
+export type NotebookGetSourceInput = { readonly id: Notebook.ID; readonly sourceID: Notebook.SourceID }
+export type NotebookGetSourceOutput = Notebook.SourceDetail
+export type NotebookGetSourceOperation<E = never> = (
+  input: NotebookGetSourceInput,
+) => Effect.Effect<NotebookGetSourceOutput, E>
+
+export type NotebookReviseSourceInput = {
+  readonly id: Notebook.ID
+  readonly sourceID: Notebook.SourceID
+  readonly content: string
+  readonly title?: string | undefined
+}
+export type NotebookReviseSourceOutput = Notebook.SourceDetail
+export type NotebookReviseSourceOperation<E = never> = (
+  input: NotebookReviseSourceInput,
+) => Effect.Effect<NotebookReviseSourceOutput, E>
+
+export type NotebookGetVersionInput = { readonly id: Notebook.ID; readonly versionID: Notebook.VersionID }
+export type NotebookGetVersionOutput = Notebook.SourceVersion
+export type NotebookGetVersionOperation<E = never> = (
+  input: NotebookGetVersionInput,
+) => Effect.Effect<NotebookGetVersionOutput, E>
+
+export type NotebookRemoveSourceInput = { readonly id: Notebook.ID; readonly sourceID: Notebook.SourceID }
+export type NotebookRemoveSourceOutput = void
+export type NotebookRemoveSourceOperation<E = never> = (
+  input: NotebookRemoveSourceInput,
+) => Effect.Effect<NotebookRemoveSourceOutput, E>
+
+export type NotebookNotesInput = { readonly id: Notebook.ID }
+export type NotebookNotesOutput = ReadonlyArray<Notebook.Note>
+export type NotebookNotesOperation<E = never> = (input: NotebookNotesInput) => Effect.Effect<NotebookNotesOutput, E>
+
+export type NotebookSaveNoteInput = { readonly id: Notebook.ID; readonly title: string; readonly content: string }
+export type NotebookSaveNoteOutput = Notebook.Note
+export type NotebookSaveNoteOperation<E = never> = (
+  input: NotebookSaveNoteInput,
+) => Effect.Effect<NotebookSaveNoteOutput, E>
+
+export interface NotebookApi<E = never> {
+  readonly list: NotebookListOperation<E>
+  readonly create: NotebookCreateOperation<E>
+  readonly get: NotebookGetOperation<E>
+  readonly sources: NotebookSourcesOperation<E>
+  readonly searchSources: NotebookSearchSourcesOperation<E>
+  readonly addTextSource: NotebookAddTextSourceOperation<E>
+  readonly getSource: NotebookGetSourceOperation<E>
+  readonly reviseSource: NotebookReviseSourceOperation<E>
+  readonly getVersion: NotebookGetVersionOperation<E>
+  readonly removeSource: NotebookRemoveSourceOperation<E>
+  readonly notes: NotebookNotesOperation<E>
+  readonly saveNote: NotebookSaveNoteOperation<E>
 }
 
 export type SchedulePendingInput = { readonly directory?: string | undefined; readonly workspace?: string | undefined }
@@ -6393,6 +6477,7 @@ export interface AppApi<E = never> {
   readonly "custom-composition": CustomCompositionApi<E>
   readonly memory: MemoryApi<E>
   readonly kb: KbApi<E>
+  readonly notebook: NotebookApi<E>
   readonly schedule: ScheduleApi<E>
   readonly "import-parser": ImportParserApi<E>
   readonly "agent-task": AgentTaskApi<E>

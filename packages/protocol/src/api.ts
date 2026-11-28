@@ -46,6 +46,7 @@ import { CustomProfileGroup } from "./groups/custom-profile.js"
 import { CustomCompositionGroup } from "./groups/custom-composition.js"
 import { MemoryGroup } from "./groups/memory.js"
 import { KBGroup } from "./groups/kb.js"
+import { NotebookGroup } from "./groups/notebook.js"
 import { ScheduleGroup } from "./groups/schedule.js"
 import { ImportParserGroup } from "./groups/import-parser.js"
 import { PathIdentityGroup } from "./groups/path-identity.js"
@@ -146,6 +147,7 @@ type ApiGroups<
   | typeof CustomCompositionGroup
   | typeof MemoryGroup
   | typeof KBGroup
+  | typeof NotebookGroup
   | typeof ScheduleGroup
   | typeof ImportParserGroup
   | typeof AgentTaskGroup
@@ -273,6 +275,7 @@ const makeApiFromGroup = <
     .add(CustomCompositionGroup)
     .add(MemoryGroup)
     .add(KBGroup)
+    .add(NotebookGroup)
     .add(ScheduleGroup)
     .add(ImportParserGroup)
     .add(AgentTaskGroup)

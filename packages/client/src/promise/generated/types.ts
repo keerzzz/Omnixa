@@ -827,6 +827,16 @@ export type KBNoteScope = "global" | "project"
 
 export type KBNoteFormat = "note" | "summary" | "faq" | "timeline" | "study_guide" | "briefing" | "mindmap"
 
+export type NotebookID = string
+
+export type NotebookSourceID = string
+
+export type NotebookVersionID = string
+
+export type NotebookSegmentID = string
+
+export type NotebookNoteID = string
+
 export type ScheduleGoalResumeAuthorization = { goalRevision: number; pauseVersion: number }
 
 export type ScheduleExecutionPolicy = { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
@@ -2454,6 +2464,30 @@ export type KBNoteNote = {
   tags: Array<string>
   aliases?: Array<string> | undefined
   format: KBNoteFormat
+  createdAt: number
+  updatedAt: number
+}
+
+export type NotebookInfo = { id: NotebookID; title: string; createdAt: number; updatedAt: number }
+
+export type NotebookSource = {
+  id: NotebookSourceID
+  notebookID: NotebookID
+  title: string
+  currentVersionID: NotebookVersionID
+  currentVersion: number
+  segmentCount: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type NotebookSegment = { id: NotebookSegmentID; versionID: NotebookVersionID; ordinal: number; text: string }
+
+export type NotebookNote = {
+  id: NotebookNoteID
+  notebookID: NotebookID
+  title: string
+  content: string
   createdAt: number
   updatedAt: number
 }
@@ -5068,6 +5102,16 @@ export type WorkflowAssetListResponse = {
   invalid: Array<WorkflowAssetInvalidEntry>
 }
 
+export type NotebookSourceVersion = {
+  id: NotebookVersionID
+  sourceID: NotebookSourceID
+  notebookID: NotebookID
+  version: number
+  content: string
+  segments: Array<NotebookSegment>
+  createdAt: number
+}
+
 export type LSPSymbol = { name: string; kind: number; location: { uri: string; range: LSPRange } }
 
 export type PermissionRuleConfig = PermissionActionConfig | PermissionObjectConfig
@@ -5850,6 +5894,8 @@ export type FormFields = [FormField, ...Array<FormField>]
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type FormFields2 = [FormField1, ...Array<FormField1>]
+
+export type NotebookSourceDetail = { source: NotebookSource; version: NotebookSourceVersion }
 
 export type Config = {
   $schema?: string
@@ -20567,6 +20613,77 @@ export type KbSearchInput = {
 }
 
 export type KbSearchOutput = Array<KBNoteNote>
+
+export type NotebookListOutput = Array<NotebookInfo>
+
+export type NotebookCreateInput = { readonly title: { readonly title: string }["title"] }
+
+export type NotebookCreateOutput = NotebookInfo
+
+export type NotebookGetInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookGetOutput = NotebookInfo
+
+export type NotebookSourcesInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookSourcesOutput = Array<NotebookSource>
+
+export type NotebookSearchSourcesInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly query: { readonly query: string }["query"]
+}
+
+export type NotebookSearchSourcesOutput = Array<NotebookSource>
+
+export type NotebookAddTextSourceInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly title: { readonly title: string; readonly content: string }["title"]
+  readonly content: { readonly title: string; readonly content: string }["content"]
+}
+
+export type NotebookAddTextSourceOutput = NotebookSourceDetail
+
+export type NotebookGetSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+}
+
+export type NotebookGetSourceOutput = NotebookSourceDetail
+
+export type NotebookReviseSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+  readonly content: { readonly content: string; readonly title?: string | undefined }["content"]
+  readonly title?: { readonly content: string; readonly title?: string | undefined }["title"]
+}
+
+export type NotebookReviseSourceOutput = NotebookSourceDetail
+
+export type NotebookGetVersionInput = {
+  readonly id: { readonly id: string; readonly versionID: string }["id"]
+  readonly versionID: { readonly id: string; readonly versionID: string }["versionID"]
+}
+
+export type NotebookGetVersionOutput = NotebookSourceVersion
+
+export type NotebookRemoveSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+}
+
+export type NotebookRemoveSourceOutput = void
+
+export type NotebookNotesInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookNotesOutput = Array<NotebookNote>
+
+export type NotebookSaveNoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly title: { readonly title: string; readonly content: string }["title"]
+  readonly content: { readonly title: string; readonly content: string }["content"]
+}
+
+export type NotebookSaveNoteOutput = NotebookNote
 
 export type SchedulePendingInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]

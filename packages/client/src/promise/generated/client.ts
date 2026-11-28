@@ -444,6 +444,29 @@ import type {
   KbDanglingOutput,
   KbSearchInput,
   KbSearchOutput,
+  NotebookListOutput,
+  NotebookCreateInput,
+  NotebookCreateOutput,
+  NotebookGetInput,
+  NotebookGetOutput,
+  NotebookSourcesInput,
+  NotebookSourcesOutput,
+  NotebookSearchSourcesInput,
+  NotebookSearchSourcesOutput,
+  NotebookAddTextSourceInput,
+  NotebookAddTextSourceOutput,
+  NotebookGetSourceInput,
+  NotebookGetSourceOutput,
+  NotebookReviseSourceInput,
+  NotebookReviseSourceOutput,
+  NotebookGetVersionInput,
+  NotebookGetVersionOutput,
+  NotebookRemoveSourceInput,
+  NotebookRemoveSourceOutput,
+  NotebookNotesInput,
+  NotebookNotesOutput,
+  NotebookSaveNoteInput,
+  NotebookSaveNoteOutput,
   SchedulePendingInput,
   SchedulePendingOutput,
   ScheduleListInput,
@@ -30479,6 +30502,139 @@ export function make(options: ClientOptions) {
             method: "GET",
             path: `/kb/search`,
             query: { query: input["query"], scope: input["scope"], limit: input["limit"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+    },
+    notebook: {
+      list: (requestOptions?: RequestOptions) =>
+        request<NotebookListOutput>(
+          { method: "GET", path: `/notebook`, successStatus: 200, declaredStatuses: [400, 401, 404], empty: false },
+          requestOptions,
+        ),
+      create: (input: NotebookCreateInput, requestOptions?: RequestOptions) =>
+        request<NotebookCreateOutput>(
+          {
+            method: "POST",
+            path: `/notebook`,
+            body: { title: input["title"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      get: (input: NotebookGetInput, requestOptions?: RequestOptions) =>
+        request<NotebookGetOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      sources: (input: NotebookSourcesInput, requestOptions?: RequestOptions) =>
+        request<NotebookSourcesOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      searchSources: (input: NotebookSearchSourcesInput, requestOptions?: RequestOptions) =>
+        request<NotebookSearchSourcesOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources/search`,
+            query: { query: input["query"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      addTextSource: (input: NotebookAddTextSourceInput, requestOptions?: RequestOptions) =>
+        request<NotebookAddTextSourceOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources`,
+            body: { title: input["title"], content: input["content"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      getSource: (input: NotebookGetSourceInput, requestOptions?: RequestOptions) =>
+        request<NotebookGetSourceOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources/${encodeURIComponent(input.sourceID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      reviseSource: (input: NotebookReviseSourceInput, requestOptions?: RequestOptions) =>
+        request<NotebookReviseSourceOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources/${encodeURIComponent(input.sourceID)}`,
+            body: { content: input["content"], title: input["title"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      getVersion: (input: NotebookGetVersionInput, requestOptions?: RequestOptions) =>
+        request<NotebookGetVersionOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/versions/${encodeURIComponent(input.versionID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      removeSource: (input: NotebookRemoveSourceInput, requestOptions?: RequestOptions) =>
+        request<NotebookRemoveSourceOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/sources/${encodeURIComponent(input.sourceID)}/remove`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: true,
+          },
+          requestOptions,
+        ),
+      notes: (input: NotebookNotesInput, requestOptions?: RequestOptions) =>
+        request<NotebookNotesOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/notes`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      saveNote: (input: NotebookSaveNoteInput, requestOptions?: RequestOptions) =>
+        request<NotebookSaveNoteOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/notes`,
+            body: { title: input["title"], content: input["content"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

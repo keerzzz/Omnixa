@@ -41,6 +41,7 @@ import { ConfigHandler } from "./handlers/config"
 import { CustomCompositionHandler } from "./handlers/composition-stubs"
 import { CustomProfileHandler } from "./handlers/custom-profile"
 import { ImportParserHandler, KBHandler, MemoryHandler, ScheduleHandler } from "./handlers/assistant-stubs"
+import { NotebookHandler } from "./handlers/notebook"
 import {
   AgentTaskHandler,
   ControlHandler,
@@ -99,6 +100,7 @@ export const handlers = Layer.mergeAll(
   CustomCompositionHandler,
   MemoryHandler,
   KBHandler,
+  NotebookHandler,
   ScheduleHandler,
   ImportParserHandler,
   AgentTaskHandler,
