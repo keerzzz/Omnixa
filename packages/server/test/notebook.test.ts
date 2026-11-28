@@ -2,6 +2,7 @@ import { expect } from "bun:test"
 import { TestLLM } from "@omnixa/ai/testing"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
+import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
 import { Effect, Layer, Schema } from "effect"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
@@ -154,5 +155,74 @@ it.live("AC07 serves authenticated local personal notebooks without cross-notebo
     )
     expect(artifacts).toHaveLength(1)
     expect(artifacts[0]!.content).toBe("Audio script from Second.")
+
+    // AC13: Saved Studio artifact is NOT searchable in KB before explicit promotion.
+    const kbBefore = yield* fixture.request("/kb/search?query=Audio%20script&scope=global")
+    expect(kbBefore.status).toBe(200)
+    expect(
+      Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => kbBefore.json())),
+    ).toHaveLength(0)
+
+    // Preview promotion produces zero writes.
+    const previewRes = yield* fixture.request(`/notebook/${nb2.id}/promote/preview`, {
+      body: {
+        sourceKind: "artifact",
+        sourceID: artifacts[0]!.id,
+        title: "Promoted Script",
+        scope: "global",
+      },
+    })
+    expect(previewRes.status).toBe(200)
+    const kbAfterPreview = yield* fixture.request("/kb/search?query=Audio%20script&scope=global")
+    expect(
+      Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => kbAfterPreview.json())),
+    ).toHaveLength(0)
+
+    // Confirm promotion creates KB note once (idempotent on same intentID, 409 on conflict).
+    const promoteRes = yield* fixture.request(`/notebook/${nb2.id}/promote`, {
+      body: {
+        intentID: "promote_1",
+        sourceKind: "artifact",
+        sourceID: artifacts[0]!.id,
+        title: "Promoted Script",
+        scope: "global",
+      },
+    })
+    expect(promoteRes.status).toBe(200)
+    const promoted = Schema.decodeUnknownSync(Notebook.PromoteResult)(yield* Effect.promise(() => promoteRes.json()))
+    expect(promoted.created).toBe(true)
+
+    const retryPromote = yield* fixture.request(`/notebook/${nb2.id}/promote`, {
+      body: {
+        intentID: "promote_1",
+        sourceKind: "artifact",
+        sourceID: artifacts[0]!.id,
+        title: "Promoted Script",
+        scope: "global",
+      },
+    })
+    expect(retryPromote.status).toBe(200)
+    const retried = Schema.decodeUnknownSync(Notebook.PromoteResult)(yield* Effect.promise(() => retryPromote.json()))
+    expect(retried.kbNoteID).toBe(promoted.kbNoteID)
+    expect(retried.created).toBe(false)
+
+    expect(
+      (
+        yield* fixture.request(`/notebook/${nb2.id}/promote`, {
+          body: {
+            intentID: "promote_1",
+            sourceKind: "artifact",
+            sourceID: artifacts[0]!.id,
+            title: "Different Title",
+            scope: "global",
+          },
+        })
+      ).status,
+    ).toBe(409)
+
+    const kbAfterPromote = yield* fixture.request("/kb/search?query=Audio%20script&scope=global")
+    expect(
+      Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => kbAfterPromote.json())),
+    ).toHaveLength(1)
   }),
 )

@@ -24385,6 +24385,224 @@
         "summary": "List saved Studio artifacts in a notebook"
       }
     },
+    "/notebook/{id}/promote/preview": {
+      "post": {
+        "tags": ["notebook"],
+        "operationId": "notebook.previewPromote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Preview promoting a notebook note or Studio artifact to KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.PromotePreviewEncoded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Preview promoting a notebook item to the knowledge base",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceKind": {
+                    "type": "string",
+                    "enum": ["note", "artifact"]
+                  },
+                  "sourceID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/KBNoteTitle"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/KBNoteScope"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["sourceKind", "sourceID"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/notebook/{id}/promote": {
+      "post": {
+        "tags": ["notebook"],
+        "operationId": "notebook.confirmPromote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Confirm promoting a notebook item to the knowledge base",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.PromoteResultEncoded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Promote a notebook note or Studio artifact to the knowledge base",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "intentID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceKind": {
+                    "type": "string",
+                    "enum": ["note", "artifact"]
+                  },
+                  "sourceID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/KBNoteTitle"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/KBNoteScope"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["intentID", "sourceKind", "sourceID"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/schedule/pending": {
       "get": {
         "tags": ["schedule"],
@@ -58020,6 +58238,90 @@
       "Notebook.NoteID": {
         "type": "string",
         "pattern": "^nbn_"
+      },
+      "Notebook.PromotePreviewEncoded": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "project"]
+          },
+          "content": {
+            "type": "string"
+          },
+          "wikilinks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conflict": {
+            "type": "boolean"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Notebook.PromoteProvenanceEncoded"
+          }
+        },
+        "required": ["title", "scope", "content", "wikilinks", "conflict", "provenance"],
+        "additionalProperties": false
+      },
+      "Notebook.PromoteProvenanceEncoded": {
+        "type": "object",
+        "properties": {
+          "notebookID": {
+            "$ref": "#/components/schemas/Notebook.ID"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["note", "artifact"]
+          },
+          "sourceID": {
+            "type": "string"
+          },
+          "sourceIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notebook.SourceID"
+            }
+          },
+          "segmentIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notebook.SegmentID"
+            }
+          }
+        },
+        "required": ["notebookID", "sourceKind", "sourceID", "sourceIDs", "segmentIDs"],
+        "additionalProperties": false
+      },
+      "Notebook.PromoteResultEncoded": {
+        "type": "object",
+        "properties": {
+          "intentID": {
+            "type": "string"
+          },
+          "kbNoteID": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "project"]
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/Notebook.PromoteProvenanceEncoded"
+          }
+        },
+        "required": ["intentID", "kbNoteID", "title", "scope", "created", "provenance"],
+        "additionalProperties": false
       },
       "Notebook.ResearchKind": {
         "type": "string",

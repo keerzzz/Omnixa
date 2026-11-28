@@ -190,3 +190,32 @@ export class StudioArtifact extends Schema.Class<StudioArtifact>("Notebook.Studi
   citations: Schema.Array(Citation),
   createdAt: Schema.Number,
 }) {}
+
+export const PromoteSourceKind = Schema.Literals(["note", "artifact"])
+export type PromoteSourceKind = typeof PromoteSourceKind.Type
+
+export class PromoteProvenance extends Schema.Class<PromoteProvenance>("Notebook.PromoteProvenance")({
+  notebookID: ID,
+  sourceKind: PromoteSourceKind,
+  sourceID: Schema.String,
+  sourceIDs: Schema.Array(SourceID),
+  segmentIDs: Schema.Array(SegmentID),
+}) {}
+
+export class PromotePreview extends Schema.Class<PromotePreview>("Notebook.PromotePreview")({
+  title: Schema.String,
+  scope: Schema.Literals(["global", "project"]),
+  content: Schema.String,
+  wikilinks: Schema.Array(Schema.String),
+  conflict: Schema.Boolean,
+  provenance: PromoteProvenance,
+}) {}
+
+export class PromoteResult extends Schema.Class<PromoteResult>("Notebook.PromoteResult")({
+  intentID: Schema.String,
+  kbNoteID: Schema.String,
+  title: Schema.String,
+  scope: Schema.Literals(["global", "project"]),
+  created: Schema.Boolean,
+  provenance: PromoteProvenance,
+}) {}

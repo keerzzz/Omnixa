@@ -2808,6 +2808,31 @@ export type NotebookArtifactsOperation<E = never> = (
   input: NotebookArtifactsInput,
 ) => Effect.Effect<NotebookArtifactsOutput, E>
 
+export type NotebookPreviewPromoteInput = {
+  readonly id: Notebook.ID
+  readonly sourceKind: "note" | "artifact"
+  readonly sourceID: string
+  readonly title?: KBNote.Title | undefined
+  readonly scope?: KBNote.NoteScope | undefined
+}
+export type NotebookPreviewPromoteOutput = Notebook.PromotePreview
+export type NotebookPreviewPromoteOperation<E = never> = (
+  input: NotebookPreviewPromoteInput,
+) => Effect.Effect<NotebookPreviewPromoteOutput, E>
+
+export type NotebookConfirmPromoteInput = {
+  readonly id: Notebook.ID
+  readonly intentID: string
+  readonly sourceKind: "note" | "artifact"
+  readonly sourceID: string
+  readonly title?: KBNote.Title | undefined
+  readonly scope?: KBNote.NoteScope | undefined
+}
+export type NotebookConfirmPromoteOutput = Notebook.PromoteResult
+export type NotebookConfirmPromoteOperation<E = never> = (
+  input: NotebookConfirmPromoteInput,
+) => Effect.Effect<NotebookConfirmPromoteOutput, E>
+
 export interface NotebookApi<E = never> {
   readonly list: NotebookListOperation<E>
   readonly create: NotebookCreateOperation<E>
@@ -2826,6 +2851,8 @@ export interface NotebookApi<E = never> {
   readonly getRun: NotebookGetRunOperation<E>
   readonly saveArtifact: NotebookSaveArtifactOperation<E>
   readonly artifacts: NotebookArtifactsOperation<E>
+  readonly previewPromote: NotebookPreviewPromoteOperation<E>
+  readonly confirmPromote: NotebookConfirmPromoteOperation<E>
 }
 
 export type SchedulePendingInput = { readonly directory?: string | undefined; readonly workspace?: string | undefined }

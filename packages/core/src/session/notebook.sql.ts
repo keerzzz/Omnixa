@@ -1,6 +1,7 @@
 export * as NotebookSQL from "./notebook.sql"
 
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
 import { SessionID } from "@omnixa/schema/session-id"
 import { SessionMessage } from "@omnixa/schema/session-message"
@@ -137,4 +138,23 @@ export const NotebookStudioArtifactTable = sqliteTable(
     uniqueIndex("notebook_studio_artifact_run_unique").on(table.run_id),
     index("notebook_studio_artifact_notebook_idx").on(table.notebook_id),
   ],
+)
+
+export const NotebookKBPromotionTable = sqliteTable(
+  "notebook_kb_promotion",
+  {
+    id: text().primaryKey(),
+    notebook_id: text()
+      .$type<Notebook.ID>()
+      .notNull()
+      .references(() => NotebookTable.id, { onDelete: "cascade" }),
+    intent_id: text().notNull(),
+    digest: text().notNull(),
+    kb_note_id: text().$type<KBNote.NoteID>().notNull(),
+    title: text().notNull(),
+    scope: text().$type<KBNote.NoteScope>().notNull(),
+    provenance: text({ mode: "json" }).$type<typeof Notebook.PromoteProvenance.Type>().notNull(),
+    time_created: integer().notNull(),
+  },
+  (table) => [uniqueIndex("notebook_kb_promotion_intent_unique").on(table.notebook_id, table.intent_id)],
 )

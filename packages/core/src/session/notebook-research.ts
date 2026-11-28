@@ -3,6 +3,7 @@ export * as NotebookResearch from "./notebook-research"
 import { and, desc, eq, inArray, isNull } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { createHash } from "node:crypto"
+import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
 import type { Location } from "@omnixa/schema/location"
 import { NonNegativeInt } from "@omnixa/schema/schema"
@@ -10,8 +11,12 @@ import { SessionID } from "@omnixa/schema/session-id"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { Database } from "../database/database"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { KBLink } from "../kb/link"
+import type { KBService } from "./kb-service"
 import { NotebookService } from "./notebook"
 import {
+  NotebookKBPromotionTable,
+  NotebookNoteTable,
   NotebookResearchRunTable,
   NotebookSegmentTable,
   NotebookSourceTable,
@@ -28,10 +33,12 @@ export class NotebookResearchError extends Schema.TaggedError<NotebookResearchEr
     "empty_selection",
     "conflicting_intent",
     "source_deleted",
+    "source_missing",
     "run_missing",
     "not_studio",
     "not_completed",
     "already_saved",
+    "title_conflict",
   ]),
   message: Schema.String,
 }) {}
@@ -109,6 +116,24 @@ export interface Interface {
     readonly title: string
   }) => Effect.Effect<Notebook.StudioArtifact, NotebookResearchError>
   readonly listArtifacts: (notebookID: Notebook.ID) => Effect.Effect<ReadonlyArray<Notebook.StudioArtifact>>
+  readonly previewPromote: (input: {
+    readonly notebookID: Notebook.ID
+    readonly sourceKind: Notebook.PromoteSourceKind
+    readonly sourceID: string
+    readonly title?: string
+    readonly scope?: KBNote.NoteScope
+    readonly kb: KBService.Interface
+  }) => Effect.Effect<Notebook.PromotePreview, NotebookResearchError>
+  readonly confirmPromote: (input: {
+    readonly notebookID: Notebook.ID
+    readonly intentID: string
+    readonly sourceKind: Notebook.PromoteSourceKind
+    readonly sourceID: string
+    readonly title?: string
+    readonly scope?: KBNote.NoteScope
+    readonly baseDir?: string
+    readonly kb: KBService.Interface
+  }) => Effect.Effect<Notebook.PromoteResult, NotebookResearchError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/NotebookResearch") {}
@@ -576,7 +601,172 @@ export const layer = Layer.effect(
         )
       })
 
-    return Service.of({ ask, generateStudio, getRun, saveArtifact, listArtifacts })
+    const resolvePromoteSource = Effect.fn("NotebookResearch.resolvePromoteSource")(function* (input: {
+      readonly notebookID: Notebook.ID
+      readonly sourceKind: Notebook.PromoteSourceKind
+      readonly sourceID: string
+      readonly title?: string
+      readonly scope?: KBNote.NoteScope
+      readonly kb: KBService.Interface
+    }) {
+      const scope: KBNote.NoteScope = input.scope ?? "global"
+      if (input.sourceKind === "note") {
+        const note = yield* db
+          .select()
+          .from(NotebookNoteTable)
+          .where(and(eq(NotebookNoteTable.id, input.sourceID as Notebook.NoteID), eq(NotebookNoteTable.notebook_id, input.notebookID)))
+          .get()
+          .pipe(Effect.orDie)
+        if (!note) {
+          return yield* new NotebookResearchError({
+            reason: "source_missing",
+            message: `Notebook note ${input.sourceID} not found in notebook ${input.notebookID}`,
+          })
+        }
+        const title = input.title ?? note.title
+        const existing = yield* input.kb.list({ scope })
+        const conflict = existing.some((item) => item.title === title)
+        const provenance = new Notebook.PromoteProvenance({
+          notebookID: input.notebookID,
+          sourceKind: "note",
+          sourceID: note.id,
+          sourceIDs: [],
+          segmentIDs: [],
+        })
+        return { title, scope, content: note.content, conflict, provenance }
+      }
+      const artifact = yield* db
+        .select()
+        .from(NotebookStudioArtifactTable)
+        .where(
+          and(
+            eq(NotebookStudioArtifactTable.id, input.sourceID as Notebook.ArtifactID),
+            eq(NotebookStudioArtifactTable.notebook_id, input.notebookID),
+          ),
+        )
+        .get()
+        .pipe(Effect.orDie)
+      if (!artifact) {
+        return yield* new NotebookResearchError({
+          reason: "source_missing",
+          message: `Studio artifact ${input.sourceID} not found in notebook ${input.notebookID}`,
+        })
+      }
+      const title = input.title ?? artifact.title
+      const existing = yield* input.kb.list({ scope })
+      const conflict = existing.some((item) => item.title === title)
+      const provenance = new Notebook.PromoteProvenance({
+        notebookID: input.notebookID,
+        sourceKind: "artifact",
+        sourceID: artifact.id,
+        sourceIDs: Array.from(new Set(artifact.citations.map((c) => c.sourceID))),
+        segmentIDs: Array.from(new Set(artifact.citations.map((c) => c.segmentID))),
+      })
+      return { title, scope, content: artifact.content, conflict, provenance }
+    })
+
+    const previewPromote: Interface["previewPromote"] = (input) =>
+      Effect.gen(function* () {
+        const resolved = yield* resolvePromoteSource(input)
+        return new Notebook.PromotePreview({
+          title: resolved.title,
+          scope: resolved.scope,
+          content: resolved.content,
+          wikilinks: KBLink.extractWikilinks(resolved.content),
+          conflict: resolved.conflict,
+          provenance: resolved.provenance,
+        })
+      })
+
+    const confirmPromote: Interface["confirmPromote"] = (input) =>
+      Effect.gen(function* () {
+        const resolved = yield* resolvePromoteSource(input)
+        const digest = createHash("sha256")
+          .update(
+            JSON.stringify({
+              sourceKind: input.sourceKind,
+              sourceID: input.sourceID,
+              title: resolved.title,
+              scope: resolved.scope,
+              content: resolved.content,
+            }),
+          )
+          .digest("hex")
+
+        const existing = yield* db
+          .select()
+          .from(NotebookKBPromotionTable)
+          .where(
+            and(
+              eq(NotebookKBPromotionTable.notebook_id, input.notebookID),
+              eq(NotebookKBPromotionTable.intent_id, input.intentID),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
+        if (existing) {
+          if (existing.digest !== digest) {
+            return yield* new NotebookResearchError({
+              reason: "conflicting_intent",
+              message: `Promote intent ${input.intentID} already bound with different parameters`,
+            })
+          }
+          return new Notebook.PromoteResult({
+            intentID: existing.intent_id,
+            kbNoteID: existing.kb_note_id,
+            title: existing.title,
+            scope: existing.scope,
+            created: false,
+            provenance: new Notebook.PromoteProvenance(existing.provenance),
+          })
+        }
+
+        if (resolved.conflict) {
+          return yield* new NotebookResearchError({
+            reason: "title_conflict",
+            message: `A KB note titled "${resolved.title}" already exists in scope "${resolved.scope}"`,
+          })
+        }
+
+        const created = yield* input.kb.create({
+          title: resolved.title,
+          content: resolved.content,
+          scope: resolved.scope,
+          baseDir: input.baseDir,
+        })
+        yield* db
+          .insert(NotebookKBPromotionTable)
+          .values({
+            id: `nbp_${input.notebookID}_${input.intentID}`,
+            notebook_id: input.notebookID,
+            intent_id: input.intentID,
+            digest,
+            kb_note_id: created.id,
+            title: created.title,
+            scope: created.scope,
+            provenance: {
+              notebookID: resolved.provenance.notebookID,
+              sourceKind: resolved.provenance.sourceKind,
+              sourceID: resolved.provenance.sourceID,
+              sourceIDs: [...resolved.provenance.sourceIDs],
+              segmentIDs: [...resolved.provenance.segmentIDs],
+            },
+            time_created: Date.now(),
+          })
+          .run()
+          .pipe(Effect.orDie)
+
+        return new Notebook.PromoteResult({
+          intentID: input.intentID,
+          kbNoteID: created.id,
+          title: created.title,
+          scope: created.scope,
+          created: true,
+          provenance: resolved.provenance,
+        })
+      })
+
+    return Service.of({ ask, generateStudio, getRun, saveArtifact, listArtifacts, previewPromote, confirmPromote })
   }),
 )
 

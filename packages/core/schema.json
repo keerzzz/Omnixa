@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "71d3ad98-4010-43ce-ae58-20c0c2b64860",
-  "prevIds": ["f057517b-b3c9-4217-bfe6-ae1cba61e183"],
+  "id": "8ee8fe25-5a8f-4956-9e6c-f7436d96360c",
+  "prevIds": ["4f4c9540-7143-4606-a10e-418e9cbd78bb"],
   "ddl": [
     {
       "name": "kb_link",
@@ -10,6 +10,10 @@
     },
     {
       "name": "kb_note",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_kb_promotion",
       "entityType": "tables"
     },
     {
@@ -367,6 +371,96 @@
       "name": "time_updated",
       "entityType": "columns",
       "table": "kb_note"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "intent_id",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "digest",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "kb_note_id",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "title",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "scope",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "provenance",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_kb_promotion"
     },
     {
       "type": "text",
@@ -965,6 +1059,16 @@
       "default": "1",
       "generated": null,
       "name": "revision",
+      "entityType": "columns",
+      "table": "personal_memory"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "approved_revision",
       "entityType": "columns",
       "table": "personal_memory"
     },
@@ -5196,6 +5300,17 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_notebook_kb_promotion_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_kb_promotion"
+    },
+    {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_notebook_note_notebook_id_notebook_id_fk",
       "entityType": "fks",
       "table": "notebook_note"
@@ -5710,6 +5825,13 @@
     {
       "columns": ["id"],
       "nameExplicit": false,
+      "name": "notebook_kb_promotion_pk",
+      "table": "notebook_kb_promotion",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
       "name": "notebook_note_pk",
       "table": "notebook_note",
       "entityType": "pks"
@@ -6095,6 +6217,24 @@
       "name": "kb_note_updated_idx",
       "entityType": "indexes",
       "table": "kb_note"
+    },
+    {
+      "columns": [
+        {
+          "value": "notebook_id",
+          "isExpression": false
+        },
+        {
+          "value": "intent_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_kb_promotion_intent_unique",
+      "entityType": "indexes",
+      "table": "notebook_kb_promotion"
     },
     {
       "columns": [

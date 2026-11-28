@@ -1365,4 +1365,68 @@ describe("DatabaseMigration", () => {
       }),
     )
   })
+
+  test("preserves KB, memory, schedule, and session rows across two-round PA1-PA6 migrations (AC14)", async () => {
+    await using tmp = await tmpdir()
+    const source = path.join(tmp.path, "source.db")
+    const round1Copy = path.join(tmp.path, "round1.db")
+    const round2Copy = path.join(tmp.path, "round2.db")
+    const global = Global.make({ data: tmp.path })
+    const baseline = migrations.filter((item) => !item.id.startsWith("20261128"))
+    const round1 = migrations.filter(
+      (item) => item.id.startsWith("2026112812") || item.id.startsWith("2026112813"),
+    )
+    const round2 = migrations.filter((item) => item.id.startsWith("2026112814"))
+
+    const seeded = await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.applyOnly(db, baseline)
+        yield* db.run(sql`
+          INSERT INTO personal_memory (id, content, source, trust_level, sensitivity_level, status, time_created, time_updated)
+          VALUES ('pm_legacy', 'Legacy confirmed pref', 'explicit', 'high', 'low', 'confirmed', 100, 100)
+        `)
+        yield* db.run(sql`
+          INSERT INTO kb_note (id, title, content, scope, tags, format, time_created, time_updated)
+          VALUES ('kb_legacy', 'LegacyNote', 'Legacy [[Target]]', 'global', '[]', 'note', 100, 100)
+        `)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        return {
+          memories: yield* db.all(sql`SELECT id, content, status FROM personal_memory`),
+          notes: yield* db.all(sql`SELECT id, title, content, scope FROM kb_note`),
+        }
+      }),
+      global,
+      source,
+    )
+
+    await Bun.write(round1Copy, Bun.file(source))
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.applyOnly(db, round1)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        expect(yield* db.all(sql`SELECT id, content, status FROM personal_memory`)).toEqual(seeded.memories)
+        expect(yield* db.all(sql`SELECT id, title, content, scope FROM kb_note`)).toEqual(seeded.notes)
+      }),
+      global,
+      round1Copy,
+    )
+
+    await Bun.write(round2Copy, Bun.file(round1Copy))
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.applyOnly(db, round2)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+        expect(yield* db.all(sql`SELECT id, content, status FROM personal_memory`)).toEqual(seeded.memories)
+        expect(yield* db.all(sql`SELECT id, title, content, scope FROM kb_note`)).toEqual(seeded.notes)
+      }),
+      global,
+      round2Copy,
+    )
+  })
 })

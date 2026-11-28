@@ -1,10 +1,14 @@
 export * as SessionContext from "./context.js"
 
+import { eq } from "drizzle-orm"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { PermissionEffective } from "../permission/effective.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
+import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
+import { NotebookResearchRunTable } from "./notebook.sql.js"
+import { PersonalMemory } from "./personal-memory.js"
 import { Agent } from "../agent.js"
 import { MetaPrompt } from "../agent/meta/meta-prompt.js"
 import { App } from "../app.js"
@@ -127,6 +131,7 @@ const layer = Layer.effect(
     const skillInstructions = yield* SkillInstructions.Service
     const store = yield* SessionStore.Service
     const metas = yield* MetaAgentService.Service
+    const personalMemories = yield* Effect.serviceOption(PersonalMemory.Service)
     const registry = yield* Tool.Service
     const permission = yield* Permission.Service
 
@@ -365,6 +370,16 @@ const layer = Layer.effect(
               : []),
           ]
         : []
+      const personalMemory = yield* loadPersonalMemoryInstructions(
+        session.mode === "assistant" &&
+          !(yield* db
+            .select({ id: NotebookResearchRunTable.id })
+            .from(NotebookResearchRunTable)
+            .where(eq(NotebookResearchRunTable.session_id, sessionID))
+            .get()
+            .pipe(Effect.orDie)),
+        personalMemories,
+      )
       return {
         session,
         groupBehavior: yield* groupBehaviorFor(session, frozen),
@@ -410,6 +425,7 @@ const layer = Layer.effect(
           frozen === undefined ? Instructions.empty : frozenInstructions(frozen),
           loaded.discovery,
           loaded.builtins,
+          personalMemory,
           loaded.entries,
         ]),
         tools: coordination.available
@@ -507,7 +523,31 @@ export const node = makeLocationNode({
     SkillInstructions.node,
     Tool.node,
     Permission.node,
+    PersonalMemory.node,
   ],
+})
+
+const loadPersonalMemoryInstructions = Effect.fnUntraced(function* (
+  enabled: boolean,
+  service: Option.Option<PersonalMemory.Interface>,
+) {
+  if (!enabled || Option.isNone(service)) return Instructions.empty
+  const entries = yield* service.value.listInjectable()
+  const render = (items: ReadonlyArray<PersonalMemorySchema.Info>) => {
+    if (items.length === 0) return undefined
+    const lines = items.map((item) => `- ${item.content}`)
+    return `## Confirmed Personal Memory\n${lines.join("\n")}`
+  }
+  return Instructions.make({
+    key: Instructions.Key.make("core/personal-memory"),
+    codec: Schema.toCodecJson(Schema.Array(PersonalMemorySchema.Info)),
+    read: Effect.succeed(entries.length === 0 ? Instructions.removed : entries),
+    render: {
+      initial: render,
+      changed: (_previous, next) => render(next),
+      removed: () => undefined,
+    },
+  })
 })
 
 function frozenInstructions(selection: SessionComposition.Selection) {

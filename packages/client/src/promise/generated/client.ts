@@ -478,6 +478,10 @@ import type {
   NotebookSaveArtifactOutput,
   NotebookArtifactsInput,
   NotebookArtifactsOutput,
+  NotebookPreviewPromoteInput,
+  NotebookPreviewPromoteOutput,
+  NotebookConfirmPromoteInput,
+  NotebookConfirmPromoteOutput,
   SchedulePendingInput,
   SchedulePendingOutput,
   ScheduleListInput,
@@ -30726,6 +30730,41 @@ export function make(options: ClientOptions) {
             path: `/notebook/${encodeURIComponent(input.id)}/artifacts`,
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      previewPromote: (input: NotebookPreviewPromoteInput, requestOptions?: RequestOptions) =>
+        request<NotebookPreviewPromoteOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/promote/preview`,
+            body: {
+              sourceKind: input["sourceKind"],
+              sourceID: input["sourceID"],
+              title: input["title"],
+              scope: input["scope"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      confirmPromote: (input: NotebookConfirmPromoteInput, requestOptions?: RequestOptions) =>
+        request<NotebookConfirmPromoteOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/promote`,
+            body: {
+              intentID: input["intentID"],
+              sourceKind: input["sourceKind"],
+              sourceID: input["sourceID"],
+              title: input["title"],
+              scope: input["scope"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,

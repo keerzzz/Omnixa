@@ -2510,6 +2510,14 @@ export type NotebookCitation = {
   deleted: boolean
 }
 
+export type NotebookPromoteProvenance = {
+  notebookID: NotebookID
+  sourceKind: "note" | "artifact"
+  sourceID: string
+  sourceIDs: Array<NotebookSourceID>
+  segmentIDs: Array<NotebookSegmentID>
+}
+
 export type NotebookNote = {
   id: NotebookNoteID
   notebookID: NotebookID
@@ -5165,6 +5173,24 @@ export type NotebookStudioArtifact = {
   content: string
   citations: Array<NotebookCitation>
   createdAt: number
+}
+
+export type NotebookPromotePreview = {
+  title: string
+  scope: "global" | "project"
+  content: string
+  wikilinks: Array<string>
+  conflict: boolean
+  provenance: NotebookPromoteProvenance
+}
+
+export type NotebookPromoteResult = {
+  intentID: string
+  kbNoteID: string
+  title: string
+  scope: "global" | "project"
+  created: boolean
+  provenance: NotebookPromoteProvenance
 }
 
 export type LSPSymbol = { name: string; kind: number; location: { uri: string; range: LSPRange } }
@@ -20837,6 +20863,77 @@ export type NotebookSaveArtifactOutput = NotebookStudioArtifact
 export type NotebookArtifactsInput = { readonly id: { readonly id: string }["id"] }
 
 export type NotebookArtifactsOutput = Array<NotebookStudioArtifact>
+
+export type NotebookPreviewPromoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly sourceKind: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceKind"]
+  readonly sourceID: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceID"]
+  readonly title?: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["title"]
+  readonly scope?: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["scope"]
+}
+
+export type NotebookPreviewPromoteOutput = NotebookPromotePreview
+
+export type NotebookConfirmPromoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly intentID: {
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["intentID"]
+  readonly sourceKind: {
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceKind"]
+  readonly sourceID: {
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceID"]
+  readonly title?: {
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["title"]
+  readonly scope?: {
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["scope"]
+}
+
+export type NotebookConfirmPromoteOutput = NotebookPromoteResult
 
 export type SchedulePendingInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]

@@ -30,6 +30,20 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`notebook_kb_promotion\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`intent_id\` text NOT NULL,
+          \`digest\` text NOT NULL,
+          \`kb_note_id\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`scope\` text NOT NULL,
+          \`provenance\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_kb_promotion_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`notebook_note\` (
           \`id\` text PRIMARY KEY,
           \`notebook_id\` text NOT NULL,
@@ -129,6 +143,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`source_message_id\` text,
           \`created_by\` text,
           \`revision\` integer DEFAULT 1 NOT NULL,
+          \`approved_revision\` integer,
           \`confirmed_at\` integer,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL
@@ -760,6 +775,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE UNIQUE INDEX \`kb_note_scope_title_unique\` ON \`kb_note\` (\`scope\`,\`title\`);`)
       yield* tx.run(`CREATE INDEX \`kb_note_scope_idx\` ON \`kb_note\` (\`scope\`);`)
       yield* tx.run(`CREATE INDEX \`kb_note_updated_idx\` ON \`kb_note\` (\`time_updated\`);`)
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_kb_promotion_intent_unique\` ON \`notebook_kb_promotion\` (\`notebook_id\`,\`intent_id\`);`,
+      )
       yield* tx.run(`CREATE INDEX \`notebook_note_notebook_idx\` ON \`notebook_note\` (\`notebook_id\`);`)
       yield* tx.run(
         `CREATE UNIQUE INDEX \`notebook_research_intent_unique\` ON \`notebook_research_run\` (\`notebook_id\`,\`intent_id\`);`,

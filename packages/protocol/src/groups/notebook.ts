@@ -1,3 +1,4 @@
+import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
@@ -239,6 +240,43 @@ export const NotebookGroup = HttpApiGroup.make("notebook")
       OpenApi.annotations({
         identifier: "notebook.artifacts",
         summary: "List saved Studio artifacts in a notebook",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("notebook.previewPromote", `${root}/:id/promote/preview`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      payload: Schema.Struct({
+        sourceKind: Notebook.PromoteSourceKind,
+        sourceID: Schema.String.check(Schema.isMinLength(1)),
+        title: Schema.optional(KBNote.Title),
+        scope: Schema.optional(KBNote.NoteScope),
+      }),
+      error: [ApiNotFoundError, InvalidRequestError],
+      success: described(Notebook.PromotePreview, "Preview promoting a notebook note or Studio artifact to KB"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.previewPromote",
+        summary: "Preview promoting a notebook item to the knowledge base",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("notebook.confirmPromote", `${root}/:id/promote`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      payload: Schema.Struct({
+        intentID: Schema.String.check(Schema.isMinLength(1)),
+        sourceKind: Notebook.PromoteSourceKind,
+        sourceID: Schema.String.check(Schema.isMinLength(1)),
+        title: Schema.optional(KBNote.Title),
+        scope: Schema.optional(KBNote.NoteScope),
+      }),
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
+      success: described(Notebook.PromoteResult, "Confirm promoting a notebook item to the knowledge base"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.confirmPromote",
+        summary: "Promote a notebook note or Studio artifact to the knowledge base",
       }),
     ),
   )

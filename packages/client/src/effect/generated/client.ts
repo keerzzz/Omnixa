@@ -480,6 +480,10 @@ import type {
   NotebookSaveArtifactOutput,
   NotebookArtifactsInput,
   NotebookArtifactsOutput,
+  NotebookPreviewPromoteInput,
+  NotebookPreviewPromoteOutput,
+  NotebookConfirmPromoteInput,
+  NotebookConfirmPromoteOutput,
   SchedulePendingInput,
   SchedulePendingOutput,
   ScheduleListInput,
@@ -4048,6 +4052,33 @@ const EndpointNotebookArtifacts = (raw: RawClient["notebook"]) => (input: Notebo
     raw["notebook.artifacts"]({ params: { id: input["id"] } }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointNotebookPreviewPromote = (raw: RawClient["notebook"]) => (input: NotebookPreviewPromoteInput) =>
+  preserveEffect<NotebookPreviewPromoteOutput>()(
+    raw["notebook.previewPromote"]({
+      params: { id: input["id"] },
+      payload: {
+        sourceKind: input["sourceKind"],
+        sourceID: input["sourceID"],
+        title: input["title"],
+        scope: input["scope"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointNotebookConfirmPromote = (raw: RawClient["notebook"]) => (input: NotebookConfirmPromoteInput) =>
+  preserveEffect<NotebookConfirmPromoteOutput>()(
+    raw["notebook.confirmPromote"]({
+      params: { id: input["id"] },
+      payload: {
+        intentID: input["intentID"],
+        sourceKind: input["sourceKind"],
+        sourceID: input["sourceID"],
+        title: input["title"],
+        scope: input["scope"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const adaptGroupNotebook = (raw: RawClient["notebook"]) => ({
   list: EndpointNotebookList(raw),
   create: EndpointNotebookCreate(raw),
@@ -4066,6 +4097,8 @@ const adaptGroupNotebook = (raw: RawClient["notebook"]) => ({
   getRun: EndpointNotebookGetRun(raw),
   saveArtifact: EndpointNotebookSaveArtifact(raw),
   artifacts: EndpointNotebookArtifacts(raw),
+  previewPromote: EndpointNotebookPreviewPromote(raw),
+  confirmPromote: EndpointNotebookConfirmPromote(raw),
 })
 
 const EndpointSchedulePending = (raw: RawClient["schedule"]) => (input?: SchedulePendingInput) =>

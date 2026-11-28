@@ -142,4 +142,26 @@ describe("PersonalMemory", () => {
       expect(staleReject._tag).toBe("RevisionConflictError")
     }),
   )
+
+  it.effect("editing content or sensitivityLevel on a confirmed entry invalidates injection until re-confirmed (AC04)", () =>
+    Effect.gen(function* () {
+      const memories = yield* PersonalMemory.Service
+      const created = yield* memories.propose(makeInput({ content: "User prefers dark mode", sensitivityLevel: "low" }))
+      const confirmed = yield* memories.confirm(created.id, { expectedRevision: created.revision })
+      expect(confirmed?.status).toBe("confirmed")
+      expect(yield* memories.listInjectable()).toHaveLength(1)
+
+      const edited = yield* memories.edit({
+        id: created.id,
+        content: "User prefers light mode",
+        expectedRevision: confirmed!.revision,
+      })
+      expect(edited?.status).toBe("confirmed")
+      expect(yield* memories.listInjectable()).toHaveLength(0)
+
+      const reconfirmed = yield* memories.confirm(created.id, { expectedRevision: edited!.revision })
+      expect(reconfirmed?.status).toBe("confirmed")
+      expect((yield* memories.listInjectable()).map((m) => m.content)).toEqual(["User prefers light mode"])
+    }),
+  )
 })
