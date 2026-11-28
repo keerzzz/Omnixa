@@ -421,6 +421,8 @@ import type {
   CustomCompositionReferencesOutput,
   MemoryListOutput,
   MemoryPendingOutput,
+  MemoryProposeInput,
+  MemoryProposeOutput,
   MemoryConfirmInput,
   MemoryConfirmOutput,
   MemoryRejectInput,
@@ -30369,6 +30371,25 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/memory/pending`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      propose: (input: MemoryProposeInput, requestOptions?: RequestOptions) =>
+        request<MemoryProposeOutput>(
+          {
+            method: "POST",
+            path: `/memory`,
+            body: {
+              content: input["content"],
+              source: input["source"],
+              trustLevel: input["trustLevel"],
+              sensitivityLevel: input["sensitivityLevel"],
+              sourceSessionID: input["sourceSessionID"],
+              sourceMessageID: input["sourceMessageID"],
+            },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

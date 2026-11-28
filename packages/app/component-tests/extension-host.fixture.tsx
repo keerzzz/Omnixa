@@ -57,7 +57,7 @@ type Captured = { apis?: ReturnType<typeof createHostApis> }
 /** A value the fixture's storage holds as JSON. */
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json }
 
-export { createComponent, createMemo, createSignal, getOwner, onCleanup, runWithOwner }
+export { createComponent, createMemo, createSignal, getOwner, onCleanup, render, runWithOwner }
 
 const layout: Layout = {
   narrow: () => false,
@@ -220,6 +220,7 @@ export function mountExtensions(input: {
   stored?: Readonly<Record<string, Json>>
   /** Shows the production developer settings page for status-label contracts. */
   settings?: boolean
+  responseActions?: () => Parameters<typeof ExtensionSlot<"session.response.actions">>[0]["input"]
 }) {
   const held = Promise.withResolvers<void>()
   const [disabled, setDisabled] = createSignal<ReadonlySet<string>>(new Set(input.disabled ?? []))
@@ -294,6 +295,13 @@ export function mountExtensions(input: {
       <Show when={host.ready()}>
         <Show when={input.settings}>
           <GuiExtensionsSettings />
+        </Show>
+        <Show when={input.responseActions}>
+          {(getInput) => (
+            <div data-fixture-response-actions="">
+              <ExtensionSlot at="session.response.actions" input={getInput()()} />
+            </div>
+          )}
         </Show>
         <ExtensionSlot at="window.bottom" input={{}} />
       </Show>

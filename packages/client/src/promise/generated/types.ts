@@ -20520,6 +20520,59 @@ export type MemoryListOutput = Array<PersonalMemoryInfo>
 
 export type MemoryPendingOutput = Array<PersonalMemoryInfo>
 
+export type MemoryProposeInput = {
+  readonly content: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["content"]
+  readonly source: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["source"]
+  readonly trustLevel: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["trustLevel"]
+  readonly sensitivityLevel: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sensitivityLevel"]
+  readonly sourceSessionID?: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sourceSessionID"]
+  readonly sourceMessageID?: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sourceMessageID"]
+}
+
+export type MemoryProposeOutput = PersonalMemoryInfo
+
 export type MemoryConfirmInput = {
   readonly id: { readonly id: string }["id"]
   readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]

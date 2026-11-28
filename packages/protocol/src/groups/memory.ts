@@ -37,6 +37,25 @@ export const MemoryGroup = HttpApiGroup.make("memory")
     ),
   )
   .add(
+    HttpApiEndpoint.post("memory.propose", root, {
+      payload: Schema.Struct({
+        content: Schema.String.check(Schema.isMinLength(1)),
+        source: PersonalMemory.Source,
+        trustLevel: PersonalMemory.TrustLevel,
+        sensitivityLevel: PersonalMemory.SensitivityLevel,
+        sourceSessionID: Schema.optional(Schema.String),
+        sourceMessageID: Schema.optional(Schema.String),
+      }),
+      error: InvalidRequestError,
+      success: described(PersonalMemory.Info, "The pending personal memory proposal"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "memory.propose",
+        summary: "Propose a pending personal memory entry",
+      }),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("memory.confirm", `${root}/:id/confirm`, {
       params: Schema.Struct({ id: PersonalMemory.ID }),
       query: Schema.Struct({

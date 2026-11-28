@@ -34,6 +34,7 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
     return handlers
       .handle("memory.list", () => memories.list())
       .handle("memory.pending", () => memories.listPending())
+      .handle("memory.propose", ({ payload }) => memories.propose(payload))
       .handle("memory.confirm", ({ params, query }) =>
         Effect.gen(function* () {
           const confirmed = yield* memories

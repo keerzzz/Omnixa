@@ -21899,7 +21899,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                    "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                   },
                   "description": "All personal memory entries"
                 }
@@ -21939,6 +21939,102 @@
         },
         "description": "User-level memory across projects (Memory Inspector).",
         "summary": "List personal memory entries"
+      },
+      "post": {
+        "tags": ["memory"],
+        "operationId": "memory.propose",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The pending personal memory proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Propose a pending personal memory entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/MemorySource"
+                  },
+                  "trustLevel": {
+                    "$ref": "#/components/schemas/MemoryTrustLevel"
+                  },
+                  "sensitivityLevel": {
+                    "$ref": "#/components/schemas/MemorySensitivityLevel"
+                  },
+                  "sourceSessionID": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sourceMessageID": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["content", "source", "trustLevel", "sensitivityLevel"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/memory/pending": {
@@ -21955,7 +22051,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                    "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                   },
                   "description": "Pending memory proposals"
                 }
@@ -22032,7 +22128,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                 }
               }
             }
@@ -22117,7 +22213,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                 }
               }
             }
@@ -22187,7 +22283,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                 }
               }
             }
@@ -22326,7 +22422,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_4"
+                  "$ref": "#/components/schemas/PersonalMemory.InfoEncoded_5"
                 }
               }
             }
@@ -59464,7 +59560,7 @@
         "type": "string",
         "pattern": "^pm_"
       },
-      "PersonalMemory.InfoEncoded_4": {
+      "PersonalMemory.InfoEncoded_5": {
         "type": "object",
         "properties": {
           "id": {

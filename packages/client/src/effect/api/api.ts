@@ -2606,6 +2606,17 @@ export type MemoryListOperation<E = never> = () => Effect.Effect<MemoryListOutpu
 export type MemoryPendingOutput = ReadonlyArray<PersonalMemory.Info>
 export type MemoryPendingOperation<E = never> = () => Effect.Effect<MemoryPendingOutput, E>
 
+export type MemoryProposeInput = {
+  readonly content: string
+  readonly source: PersonalMemory.Source
+  readonly trustLevel: PersonalMemory.TrustLevel
+  readonly sensitivityLevel: PersonalMemory.SensitivityLevel
+  readonly sourceSessionID?: string | undefined
+  readonly sourceMessageID?: string | undefined
+}
+export type MemoryProposeOutput = PersonalMemory.Info
+export type MemoryProposeOperation<E = never> = (input: MemoryProposeInput) => Effect.Effect<MemoryProposeOutput, E>
+
 export type MemoryConfirmInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryConfirmOutput = PersonalMemory.Info
 export type MemoryConfirmOperation<E = never> = (input: MemoryConfirmInput) => Effect.Effect<MemoryConfirmOutput, E>
@@ -2631,6 +2642,7 @@ export type MemoryRemoveOperation<E = never> = (input: MemoryRemoveInput) => Eff
 export interface MemoryApi<E = never> {
   readonly list: MemoryListOperation<E>
   readonly pending: MemoryPendingOperation<E>
+  readonly propose: MemoryProposeOperation<E>
   readonly confirm: MemoryConfirmOperation<E>
   readonly reject: MemoryRejectOperation<E>
   readonly edit: MemoryEditOperation<E>

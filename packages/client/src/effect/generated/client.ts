@@ -423,6 +423,8 @@ import type {
   CustomCompositionReferencesOutput,
   MemoryListOutput,
   MemoryPendingOutput,
+  MemoryProposeInput,
+  MemoryProposeOutput,
   MemoryConfirmInput,
   MemoryConfirmOutput,
   MemoryRejectInput,
@@ -3816,6 +3818,20 @@ const EndpointMemoryList = (raw: RawClient["memory"]) => () =>
 const EndpointMemoryPending = (raw: RawClient["memory"]) => () =>
   preserveEffect<MemoryPendingOutput>()(raw["memory.pending"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointMemoryPropose = (raw: RawClient["memory"]) => (input: MemoryProposeInput) =>
+  preserveEffect<MemoryProposeOutput>()(
+    raw["memory.propose"]({
+      payload: {
+        content: input["content"],
+        source: input["source"],
+        trustLevel: input["trustLevel"],
+        sensitivityLevel: input["sensitivityLevel"],
+        sourceSessionID: input["sourceSessionID"],
+        sourceMessageID: input["sourceMessageID"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointMemoryConfirm = (raw: RawClient["memory"]) => (input: MemoryConfirmInput) =>
   preserveEffect<MemoryConfirmOutput>()(
     raw["memory.confirm"]({ params: { id: input["id"] }, query: { expectedRevision: input["expectedRevision"] } }).pipe(
@@ -3853,6 +3869,7 @@ const EndpointMemoryRemove = (raw: RawClient["memory"]) => (input: MemoryRemoveI
 const adaptGroupMemory = (raw: RawClient["memory"]) => ({
   list: EndpointMemoryList(raw),
   pending: EndpointMemoryPending(raw),
+  propose: EndpointMemoryPropose(raw),
   confirm: EndpointMemoryConfirm(raw),
   reject: EndpointMemoryReject(raw),
   edit: EndpointMemoryEdit(raw),
