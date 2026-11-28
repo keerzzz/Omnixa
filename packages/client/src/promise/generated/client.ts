@@ -467,6 +467,16 @@ import type {
   NotebookNotesOutput,
   NotebookSaveNoteInput,
   NotebookSaveNoteOutput,
+  NotebookAskInput,
+  NotebookAskOutput,
+  NotebookGenerateStudioInput,
+  NotebookGenerateStudioOutput,
+  NotebookGetRunInput,
+  NotebookGetRunOutput,
+  NotebookSaveArtifactInput,
+  NotebookSaveArtifactOutput,
+  NotebookArtifactsInput,
+  NotebookArtifactsOutput,
   SchedulePendingInput,
   SchedulePendingOutput,
   ScheduleListInput,
@@ -30635,6 +30645,75 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/notebook/${encodeURIComponent(input.id)}/notes`,
             body: { title: input["title"], content: input["content"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      ask: (input: NotebookAskInput, requestOptions?: RequestOptions) =>
+        request<NotebookAskOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/ask`,
+            body: {
+              intentID: input["intentID"],
+              prompt: input["prompt"],
+              sourceIDs: input["sourceIDs"],
+              segmentIDs: input["segmentIDs"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      generateStudio: (input: NotebookGenerateStudioInput, requestOptions?: RequestOptions) =>
+        request<NotebookGenerateStudioOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/studio`,
+            body: {
+              intentID: input["intentID"],
+              format: input["format"],
+              prompt: input["prompt"],
+              sourceIDs: input["sourceIDs"],
+              segmentIDs: input["segmentIDs"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      getRun: (input: NotebookGetRunInput, requestOptions?: RequestOptions) =>
+        request<NotebookGetRunOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/runs/${encodeURIComponent(input.runID)}`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      saveArtifact: (input: NotebookSaveArtifactInput, requestOptions?: RequestOptions) =>
+        request<NotebookSaveArtifactOutput>(
+          {
+            method: "POST",
+            path: `/notebook/${encodeURIComponent(input.id)}/runs/${encodeURIComponent(input.runID)}/save`,
+            body: { title: input["title"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404, 409],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      artifacts: (input: NotebookArtifactsInput, requestOptions?: RequestOptions) =>
+        request<NotebookArtifactsOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/artifacts`,
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

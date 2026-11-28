@@ -2,7 +2,9 @@ export * as Notebook from "./notebook.js"
 
 import { Schema } from "effect"
 import { descending } from "./identifier.js"
-import { NonNegativeInt, PositiveInt, statics } from "./schema.js"
+import { NonNegativeInt, optional, PositiveInt, statics } from "./schema.js"
+import { SessionID } from "./session-id.js"
+import { SessionMessage } from "./session-message.js"
 
 /**
  * Personal research notebook contracts (PA-1.2 D2/D3/D4, AC07):
@@ -102,4 +104,89 @@ export class Note extends Schema.Class<Note>("Notebook.Note")({
   content: Schema.String,
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
+}) {}
+
+export const RunID = Schema.String.check(Schema.isStartingWith("nbr_")).pipe(
+  Schema.brand("NotebookRunID"),
+  Schema.annotate({ identifier: "Notebook.RunID" }),
+  statics((schema) => ({
+    create: () => schema.make("nbr_" + descending()),
+  })),
+)
+export type RunID = typeof RunID.Type
+
+export const ArtifactID = Schema.String.check(Schema.isStartingWith("nba_")).pipe(
+  Schema.brand("NotebookArtifactID"),
+  Schema.annotate({ identifier: "Notebook.ArtifactID" }),
+  statics((schema) => ({
+    create: () => schema.make("nba_" + descending()),
+  })),
+)
+export type ArtifactID = typeof ArtifactID.Type
+
+export const StudioFormat = Schema.Literals(["briefing", "flashcards", "audio_script"]).annotate({
+  identifier: "Notebook.StudioFormat",
+})
+export type StudioFormat = typeof StudioFormat.Type
+
+export const ResearchKind = Schema.Literals(["ask", "studio"]).annotate({
+  identifier: "Notebook.ResearchKind",
+})
+export type ResearchKind = typeof ResearchKind.Type
+
+export const ResearchStatus = Schema.Literals([
+  "pending",
+  "completed",
+  "failed",
+  "interrupted",
+  "unverified",
+  "shared",
+]).annotate({
+  identifier: "Notebook.ResearchStatus",
+})
+export type ResearchStatus = typeof ResearchStatus.Type
+
+export class SelectedSegmentRef extends Schema.Class<SelectedSegmentRef>("Notebook.SelectedSegmentRef")({
+  sourceID: SourceID,
+  versionID: VersionID,
+  segmentID: SegmentID,
+  ordinal: NonNegativeInt,
+}) {}
+
+export class Citation extends Schema.Class<Citation>("Notebook.Citation")({
+  sourceID: SourceID,
+  sourceTitle: Schema.String,
+  versionID: VersionID,
+  segmentID: SegmentID,
+  ordinal: NonNegativeInt,
+  excerpt: Schema.String,
+  deleted: Schema.Boolean,
+}) {}
+
+export class ResearchRun extends Schema.Class<ResearchRun>("Notebook.ResearchRun")({
+  id: RunID,
+  notebookID: ID,
+  intentID: Schema.String,
+  kind: ResearchKind,
+  studioFormat: optional(StudioFormat),
+  prompt: Schema.String,
+  sessionID: SessionID,
+  inputID: SessionMessage.ID,
+  selectedRefs: Schema.Array(SelectedSegmentRef),
+  status: ResearchStatus,
+  resultText: optional(Schema.String),
+  citations: Schema.Array(Citation),
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+}) {}
+
+export class StudioArtifact extends Schema.Class<StudioArtifact>("Notebook.StudioArtifact")({
+  id: ArtifactID,
+  notebookID: ID,
+  runID: RunID,
+  format: StudioFormat,
+  title: Schema.String.check(Schema.isMinLength(1)),
+  content: Schema.String,
+  citations: Schema.Array(Citation),
+  createdAt: Schema.Number,
 }) {}

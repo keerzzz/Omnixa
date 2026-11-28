@@ -1,7 +1,7 @@
 import { Notebook } from "@omnixa/schema/notebook"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { ApiNotFoundError, InvalidRequestError } from "../errors.js"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "../errors.js"
 import { Authorization } from "../middleware/authorization.js"
 import { InstanceContext, WorkspaceRouting } from "../middleware/workspace-routing.js"
 import { described } from "./metadata.js"
@@ -163,6 +163,82 @@ export const NotebookGroup = HttpApiGroup.make("notebook")
       OpenApi.annotations({
         identifier: "notebook.saveNote",
         summary: "Save a manual note in a notebook",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("notebook.ask", `${root}/:id/ask`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      payload: Schema.Struct({
+        intentID: Schema.String.check(Schema.isMinLength(1)),
+        prompt: Schema.String.check(Schema.isMinLength(1)),
+        sourceIDs: Schema.optional(Schema.Array(Notebook.SourceID)),
+        segmentIDs: Schema.optional(Schema.Array(Notebook.SegmentID)),
+      }),
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
+      success: described(Notebook.ResearchRun, "The bound notebook research run"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.ask",
+        summary: "Ask a question grounded in selected notebook segments",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("notebook.generateStudio", `${root}/:id/studio`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      payload: Schema.Struct({
+        intentID: Schema.String.check(Schema.isMinLength(1)),
+        format: Notebook.StudioFormat,
+        prompt: Schema.optional(Schema.String),
+        sourceIDs: Schema.optional(Schema.Array(Notebook.SourceID)),
+        segmentIDs: Schema.optional(Schema.Array(Notebook.SegmentID)),
+      }),
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
+      success: described(Notebook.ResearchRun, "The bound Studio generation run"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.generateStudio",
+        summary: "Generate a Studio script or briefing from selected notebook segments",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("notebook.getRun", `${root}/:id/runs/:runID`, {
+      params: Schema.Struct({ id: Notebook.ID, runID: Notebook.RunID }),
+      error: [ApiNotFoundError, InvalidRequestError],
+      success: described(Notebook.ResearchRun, "The notebook research run and citations"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.getRun",
+        summary: "Read a notebook research run",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("notebook.saveArtifact", `${root}/:id/runs/:runID/save`, {
+      params: Schema.Struct({ id: Notebook.ID, runID: Notebook.RunID }),
+      payload: Schema.Struct({
+        title: Schema.String.check(Schema.isMinLength(1)),
+      }),
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
+      success: described(Notebook.StudioArtifact, "The saved Studio artifact"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.saveArtifact",
+        summary: "Save a completed Studio run as an artifact",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("notebook.artifacts", `${root}/:id/artifacts`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      error: [ApiNotFoundError, InvalidRequestError],
+      success: described(Schema.Array(Notebook.StudioArtifact), "Saved Studio artifacts in the notebook"),
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "notebook.artifacts",
+        summary: "List saved Studio artifacts in a notebook",
       }),
     ),
   )

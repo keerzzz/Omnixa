@@ -1,14 +1,26 @@
-import { ApiNotFoundError } from "@omnixa/protocol/errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import { WorkspaceRouteContext } from "@omnixa/protocol/middleware/workspace-routing"
 import { NotebookService } from "@omnixa/core/session/notebook"
+import { NotebookResearch, NotebookResearchError } from "@omnixa/core/session/notebook-research"
 import { HttpApiBuilder } from "effect/http-api"
 import { Effect, Layer } from "effect"
 import { Api } from "../api"
+import { locationRefForRoute } from "../middleware/workspace-routing"
 
 const notFound = (message: string) => new ApiNotFoundError({ name: "NotFoundError", data: { message } })
+
+const mapResearchError = (error: NotebookResearchError) => {
+  if (error.reason === "notebook_missing" || error.reason === "run_missing") return notFound(error.message)
+  if (error.reason === "conflicting_intent" || error.reason === "not_completed" || error.reason === "already_saved") {
+    return new ConflictError({ message: error.message, resource: "notebook_research" })
+  }
+  return new InvalidRequestError({ message: error.message, kind: error.reason })
+}
 
 export const NotebookHandler = HttpApiBuilder.group(Api, "notebook", (handlers) =>
   Effect.gen(function* () {
     const notebooks = yield* NotebookService.Service
+    const research = yield* NotebookResearch.Service
     const requireNotebook = (id: Parameters<NotebookService.Interface["getNotebook"]>[0]) =>
       notebooks
         .getNotebook(id)
@@ -89,5 +101,38 @@ export const NotebookHandler = HttpApiBuilder.group(Api, "notebook", (handlers) 
             ),
           ),
       )
+      .handle("notebook.ask", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const location = locationRefForRoute(yield* WorkspaceRouteContext)
+          return yield* research
+            .ask({ notebookID: params.id, ...payload, location })
+            .pipe(Effect.mapError(mapResearchError))
+        }),
+      )
+      .handle("notebook.generateStudio", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const location = locationRefForRoute(yield* WorkspaceRouteContext)
+          return yield* research
+            .generateStudio({ notebookID: params.id, ...payload, location })
+            .pipe(Effect.mapError(mapResearchError))
+        }),
+      )
+      .handle("notebook.getRun", ({ params }) =>
+        research.getRun(params.id, params.runID).pipe(
+          Effect.mapError((error) =>
+            error.reason === "notebook_missing" || error.reason === "run_missing"
+              ? notFound(error.message)
+              : new InvalidRequestError({ message: error.message, kind: error.reason }),
+          ),
+        ),
+      )
+      .handle("notebook.saveArtifact", ({ params, payload }) =>
+        research
+          .saveArtifact({ notebookID: params.id, runID: params.runID, title: payload.title })
+          .pipe(Effect.mapError(mapResearchError)),
+      )
+      .handle("notebook.artifacts", ({ params }) =>
+        requireNotebook(params.id).pipe(Effect.andThen(research.listArtifacts(params.id))),
+      )
   }),
-).pipe(Layer.provide(NotebookService.layer))
+).pipe(Layer.provide(NotebookResearch.layer), Layer.provideMerge(NotebookService.layer))

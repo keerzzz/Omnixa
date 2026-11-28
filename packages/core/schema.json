@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "f057517b-b3c9-4217-bfe6-ae1cba61e183",
-  "prevIds": ["479a7de6-17b1-4d67-b36a-175bc9695ce9"],
+  "id": "71d3ad98-4010-43ce-ae58-20c0c2b64860",
+  "prevIds": ["f057517b-b3c9-4217-bfe6-ae1cba61e183"],
   "ddl": [
     {
       "name": "kb_link",
@@ -17,6 +17,10 @@
       "entityType": "tables"
     },
     {
+      "name": "notebook_research_run",
+      "entityType": "tables"
+    },
+    {
       "name": "notebook_segment",
       "entityType": "tables"
     },
@@ -26,6 +30,10 @@
     },
     {
       "name": "notebook_source_version",
+      "entityType": "tables"
+    },
+    {
+      "name": "notebook_studio_artifact",
       "entityType": "tables"
     },
     {
@@ -428,6 +436,126 @@
       "generated": null,
       "name": "id",
       "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "intent_id",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "kind",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "studio_format",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "digest",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "prompt",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "input_id",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "selected_refs",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_updated",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
       "table": "notebook_segment"
     },
     {
@@ -619,6 +747,86 @@
       "name": "time_created",
       "entityType": "columns",
       "table": "notebook_source_version"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "id",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook_id",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "run_id",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "format",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "title",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "content",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "citations",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "notebook_studio_artifact"
     },
     {
       "type": "text",
@@ -4993,6 +5201,17 @@
       "table": "notebook_note"
     },
     {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_research_run_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_research_run"
+    },
+    {
       "columns": ["version_id"],
       "tableTo": "notebook_source_version",
       "columnsTo": ["id"],
@@ -5057,6 +5276,28 @@
       "name": "fk_notebook_source_version_notebook_id_notebook_id_fk",
       "entityType": "fks",
       "table": "notebook_source_version"
+    },
+    {
+      "columns": ["notebook_id"],
+      "tableTo": "notebook",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_studio_artifact_notebook_id_notebook_id_fk",
+      "entityType": "fks",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "columns": ["run_id"],
+      "tableTo": "notebook_research_run",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_notebook_studio_artifact_run_id_notebook_research_run_id_fk",
+      "entityType": "fks",
+      "table": "notebook_studio_artifact"
     },
     {
       "columns": ["schedule_id"],
@@ -5476,6 +5717,13 @@
     {
       "columns": ["id"],
       "nameExplicit": false,
+      "name": "notebook_research_run_pk",
+      "table": "notebook_research_run",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
       "name": "notebook_segment_pk",
       "table": "notebook_segment",
       "entityType": "pks"
@@ -5492,6 +5740,13 @@
       "nameExplicit": false,
       "name": "notebook_source_version_pk",
       "table": "notebook_source_version",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["id"],
+      "nameExplicit": false,
+      "name": "notebook_studio_artifact_pk",
+      "table": "notebook_studio_artifact",
       "entityType": "pks"
     },
     {
@@ -5858,6 +6113,38 @@
     {
       "columns": [
         {
+          "value": "notebook_id",
+          "isExpression": false
+        },
+        {
+          "value": "intent_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_research_intent_unique",
+      "entityType": "indexes",
+      "table": "notebook_research_run"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_research_session_unique",
+      "entityType": "indexes",
+      "table": "notebook_research_run"
+    },
+    {
+      "columns": [
+        {
           "value": "version_id",
           "isExpression": false
         },
@@ -5908,6 +6195,34 @@
       "name": "notebook_source_version_source_idx",
       "entityType": "indexes",
       "table": "notebook_source_version"
+    },
+    {
+      "columns": [
+        {
+          "value": "run_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_studio_artifact_run_unique",
+      "entityType": "indexes",
+      "table": "notebook_studio_artifact"
+    },
+    {
+      "columns": [
+        {
+          "value": "notebook_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "notebook_studio_artifact_notebook_idx",
+      "entityType": "indexes",
+      "table": "notebook_studio_artifact"
     },
     {
       "columns": [

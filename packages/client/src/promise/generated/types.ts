@@ -837,6 +837,16 @@ export type NotebookSegmentID = string
 
 export type NotebookNoteID = string
 
+export type NotebookRunID = string
+
+export type NotebookResearchKind = "ask" | "studio"
+
+export type NotebookStudioFormat = "briefing" | "flashcards" | "audio_script"
+
+export type NotebookResearchStatus = "pending" | "completed" | "failed" | "interrupted" | "unverified" | "shared"
+
+export type NotebookArtifactID = string
+
 export type ScheduleGoalResumeAuthorization = { goalRevision: number; pauseVersion: number }
 
 export type ScheduleExecutionPolicy = { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
@@ -2482,6 +2492,23 @@ export type NotebookSource = {
 }
 
 export type NotebookSegment = { id: NotebookSegmentID; versionID: NotebookVersionID; ordinal: number; text: string }
+
+export type NotebookSelectedSegmentRef = {
+  sourceID: NotebookSourceID
+  versionID: NotebookVersionID
+  segmentID: NotebookSegmentID
+  ordinal: number
+}
+
+export type NotebookCitation = {
+  sourceID: NotebookSourceID
+  sourceTitle: string
+  versionID: NotebookVersionID
+  segmentID: NotebookSegmentID
+  ordinal: number
+  excerpt: string
+  deleted: boolean
+}
 
 export type NotebookNote = {
   id: NotebookNoteID
@@ -5109,6 +5136,34 @@ export type NotebookSourceVersion = {
   version: number
   content: string
   segments: Array<NotebookSegment>
+  createdAt: number
+}
+
+export type NotebookResearchRun = {
+  id: NotebookRunID
+  notebookID: NotebookID
+  intentID: string
+  kind: NotebookResearchKind
+  studioFormat?: NotebookStudioFormat
+  prompt: string
+  sessionID: SessionID
+  inputID: SessionMessageID
+  selectedRefs: Array<NotebookSelectedSegmentRef>
+  status: NotebookResearchStatus
+  resultText?: string
+  citations: Array<NotebookCitation>
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+}
+
+export type NotebookStudioArtifact = {
+  id: NotebookArtifactID
+  notebookID: NotebookID
+  runID: NotebookRunID
+  format: NotebookStudioFormat
+  title: string
+  content: string
+  citations: Array<NotebookCitation>
   createdAt: number
 }
 
@@ -20684,6 +20739,96 @@ export type NotebookSaveNoteInput = {
 }
 
 export type NotebookSaveNoteOutput = NotebookNote
+
+export type NotebookAskInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly intentID: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["intentID"]
+  readonly prompt: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["prompt"]
+  readonly sourceIDs?: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["sourceIDs"]
+  readonly segmentIDs?: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["segmentIDs"]
+}
+
+export type NotebookAskOutput = NotebookResearchRun
+
+export type NotebookGenerateStudioInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly intentID: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["intentID"]
+  readonly format: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["format"]
+  readonly prompt?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["prompt"]
+  readonly sourceIDs?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["sourceIDs"]
+  readonly segmentIDs?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["segmentIDs"]
+}
+
+export type NotebookGenerateStudioOutput = NotebookResearchRun
+
+export type NotebookGetRunInput = {
+  readonly id: { readonly id: string; readonly runID: string }["id"]
+  readonly runID: { readonly id: string; readonly runID: string }["runID"]
+}
+
+export type NotebookGetRunOutput = NotebookResearchRun
+
+export type NotebookSaveArtifactInput = {
+  readonly id: { readonly id: string; readonly runID: string }["id"]
+  readonly runID: { readonly id: string; readonly runID: string }["runID"]
+  readonly title: { readonly title: string }["title"]
+}
+
+export type NotebookSaveArtifactOutput = NotebookStudioArtifact
+
+export type NotebookArtifactsInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookArtifactsOutput = Array<NotebookStudioArtifact>
 
 export type SchedulePendingInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]

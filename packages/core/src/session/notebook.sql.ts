@@ -1,7 +1,9 @@
 export * as NotebookSQL from "./notebook.sql"
 
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { Notebook } from "@omnixa/schema/notebook"
+import { SessionID } from "@omnixa/schema/session-id"
+import { SessionMessage } from "@omnixa/schema/session-message"
 import { Timestamps } from "../database/schema.sql"
 
 /**
@@ -87,4 +89,52 @@ export const NotebookNoteTable = sqliteTable(
     ...Timestamps,
   },
   (table) => [index("notebook_note_notebook_idx").on(table.notebook_id)],
+)
+
+export const NotebookResearchRunTable = sqliteTable(
+  "notebook_research_run",
+  {
+    id: text().$type<Notebook.RunID>().primaryKey(),
+    notebook_id: text()
+      .$type<Notebook.ID>()
+      .notNull()
+      .references(() => NotebookTable.id, { onDelete: "cascade" }),
+    intent_id: text().notNull(),
+    kind: text().$type<Notebook.ResearchKind>().notNull(),
+    studio_format: text().$type<Notebook.StudioFormat>(),
+    digest: text().notNull(),
+    prompt: text().notNull(),
+    session_id: text().$type<SessionID>().notNull(),
+    input_id: text().$type<SessionMessage.ID>().notNull(),
+    selected_refs: text({ mode: "json" }).$type<Array<typeof Notebook.SelectedSegmentRef.Type>>().notNull(),
+    ...Timestamps,
+  },
+  (table) => [
+    uniqueIndex("notebook_research_intent_unique").on(table.notebook_id, table.intent_id),
+    uniqueIndex("notebook_research_session_unique").on(table.session_id),
+  ],
+)
+
+export const NotebookStudioArtifactTable = sqliteTable(
+  "notebook_studio_artifact",
+  {
+    id: text().$type<Notebook.ArtifactID>().primaryKey(),
+    notebook_id: text()
+      .$type<Notebook.ID>()
+      .notNull()
+      .references(() => NotebookTable.id, { onDelete: "cascade" }),
+    run_id: text()
+      .$type<Notebook.RunID>()
+      .notNull()
+      .references(() => NotebookResearchRunTable.id, { onDelete: "cascade" }),
+    format: text().$type<Notebook.StudioFormat>().notNull(),
+    title: text().notNull(),
+    content: text().notNull(),
+    citations: text({ mode: "json" }).$type<Array<typeof Notebook.Citation.Type>>().notNull(),
+    time_created: integer().notNull(),
+  },
+  (table) => [
+    uniqueIndex("notebook_studio_artifact_run_unique").on(table.run_id),
+    index("notebook_studio_artifact_notebook_idx").on(table.notebook_id),
+  ],
 )

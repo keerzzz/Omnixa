@@ -23846,6 +23846,479 @@
         }
       }
     },
+    "/notebook/{id}/ask": {
+      "post": {
+        "tags": ["notebook"],
+        "operationId": "notebook.ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The bound notebook research run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.ResearchRunEncoded_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask a question grounded in selected notebook segments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "intentID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceIDs": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/Notebook.SourceID"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "segmentIDs": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/Notebook.SegmentID"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["intentID", "prompt"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/notebook/{id}/studio": {
+      "post": {
+        "tags": ["notebook"],
+        "operationId": "notebook.generateStudio",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The bound Studio generation run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.ResearchRunEncoded_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Generate a Studio script or briefing from selected notebook segments",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "intentID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "format": {
+                    "$ref": "#/components/schemas/Notebook.StudioFormat"
+                  },
+                  "prompt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sourceIDs": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/Notebook.SourceID"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "segmentIDs": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/Notebook.SegmentID"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["intentID", "format"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/notebook/{id}/runs/{runID}": {
+      "get": {
+        "tags": ["notebook"],
+        "operationId": "notebook.getRun",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.RunID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The notebook research run and citations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.ResearchRunEncoded_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read a notebook research run"
+      }
+    },
+    "/notebook/{id}/runs/{runID}/save": {
+      "post": {
+        "tags": ["notebook"],
+        "operationId": "notebook.saveArtifact",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "runID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.RunID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The saved Studio artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook.StudioArtifactEncoded_1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save a completed Studio run as an artifact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/notebook/{id}/artifacts": {
+      "get": {
+        "tags": ["notebook"],
+        "operationId": "notebook.artifacts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Saved Studio artifacts in the notebook",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notebook.StudioArtifactEncoded_1"
+                  },
+                  "description": "Saved Studio artifacts in the notebook"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List saved Studio artifacts in a notebook"
+      }
+    },
     "/schedule/pending": {
       "get": {
         "tags": ["schedule"],
@@ -57363,6 +57836,39 @@
         "required": ["_tag", "name", "data"],
         "additionalProperties": false
       },
+      "Notebook.ArtifactID": {
+        "type": "string",
+        "pattern": "^nba_"
+      },
+      "Notebook.CitationEncoded": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/Notebook.SourceID"
+          },
+          "sourceTitle": {
+            "type": "string"
+          },
+          "versionID": {
+            "$ref": "#/components/schemas/Notebook.VersionID"
+          },
+          "segmentID": {
+            "$ref": "#/components/schemas/Notebook.SegmentID"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": ["sourceID", "sourceTitle", "versionID", "segmentID", "ordinal", "excerpt", "deleted"],
+        "additionalProperties": false
+      },
       "Notebook.ID": {
         "type": "string",
         "pattern": "^nb_"
@@ -57449,6 +57955,102 @@
         "type": "string",
         "pattern": "^nbn_"
       },
+      "Notebook.ResearchKind": {
+        "type": "string",
+        "enum": ["ask", "studio"]
+      },
+      "Notebook.ResearchRunEncoded_2": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Notebook.RunID"
+          },
+          "notebookID": {
+            "$ref": "#/components/schemas/Notebook.ID"
+          },
+          "intentID": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Notebook.ResearchKind"
+          },
+          "studioFormat": {
+            "$ref": "#/components/schemas/Notebook.StudioFormat"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "inputID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "selectedRefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notebook.SelectedSegmentRefEncoded"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/Notebook.ResearchStatus"
+          },
+          "resultText": {
+            "type": "string"
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notebook.CitationEncoded"
+            }
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "notebookID",
+          "intentID",
+          "kind",
+          "prompt",
+          "sessionID",
+          "inputID",
+          "selectedRefs",
+          "status",
+          "citations",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "Notebook.ResearchStatus": {
+        "type": "string",
+        "enum": ["pending", "completed", "failed", "interrupted", "unverified", "shared"]
+      },
+      "Notebook.RunID": {
+        "type": "string",
+        "pattern": "^nbr_"
+      },
       "Notebook.SegmentEncoded": {
         "type": "object",
         "properties": {
@@ -57472,6 +58074,26 @@
       "Notebook.SegmentID": {
         "type": "string",
         "pattern": "^nbg_"
+      },
+      "Notebook.SelectedSegmentRefEncoded": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/Notebook.SourceID"
+          },
+          "versionID": {
+            "$ref": "#/components/schemas/Notebook.VersionID"
+          },
+          "segmentID": {
+            "$ref": "#/components/schemas/Notebook.SegmentID"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["sourceID", "versionID", "segmentID", "ordinal"],
+        "additionalProperties": false
       },
       "Notebook.SourceDetailEncoded_2": {
         "type": "object",
@@ -57588,6 +58210,53 @@
         },
         "required": ["id", "sourceID", "notebookID", "version", "content", "segments", "createdAt"],
         "additionalProperties": false
+      },
+      "Notebook.StudioArtifactEncoded_1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Notebook.ArtifactID"
+          },
+          "notebookID": {
+            "$ref": "#/components/schemas/Notebook.ID"
+          },
+          "runID": {
+            "$ref": "#/components/schemas/Notebook.RunID"
+          },
+          "format": {
+            "$ref": "#/components/schemas/Notebook.StudioFormat"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "content": {
+            "type": "string"
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notebook.CitationEncoded"
+            }
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["id", "notebookID", "runID", "format", "title", "content", "citations", "createdAt"],
+        "additionalProperties": false
+      },
+      "Notebook.StudioFormat": {
+        "type": "string",
+        "enum": ["briefing", "flashcards", "audio_script"]
       },
       "Notebook.VersionID": {
         "type": "string",

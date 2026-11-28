@@ -2764,6 +2764,49 @@ export type NotebookSaveNoteOperation<E = never> = (
   input: NotebookSaveNoteInput,
 ) => Effect.Effect<NotebookSaveNoteOutput, E>
 
+export type NotebookAskInput = {
+  readonly id: Notebook.ID
+  readonly intentID: string
+  readonly prompt: string
+  readonly sourceIDs?: ReadonlyArray<Notebook.SourceID> | undefined
+  readonly segmentIDs?: ReadonlyArray<Notebook.SegmentID> | undefined
+}
+export type NotebookAskOutput = Notebook.ResearchRun
+export type NotebookAskOperation<E = never> = (input: NotebookAskInput) => Effect.Effect<NotebookAskOutput, E>
+
+export type NotebookGenerateStudioInput = {
+  readonly id: Notebook.ID
+  readonly intentID: string
+  readonly format: Notebook.StudioFormat
+  readonly prompt?: string | undefined
+  readonly sourceIDs?: ReadonlyArray<Notebook.SourceID> | undefined
+  readonly segmentIDs?: ReadonlyArray<Notebook.SegmentID> | undefined
+}
+export type NotebookGenerateStudioOutput = Notebook.ResearchRun
+export type NotebookGenerateStudioOperation<E = never> = (
+  input: NotebookGenerateStudioInput,
+) => Effect.Effect<NotebookGenerateStudioOutput, E>
+
+export type NotebookGetRunInput = { readonly id: Notebook.ID; readonly runID: Notebook.RunID }
+export type NotebookGetRunOutput = Notebook.ResearchRun
+export type NotebookGetRunOperation<E = never> = (input: NotebookGetRunInput) => Effect.Effect<NotebookGetRunOutput, E>
+
+export type NotebookSaveArtifactInput = {
+  readonly id: Notebook.ID
+  readonly runID: Notebook.RunID
+  readonly title: string
+}
+export type NotebookSaveArtifactOutput = Notebook.StudioArtifact
+export type NotebookSaveArtifactOperation<E = never> = (
+  input: NotebookSaveArtifactInput,
+) => Effect.Effect<NotebookSaveArtifactOutput, E>
+
+export type NotebookArtifactsInput = { readonly id: Notebook.ID }
+export type NotebookArtifactsOutput = ReadonlyArray<Notebook.StudioArtifact>
+export type NotebookArtifactsOperation<E = never> = (
+  input: NotebookArtifactsInput,
+) => Effect.Effect<NotebookArtifactsOutput, E>
+
 export interface NotebookApi<E = never> {
   readonly list: NotebookListOperation<E>
   readonly create: NotebookCreateOperation<E>
@@ -2777,6 +2820,11 @@ export interface NotebookApi<E = never> {
   readonly removeSource: NotebookRemoveSourceOperation<E>
   readonly notes: NotebookNotesOperation<E>
   readonly saveNote: NotebookSaveNoteOperation<E>
+  readonly ask: NotebookAskOperation<E>
+  readonly generateStudio: NotebookGenerateStudioOperation<E>
+  readonly getRun: NotebookGetRunOperation<E>
+  readonly saveArtifact: NotebookSaveArtifactOperation<E>
+  readonly artifacts: NotebookArtifactsOperation<E>
 }
 
 export type SchedulePendingInput = { readonly directory?: string | undefined; readonly workspace?: string | undefined }

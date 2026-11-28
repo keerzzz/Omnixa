@@ -41,6 +41,23 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`notebook_research_run\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`intent_id\` text NOT NULL,
+          \`kind\` text NOT NULL,
+          \`studio_format\` text,
+          \`digest\` text NOT NULL,
+          \`prompt\` text NOT NULL,
+          \`session_id\` text NOT NULL,
+          \`input_id\` text NOT NULL,
+          \`selected_refs\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_research_run_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`notebook_segment\` (
           \`id\` text PRIMARY KEY,
           \`version_id\` text NOT NULL,
@@ -76,6 +93,20 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`time_created\` integer NOT NULL,
           CONSTRAINT \`fk_notebook_source_version_source_id_notebook_source_id_fk\` FOREIGN KEY (\`source_id\`) REFERENCES \`notebook_source\`(\`id\`) ON DELETE CASCADE,
           CONSTRAINT \`fk_notebook_source_version_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_studio_artifact\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`run_id\` text NOT NULL,
+          \`format\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`content\` text NOT NULL,
+          \`citations\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_studio_artifact_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_notebook_studio_artifact_run_id_notebook_research_run_id_fk\` FOREIGN KEY (\`run_id\`) REFERENCES \`notebook_research_run\`(\`id\`) ON DELETE CASCADE
         );
       `)
       yield* tx.run(`
@@ -731,6 +762,12 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE INDEX \`kb_note_updated_idx\` ON \`kb_note\` (\`time_updated\`);`)
       yield* tx.run(`CREATE INDEX \`notebook_note_notebook_idx\` ON \`notebook_note\` (\`notebook_id\`);`)
       yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_research_intent_unique\` ON \`notebook_research_run\` (\`notebook_id\`,\`intent_id\`);`,
+      )
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_research_session_unique\` ON \`notebook_research_run\` (\`session_id\`);`,
+      )
+      yield* tx.run(
         `CREATE INDEX \`notebook_segment_version_idx\` ON \`notebook_segment\` (\`version_id\`,\`ordinal\`);`,
       )
       yield* tx.run(
@@ -738,6 +775,12 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       )
       yield* tx.run(
         `CREATE INDEX \`notebook_source_version_source_idx\` ON \`notebook_source_version\` (\`source_id\`,\`version\`);`,
+      )
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_studio_artifact_run_unique\` ON \`notebook_studio_artifact\` (\`run_id\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`notebook_studio_artifact_notebook_idx\` ON \`notebook_studio_artifact\` (\`notebook_id\`);`,
       )
       yield* tx.run(`CREATE INDEX \`personal_memory_status_idx\` ON \`personal_memory\` (\`status\`);`)
       yield* tx.run(

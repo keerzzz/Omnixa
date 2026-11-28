@@ -1,12 +1,15 @@
 import { expect } from "bun:test"
+import { TestLLM } from "@omnixa/ai/testing"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Notebook } from "@omnixa/schema/notebook"
 import { Effect, Layer, Schema } from "effect"
+import { useOfflineCatalog } from "../../core/test/fixture/models"
 import { testEffect } from "../../core/test/lib/effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
+const model = Model.Ref.make({ id: Model.ID.make("notebook-fixture"), providerID: Provider.ID.make("test") })
 
 it.live("AC07 serves authenticated local personal notebooks without cross-notebook leaks or LLM calls", () =>
   Effect.gen(function* () {
@@ -14,8 +17,18 @@ it.live("AC07 serves authenticated local personal notebooks without cross-notebo
       prefix: "omnixa-notebook-http-",
       assetDirectory: ".omnixa",
       files: [],
-      model: Model.Ref.make({ id: Model.ID.make("notebook-fixture"), providerID: Provider.ID.make("test") }),
+      model,
     })
+    yield* useOfflineCatalog([
+      {
+        info: Provider.Info.make({
+          ...Provider.Info.empty(model.providerID),
+          activation: "enabled",
+          package: "@omnixa/ai/providers/openai/responses",
+        }),
+        models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
+      },
+    ]).pipe(Effect.provideContext(fixture.local))
 
     // Unauthenticated requests are rejected before touching local notebook data.
     expect((yield* fixture.request("/notebook", { authenticated: false })).status).toBe(401)
@@ -73,5 +86,73 @@ it.live("AC07 serves authenticated local personal notebooks without cross-notebo
     expect((yield* fixture.request(`/notebook/${nb1.id}/sources/${s1.source.id}`)).status).toBe(404)
     expect((yield* fixture.request(`/notebook/${nb1.id}/versions/${s1.version.id}`)).status).toBe(404)
     expect(yield* fixture.llm.requests()).toHaveLength(0)
+
+    // AC08: empty selection -> 400 and zero LLM requests; ask & studio with selected segment -> 409 on conflict.
+    expect(
+      (yield* fixture.request(`/notebook/${nb2.id}/ask`, { body: { intentID: "empty_1", prompt: "What?" } })).status,
+    ).toBe(400)
+    expect(yield* fixture.llm.requests()).toHaveLength(0)
+
+    yield* fixture.llm.push(TestLLM.text("Grounded answer from Second.", "ask-1"))
+    const askRes = yield* fixture.request(`/notebook/${nb2.id}/ask`, {
+      body: {
+        intentID: "ask_1",
+        prompt: "Summarize",
+        segmentIDs: [s2.version.segments[0]!.id],
+      },
+    })
+    expect(askRes.status).toBe(200)
+    const run = Schema.decodeUnknownSync(Notebook.ResearchRun)(yield* Effect.promise(() => askRes.json()))
+    expect(run.citations.map((c) => c.segmentID)).toEqual([s2.version.segments[0]!.id])
+    yield* fixture.llm.wait(1)
+    expect((yield* fixture.request(`/api/experimental/session/${run.sessionID}/wait`, { method: "POST" })).status).toBe(
+      204,
+    )
+
+    const conflictRes = yield* fixture.request(`/notebook/${nb2.id}/ask`, {
+      body: { intentID: "ask_1", prompt: "Changed prompt", segmentIDs: [s2.version.segments[0]!.id] },
+    })
+    expect(conflictRes.status).toBe(409)
+
+    const requests = yield* fixture.llm.requests()
+    const serialized = JSON.stringify(requests)
+    expect(serialized).toContain("Beta private text")
+    expect(serialized).not.toContain("10:00 alpha")
+
+    yield* fixture.llm.push(TestLLM.text("Audio script from Second.", "studio-1"))
+    const studioRes = yield* fixture.request(`/notebook/${nb2.id}/studio`, {
+      body: {
+        intentID: "studio_1",
+        format: "audio_script",
+        segmentIDs: [s2.version.segments[0]!.id],
+      },
+    })
+    expect(studioRes.status).toBe(200)
+    const studioRun = Schema.decodeUnknownSync(Notebook.ResearchRun)(yield* Effect.promise(() => studioRes.json()))
+    expect(studioRun.kind).toBe("studio")
+    yield* fixture.llm.wait(2)
+    expect(
+      (yield* fixture.request(`/api/experimental/session/${studioRun.sessionID}/wait`, { method: "POST" })).status,
+    ).toBe(204)
+
+    const savedRes = yield* fixture.request(`/notebook/${nb2.id}/runs/${studioRun.id}/save`, {
+      body: { title: "Saved Script" },
+    })
+    expect(savedRes.status).toBe(200)
+    const duplicateSave = yield* fixture.request(`/notebook/${nb2.id}/runs/${studioRun.id}/save`, {
+      body: { title: "Saved Script" },
+    })
+    expect(duplicateSave.status).toBe(409)
+    expect((yield* fixture.request(`/notebook/${nb2.id}/runs/${run.id}/save`, { body: { title: "Bad" } })).status).toBe(
+      400,
+    )
+    expect((yield* fixture.request(`/notebook/${nb2.id}/runs/${run.id}`)).status).toBe(200)
+    const artifactsRes = yield* fixture.request(`/notebook/${nb2.id}/artifacts`)
+    expect(artifactsRes.status).toBe(200)
+    const artifacts = Schema.decodeUnknownSync(Schema.Array(Notebook.StudioArtifact))(
+      yield* Effect.promise(() => artifactsRes.json()),
+    )
+    expect(artifacts).toHaveLength(1)
+    expect(artifacts[0]!.content).toBe("Audio script from Second.")
   }),
 )
