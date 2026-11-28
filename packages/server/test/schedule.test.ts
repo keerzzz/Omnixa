@@ -373,3 +373,87 @@ it.live("executes a scheduled prompt rule through HTTP and settles the same Occu
     })
   }),
 )
+
+it.live("AC05/AC06 enforces clientIntentID 409 conflict, rule revision CAS 409, and Delivery.isRead readback", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const createdSession = yield* fixture.request("/api/session", {
+      body: { location: { directory: fixture.directory }, mode: "assistant", agent: "build" },
+    })
+    expect(createdSession.status).toBe(200)
+    const source = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
+      yield* Effect.promise(() => createdSession.json()),
+    ).data
+
+    const base = {
+      sessionID: source.id,
+      kind: "reminder" as const,
+      content: "Weekly summary reminder",
+      dueAt: Date.now() + 60_000,
+      timezone: "Asia/Shanghai",
+    }
+    const first = yield* fixture.request("/schedule/rule", {
+      body: { ...base, clientIntentID: "http_intent_1" },
+    })
+    expect(first.status).toBe(200)
+    const r1 = Schema.decodeUnknownSync(Schedule.Rule)(yield* Effect.promise(() => first.json()))
+
+    const retry = yield* fixture.request("/schedule/rule", {
+      body: { ...base, clientIntentID: "http_intent_1" },
+    })
+    expect(retry.status).toBe(200)
+    expect(Schema.decodeUnknownSync(Schedule.Rule)(yield* Effect.promise(() => retry.json())).id).toBe(r1.id)
+
+    const conflict = yield* fixture.request("/schedule/rule", {
+      body: { ...base, content: "Changed reminder", clientIntentID: "http_intent_1" },
+    })
+    expect(conflict.status).toBe(409)
+
+    const second = yield* fixture.request("/schedule/rule", {
+      body: { ...base, clientIntentID: "http_intent_2" },
+    })
+    expect(second.status).toBe(200)
+    expect(Schema.decodeUnknownSync(Schedule.Rule)(yield* Effect.promise(() => second.json())).id).not.toBe(r1.id)
+
+    const edit = yield* fixture.request(`/schedule/rule/${r1.id}`, {
+      method: "PATCH",
+      body: { expectedRevision: r1.revision, content: "Edited reminder" },
+    })
+    expect(edit.status).toBe(200)
+    const staleEdit = yield* fixture.request(`/schedule/rule/${r1.id}`, {
+      method: "PATCH",
+      body: { expectedRevision: r1.revision, content: "Stale edit" },
+    })
+    expect(staleEdit.status).toBe(409)
+
+    const run = yield* fixture.request(`/schedule/rule/${r1.id}/run`, {
+      body: { expectedRevision: r1.revision + 1 },
+    })
+    expect(run.status).toBe(200)
+    const occurrence = Schema.decodeUnknownSync(Schedule.Occurrence)(yield* Effect.promise(() => run.json()))
+    const completed = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const res = yield* fixture.request(`/schedule/rule/${r1.id}/runs`)
+        return Schema.decodeUnknownSync(Schema.Array(Schedule.Occurrence))(
+          yield* Effect.promise(() => res.json()),
+        ).find((item) => item.id === occurrence.id && item.status === "completed")
+      }),
+      "Reminder occurrence did not complete",
+    )
+    expect(completed.deliveryKey).toBeDefined()
+
+    const beforeInbox = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
+      yield* Effect.promise(() => fixture.request(`/delivery/${source.id}`).pipe(Effect.flatMap((r) => Effect.promise(() => r.json())), Effect.runPromise)),
+    )
+    expect(beforeInbox[0]?.isRead).toBe(false)
+
+    expect(
+      (yield* fixture.request(`/delivery/${encodeURIComponent(beforeInbox[0]!.deliveryKey)}/read`, { body: {} })).status,
+    ).toBe(200)
+
+    const afterInbox = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
+      yield* Effect.promise(() => fixture.request(`/delivery/${source.id}`).pipe(Effect.flatMap((r) => Effect.promise(() => r.json())), Effect.runPromise)),
+    )
+    expect(afterInbox[0]?.isRead).toBe(true)
+  }),
+)

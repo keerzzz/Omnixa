@@ -2,7 +2,7 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { Session } from "@omnixa/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { InvalidRequestError } from "../errors.js"
+import { ConflictError, InvalidRequestError } from "../errors.js"
 import { Authorization } from "../middleware/authorization.js"
 import { InstanceContext, WorkspaceRouting, WorkspaceRoutingQueryFields } from "../middleware/workspace-routing.js"
 import { described } from "./metadata.js"
@@ -68,7 +68,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
     HttpApiEndpoint.post("schedule.create", `${root}/rule`, {
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       payload: Schedule.Create,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Rule, "The created schedule rule"),
     }),
   )
@@ -92,7 +92,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ id: Schedule.ID }),
       payload: Schedule.Edit,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Rule, "The edited rule"),
     }),
   )
@@ -101,7 +101,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ id: Schedule.ID }),
       payload: Schedule.Mutation,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Rule, "The paused rule"),
     }),
   )
@@ -110,7 +110,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ id: Schedule.ID }),
       payload: Schedule.Mutation,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Rule, "The resumed rule"),
     }),
   )
@@ -119,7 +119,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ id: Schedule.ID }),
       payload: Schedule.Mutation,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Rule, "The cancelled rule with preserved occurrence history"),
     }),
   )
@@ -128,7 +128,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ id: Schedule.ID }),
       payload: Schedule.Mutation,
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Occurrence, "The claimed occurrence and its admission state"),
     }),
   )
@@ -144,7 +144,7 @@ export const ScheduleGroup = HttpApiGroup.make("schedule")
     HttpApiEndpoint.post("schedule.cancelRun", `${root}/run/:occurrenceID/cancel`, {
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       params: Schema.Struct({ occurrenceID: Schedule.OccurrenceID }),
-      error: InvalidRequestError,
+      error: [InvalidRequestError, ConflictError],
       success: described(Schedule.Occurrence, "The occurrence cancellation state"),
     }),
   )

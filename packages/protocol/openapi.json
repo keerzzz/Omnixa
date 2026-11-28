@@ -23362,6 +23362,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -23641,6 +23651,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -23737,6 +23757,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -23839,6 +23869,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -23938,6 +23978,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -24034,6 +24084,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -24226,6 +24286,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
                 }
               }
             }
@@ -61423,6 +61493,10 @@
             },
             "required": ["delivery", "missed"],
             "additionalProperties": false
+          },
+          "clientIntentID": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": ["sessionID", "kind", "content", "timezone"],
@@ -61461,6 +61535,9 @@
           "caughtUp": {
             "type": "boolean",
             "description": "True when delivered by offline catch-up after restart"
+          },
+          "isRead": {
+            "type": "boolean"
           },
           "createdAt": {
             "anyOf": [
@@ -61538,6 +61615,10 @@
             },
             "required": ["delivery", "missed"],
             "additionalProperties": false
+          },
+          "clientIntentID": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": ["expectedRevision"],

@@ -91,7 +91,11 @@ export const ScheduleHandler = HttpApiBuilder.group(Api, "schedule", (handlers) 
             rule ? Effect.succeed(rule) : Effect.fail(new InvalidRequestError({ message: `Schedule ${id} not found` })),
           ),
         )
-    const invalid = (error: Error) => new InvalidRequestError({ message: error.message })
+    const conflictReasons = new Set(["stale_revision", "conflicting_retry", "overlap"])
+    const invalid = (error: Error) =>
+      "reason" in error && typeof error.reason === "string" && conflictReasons.has(error.reason)
+        ? new ConflictError({ message: error.message, resource: "schedule" })
+        : new InvalidRequestError({ message: error.message })
     return handlers
       .handle("schedule.pending", () => schedules.listPending())
       .handle("schedule.list", ({ params }) => schedules.list(params.sessionID))

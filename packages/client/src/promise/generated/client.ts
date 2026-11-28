@@ -16548,6 +16548,10 @@ function EventSubscribeSseValue929(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
+function EventSubscribeSseValue930(value: unknown): boolean {
+  return typeof value === "boolean"
+}
+
 function EventSubscribeSseValue927(value: unknown): boolean {
   return (
     isSseRecord(value) &&
@@ -16565,6 +16569,7 @@ function EventSubscribeSseValue927(value: unknown): boolean {
     EventSubscribeSseValue918(value["deliveredAt"]) &&
     Object.hasOwn(value, "caughtUp") &&
     EventSubscribeSseValue929(value["caughtUp"]) &&
+    (!Object.hasOwn(value, "isRead") || EventSubscribeSseValue930(value["isRead"])) &&
     Object.hasOwn(value, "createdAt") &&
     EventSubscribeSseValue918(value["createdAt"])
   )
@@ -16596,80 +16601,80 @@ function EventSubscribeSseValue923(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue931(value: unknown): boolean {
+function EventSubscribeSseValue932(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue932(value: unknown): boolean {
+function EventSubscribeSseValue933(value: unknown): boolean {
   return value === "schedule.rule.updated"
 }
 
-function EventSubscribeSseValue936(value: unknown): boolean {
+function EventSubscribeSseValue937(value: unknown): boolean {
   return value === "reminder"
 }
 
-function EventSubscribeSseValue937(value: unknown): boolean {
+function EventSubscribeSseValue938(value: unknown): boolean {
   return value === "prompt"
 }
 
-function EventSubscribeSseValue938(value: unknown): boolean {
+function EventSubscribeSseValue939(value: unknown): boolean {
   return value === "goal"
 }
 
-function EventSubscribeSseValue939(value: unknown): boolean {
+function EventSubscribeSseValue940(value: unknown): boolean {
   return value === "task"
 }
 
-function EventSubscribeSseValue935(value: unknown): boolean {
+function EventSubscribeSseValue936(value: unknown): boolean {
   return (
-    EventSubscribeSseValue936(value) ||
     EventSubscribeSseValue937(value) ||
     EventSubscribeSseValue938(value) ||
-    EventSubscribeSseValue939(value)
+    EventSubscribeSseValue939(value) ||
+    EventSubscribeSseValue940(value)
   )
 }
 
-function EventSubscribeSseValue941(value: unknown): boolean {
+function EventSubscribeSseValue942(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue940(value: unknown): boolean {
+function EventSubscribeSseValue941(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "cron") &&
     EventSubscribeSseValue5(value["cron"]) &&
-    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue941(value["timezone"])) &&
+    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue942(value["timezone"])) &&
     Object.hasOwn(value, "enabled") &&
     EventSubscribeSseValue247(value["enabled"])
   )
 }
 
-function EventSubscribeSseValue944(value: unknown): boolean {
+function EventSubscribeSseValue945(value: unknown): boolean {
   return value === "existing"
 }
 
-function EventSubscribeSseValue943(value: unknown): boolean {
+function EventSubscribeSseValue944(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "policy") &&
-    EventSubscribeSseValue944(value["policy"]) &&
+    EventSubscribeSseValue945(value["policy"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"])
   )
 }
 
-function EventSubscribeSseValue946(value: unknown): boolean {
+function EventSubscribeSseValue947(value: unknown): boolean {
   return value === "new_once"
 }
 
-function EventSubscribeSseValue948(value: unknown): boolean {
+function EventSubscribeSseValue949(value: unknown): boolean {
   return value === "new_root"
 }
 
-function EventSubscribeSseValue949(value: unknown): boolean {
+function EventSubscribeSseValue950(value: unknown): boolean {
   return (
     EventSubscribeSseValue67(value) ||
     EventSubscribeSseValue68(value) ||
@@ -16679,11 +16684,11 @@ function EventSubscribeSseValue949(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue952(value: unknown): boolean {
+function EventSubscribeSseValue953(value: unknown): boolean {
   return value === "temporary"
 }
 
-function EventSubscribeSseValue954(value: unknown): boolean {
+function EventSubscribeSseValue955(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -16697,335 +16702,335 @@ function EventSubscribeSseValue954(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue953(value: unknown): boolean {
-  return EventSubscribeSseValue954(value) || EventSubscribeSseValue726(value)
-}
-
-function EventSubscribeSseValue957(value: unknown): boolean {
-  return value === "builtin"
-}
-
-function EventSubscribeSseValue959(value: unknown): boolean {
-  return value === "build"
-}
-
-function EventSubscribeSseValue960(value: unknown): boolean {
-  return value === "plan"
-}
-
-function EventSubscribeSseValue961(value: unknown): boolean {
-  return value === "meta"
+function EventSubscribeSseValue954(value: unknown): boolean {
+  return EventSubscribeSseValue955(value) || EventSubscribeSseValue726(value)
 }
 
 function EventSubscribeSseValue958(value: unknown): boolean {
-  return EventSubscribeSseValue959(value) || EventSubscribeSseValue960(value) || EventSubscribeSseValue961(value)
+  return value === "builtin"
+}
+
+function EventSubscribeSseValue960(value: unknown): boolean {
+  return value === "build"
+}
+
+function EventSubscribeSseValue961(value: unknown): boolean {
+  return value === "plan"
 }
 
 function EventSubscribeSseValue962(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length >= 64 &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 64 &&
-    typeof value === "string" &&
-    new RegExp("^[0-9a-f]{64}$", "").test(value)
-  )
+  return value === "meta"
 }
 
-function EventSubscribeSseValue956(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "source") &&
-    EventSubscribeSseValue957(value["source"]) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue958(value["id"]) &&
-    (!Object.hasOwn(value, "revision") || EventSubscribeSseValue962(value["revision"]))
-  )
-}
-
-function EventSubscribeSseValue964(value: unknown): boolean {
-  return value === "agent"
-}
-
-function EventSubscribeSseValue965(value: unknown): boolean {
-  return false
-}
-
-function EventSubscribeSseValue966(value: unknown): boolean {
-  return value === "asset"
+function EventSubscribeSseValue959(value: unknown): boolean {
+  return EventSubscribeSseValue960(value) || EventSubscribeSseValue961(value) || EventSubscribeSseValue962(value)
 }
 
 function EventSubscribeSseValue963(value: unknown): boolean {
   return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length >= 64 &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 64 &&
+    typeof value === "string" &&
+    new RegExp("^[0-9a-f]{64}$", "").test(value)
+  )
+}
+
+function EventSubscribeSseValue957(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "source") &&
+    EventSubscribeSseValue958(value["source"]) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue959(value["id"]) &&
+    (!Object.hasOwn(value, "revision") || EventSubscribeSseValue963(value["revision"]))
+  )
+}
+
+function EventSubscribeSseValue965(value: unknown): boolean {
+  return value === "agent"
+}
+
+function EventSubscribeSseValue966(value: unknown): boolean {
+  return false
+}
+
+function EventSubscribeSseValue967(value: unknown): boolean {
+  return value === "asset"
+}
+
+function EventSubscribeSseValue964(value: unknown): boolean {
+  return (
     isSseRecord(value) &&
     Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue964(value["kind"]) &&
+    EventSubscribeSseValue965(value["kind"]) &&
     Object.hasOwn(value, "relativePath") &&
     EventSubscribeSseValue5(value["relativePath"]) &&
     Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue965(value["target"])) &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue966(value["target"])) &&
     Object.hasOwn(value, "source") &&
-    EventSubscribeSseValue966(value["source"]) &&
+    EventSubscribeSseValue967(value["source"]) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue112(value["id"])
   )
 }
 
-function EventSubscribeSseValue955(value: unknown): boolean {
-  return EventSubscribeSseValue956(value) || EventSubscribeSseValue963(value)
-}
-
-function EventSubscribeSseValue968(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue964(value["kind"]) &&
-    Object.hasOwn(value, "relativePath") &&
-    EventSubscribeSseValue5(value["relativePath"]) &&
-    Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue965(value["target"]))
-  )
-}
-
-function EventSubscribeSseValue967(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue968)
-}
-
-function EventSubscribeSseValue971(value: unknown): boolean {
-  return value === "workflow"
-}
-
-function EventSubscribeSseValue972(value: unknown): boolean {
-  return false
-}
-
-function EventSubscribeSseValue970(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue971(value["kind"]) &&
-    Object.hasOwn(value, "relativePath") &&
-    EventSubscribeSseValue5(value["relativePath"]) &&
-    Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue972(value["target"]))
-  )
+function EventSubscribeSseValue956(value: unknown): boolean {
+  return EventSubscribeSseValue957(value) || EventSubscribeSseValue964(value)
 }
 
 function EventSubscribeSseValue969(value: unknown): boolean {
-  return EventSubscribeSseValue970(value) || EventSubscribeSseValue726(value)
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue965(value["kind"]) &&
+    Object.hasOwn(value, "relativePath") &&
+    EventSubscribeSseValue5(value["relativePath"]) &&
+    Object.hasOwn(value, "revision") &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue966(value["target"]))
+  )
 }
 
-function EventSubscribeSseValue977(value: unknown): boolean {
-  return value === "prompt"
+function EventSubscribeSseValue968(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue969)
 }
 
-function EventSubscribeSseValue980(value: unknown): boolean {
-  return value === "project"
+function EventSubscribeSseValue972(value: unknown): boolean {
+  return value === "workflow"
 }
 
-function EventSubscribeSseValue981(value: unknown): boolean {
-  return value === "global"
+function EventSubscribeSseValue973(value: unknown): boolean {
+  return false
 }
 
-function EventSubscribeSseValue982(value: unknown): boolean {
-  return value === "location"
+function EventSubscribeSseValue971(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue972(value["kind"]) &&
+    Object.hasOwn(value, "relativePath") &&
+    EventSubscribeSseValue5(value["relativePath"]) &&
+    Object.hasOwn(value, "revision") &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue973(value["target"]))
+  )
 }
 
-function EventSubscribeSseValue979(value: unknown): boolean {
-  return EventSubscribeSseValue980(value) || EventSubscribeSseValue981(value) || EventSubscribeSseValue982(value)
+function EventSubscribeSseValue970(value: unknown): boolean {
+  return EventSubscribeSseValue971(value) || EventSubscribeSseValue726(value)
 }
 
 function EventSubscribeSseValue978(value: unknown): boolean {
+  return value === "prompt"
+}
+
+function EventSubscribeSseValue981(value: unknown): boolean {
+  return value === "project"
+}
+
+function EventSubscribeSseValue982(value: unknown): boolean {
+  return value === "global"
+}
+
+function EventSubscribeSseValue983(value: unknown): boolean {
+  return value === "location"
+}
+
+function EventSubscribeSseValue980(value: unknown): boolean {
+  return EventSubscribeSseValue981(value) || EventSubscribeSseValue982(value) || EventSubscribeSseValue983(value)
+}
+
+function EventSubscribeSseValue979(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "scope") &&
-    EventSubscribeSseValue979(value["scope"]) &&
+    EventSubscribeSseValue980(value["scope"]) &&
     Object.hasOwn(value, "root") &&
     EventSubscribeSseValue9(value["root"])
   )
 }
 
+function EventSubscribeSseValue977(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue978(value["kind"]) &&
+    Object.hasOwn(value, "relativePath") &&
+    EventSubscribeSseValue5(value["relativePath"]) &&
+    Object.hasOwn(value, "revision") &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue979(value["target"]))
+  )
+}
+
 function EventSubscribeSseValue976(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue977(value["kind"]) &&
-    Object.hasOwn(value, "relativePath") &&
-    EventSubscribeSseValue5(value["relativePath"]) &&
-    Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue978(value["target"]))
-  )
-}
-
-function EventSubscribeSseValue975(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue976)
-}
-
-function EventSubscribeSseValue985(value: unknown): boolean {
-  return value === "skill"
-}
-
-function EventSubscribeSseValue984(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue985(value["kind"]) &&
-    Object.hasOwn(value, "relativePath") &&
-    EventSubscribeSseValue5(value["relativePath"]) &&
-    Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue978(value["target"]))
-  )
-}
-
-function EventSubscribeSseValue983(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue984)
-}
-
-function EventSubscribeSseValue988(value: unknown): boolean {
-  return value === "command"
-}
-
-function EventSubscribeSseValue987(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue988(value["kind"]) &&
-    Object.hasOwn(value, "relativePath") &&
-    EventSubscribeSseValue5(value["relativePath"]) &&
-    Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue954(value["revision"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue978(value["target"]))
-  )
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue977)
 }
 
 function EventSubscribeSseValue986(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue987)
+  return value === "skill"
+}
+
+function EventSubscribeSseValue985(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue986(value["kind"]) &&
+    Object.hasOwn(value, "relativePath") &&
+    EventSubscribeSseValue5(value["relativePath"]) &&
+    Object.hasOwn(value, "revision") &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue979(value["target"]))
+  )
+}
+
+function EventSubscribeSseValue984(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue985)
+}
+
+function EventSubscribeSseValue989(value: unknown): boolean {
+  return value === "command"
+}
+
+function EventSubscribeSseValue988(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue989(value["kind"]) &&
+    Object.hasOwn(value, "relativePath") &&
+    EventSubscribeSseValue5(value["relativePath"]) &&
+    Object.hasOwn(value, "revision") &&
+    EventSubscribeSseValue955(value["revision"]) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue979(value["target"]))
+  )
+}
+
+function EventSubscribeSseValue987(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue988)
+}
+
+function EventSubscribeSseValue975(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "prompts") &&
+    EventSubscribeSseValue976(value["prompts"]) &&
+    Object.hasOwn(value, "skills") &&
+    EventSubscribeSseValue984(value["skills"]) &&
+    (!Object.hasOwn(value, "commands") || EventSubscribeSseValue987(value["commands"]))
+  )
 }
 
 function EventSubscribeSseValue974(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.hasOwn(value, "prompts") &&
-    EventSubscribeSseValue975(value["prompts"]) &&
-    Object.hasOwn(value, "skills") &&
-    EventSubscribeSseValue983(value["skills"]) &&
-    (!Object.hasOwn(value, "commands") || EventSubscribeSseValue986(value["commands"]))
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue975(item))
   )
-}
-
-function EventSubscribeSseValue973(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue974(item))
-  )
-}
-
-function EventSubscribeSseValue989(value: unknown): boolean {
-  return value === "native"
 }
 
 function EventSubscribeSseValue990(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
-}
-
-function EventSubscribeSseValue951(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "source") &&
-    EventSubscribeSseValue952(value["source"]) &&
-    (!Object.hasOwn(value, "profilePath") || EventSubscribeSseValue725(value["profilePath"])) &&
-    (!Object.hasOwn(value, "profileRevision") || EventSubscribeSseValue953(value["profileRevision"])) &&
-    (!Object.hasOwn(value, "root") || EventSubscribeSseValue955(value["root"])) &&
-    Object.hasOwn(value, "agents") &&
-    EventSubscribeSseValue967(value["agents"]) &&
-    (!Object.hasOwn(value, "workflow") || EventSubscribeSseValue969(value["workflow"])) &&
-    Object.hasOwn(value, "bindings") &&
-    EventSubscribeSseValue973(value["bindings"]) &&
-    Object.hasOwn(value, "presentation") &&
-    EventSubscribeSseValue989(value["presentation"]) &&
-    Object.hasOwn(value, "requestedCapabilities") &&
-    EventSubscribeSseValue990(value["requestedCapabilities"])
-  )
-}
-
-function EventSubscribeSseValue992(value: unknown): boolean {
-  return value === "profile"
+  return value === "native"
 }
 
 function EventSubscribeSseValue991(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
+}
+
+function EventSubscribeSseValue952(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "source") &&
-    EventSubscribeSseValue992(value["source"]) &&
-    Object.hasOwn(value, "profilePath") &&
-    EventSubscribeSseValue5(value["profilePath"]) &&
-    Object.hasOwn(value, "profileRevision") &&
-    EventSubscribeSseValue954(value["profileRevision"])
+    EventSubscribeSseValue953(value["source"]) &&
+    (!Object.hasOwn(value, "profilePath") || EventSubscribeSseValue725(value["profilePath"])) &&
+    (!Object.hasOwn(value, "profileRevision") || EventSubscribeSseValue954(value["profileRevision"])) &&
+    (!Object.hasOwn(value, "root") || EventSubscribeSseValue956(value["root"])) &&
+    Object.hasOwn(value, "agents") &&
+    EventSubscribeSseValue968(value["agents"]) &&
+    (!Object.hasOwn(value, "workflow") || EventSubscribeSseValue970(value["workflow"])) &&
+    Object.hasOwn(value, "bindings") &&
+    EventSubscribeSseValue974(value["bindings"]) &&
+    Object.hasOwn(value, "presentation") &&
+    EventSubscribeSseValue990(value["presentation"]) &&
+    Object.hasOwn(value, "requestedCapabilities") &&
+    EventSubscribeSseValue991(value["requestedCapabilities"])
   )
 }
 
-function EventSubscribeSseValue950(value: unknown): boolean {
-  return EventSubscribeSseValue951(value) || EventSubscribeSseValue991(value)
+function EventSubscribeSseValue993(value: unknown): boolean {
+  return value === "profile"
 }
 
-function EventSubscribeSseValue993(value: unknown): boolean {
+function EventSubscribeSseValue992(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "source") &&
+    EventSubscribeSseValue993(value["source"]) &&
+    Object.hasOwn(value, "profilePath") &&
+    EventSubscribeSseValue5(value["profilePath"]) &&
+    Object.hasOwn(value, "profileRevision") &&
+    EventSubscribeSseValue955(value["profileRevision"])
+  )
+}
+
+function EventSubscribeSseValue951(value: unknown): boolean {
+  return EventSubscribeSseValue952(value) || EventSubscribeSseValue992(value)
+}
+
+function EventSubscribeSseValue994(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue947(value: unknown): boolean {
+function EventSubscribeSseValue948(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue948(value["type"]) &&
+    EventSubscribeSseValue949(value["type"]) &&
     Object.hasOwn(value, "mode") &&
-    EventSubscribeSseValue949(value["mode"]) &&
+    EventSubscribeSseValue950(value["mode"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     (!Object.hasOwn(value, "agent") || EventSubscribeSseValue73(value["agent"])) &&
     (!Object.hasOwn(value, "model") || EventSubscribeSseValue74(value["model"])) &&
     (!Object.hasOwn(value, "executorPreference") || EventSubscribeSseValue132(value["executorPreference"])) &&
-    (!Object.hasOwn(value, "composition") || EventSubscribeSseValue950(value["composition"])) &&
+    (!Object.hasOwn(value, "composition") || EventSubscribeSseValue951(value["composition"])) &&
     (!Object.hasOwn(value, "expectedPlanDigest") || EventSubscribeSseValue823(value["expectedPlanDigest"])) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue993(value["title"]))
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue994(value["title"]))
   )
 }
 
-function EventSubscribeSseValue945(value: unknown): boolean {
+function EventSubscribeSseValue946(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "policy") &&
-    EventSubscribeSseValue946(value["policy"]) &&
+    EventSubscribeSseValue947(value["policy"]) &&
     Object.hasOwn(value, "template") &&
-    EventSubscribeSseValue947(value["template"])
+    EventSubscribeSseValue948(value["template"])
   )
 }
 
-function EventSubscribeSseValue995(value: unknown): boolean {
+function EventSubscribeSseValue996(value: unknown): boolean {
   return value === "new"
 }
 
-function EventSubscribeSseValue994(value: unknown): boolean {
+function EventSubscribeSseValue995(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "policy") &&
-    EventSubscribeSseValue995(value["policy"]) &&
+    EventSubscribeSseValue996(value["policy"]) &&
     Object.hasOwn(value, "template") &&
-    EventSubscribeSseValue947(value["template"])
+    EventSubscribeSseValue948(value["template"])
   )
 }
 
-function EventSubscribeSseValue997(value: unknown): boolean {
+function EventSubscribeSseValue998(value: unknown): boolean {
   return value === "goal"
 }
 
-function EventSubscribeSseValue998(value: unknown): boolean {
+function EventSubscribeSseValue999(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "goalRevision") &&
@@ -17035,117 +17040,117 @@ function EventSubscribeSseValue998(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue996(value: unknown): boolean {
+function EventSubscribeSseValue997(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "policy") &&
-    EventSubscribeSseValue997(value["policy"]) &&
+    EventSubscribeSseValue998(value["policy"]) &&
     Object.hasOwn(value, "goalID") &&
     EventSubscribeSseValue5(value["goalID"]) &&
-    (!Object.hasOwn(value, "resumeAuthorization") || EventSubscribeSseValue998(value["resumeAuthorization"]))
+    (!Object.hasOwn(value, "resumeAuthorization") || EventSubscribeSseValue999(value["resumeAuthorization"]))
   )
 }
 
-function EventSubscribeSseValue1000(value: unknown): boolean {
+function EventSubscribeSseValue1001(value: unknown): boolean {
   return value === "legacy_child"
 }
 
-function EventSubscribeSseValue999(value: unknown): boolean {
+function EventSubscribeSseValue1000(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "policy") &&
-    EventSubscribeSseValue1000(value["policy"]) &&
+    EventSubscribeSseValue1001(value["policy"]) &&
     (!Object.hasOwn(value, "agentID") || EventSubscribeSseValue73(value["agentID"]))
   )
 }
 
-function EventSubscribeSseValue942(value: unknown): boolean {
+function EventSubscribeSseValue943(value: unknown): boolean {
   return (
-    EventSubscribeSseValue943(value) ||
-    EventSubscribeSseValue945(value) ||
-    EventSubscribeSseValue994(value) ||
-    EventSubscribeSseValue996(value) ||
-    EventSubscribeSseValue999(value)
+    EventSubscribeSseValue944(value) ||
+    EventSubscribeSseValue946(value) ||
+    EventSubscribeSseValue995(value) ||
+    EventSubscribeSseValue997(value) ||
+    EventSubscribeSseValue1000(value)
   )
-}
-
-function EventSubscribeSseValue1003(value: unknown): boolean {
-  return value === "queue"
 }
 
 function EventSubscribeSseValue1004(value: unknown): boolean {
-  return value === "steer"
-}
-
-function EventSubscribeSseValue1002(value: unknown): boolean {
-  return EventSubscribeSseValue1003(value) || EventSubscribeSseValue1004(value)
-}
-
-function EventSubscribeSseValue1006(value: unknown): boolean {
-  return value === "catch_up"
-}
-
-function EventSubscribeSseValue1007(value: unknown): boolean {
-  return value === "skip"
+  return value === "queue"
 }
 
 function EventSubscribeSseValue1005(value: unknown): boolean {
-  return EventSubscribeSseValue1006(value) || EventSubscribeSseValue1007(value)
+  return value === "steer"
 }
 
-function EventSubscribeSseValue1001(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delivery") &&
-    EventSubscribeSseValue1002(value["delivery"]) &&
-    Object.hasOwn(value, "missed") &&
-    EventSubscribeSseValue1005(value["missed"])
-  )
+function EventSubscribeSseValue1003(value: unknown): boolean {
+  return EventSubscribeSseValue1004(value) || EventSubscribeSseValue1005(value)
+}
+
+function EventSubscribeSseValue1007(value: unknown): boolean {
+  return value === "catch_up"
 }
 
 function EventSubscribeSseValue1008(value: unknown): boolean {
-  return typeof value === "string"
+  return value === "skip"
 }
 
-function EventSubscribeSseValue1010(value: unknown): boolean {
-  return value === "pending"
+function EventSubscribeSseValue1006(value: unknown): boolean {
+  return EventSubscribeSseValue1007(value) || EventSubscribeSseValue1008(value)
 }
 
-function EventSubscribeSseValue1011(value: unknown): boolean {
-  return value === "paused"
-}
-
-function EventSubscribeSseValue1012(value: unknown): boolean {
-  return value === "completed"
-}
-
-function EventSubscribeSseValue1013(value: unknown): boolean {
-  return value === "cancelled"
-}
-
-function EventSubscribeSseValue1014(value: unknown): boolean {
-  return value === "failed"
-}
-
-function EventSubscribeSseValue1009(value: unknown): boolean {
+function EventSubscribeSseValue1002(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1010(value) ||
-    EventSubscribeSseValue1011(value) ||
-    EventSubscribeSseValue1012(value) ||
-    EventSubscribeSseValue1013(value) ||
-    EventSubscribeSseValue1014(value)
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delivery") &&
+    EventSubscribeSseValue1003(value["delivery"]) &&
+    Object.hasOwn(value, "missed") &&
+    EventSubscribeSseValue1006(value["missed"])
   )
 }
 
+function EventSubscribeSseValue1009(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1011(value: unknown): boolean {
+  return value === "pending"
+}
+
+function EventSubscribeSseValue1012(value: unknown): boolean {
+  return value === "paused"
+}
+
+function EventSubscribeSseValue1013(value: unknown): boolean {
+  return value === "completed"
+}
+
+function EventSubscribeSseValue1014(value: unknown): boolean {
+  return value === "cancelled"
+}
+
 function EventSubscribeSseValue1015(value: unknown): boolean {
-  return typeof value === "number"
+  return value === "failed"
+}
+
+function EventSubscribeSseValue1010(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1011(value) ||
+    EventSubscribeSseValue1012(value) ||
+    EventSubscribeSseValue1013(value) ||
+    EventSubscribeSseValue1014(value) ||
+    EventSubscribeSseValue1015(value)
+  )
 }
 
 function EventSubscribeSseValue1016(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && value.startsWith("sco_")
+  return typeof value === "number"
 }
 
 function EventSubscribeSseValue1017(value: unknown): boolean {
+  return typeof value === "string" && typeof value === "string" && value.startsWith("sco_")
+}
+
+function EventSubscribeSseValue1018(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "code") &&
@@ -17155,7 +17160,7 @@ function EventSubscribeSseValue1017(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue934(value: unknown): boolean {
+function EventSubscribeSseValue935(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
@@ -17163,27 +17168,27 @@ function EventSubscribeSseValue934(value: unknown): boolean {
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue935(value["kind"]) &&
+    EventSubscribeSseValue936(value["kind"]) &&
     Object.hasOwn(value, "content") &&
     EventSubscribeSseValue5(value["content"]) &&
     Object.hasOwn(value, "dueAt") &&
     EventSubscribeSseValue918(value["dueAt"]) &&
-    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue940(value["recurrence"])) &&
+    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue941(value["recurrence"])) &&
     Object.hasOwn(value, "timezone") &&
     EventSubscribeSseValue5(value["timezone"]) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue942(value["target"])) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue943(value["target"])) &&
     Object.hasOwn(value, "executionPolicy") &&
-    EventSubscribeSseValue1001(value["executionPolicy"]) &&
+    EventSubscribeSseValue1002(value["executionPolicy"]) &&
     (!Object.hasOwn(value, "sourceAgent") || EventSubscribeSseValue73(value["sourceAgent"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1008(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1009(value["taskID"])) &&
     Object.hasOwn(value, "revision") &&
     EventSubscribeSseValue309(value["revision"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1009(value["status"]) &&
-    (!Object.hasOwn(value, "nextDueAt") || EventSubscribeSseValue1015(value["nextDueAt"])) &&
-    (!Object.hasOwn(value, "activeOccurrenceID") || EventSubscribeSseValue1016(value["activeOccurrenceID"])) &&
+    EventSubscribeSseValue1010(value["status"]) &&
+    (!Object.hasOwn(value, "nextDueAt") || EventSubscribeSseValue1016(value["nextDueAt"])) &&
+    (!Object.hasOwn(value, "activeOccurrenceID") || EventSubscribeSseValue1017(value["activeOccurrenceID"])) &&
     (!Object.hasOwn(value, "boundTargetSessionID") || EventSubscribeSseValue65(value["boundTargetSessionID"])) &&
-    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1017(value["error"])) &&
+    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1018(value["error"])) &&
     Object.hasOwn(value, "createdAt") &&
     EventSubscribeSseValue918(value["createdAt"]) &&
     Object.hasOwn(value, "updatedAt") &&
@@ -17191,90 +17196,89 @@ function EventSubscribeSseValue934(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue933(value: unknown): boolean {
+function EventSubscribeSseValue934(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "rule") &&
-    EventSubscribeSseValue934(value["rule"])
+    EventSubscribeSseValue935(value["rule"])
   )
 }
 
-function EventSubscribeSseValue930(value: unknown): boolean {
+function EventSubscribeSseValue931(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue931(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue932(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue932(value["type"]) &&
+    EventSubscribeSseValue933(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue933(value["data"])
+    EventSubscribeSseValue934(value["data"])
   )
 }
 
-function EventSubscribeSseValue1019(value: unknown): boolean {
+function EventSubscribeSseValue1020(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1020(value: unknown): boolean {
+function EventSubscribeSseValue1021(value: unknown): boolean {
   return value === "schedule.occurrence.updated"
 }
 
-function EventSubscribeSseValue1023(value: unknown): boolean {
+function EventSubscribeSseValue1024(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && value.startsWith("sco_")
 }
 
-function EventSubscribeSseValue1024(value: unknown): boolean {
+function EventSubscribeSseValue1025(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1026(value: unknown): boolean {
+function EventSubscribeSseValue1027(value: unknown): boolean {
   return value === "claimed"
 }
 
-function EventSubscribeSseValue1027(value: unknown): boolean {
+function EventSubscribeSseValue1028(value: unknown): boolean {
   return value === "admitted"
 }
 
-function EventSubscribeSseValue1028(value: unknown): boolean {
+function EventSubscribeSseValue1029(value: unknown): boolean {
   return value === "running"
 }
 
-function EventSubscribeSseValue1029(value: unknown): boolean {
+function EventSubscribeSseValue1030(value: unknown): boolean {
   return value === "completed"
 }
 
-function EventSubscribeSseValue1030(value: unknown): boolean {
+function EventSubscribeSseValue1031(value: unknown): boolean {
   return value === "failed"
 }
 
-function EventSubscribeSseValue1031(value: unknown): boolean {
+function EventSubscribeSseValue1032(value: unknown): boolean {
   return value === "cancelled"
 }
 
-function EventSubscribeSseValue1032(value: unknown): boolean {
+function EventSubscribeSseValue1033(value: unknown): boolean {
   return value === "blocked"
 }
 
-function EventSubscribeSseValue1033(value: unknown): boolean {
+function EventSubscribeSseValue1034(value: unknown): boolean {
   return value === "skipped"
 }
 
-function EventSubscribeSseValue1034(value: unknown): boolean {
+function EventSubscribeSseValue1035(value: unknown): boolean {
   return value === "recovery_required"
 }
 
-function EventSubscribeSseValue1025(value: unknown): boolean {
+function EventSubscribeSseValue1026(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1026(value) ||
     EventSubscribeSseValue1027(value) ||
     EventSubscribeSseValue1028(value) ||
     EventSubscribeSseValue1029(value) ||
@@ -17282,31 +17286,32 @@ function EventSubscribeSseValue1025(value: unknown): boolean {
     EventSubscribeSseValue1031(value) ||
     EventSubscribeSseValue1032(value) ||
     EventSubscribeSseValue1033(value) ||
-    EventSubscribeSseValue1034(value)
+    EventSubscribeSseValue1034(value) ||
+    EventSubscribeSseValue1035(value)
   )
 }
 
-function EventSubscribeSseValue1035(value: unknown): boolean {
+function EventSubscribeSseValue1036(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1036(value: unknown): boolean {
+function EventSubscribeSseValue1037(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1037(value: unknown): boolean {
+function EventSubscribeSseValue1038(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
+}
+
+function EventSubscribeSseValue1040(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1041(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
 }
 
 function EventSubscribeSseValue1039(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1040(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
-}
-
-function EventSubscribeSseValue1038(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "targetSessionID") &&
@@ -17317,12 +17322,12 @@ function EventSubscribeSseValue1038(value: unknown): boolean {
     EventSubscribeSseValue256(value["operationID"]) &&
     Object.hasOwn(value, "admittedAt") &&
     EventSubscribeSseValue918(value["admittedAt"]) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1039(value["taskID"])) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1040(value["taskRevision"]))
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1040(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1041(value["taskRevision"]))
   )
 }
 
-function EventSubscribeSseValue1041(value: unknown): boolean {
+function EventSubscribeSseValue1042(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -17344,47 +17349,43 @@ function EventSubscribeSseValue1041(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1042(value: unknown): boolean {
+function EventSubscribeSseValue1043(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1043(value: unknown): boolean {
+function EventSubscribeSseValue1044(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1045(value: unknown): boolean {
-  return typeof value === "string"
-}
-
 function EventSubscribeSseValue1046(value: unknown): boolean {
-  return typeof value === "number"
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1047(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1044(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    (!Object.hasOwn(value, "owner") || EventSubscribeSseValue1045(value["owner"])) &&
-    (!Object.hasOwn(value, "expiresAt") || EventSubscribeSseValue1046(value["expiresAt"])) &&
-    Object.hasOwn(value, "attempts") &&
-    EventSubscribeSseValue428(value["attempts"]) &&
-    (!Object.hasOwn(value, "nextAttemptAt") || EventSubscribeSseValue1047(value["nextAttemptAt"]))
-  )
+function EventSubscribeSseValue1048(value: unknown): boolean {
+  return typeof value === "number"
 }
 
-function EventSubscribeSseValue1048(value: unknown): boolean {
-  return typeof value === "string"
+function EventSubscribeSseValue1045(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    (!Object.hasOwn(value, "owner") || EventSubscribeSseValue1046(value["owner"])) &&
+    (!Object.hasOwn(value, "expiresAt") || EventSubscribeSseValue1047(value["expiresAt"])) &&
+    Object.hasOwn(value, "attempts") &&
+    EventSubscribeSseValue428(value["attempts"]) &&
+    (!Object.hasOwn(value, "nextAttemptAt") || EventSubscribeSseValue1048(value["nextAttemptAt"]))
+  )
 }
 
 function EventSubscribeSseValue1049(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1051(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue127)
+function EventSubscribeSseValue1050(value: unknown): boolean {
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1052(value: unknown): boolean {
@@ -17392,67 +17393,71 @@ function EventSubscribeSseValue1052(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1053(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && value.startsWith("evt_")
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue127)
 }
 
 function EventSubscribeSseValue1054(value: unknown): boolean {
-  return typeof value === "string"
+  return typeof value === "string" && typeof value === "string" && value.startsWith("evt_")
 }
 
 function EventSubscribeSseValue1055(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1056(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && new RegExp("^[a-f0-9]{64}$", "").test(value)
 }
 
-function EventSubscribeSseValue1050(value: unknown): boolean {
+function EventSubscribeSseValue1051(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "inputID") &&
     EventSubscribeSseValue127(value["inputID"]) &&
-    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1051(value["messageIDs"])) &&
-    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1052(value["sharedInputs"])) &&
-    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1053(value["resultEventID"])) &&
-    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1054(value["text"])) &&
-    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1055(value["digest"]))
+    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1052(value["messageIDs"])) &&
+    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1053(value["sharedInputs"])) &&
+    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1054(value["resultEventID"])) &&
+    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1055(value["text"])) &&
+    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1056(value["digest"]))
   )
-}
-
-function EventSubscribeSseValue1056(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1058(value: unknown): boolean {
-  return value === "pending"
-}
-
-function EventSubscribeSseValue1059(value: unknown): boolean {
-  return value === "completed"
-}
-
-function EventSubscribeSseValue1060(value: unknown): boolean {
-  return value === "conflict"
-}
-
-function EventSubscribeSseValue1061(value: unknown): boolean {
-  return value === "cancelled"
-}
-
-function EventSubscribeSseValue1062(value: unknown): boolean {
-  return value === "unavailable"
 }
 
 function EventSubscribeSseValue1057(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1058(value) ||
-    EventSubscribeSseValue1059(value) ||
-    EventSubscribeSseValue1060(value) ||
-    EventSubscribeSseValue1061(value) ||
-    EventSubscribeSseValue1062(value)
-  )
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1059(value: unknown): boolean {
+  return value === "pending"
+}
+
+function EventSubscribeSseValue1060(value: unknown): boolean {
+  return value === "completed"
+}
+
+function EventSubscribeSseValue1061(value: unknown): boolean {
+  return value === "conflict"
+}
+
+function EventSubscribeSseValue1062(value: unknown): boolean {
+  return value === "cancelled"
 }
 
 function EventSubscribeSseValue1063(value: unknown): boolean {
+  return value === "unavailable"
+}
+
+function EventSubscribeSseValue1058(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1059(value) ||
+    EventSubscribeSseValue1060(value) ||
+    EventSubscribeSseValue1061(value) ||
+    EventSubscribeSseValue1062(value) ||
+    EventSubscribeSseValue1063(value)
+  )
+}
+
+function EventSubscribeSseValue1064(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "code") &&
@@ -17462,15 +17467,15 @@ function EventSubscribeSseValue1063(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1064(value: unknown): boolean {
+function EventSubscribeSseValue1065(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1022(value: unknown): boolean {
+function EventSubscribeSseValue1023(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1023(value["id"]) &&
+    EventSubscribeSseValue1024(value["id"]) &&
     Object.hasOwn(value, "scheduleID") &&
     EventSubscribeSseValue906(value["scheduleID"]) &&
     Object.hasOwn(value, "sessionID") &&
@@ -17478,7 +17483,7 @@ function EventSubscribeSseValue1022(value: unknown): boolean {
     Object.hasOwn(value, "ruleRevision") &&
     EventSubscribeSseValue309(value["ruleRevision"]) &&
     Object.hasOwn(value, "snapshot") &&
-    EventSubscribeSseValue934(value["snapshot"]) &&
+    EventSubscribeSseValue935(value["snapshot"]) &&
     Object.hasOwn(value, "scheduledAt") &&
     EventSubscribeSseValue918(value["scheduledAt"]) &&
     Object.hasOwn(value, "claimedAt") &&
@@ -17487,31 +17492,31 @@ function EventSubscribeSseValue1022(value: unknown): boolean {
     EventSubscribeSseValue5(value["claimOwner"]) &&
     Object.hasOwn(value, "caughtUp") &&
     EventSubscribeSseValue247(value["caughtUp"]) &&
-    (!Object.hasOwn(value, "missedUntil") || EventSubscribeSseValue1024(value["missedUntil"])) &&
+    (!Object.hasOwn(value, "missedUntil") || EventSubscribeSseValue1025(value["missedUntil"])) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1025(value["status"]) &&
-    (!Object.hasOwn(value, "cancelRequested") || EventSubscribeSseValue1035(value["cancelRequested"])) &&
+    EventSubscribeSseValue1026(value["status"]) &&
+    (!Object.hasOwn(value, "cancelRequested") || EventSubscribeSseValue1036(value["cancelRequested"])) &&
     Object.hasOwn(value, "inputID") &&
     EventSubscribeSseValue127(value["inputID"]) &&
     Object.hasOwn(value, "operationID") &&
     EventSubscribeSseValue256(value["operationID"]) &&
     (!Object.hasOwn(value, "targetSessionID") || EventSubscribeSseValue65(value["targetSessionID"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1036(value["taskID"])) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1037(value["taskRevision"])) &&
-    (!Object.hasOwn(value, "admission") || EventSubscribeSseValue1038(value["admission"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1037(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1038(value["taskRevision"])) &&
+    (!Object.hasOwn(value, "admission") || EventSubscribeSseValue1039(value["admission"])) &&
     (!Object.hasOwn(value, "actorAgent") || EventSubscribeSseValue73(value["actorAgent"])) &&
-    (!Object.hasOwn(value, "receipt") || EventSubscribeSseValue1041(value["receipt"])) &&
-    (!Object.hasOwn(value, "deliveryKey") || EventSubscribeSseValue1042(value["deliveryKey"])) &&
-    (!Object.hasOwn(value, "legacyDelivery") || EventSubscribeSseValue1043(value["legacyDelivery"])) &&
-    (!Object.hasOwn(value, "legacyClaim") || EventSubscribeSseValue1044(value["legacyClaim"])) &&
-    (!Object.hasOwn(value, "goalID") || EventSubscribeSseValue1048(value["goalID"])) &&
-    (!Object.hasOwn(value, "roundID") || EventSubscribeSseValue1049(value["roundID"])) &&
+    (!Object.hasOwn(value, "receipt") || EventSubscribeSseValue1042(value["receipt"])) &&
+    (!Object.hasOwn(value, "deliveryKey") || EventSubscribeSseValue1043(value["deliveryKey"])) &&
+    (!Object.hasOwn(value, "legacyDelivery") || EventSubscribeSseValue1044(value["legacyDelivery"])) &&
+    (!Object.hasOwn(value, "legacyClaim") || EventSubscribeSseValue1045(value["legacyClaim"])) &&
+    (!Object.hasOwn(value, "goalID") || EventSubscribeSseValue1049(value["goalID"])) &&
+    (!Object.hasOwn(value, "roundID") || EventSubscribeSseValue1050(value["roundID"])) &&
     (!Object.hasOwn(value, "goalInputID") || EventSubscribeSseValue356(value["goalInputID"])) &&
-    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1050(value["result"])) &&
-    (!Object.hasOwn(value, "output") || EventSubscribeSseValue1056(value["output"])) &&
-    (!Object.hasOwn(value, "sourceSettlement") || EventSubscribeSseValue1057(value["sourceSettlement"])) &&
-    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1063(value["error"])) &&
-    (!Object.hasOwn(value, "completedAt") || EventSubscribeSseValue1064(value["completedAt"])) &&
+    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1051(value["result"])) &&
+    (!Object.hasOwn(value, "output") || EventSubscribeSseValue1057(value["output"])) &&
+    (!Object.hasOwn(value, "sourceSettlement") || EventSubscribeSseValue1058(value["sourceSettlement"])) &&
+    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1064(value["error"])) &&
+    (!Object.hasOwn(value, "completedAt") || EventSubscribeSseValue1065(value["completedAt"])) &&
     Object.hasOwn(value, "createdAt") &&
     EventSubscribeSseValue918(value["createdAt"]) &&
     Object.hasOwn(value, "updatedAt") &&
@@ -17519,103 +17524,103 @@ function EventSubscribeSseValue1022(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1021(value: unknown): boolean {
+function EventSubscribeSseValue1022(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "occurrence") &&
-    EventSubscribeSseValue1022(value["occurrence"])
+    EventSubscribeSseValue1023(value["occurrence"])
   )
 }
 
-function EventSubscribeSseValue1018(value: unknown): boolean {
+function EventSubscribeSseValue1019(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1019(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1020(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1020(value["type"]) &&
+    EventSubscribeSseValue1021(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1021(value["data"])
+    EventSubscribeSseValue1022(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1067(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1068(value: unknown): boolean {
+  return value === "schedule.rule.created"
+}
+
+function EventSubscribeSseValue1070(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1069(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1070(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1071(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "sessionID") &&
+    EventSubscribeSseValue61(value["sessionID"]) &&
+    Object.hasOwn(value, "rule") &&
+    EventSubscribeSseValue935(value["rule"])
   )
 }
 
 function EventSubscribeSseValue1066(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1067(value: unknown): boolean {
-  return value === "schedule.rule.created"
-}
-
-function EventSubscribeSseValue1069(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1068(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1069(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1070(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue61(value["sessionID"]) &&
-    Object.hasOwn(value, "rule") &&
-    EventSubscribeSseValue934(value["rule"])
-  )
-}
-
-function EventSubscribeSseValue1065(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1066(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1067(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1067(value["type"]) &&
+    EventSubscribeSseValue1068(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1068(value["durable"]) &&
+    EventSubscribeSseValue1069(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1070(value["data"])
+    EventSubscribeSseValue1071(value["data"])
   )
 }
 
-function EventSubscribeSseValue1072(value: unknown): boolean {
+function EventSubscribeSseValue1073(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1073(value: unknown): boolean {
+function EventSubscribeSseValue1074(value: unknown): boolean {
   return value === "schedule.rule.changed"
 }
 
-function EventSubscribeSseValue1075(value: unknown): boolean {
+function EventSubscribeSseValue1076(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1074(value: unknown): boolean {
+function EventSubscribeSseValue1075(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -17623,88 +17628,88 @@ function EventSubscribeSseValue1074(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1075(value["version"])
+    EventSubscribeSseValue1076(value["version"])
   )
 }
 
-function EventSubscribeSseValue1078(value: unknown): boolean {
+function EventSubscribeSseValue1079(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1079(value: unknown): boolean {
+function EventSubscribeSseValue1080(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1081(value: unknown): boolean {
+function EventSubscribeSseValue1082(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "cron") &&
     EventSubscribeSseValue5(value["cron"]) &&
-    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue941(value["timezone"])) &&
+    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue942(value["timezone"])) &&
     Object.hasOwn(value, "enabled") &&
     EventSubscribeSseValue247(value["enabled"])
   )
 }
 
-function EventSubscribeSseValue1080(value: unknown): boolean {
-  return EventSubscribeSseValue1081(value) || EventSubscribeSseValue27(value)
-}
-
-function EventSubscribeSseValue1082(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1084(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue943(value) ||
-    EventSubscribeSseValue945(value) ||
-    EventSubscribeSseValue994(value) ||
-    EventSubscribeSseValue996(value) ||
-    EventSubscribeSseValue999(value)
-  )
+function EventSubscribeSseValue1081(value: unknown): boolean {
+  return EventSubscribeSseValue1082(value) || EventSubscribeSseValue27(value)
 }
 
 function EventSubscribeSseValue1083(value: unknown): boolean {
-  return EventSubscribeSseValue1084(value) || EventSubscribeSseValue27(value)
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1085(value: unknown): boolean {
   return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delivery") &&
-    EventSubscribeSseValue1002(value["delivery"]) &&
-    Object.hasOwn(value, "missed") &&
-    EventSubscribeSseValue1005(value["missed"])
+    EventSubscribeSseValue944(value) ||
+    EventSubscribeSseValue946(value) ||
+    EventSubscribeSseValue995(value) ||
+    EventSubscribeSseValue997(value) ||
+    EventSubscribeSseValue1000(value)
   )
+}
+
+function EventSubscribeSseValue1084(value: unknown): boolean {
+  return EventSubscribeSseValue1085(value) || EventSubscribeSseValue27(value)
 }
 
 function EventSubscribeSseValue1086(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1010(value) ||
-    EventSubscribeSseValue1011(value) ||
-    EventSubscribeSseValue1012(value) ||
-    EventSubscribeSseValue1013(value) ||
-    EventSubscribeSseValue1014(value)
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delivery") &&
+    EventSubscribeSseValue1003(value["delivery"]) &&
+    Object.hasOwn(value, "missed") &&
+    EventSubscribeSseValue1006(value["missed"])
   )
 }
 
 function EventSubscribeSseValue1087(value: unknown): boolean {
-  return EventSubscribeSseValue918(value) || EventSubscribeSseValue27(value)
+  return (
+    EventSubscribeSseValue1011(value) ||
+    EventSubscribeSseValue1012(value) ||
+    EventSubscribeSseValue1013(value) ||
+    EventSubscribeSseValue1014(value) ||
+    EventSubscribeSseValue1015(value)
+  )
 }
 
 function EventSubscribeSseValue1088(value: unknown): boolean {
-  return EventSubscribeSseValue1023(value) || EventSubscribeSseValue27(value)
+  return EventSubscribeSseValue918(value) || EventSubscribeSseValue27(value)
 }
 
 function EventSubscribeSseValue1089(value: unknown): boolean {
-  return EventSubscribeSseValue61(value) || EventSubscribeSseValue27(value)
+  return EventSubscribeSseValue1024(value) || EventSubscribeSseValue27(value)
 }
 
 function EventSubscribeSseValue1090(value: unknown): boolean {
+  return EventSubscribeSseValue61(value) || EventSubscribeSseValue27(value)
+}
+
+function EventSubscribeSseValue1091(value: unknown): boolean {
   return EventSubscribeSseValue5(value) || EventSubscribeSseValue27(value)
 }
 
-function EventSubscribeSseValue1092(value: unknown): boolean {
+function EventSubscribeSseValue1093(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "code") &&
@@ -17714,29 +17719,29 @@ function EventSubscribeSseValue1092(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1091(value: unknown): boolean {
-  return EventSubscribeSseValue1092(value) || EventSubscribeSseValue27(value)
+function EventSubscribeSseValue1092(value: unknown): boolean {
+  return EventSubscribeSseValue1093(value) || EventSubscribeSseValue27(value)
 }
 
-function EventSubscribeSseValue1077(value: unknown): boolean {
+function EventSubscribeSseValue1078(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    (!Object.hasOwn(value, "content") || EventSubscribeSseValue1078(value["content"])) &&
-    (!Object.hasOwn(value, "dueAt") || EventSubscribeSseValue1079(value["dueAt"])) &&
-    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue1080(value["recurrence"])) &&
-    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue1082(value["timezone"])) &&
-    (!Object.hasOwn(value, "target") || EventSubscribeSseValue1083(value["target"])) &&
-    (!Object.hasOwn(value, "executionPolicy") || EventSubscribeSseValue1085(value["executionPolicy"])) &&
-    (!Object.hasOwn(value, "status") || EventSubscribeSseValue1086(value["status"])) &&
-    (!Object.hasOwn(value, "nextDueAt") || EventSubscribeSseValue1087(value["nextDueAt"])) &&
-    (!Object.hasOwn(value, "activeOccurrenceID") || EventSubscribeSseValue1088(value["activeOccurrenceID"])) &&
-    (!Object.hasOwn(value, "boundTargetSessionID") || EventSubscribeSseValue1089(value["boundTargetSessionID"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1090(value["taskID"])) &&
-    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1091(value["error"]))
+    (!Object.hasOwn(value, "content") || EventSubscribeSseValue1079(value["content"])) &&
+    (!Object.hasOwn(value, "dueAt") || EventSubscribeSseValue1080(value["dueAt"])) &&
+    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue1081(value["recurrence"])) &&
+    (!Object.hasOwn(value, "timezone") || EventSubscribeSseValue1083(value["timezone"])) &&
+    (!Object.hasOwn(value, "target") || EventSubscribeSseValue1084(value["target"])) &&
+    (!Object.hasOwn(value, "executionPolicy") || EventSubscribeSseValue1086(value["executionPolicy"])) &&
+    (!Object.hasOwn(value, "status") || EventSubscribeSseValue1087(value["status"])) &&
+    (!Object.hasOwn(value, "nextDueAt") || EventSubscribeSseValue1088(value["nextDueAt"])) &&
+    (!Object.hasOwn(value, "activeOccurrenceID") || EventSubscribeSseValue1089(value["activeOccurrenceID"])) &&
+    (!Object.hasOwn(value, "boundTargetSessionID") || EventSubscribeSseValue1090(value["boundTargetSessionID"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1091(value["taskID"])) &&
+    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1092(value["error"]))
   )
 }
 
-function EventSubscribeSseValue1076(value: unknown): boolean {
+function EventSubscribeSseValue1077(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
@@ -17746,99 +17751,99 @@ function EventSubscribeSseValue1076(value: unknown): boolean {
     Object.hasOwn(value, "revision") &&
     EventSubscribeSseValue309(value["revision"]) &&
     Object.hasOwn(value, "change") &&
-    EventSubscribeSseValue1077(value["change"])
+    EventSubscribeSseValue1078(value["change"])
   )
 }
 
-function EventSubscribeSseValue1071(value: unknown): boolean {
+function EventSubscribeSseValue1072(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1072(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1073(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1073(value["type"]) &&
+    EventSubscribeSseValue1074(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1074(value["durable"]) &&
+    EventSubscribeSseValue1075(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1076(value["data"])
+    EventSubscribeSseValue1077(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1095(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1096(value: unknown): boolean {
+  return value === "schedule.occurrence.claimed"
+}
+
+function EventSubscribeSseValue1098(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1097(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1098(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1099(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "sessionID") &&
+    EventSubscribeSseValue61(value["sessionID"]) &&
+    Object.hasOwn(value, "occurrence") &&
+    EventSubscribeSseValue1023(value["occurrence"])
   )
 }
 
 function EventSubscribeSseValue1094(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1095(value: unknown): boolean {
-  return value === "schedule.occurrence.claimed"
-}
-
-function EventSubscribeSseValue1097(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1096(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1097(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1098(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue61(value["sessionID"]) &&
-    Object.hasOwn(value, "occurrence") &&
-    EventSubscribeSseValue1022(value["occurrence"])
-  )
-}
-
-function EventSubscribeSseValue1093(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1094(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1095(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1095(value["type"]) &&
+    EventSubscribeSseValue1096(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1096(value["durable"]) &&
+    EventSubscribeSseValue1097(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1098(value["data"])
+    EventSubscribeSseValue1099(value["data"])
   )
 }
 
-function EventSubscribeSseValue1100(value: unknown): boolean {
+function EventSubscribeSseValue1101(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1101(value: unknown): boolean {
+function EventSubscribeSseValue1102(value: unknown): boolean {
   return value === "schedule.occurrence.changed"
 }
 
-function EventSubscribeSseValue1103(value: unknown): boolean {
+function EventSubscribeSseValue1104(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1102(value: unknown): boolean {
+function EventSubscribeSseValue1103(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -17846,13 +17851,12 @@ function EventSubscribeSseValue1102(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1103(value["version"])
+    EventSubscribeSseValue1104(value["version"])
   )
 }
 
-function EventSubscribeSseValue1106(value: unknown): boolean {
+function EventSubscribeSseValue1107(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1026(value) ||
     EventSubscribeSseValue1027(value) ||
     EventSubscribeSseValue1028(value) ||
     EventSubscribeSseValue1029(value) ||
@@ -17860,23 +17864,24 @@ function EventSubscribeSseValue1106(value: unknown): boolean {
     EventSubscribeSseValue1031(value) ||
     EventSubscribeSseValue1032(value) ||
     EventSubscribeSseValue1033(value) ||
-    EventSubscribeSseValue1034(value)
+    EventSubscribeSseValue1034(value) ||
+    EventSubscribeSseValue1035(value)
   )
 }
 
-function EventSubscribeSseValue1107(value: unknown): boolean {
+function EventSubscribeSseValue1108(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1108(value: unknown): boolean {
+function EventSubscribeSseValue1109(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1109(value: unknown): boolean {
+function EventSubscribeSseValue1110(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
 }
 
-function EventSubscribeSseValue1110(value: unknown): boolean {
+function EventSubscribeSseValue1111(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "targetSessionID") &&
@@ -17887,12 +17892,12 @@ function EventSubscribeSseValue1110(value: unknown): boolean {
     EventSubscribeSseValue256(value["operationID"]) &&
     Object.hasOwn(value, "admittedAt") &&
     EventSubscribeSseValue918(value["admittedAt"]) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1039(value["taskID"])) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1040(value["taskRevision"]))
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1040(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1041(value["taskRevision"]))
   )
 }
 
-function EventSubscribeSseValue1111(value: unknown): boolean {
+function EventSubscribeSseValue1112(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -17914,224 +17919,220 @@ function EventSubscribeSseValue1111(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1112(value: unknown): boolean {
-  return typeof value === "string"
-}
-
 function EventSubscribeSseValue1113(value: unknown): boolean {
   return typeof value === "string"
 }
 
 function EventSubscribeSseValue1114(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1115(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "inputID") &&
     EventSubscribeSseValue127(value["inputID"]) &&
-    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1051(value["messageIDs"])) &&
-    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1052(value["sharedInputs"])) &&
-    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1053(value["resultEventID"])) &&
-    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1054(value["text"])) &&
-    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1055(value["digest"]))
+    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1052(value["messageIDs"])) &&
+    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1053(value["sharedInputs"])) &&
+    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1054(value["resultEventID"])) &&
+    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1055(value["text"])) &&
+    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1056(value["digest"]))
   )
-}
-
-function EventSubscribeSseValue1115(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1117(value: unknown): boolean {
-  return value === "pending"
-}
-
-function EventSubscribeSseValue1118(value: unknown): boolean {
-  return value === "completed"
-}
-
-function EventSubscribeSseValue1119(value: unknown): boolean {
-  return value === "conflict"
-}
-
-function EventSubscribeSseValue1120(value: unknown): boolean {
-  return value === "cancelled"
-}
-
-function EventSubscribeSseValue1121(value: unknown): boolean {
-  return value === "unavailable"
 }
 
 function EventSubscribeSseValue1116(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1117(value) ||
-    EventSubscribeSseValue1118(value) ||
-    EventSubscribeSseValue1119(value) ||
-    EventSubscribeSseValue1120(value) ||
-    EventSubscribeSseValue1121(value)
-  )
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1118(value: unknown): boolean {
+  return value === "pending"
+}
+
+function EventSubscribeSseValue1119(value: unknown): boolean {
+  return value === "completed"
+}
+
+function EventSubscribeSseValue1120(value: unknown): boolean {
+  return value === "conflict"
+}
+
+function EventSubscribeSseValue1121(value: unknown): boolean {
+  return value === "cancelled"
 }
 
 function EventSubscribeSseValue1122(value: unknown): boolean {
-  return EventSubscribeSseValue1092(value) || EventSubscribeSseValue27(value)
+  return value === "unavailable"
+}
+
+function EventSubscribeSseValue1117(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1118(value) ||
+    EventSubscribeSseValue1119(value) ||
+    EventSubscribeSseValue1120(value) ||
+    EventSubscribeSseValue1121(value) ||
+    EventSubscribeSseValue1122(value)
+  )
 }
 
 function EventSubscribeSseValue1123(value: unknown): boolean {
+  return EventSubscribeSseValue1093(value) || EventSubscribeSseValue27(value)
+}
+
+function EventSubscribeSseValue1124(value: unknown): boolean {
   return typeof value === "number"
+}
+
+function EventSubscribeSseValue1106(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    (!Object.hasOwn(value, "status") || EventSubscribeSseValue1107(value["status"])) &&
+    (!Object.hasOwn(value, "cancelRequested") || EventSubscribeSseValue1108(value["cancelRequested"])) &&
+    (!Object.hasOwn(value, "targetSessionID") || EventSubscribeSseValue65(value["targetSessionID"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1109(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1110(value["taskRevision"])) &&
+    (!Object.hasOwn(value, "admission") || EventSubscribeSseValue1111(value["admission"])) &&
+    (!Object.hasOwn(value, "actorAgent") || EventSubscribeSseValue73(value["actorAgent"])) &&
+    (!Object.hasOwn(value, "receipt") || EventSubscribeSseValue1112(value["receipt"])) &&
+    (!Object.hasOwn(value, "goalID") || EventSubscribeSseValue1113(value["goalID"])) &&
+    (!Object.hasOwn(value, "roundID") || EventSubscribeSseValue1114(value["roundID"])) &&
+    (!Object.hasOwn(value, "goalInputID") || EventSubscribeSseValue356(value["goalInputID"])) &&
+    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1115(value["result"])) &&
+    (!Object.hasOwn(value, "output") || EventSubscribeSseValue1116(value["output"])) &&
+    (!Object.hasOwn(value, "sourceSettlement") || EventSubscribeSseValue1117(value["sourceSettlement"])) &&
+    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1123(value["error"])) &&
+    (!Object.hasOwn(value, "completedAt") || EventSubscribeSseValue1124(value["completedAt"]))
+  )
 }
 
 function EventSubscribeSseValue1105(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    (!Object.hasOwn(value, "status") || EventSubscribeSseValue1106(value["status"])) &&
-    (!Object.hasOwn(value, "cancelRequested") || EventSubscribeSseValue1107(value["cancelRequested"])) &&
-    (!Object.hasOwn(value, "targetSessionID") || EventSubscribeSseValue65(value["targetSessionID"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1108(value["taskID"])) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1109(value["taskRevision"])) &&
-    (!Object.hasOwn(value, "admission") || EventSubscribeSseValue1110(value["admission"])) &&
-    (!Object.hasOwn(value, "actorAgent") || EventSubscribeSseValue73(value["actorAgent"])) &&
-    (!Object.hasOwn(value, "receipt") || EventSubscribeSseValue1111(value["receipt"])) &&
-    (!Object.hasOwn(value, "goalID") || EventSubscribeSseValue1112(value["goalID"])) &&
-    (!Object.hasOwn(value, "roundID") || EventSubscribeSseValue1113(value["roundID"])) &&
-    (!Object.hasOwn(value, "goalInputID") || EventSubscribeSseValue356(value["goalInputID"])) &&
-    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1114(value["result"])) &&
-    (!Object.hasOwn(value, "output") || EventSubscribeSseValue1115(value["output"])) &&
-    (!Object.hasOwn(value, "sourceSettlement") || EventSubscribeSseValue1116(value["sourceSettlement"])) &&
-    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1122(value["error"])) &&
-    (!Object.hasOwn(value, "completedAt") || EventSubscribeSseValue1123(value["completedAt"]))
-  )
-}
-
-function EventSubscribeSseValue1104(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "occurrenceID") &&
-    EventSubscribeSseValue1023(value["occurrenceID"]) &&
+    EventSubscribeSseValue1024(value["occurrenceID"]) &&
     Object.hasOwn(value, "change") &&
-    EventSubscribeSseValue1105(value["change"])
+    EventSubscribeSseValue1106(value["change"])
   )
 }
 
-function EventSubscribeSseValue1099(value: unknown): boolean {
+function EventSubscribeSseValue1100(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1100(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1101(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1101(value["type"]) &&
+    EventSubscribeSseValue1102(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1102(value["durable"]) &&
+    EventSubscribeSseValue1103(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1104(value["data"])
+    EventSubscribeSseValue1105(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1126(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1127(value: unknown): boolean {
+  return value === "filesystem.changed"
+}
+
+function EventSubscribeSseValue1130(value: unknown): boolean {
+  return value === "add"
+}
+
+function EventSubscribeSseValue1131(value: unknown): boolean {
+  return value === "change"
+}
+
+function EventSubscribeSseValue1132(value: unknown): boolean {
+  return value === "unlink"
+}
+
+function EventSubscribeSseValue1129(value: unknown): boolean {
+  return EventSubscribeSseValue1130(value) || EventSubscribeSseValue1131(value) || EventSubscribeSseValue1132(value)
+}
+
+function EventSubscribeSseValue1128(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "file") &&
+    EventSubscribeSseValue5(value["file"]) &&
+    Object.hasOwn(value, "event") &&
+    EventSubscribeSseValue1129(value["event"])
   )
 }
 
 function EventSubscribeSseValue1125(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1126(value: unknown): boolean {
-  return value === "filesystem.changed"
-}
-
-function EventSubscribeSseValue1129(value: unknown): boolean {
-  return value === "add"
-}
-
-function EventSubscribeSseValue1130(value: unknown): boolean {
-  return value === "change"
-}
-
-function EventSubscribeSseValue1131(value: unknown): boolean {
-  return value === "unlink"
-}
-
-function EventSubscribeSseValue1128(value: unknown): boolean {
-  return EventSubscribeSseValue1129(value) || EventSubscribeSseValue1130(value) || EventSubscribeSseValue1131(value)
-}
-
-function EventSubscribeSseValue1127(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "file") &&
-    EventSubscribeSseValue5(value["file"]) &&
-    Object.hasOwn(value, "event") &&
-    EventSubscribeSseValue1128(value["event"])
-  )
-}
-
-function EventSubscribeSseValue1124(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1125(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1126(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1126(value["type"]) &&
+    EventSubscribeSseValue1127(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1127(value["data"])
+    EventSubscribeSseValue1128(value["data"])
   )
+}
+
+function EventSubscribeSseValue1134(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1135(value: unknown): boolean {
+  return value === "reference.updated"
+}
+
+function EventSubscribeSseValue1136(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1133(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1134(value: unknown): boolean {
-  return value === "reference.updated"
-}
-
-function EventSubscribeSseValue1135(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1132(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1133(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1134(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1134(value["type"]) &&
+    EventSubscribeSseValue1135(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1135(value["data"])
+    EventSubscribeSseValue1136(value["data"])
   )
 }
 
-function EventSubscribeSseValue1137(value: unknown): boolean {
+function EventSubscribeSseValue1138(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1138(value: unknown): boolean {
+function EventSubscribeSseValue1139(value: unknown): boolean {
   return value === "permission.asked"
 }
 
-function EventSubscribeSseValue1140(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && value.startsWith("per")
-}
-
 function EventSubscribeSseValue1141(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
+  return typeof value === "string" && typeof value === "string" && value.startsWith("per")
 }
 
 function EventSubscribeSseValue1142(value: unknown): boolean {
@@ -18139,21 +18140,25 @@ function EventSubscribeSseValue1142(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1143(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
+}
+
+function EventSubscribeSseValue1144(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1146(value: unknown): boolean {
+function EventSubscribeSseValue1147(value: unknown): boolean {
   return value === "tool"
 }
 
-function EventSubscribeSseValue1145(value: unknown): boolean {
+function EventSubscribeSseValue1146(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1146(value["type"]) &&
+    EventSubscribeSseValue1147(value["type"]) &&
     Object.hasOwn(value, "messageID") &&
     EventSubscribeSseValue5(value["messageID"]) &&
     Object.hasOwn(value, "id") &&
@@ -18161,15 +18166,15 @@ function EventSubscribeSseValue1145(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1148(value: unknown): boolean {
+function EventSubscribeSseValue1149(value: unknown): boolean {
   return value === "operation"
 }
 
-function EventSubscribeSseValue1147(value: unknown): boolean {
+function EventSubscribeSseValue1148(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1148(value["type"]) &&
+    EventSubscribeSseValue1149(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "operationID") &&
@@ -18177,154 +18182,150 @@ function EventSubscribeSseValue1147(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1144(value: unknown): boolean {
-  return EventSubscribeSseValue1145(value) || EventSubscribeSseValue1147(value)
+function EventSubscribeSseValue1145(value: unknown): boolean {
+  return EventSubscribeSseValue1146(value) || EventSubscribeSseValue1148(value)
 }
 
-function EventSubscribeSseValue1149(value: unknown): boolean {
+function EventSubscribeSseValue1150(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1139(value: unknown): boolean {
+function EventSubscribeSseValue1140(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1140(value["id"]) &&
+    EventSubscribeSseValue1141(value["id"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "action") &&
     EventSubscribeSseValue5(value["action"]) &&
     Object.hasOwn(value, "resources") &&
-    EventSubscribeSseValue1141(value["resources"]) &&
-    (!Object.hasOwn(value, "save") || EventSubscribeSseValue1142(value["save"])) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1143(value["metadata"])) &&
-    (!Object.hasOwn(value, "source") || EventSubscribeSseValue1144(value["source"])) &&
-    (!Object.hasOwn(value, "message") || EventSubscribeSseValue1149(value["message"]))
+    EventSubscribeSseValue1142(value["resources"]) &&
+    (!Object.hasOwn(value, "save") || EventSubscribeSseValue1143(value["save"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1144(value["metadata"])) &&
+    (!Object.hasOwn(value, "source") || EventSubscribeSseValue1145(value["source"])) &&
+    (!Object.hasOwn(value, "message") || EventSubscribeSseValue1150(value["message"]))
   )
 }
 
-function EventSubscribeSseValue1136(value: unknown): boolean {
+function EventSubscribeSseValue1137(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1137(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1138(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1138(value["type"]) &&
+    EventSubscribeSseValue1139(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1139(value["data"])
+    EventSubscribeSseValue1140(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1152(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1153(value: unknown): boolean {
+  return value === "permission.replied"
+}
+
+function EventSubscribeSseValue1156(value: unknown): boolean {
+  return value === "once"
+}
+
+function EventSubscribeSseValue1157(value: unknown): boolean {
+  return value === "always"
+}
+
+function EventSubscribeSseValue1158(value: unknown): boolean {
+  return value === "reject"
+}
+
+function EventSubscribeSseValue1155(value: unknown): boolean {
+  return EventSubscribeSseValue1156(value) || EventSubscribeSseValue1157(value) || EventSubscribeSseValue1158(value)
+}
+
+function EventSubscribeSseValue1154(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "sessionID") &&
+    EventSubscribeSseValue61(value["sessionID"]) &&
+    Object.hasOwn(value, "requestID") &&
+    EventSubscribeSseValue1141(value["requestID"]) &&
+    Object.hasOwn(value, "reply") &&
+    EventSubscribeSseValue1155(value["reply"])
   )
 }
 
 function EventSubscribeSseValue1151(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1152(value: unknown): boolean {
-  return value === "permission.replied"
-}
-
-function EventSubscribeSseValue1155(value: unknown): boolean {
-  return value === "once"
-}
-
-function EventSubscribeSseValue1156(value: unknown): boolean {
-  return value === "always"
-}
-
-function EventSubscribeSseValue1157(value: unknown): boolean {
-  return value === "reject"
-}
-
-function EventSubscribeSseValue1154(value: unknown): boolean {
-  return EventSubscribeSseValue1155(value) || EventSubscribeSseValue1156(value) || EventSubscribeSseValue1157(value)
-}
-
-function EventSubscribeSseValue1153(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue61(value["sessionID"]) &&
-    Object.hasOwn(value, "requestID") &&
-    EventSubscribeSseValue1140(value["requestID"]) &&
-    Object.hasOwn(value, "reply") &&
-    EventSubscribeSseValue1154(value["reply"])
-  )
-}
-
-function EventSubscribeSseValue1150(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1151(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1152(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1152(value["type"]) &&
+    EventSubscribeSseValue1153(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1153(value["data"])
+    EventSubscribeSseValue1154(value["data"])
   )
+}
+
+function EventSubscribeSseValue1160(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1161(value: unknown): boolean {
+  return value === "plugin.updated"
+}
+
+function EventSubscribeSseValue1162(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1159(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1160(value: unknown): boolean {
-  return value === "plugin.updated"
-}
-
-function EventSubscribeSseValue1161(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1158(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1159(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1160(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1160(value["type"]) &&
+    EventSubscribeSseValue1161(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1161(value["data"])
+    EventSubscribeSseValue1162(value["data"])
   )
 }
 
-function EventSubscribeSseValue1163(value: unknown): boolean {
+function EventSubscribeSseValue1164(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1164(value: unknown): boolean {
+function EventSubscribeSseValue1165(value: unknown): boolean {
   return value === "project.updated"
 }
 
-function EventSubscribeSseValue1166(value: unknown): boolean {
+function EventSubscribeSseValue1167(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && new RegExp("^[a-z][a-z0-9._-]*$", "u").test(value)
 }
 
-function EventSubscribeSseValue1167(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1169(value: unknown): boolean {
+function EventSubscribeSseValue1168(value: unknown): boolean {
   return typeof value === "string"
 }
 
@@ -18336,24 +18337,28 @@ function EventSubscribeSseValue1171(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1168(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    (!Object.hasOwn(value, "url") || EventSubscribeSseValue1169(value["url"])) &&
-    (!Object.hasOwn(value, "override") || EventSubscribeSseValue1170(value["override"])) &&
-    (!Object.hasOwn(value, "color") || EventSubscribeSseValue1171(value["color"]))
-  )
-}
-
-function EventSubscribeSseValue1173(value: unknown): boolean {
+function EventSubscribeSseValue1172(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1172(value: unknown): boolean {
-  return isSseRecord(value) && (!Object.hasOwn(value, "start") || EventSubscribeSseValue1173(value["start"]))
+function EventSubscribeSseValue1169(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    (!Object.hasOwn(value, "url") || EventSubscribeSseValue1170(value["url"])) &&
+    (!Object.hasOwn(value, "override") || EventSubscribeSseValue1171(value["override"])) &&
+    (!Object.hasOwn(value, "color") || EventSubscribeSseValue1172(value["color"]))
+  )
 }
 
 function EventSubscribeSseValue1174(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1173(value: unknown): boolean {
+  return isSseRecord(value) && (!Object.hasOwn(value, "start") || EventSubscribeSseValue1174(value["start"]))
+}
+
+function EventSubscribeSseValue1175(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "created") &&
@@ -18365,91 +18370,91 @@ function EventSubscribeSseValue1174(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1175(value: unknown): boolean {
+function EventSubscribeSseValue1176(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
 }
 
-function EventSubscribeSseValue1165(value: unknown): boolean {
+function EventSubscribeSseValue1166(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue62(value["id"]) &&
     Object.hasOwn(value, "canonical") &&
     EventSubscribeSseValue9(value["canonical"]) &&
-    (!Object.hasOwn(value, "vcs") || EventSubscribeSseValue1166(value["vcs"])) &&
-    (!Object.hasOwn(value, "name") || EventSubscribeSseValue1167(value["name"])) &&
-    (!Object.hasOwn(value, "icon") || EventSubscribeSseValue1168(value["icon"])) &&
-    (!Object.hasOwn(value, "commands") || EventSubscribeSseValue1172(value["commands"])) &&
+    (!Object.hasOwn(value, "vcs") || EventSubscribeSseValue1167(value["vcs"])) &&
+    (!Object.hasOwn(value, "name") || EventSubscribeSseValue1168(value["name"])) &&
+    (!Object.hasOwn(value, "icon") || EventSubscribeSseValue1169(value["icon"])) &&
+    (!Object.hasOwn(value, "commands") || EventSubscribeSseValue1173(value["commands"])) &&
     Object.hasOwn(value, "time") &&
-    EventSubscribeSseValue1174(value["time"]) &&
+    EventSubscribeSseValue1175(value["time"]) &&
     Object.hasOwn(value, "sandboxes") &&
-    EventSubscribeSseValue1175(value["sandboxes"])
+    EventSubscribeSseValue1176(value["sandboxes"])
   )
 }
 
-function EventSubscribeSseValue1162(value: unknown): boolean {
+function EventSubscribeSseValue1163(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1163(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1164(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1164(value["type"]) &&
+    EventSubscribeSseValue1165(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1165(value["data"])
+    EventSubscribeSseValue1166(value["data"])
   )
+}
+
+function EventSubscribeSseValue1178(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1179(value: unknown): boolean {
+  return value === "worktree.updated"
+}
+
+function EventSubscribeSseValue1180(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "projectID") && EventSubscribeSseValue62(value["projectID"])
 }
 
 function EventSubscribeSseValue1177(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1178(value: unknown): boolean {
-  return value === "worktree.updated"
-}
-
-function EventSubscribeSseValue1179(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "projectID") && EventSubscribeSseValue62(value["projectID"])
-}
-
-function EventSubscribeSseValue1176(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1177(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1178(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1178(value["type"]) &&
+    EventSubscribeSseValue1179(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1179(value["data"])
+    EventSubscribeSseValue1180(value["data"])
   )
 }
 
-function EventSubscribeSseValue1181(value: unknown): boolean {
+function EventSubscribeSseValue1182(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1182(value: unknown): boolean {
+function EventSubscribeSseValue1183(value: unknown): boolean {
   return value === "worktree.resolved"
 }
 
-function EventSubscribeSseValue1184(value: unknown): boolean {
+function EventSubscribeSseValue1185(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1183(value: unknown): boolean {
+function EventSubscribeSseValue1184(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -18457,15 +18462,15 @@ function EventSubscribeSseValue1183(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1184(value["version"])
+    EventSubscribeSseValue1185(value["version"])
   )
 }
 
-function EventSubscribeSseValue1186(value: unknown): boolean {
+function EventSubscribeSseValue1187(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue62)
 }
 
-function EventSubscribeSseValue1185(value: unknown): boolean {
+function EventSubscribeSseValue1186(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "projectID") &&
@@ -18474,312 +18479,312 @@ function EventSubscribeSseValue1185(value: unknown): boolean {
     EventSubscribeSseValue9(value["directory"]) &&
     Object.hasOwn(value, "previous") &&
     EventSubscribeSseValue62(value["previous"]) &&
-    (!Object.hasOwn(value, "adopted") || EventSubscribeSseValue1186(value["adopted"]))
+    (!Object.hasOwn(value, "adopted") || EventSubscribeSseValue1187(value["adopted"]))
   )
 }
 
-function EventSubscribeSseValue1180(value: unknown): boolean {
+function EventSubscribeSseValue1181(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1181(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1182(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1182(value["type"]) &&
+    EventSubscribeSseValue1183(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1183(value["durable"]) &&
+    EventSubscribeSseValue1184(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1185(value["data"])
+    EventSubscribeSseValue1186(value["data"])
   )
+}
+
+function EventSubscribeSseValue1189(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1190(value: unknown): boolean {
+  return value === "command.updated"
+}
+
+function EventSubscribeSseValue1191(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1188(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1189(value: unknown): boolean {
-  return value === "command.updated"
-}
-
-function EventSubscribeSseValue1190(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1187(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1188(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1189(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1189(value["type"]) &&
+    EventSubscribeSseValue1190(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1190(value["data"])
+    EventSubscribeSseValue1191(value["data"])
   )
+}
+
+function EventSubscribeSseValue1193(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1194(value: unknown): boolean {
+  return value === "config.updated"
+}
+
+function EventSubscribeSseValue1195(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1192(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1193(value: unknown): boolean {
-  return value === "config.updated"
-}
-
-function EventSubscribeSseValue1194(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1191(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1192(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1193(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1193(value["type"]) &&
+    EventSubscribeSseValue1194(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1194(value["data"])
+    EventSubscribeSseValue1195(value["data"])
   )
+}
+
+function EventSubscribeSseValue1197(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1198(value: unknown): boolean {
+  return value === "skill.updated"
+}
+
+function EventSubscribeSseValue1199(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1196(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1197(value: unknown): boolean {
-  return value === "skill.updated"
-}
-
-function EventSubscribeSseValue1198(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1195(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1196(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1197(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1197(value["type"]) &&
+    EventSubscribeSseValue1198(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1198(value["data"])
+    EventSubscribeSseValue1199(value["data"])
   )
 }
 
-function EventSubscribeSseValue1200(value: unknown): boolean {
+function EventSubscribeSseValue1201(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1201(value: unknown): boolean {
+function EventSubscribeSseValue1202(value: unknown): boolean {
   return value === "pty.created"
 }
 
-function EventSubscribeSseValue1204(value: unknown): boolean {
+function EventSubscribeSseValue1205(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && value.startsWith("pty")
 }
 
-function EventSubscribeSseValue1205(value: unknown): boolean {
+function EventSubscribeSseValue1206(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
 }
 
-function EventSubscribeSseValue1207(value: unknown): boolean {
+function EventSubscribeSseValue1208(value: unknown): boolean {
   return value === "running"
 }
 
-function EventSubscribeSseValue1208(value: unknown): boolean {
+function EventSubscribeSseValue1209(value: unknown): boolean {
   return value === "exited"
 }
 
-function EventSubscribeSseValue1206(value: unknown): boolean {
-  return EventSubscribeSseValue1207(value) || EventSubscribeSseValue1208(value)
+function EventSubscribeSseValue1207(value: unknown): boolean {
+  return EventSubscribeSseValue1208(value) || EventSubscribeSseValue1209(value)
 }
 
-function EventSubscribeSseValue1209(value: unknown): boolean {
+function EventSubscribeSseValue1210(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
 }
 
-function EventSubscribeSseValue1203(value: unknown): boolean {
+function EventSubscribeSseValue1204(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1204(value["id"]) &&
+    EventSubscribeSseValue1205(value["id"]) &&
     Object.hasOwn(value, "title") &&
     EventSubscribeSseValue5(value["title"]) &&
     Object.hasOwn(value, "command") &&
     EventSubscribeSseValue5(value["command"]) &&
     Object.hasOwn(value, "args") &&
-    EventSubscribeSseValue1205(value["args"]) &&
+    EventSubscribeSseValue1206(value["args"]) &&
     Object.hasOwn(value, "cwd") &&
     EventSubscribeSseValue5(value["cwd"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1206(value["status"]) &&
+    EventSubscribeSseValue1207(value["status"]) &&
     Object.hasOwn(value, "pid") &&
     EventSubscribeSseValue428(value["pid"]) &&
-    (!Object.hasOwn(value, "exitCode") || EventSubscribeSseValue1209(value["exitCode"]))
+    (!Object.hasOwn(value, "exitCode") || EventSubscribeSseValue1210(value["exitCode"]))
   )
 }
 
-function EventSubscribeSseValue1202(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue1203(value["info"])
+function EventSubscribeSseValue1203(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue1204(value["info"])
 }
 
-function EventSubscribeSseValue1199(value: unknown): boolean {
+function EventSubscribeSseValue1200(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1200(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1201(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1201(value["type"]) &&
+    EventSubscribeSseValue1202(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1202(value["data"])
+    EventSubscribeSseValue1203(value["data"])
   )
+}
+
+function EventSubscribeSseValue1212(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1213(value: unknown): boolean {
+  return value === "pty.updated"
+}
+
+function EventSubscribeSseValue1214(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue1204(value["info"])
 }
 
 function EventSubscribeSseValue1211(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1212(value: unknown): boolean {
-  return value === "pty.updated"
-}
-
-function EventSubscribeSseValue1213(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue1203(value["info"])
-}
-
-function EventSubscribeSseValue1210(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1211(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1212(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1212(value["type"]) &&
+    EventSubscribeSseValue1213(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1213(value["data"])
-  )
-}
-
-function EventSubscribeSseValue1215(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+    EventSubscribeSseValue1214(value["data"])
   )
 }
 
 function EventSubscribeSseValue1216(value: unknown): boolean {
-  return value === "pty.exited"
-}
-
-function EventSubscribeSseValue1217(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1204(value["id"]) &&
-    Object.hasOwn(value, "exitCode") &&
-    EventSubscribeSseValue428(value["exitCode"])
-  )
-}
-
-function EventSubscribeSseValue1214(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1215(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1216(value["type"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1217(value["data"])
-  )
-}
-
-function EventSubscribeSseValue1219(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1220(value: unknown): boolean {
-  return value === "pty.deleted"
-}
-
-function EventSubscribeSseValue1221(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "id") && EventSubscribeSseValue1204(value["id"])
+function EventSubscribeSseValue1217(value: unknown): boolean {
+  return value === "pty.exited"
 }
 
 function EventSubscribeSseValue1218(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1219(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1220(value["type"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1221(value["data"])
+    EventSubscribeSseValue1205(value["id"]) &&
+    Object.hasOwn(value, "exitCode") &&
+    EventSubscribeSseValue428(value["exitCode"])
   )
 }
 
-function EventSubscribeSseValue1223(value: unknown): boolean {
+function EventSubscribeSseValue1215(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1216(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1217(value["type"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1218(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1220(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
+function EventSubscribeSseValue1221(value: unknown): boolean {
+  return value === "pty.deleted"
+}
+
+function EventSubscribeSseValue1222(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "id") && EventSubscribeSseValue1205(value["id"])
+}
+
+function EventSubscribeSseValue1219(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1220(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1221(value["type"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1222(value["data"])
+  )
+}
+
 function EventSubscribeSseValue1224(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1225(value: unknown): boolean {
   return value === "persistent-pty.added"
 }
 
-function EventSubscribeSseValue1227(value: unknown): boolean {
+function EventSubscribeSseValue1228(value: unknown): boolean {
   return EventSubscribeSseValue5(value) || EventSubscribeSseValue27(value)
 }
 
-function EventSubscribeSseValue1228(value: unknown): boolean {
+function EventSubscribeSseValue1229(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "cols") &&
@@ -18789,7 +18794,7 @@ function EventSubscribeSseValue1228(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1229(value: unknown): boolean {
+function EventSubscribeSseValue1230(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "head") &&
@@ -18799,226 +18804,222 @@ function EventSubscribeSseValue1229(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1226(value: unknown): boolean {
+function EventSubscribeSseValue1227(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1204(value["id"]) &&
+    EventSubscribeSseValue1205(value["id"]) &&
     Object.hasOwn(value, "title") &&
     EventSubscribeSseValue5(value["title"]) &&
     Object.hasOwn(value, "command") &&
     EventSubscribeSseValue5(value["command"]) &&
     Object.hasOwn(value, "args") &&
-    EventSubscribeSseValue1205(value["args"]) &&
+    EventSubscribeSseValue1206(value["args"]) &&
     Object.hasOwn(value, "cwd") &&
     EventSubscribeSseValue5(value["cwd"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1206(value["status"]) &&
+    EventSubscribeSseValue1207(value["status"]) &&
     Object.hasOwn(value, "pid") &&
     EventSubscribeSseValue428(value["pid"]) &&
-    (!Object.hasOwn(value, "exitCode") || EventSubscribeSseValue1209(value["exitCode"])) &&
+    (!Object.hasOwn(value, "exitCode") || EventSubscribeSseValue1210(value["exitCode"])) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "foregroundProcess") &&
-    EventSubscribeSseValue1227(value["foregroundProcess"]) &&
+    EventSubscribeSseValue1228(value["foregroundProcess"]) &&
     Object.hasOwn(value, "size") &&
-    EventSubscribeSseValue1228(value["size"]) &&
+    EventSubscribeSseValue1229(value["size"]) &&
     Object.hasOwn(value, "output") &&
-    EventSubscribeSseValue1229(value["output"])
+    EventSubscribeSseValue1230(value["output"])
   )
 }
 
-function EventSubscribeSseValue1225(value: unknown): boolean {
+function EventSubscribeSseValue1226(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "terminal") &&
-    EventSubscribeSseValue1226(value["terminal"])
+    EventSubscribeSseValue1227(value["terminal"])
   )
 }
 
-function EventSubscribeSseValue1222(value: unknown): boolean {
+function EventSubscribeSseValue1223(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1223(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1224(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1224(value["type"]) &&
+    EventSubscribeSseValue1225(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1225(value["data"])
+    EventSubscribeSseValue1226(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1232(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1233(value: unknown): boolean {
+  return value === "persistent-pty.removed"
+}
+
+function EventSubscribeSseValue1234(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "sessionID") &&
+    EventSubscribeSseValue61(value["sessionID"]) &&
+    Object.hasOwn(value, "ptyID") &&
+    EventSubscribeSseValue1205(value["ptyID"])
   )
 }
 
 function EventSubscribeSseValue1231(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1232(value: unknown): boolean {
-  return value === "persistent-pty.removed"
-}
-
-function EventSubscribeSseValue1233(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue61(value["sessionID"]) &&
-    Object.hasOwn(value, "ptyID") &&
-    EventSubscribeSseValue1204(value["ptyID"])
-  )
-}
-
-function EventSubscribeSseValue1230(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1231(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1232(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1232(value["type"]) &&
+    EventSubscribeSseValue1233(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1233(value["data"])
+    EventSubscribeSseValue1234(value["data"])
   )
+}
+
+function EventSubscribeSseValue1236(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1237(value: unknown): boolean {
+  return value === "shell.created"
+}
+
+function EventSubscribeSseValue1238(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue407(value["info"])
 }
 
 function EventSubscribeSseValue1235(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1236(value: unknown): boolean {
-  return value === "shell.created"
-}
-
-function EventSubscribeSseValue1237(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "info") && EventSubscribeSseValue407(value["info"])
-}
-
-function EventSubscribeSseValue1234(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1235(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1236(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1236(value["type"]) &&
+    EventSubscribeSseValue1237(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1237(value["data"])
+    EventSubscribeSseValue1238(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1240(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1241(value: unknown): boolean {
+  return value === "shell.exited"
+}
+
+function EventSubscribeSseValue1243(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value)
+}
+
+function EventSubscribeSseValue1242(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue408(value["id"]) &&
+    (!Object.hasOwn(value, "exit") || EventSubscribeSseValue1243(value["exit"])) &&
+    Object.hasOwn(value, "status") &&
+    EventSubscribeSseValue409(value["status"])
   )
 }
 
 function EventSubscribeSseValue1239(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1240(value: unknown): boolean {
-  return value === "shell.exited"
-}
-
-function EventSubscribeSseValue1242(value: unknown): boolean {
-  return typeof value === "number" && Number.isFinite(value)
-}
-
-function EventSubscribeSseValue1241(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue408(value["id"]) &&
-    (!Object.hasOwn(value, "exit") || EventSubscribeSseValue1242(value["exit"])) &&
-    Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue409(value["status"])
-  )
-}
-
-function EventSubscribeSseValue1238(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1239(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1240(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1240(value["type"]) &&
+    EventSubscribeSseValue1241(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1241(value["data"])
+    EventSubscribeSseValue1242(value["data"])
   )
+}
+
+function EventSubscribeSseValue1245(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1246(value: unknown): boolean {
+  return value === "shell.deleted"
+}
+
+function EventSubscribeSseValue1247(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "id") && EventSubscribeSseValue408(value["id"])
 }
 
 function EventSubscribeSseValue1244(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1245(value: unknown): boolean {
-  return value === "shell.deleted"
-}
-
-function EventSubscribeSseValue1246(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "id") && EventSubscribeSseValue408(value["id"])
-}
-
-function EventSubscribeSseValue1243(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1244(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1245(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1245(value["type"]) &&
+    EventSubscribeSseValue1246(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1246(value["data"])
-  )
-}
-
-function EventSubscribeSseValue1248(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+    EventSubscribeSseValue1247(value["data"])
   )
 }
 
 function EventSubscribeSseValue1249(value: unknown): boolean {
-  return value === "form.created"
-}
-
-function EventSubscribeSseValue1252(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && value.startsWith("frm_")
-}
-
-function EventSubscribeSseValue1253(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1257(value: unknown): boolean {
-  return typeof value === "string"
+function EventSubscribeSseValue1250(value: unknown): boolean {
+  return value === "form.created"
+}
+
+function EventSubscribeSseValue1253(value: unknown): boolean {
+  return typeof value === "string" && typeof value === "string" && value.startsWith("frm_")
+}
+
+function EventSubscribeSseValue1254(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
 }
 
 function EventSubscribeSseValue1258(value: unknown): boolean {
@@ -19026,76 +19027,76 @@ function EventSubscribeSseValue1258(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1259(value: unknown): boolean {
-  return typeof value === "boolean"
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1260(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1264(value: unknown): boolean {
-  return value === "eq"
+function EventSubscribeSseValue1261(value: unknown): boolean {
+  return typeof value === "boolean"
 }
 
 function EventSubscribeSseValue1265(value: unknown): boolean {
-  return value === "neq"
-}
-
-function EventSubscribeSseValue1263(value: unknown): boolean {
-  return EventSubscribeSseValue1264(value) || EventSubscribeSseValue1265(value)
+  return value === "eq"
 }
 
 function EventSubscribeSseValue1266(value: unknown): boolean {
+  return value === "neq"
+}
+
+function EventSubscribeSseValue1264(value: unknown): boolean {
+  return EventSubscribeSseValue1265(value) || EventSubscribeSseValue1266(value)
+}
+
+function EventSubscribeSseValue1267(value: unknown): boolean {
   return EventSubscribeSseValue5(value) || EventSubscribeSseValue918(value) || EventSubscribeSseValue247(value)
 }
 
-function EventSubscribeSseValue1262(value: unknown): boolean {
+function EventSubscribeSseValue1263(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
     Object.hasOwn(value, "op") &&
-    EventSubscribeSseValue1263(value["op"]) &&
+    EventSubscribeSseValue1264(value["op"]) &&
     Object.hasOwn(value, "value") &&
-    EventSubscribeSseValue1266(value["value"])
+    EventSubscribeSseValue1267(value["value"])
   )
 }
 
-function EventSubscribeSseValue1261(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1262)
-}
-
-function EventSubscribeSseValue1267(value: unknown): boolean {
-  return value === "string"
-}
-
-function EventSubscribeSseValue1269(value: unknown): boolean {
-  return value === "email"
-}
-
-function EventSubscribeSseValue1270(value: unknown): boolean {
-  return value === "uri"
-}
-
-function EventSubscribeSseValue1271(value: unknown): boolean {
-  return value === "date"
-}
-
-function EventSubscribeSseValue1272(value: unknown): boolean {
-  return value === "date-time"
+function EventSubscribeSseValue1262(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1263)
 }
 
 function EventSubscribeSseValue1268(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1269(value) ||
-    EventSubscribeSseValue1270(value) ||
-    EventSubscribeSseValue1271(value) ||
-    EventSubscribeSseValue1272(value)
-  )
+  return value === "string"
+}
+
+function EventSubscribeSseValue1270(value: unknown): boolean {
+  return value === "email"
+}
+
+function EventSubscribeSseValue1271(value: unknown): boolean {
+  return value === "uri"
+}
+
+function EventSubscribeSseValue1272(value: unknown): boolean {
+  return value === "date"
 }
 
 function EventSubscribeSseValue1273(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
+  return value === "date-time"
+}
+
+function EventSubscribeSseValue1269(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1270(value) ||
+    EventSubscribeSseValue1271(value) ||
+    EventSubscribeSseValue1272(value) ||
+    EventSubscribeSseValue1273(value)
+  )
 }
 
 function EventSubscribeSseValue1274(value: unknown): boolean {
@@ -19103,7 +19104,7 @@ function EventSubscribeSseValue1274(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1275(value: unknown): boolean {
-  return typeof value === "string"
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
 }
 
 function EventSubscribeSseValue1276(value: unknown): boolean {
@@ -19114,58 +19115,58 @@ function EventSubscribeSseValue1277(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1280(value: unknown): boolean {
+function EventSubscribeSseValue1278(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1279(value: unknown): boolean {
+function EventSubscribeSseValue1281(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1280(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "value") &&
     EventSubscribeSseValue5(value["value"]) &&
     Object.hasOwn(value, "label") &&
     EventSubscribeSseValue5(value["label"]) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1280(value["description"]))
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1281(value["description"]))
   )
 }
 
-function EventSubscribeSseValue1278(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1279)
+function EventSubscribeSseValue1279(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1280)
 }
 
-function EventSubscribeSseValue1281(value: unknown): boolean {
+function EventSubscribeSseValue1282(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1256(value: unknown): boolean {
+function EventSubscribeSseValue1257(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1257(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1258(value["description"])) &&
-    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1259(value["required"])) &&
-    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1260(value["hidden"])) &&
-    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1261(value["when"])) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1258(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1259(value["description"])) &&
+    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1260(value["required"])) &&
+    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1261(value["hidden"])) &&
+    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1262(value["when"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1267(value["type"]) &&
-    (!Object.hasOwn(value, "format") || EventSubscribeSseValue1268(value["format"])) &&
-    (!Object.hasOwn(value, "minLength") || EventSubscribeSseValue1273(value["minLength"])) &&
-    (!Object.hasOwn(value, "maxLength") || EventSubscribeSseValue1274(value["maxLength"])) &&
-    (!Object.hasOwn(value, "pattern") || EventSubscribeSseValue1275(value["pattern"])) &&
-    (!Object.hasOwn(value, "placeholder") || EventSubscribeSseValue1276(value["placeholder"])) &&
-    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1277(value["default"])) &&
-    (!Object.hasOwn(value, "options") || EventSubscribeSseValue1278(value["options"])) &&
-    (!Object.hasOwn(value, "custom") || EventSubscribeSseValue1281(value["custom"]))
+    EventSubscribeSseValue1268(value["type"]) &&
+    (!Object.hasOwn(value, "format") || EventSubscribeSseValue1269(value["format"])) &&
+    (!Object.hasOwn(value, "minLength") || EventSubscribeSseValue1274(value["minLength"])) &&
+    (!Object.hasOwn(value, "maxLength") || EventSubscribeSseValue1275(value["maxLength"])) &&
+    (!Object.hasOwn(value, "pattern") || EventSubscribeSseValue1276(value["pattern"])) &&
+    (!Object.hasOwn(value, "placeholder") || EventSubscribeSseValue1277(value["placeholder"])) &&
+    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1278(value["default"])) &&
+    (!Object.hasOwn(value, "options") || EventSubscribeSseValue1279(value["options"])) &&
+    (!Object.hasOwn(value, "custom") || EventSubscribeSseValue1282(value["custom"]))
   )
 }
 
-function EventSubscribeSseValue1283(value: unknown): boolean {
-  return value === "number"
-}
-
 function EventSubscribeSseValue1284(value: unknown): boolean {
-  return typeof value === "number"
+  return value === "number"
 }
 
 function EventSubscribeSseValue1285(value: unknown): boolean {
@@ -19176,30 +19177,30 @@ function EventSubscribeSseValue1286(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1282(value: unknown): boolean {
+function EventSubscribeSseValue1287(value: unknown): boolean {
+  return typeof value === "number"
+}
+
+function EventSubscribeSseValue1283(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1257(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1258(value["description"])) &&
-    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1259(value["required"])) &&
-    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1260(value["hidden"])) &&
-    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1261(value["when"])) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1258(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1259(value["description"])) &&
+    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1260(value["required"])) &&
+    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1261(value["hidden"])) &&
+    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1262(value["when"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1283(value["type"]) &&
-    (!Object.hasOwn(value, "minimum") || EventSubscribeSseValue1284(value["minimum"])) &&
-    (!Object.hasOwn(value, "maximum") || EventSubscribeSseValue1285(value["maximum"])) &&
-    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1286(value["default"]))
+    EventSubscribeSseValue1284(value["type"]) &&
+    (!Object.hasOwn(value, "minimum") || EventSubscribeSseValue1285(value["minimum"])) &&
+    (!Object.hasOwn(value, "maximum") || EventSubscribeSseValue1286(value["maximum"])) &&
+    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1287(value["default"]))
   )
 }
 
-function EventSubscribeSseValue1288(value: unknown): boolean {
-  return value === "integer"
-}
-
 function EventSubscribeSseValue1289(value: unknown): boolean {
-  return typeof value === "number"
+  return value === "integer"
 }
 
 function EventSubscribeSseValue1290(value: unknown): boolean {
@@ -19210,58 +19211,58 @@ function EventSubscribeSseValue1291(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1287(value: unknown): boolean {
+function EventSubscribeSseValue1292(value: unknown): boolean {
+  return typeof value === "number"
+}
+
+function EventSubscribeSseValue1288(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1257(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1258(value["description"])) &&
-    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1259(value["required"])) &&
-    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1260(value["hidden"])) &&
-    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1261(value["when"])) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1258(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1259(value["description"])) &&
+    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1260(value["required"])) &&
+    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1261(value["hidden"])) &&
+    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1262(value["when"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1288(value["type"]) &&
-    (!Object.hasOwn(value, "minimum") || EventSubscribeSseValue1289(value["minimum"])) &&
-    (!Object.hasOwn(value, "maximum") || EventSubscribeSseValue1290(value["maximum"])) &&
-    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1291(value["default"]))
+    EventSubscribeSseValue1289(value["type"]) &&
+    (!Object.hasOwn(value, "minimum") || EventSubscribeSseValue1290(value["minimum"])) &&
+    (!Object.hasOwn(value, "maximum") || EventSubscribeSseValue1291(value["maximum"])) &&
+    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1292(value["default"]))
   )
-}
-
-function EventSubscribeSseValue1293(value: unknown): boolean {
-  return value === "boolean"
 }
 
 function EventSubscribeSseValue1294(value: unknown): boolean {
+  return value === "boolean"
+}
+
+function EventSubscribeSseValue1295(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1292(value: unknown): boolean {
+function EventSubscribeSseValue1293(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1257(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1258(value["description"])) &&
-    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1259(value["required"])) &&
-    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1260(value["hidden"])) &&
-    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1261(value["when"])) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1258(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1259(value["description"])) &&
+    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1260(value["required"])) &&
+    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1261(value["hidden"])) &&
+    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1262(value["when"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1293(value["type"]) &&
-    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1294(value["default"]))
+    EventSubscribeSseValue1294(value["type"]) &&
+    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1295(value["default"]))
   )
 }
 
-function EventSubscribeSseValue1296(value: unknown): boolean {
+function EventSubscribeSseValue1297(value: unknown): boolean {
   return value === "multiselect"
 }
 
-function EventSubscribeSseValue1297(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1279)
-}
-
 function EventSubscribeSseValue1298(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1280)
 }
 
 function EventSubscribeSseValue1299(value: unknown): boolean {
@@ -19269,227 +19270,231 @@ function EventSubscribeSseValue1299(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1300(value: unknown): boolean {
-  return typeof value === "boolean"
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
 }
 
 function EventSubscribeSseValue1301(value: unknown): boolean {
+  return typeof value === "boolean"
+}
+
+function EventSubscribeSseValue1302(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
 }
 
-function EventSubscribeSseValue1295(value: unknown): boolean {
+function EventSubscribeSseValue1296(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1257(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1258(value["description"])) &&
-    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1259(value["required"])) &&
-    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1260(value["hidden"])) &&
-    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1261(value["when"])) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1258(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1259(value["description"])) &&
+    (!Object.hasOwn(value, "required") || EventSubscribeSseValue1260(value["required"])) &&
+    (!Object.hasOwn(value, "hidden") || EventSubscribeSseValue1261(value["hidden"])) &&
+    (!Object.hasOwn(value, "when") || EventSubscribeSseValue1262(value["when"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1296(value["type"]) &&
+    EventSubscribeSseValue1297(value["type"]) &&
     Object.hasOwn(value, "options") &&
-    EventSubscribeSseValue1297(value["options"]) &&
-    (!Object.hasOwn(value, "minItems") || EventSubscribeSseValue1298(value["minItems"])) &&
-    (!Object.hasOwn(value, "maxItems") || EventSubscribeSseValue1299(value["maxItems"])) &&
-    (!Object.hasOwn(value, "custom") || EventSubscribeSseValue1300(value["custom"])) &&
-    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1301(value["default"]))
+    EventSubscribeSseValue1298(value["options"]) &&
+    (!Object.hasOwn(value, "minItems") || EventSubscribeSseValue1299(value["minItems"])) &&
+    (!Object.hasOwn(value, "maxItems") || EventSubscribeSseValue1300(value["maxItems"])) &&
+    (!Object.hasOwn(value, "custom") || EventSubscribeSseValue1301(value["custom"])) &&
+    (!Object.hasOwn(value, "default") || EventSubscribeSseValue1302(value["default"]))
   )
 }
 
-function EventSubscribeSseValue1303(value: unknown): boolean {
-  return value === "external"
-}
-
 function EventSubscribeSseValue1304(value: unknown): boolean {
-  return typeof value === "string"
+  return value === "external"
 }
 
 function EventSubscribeSseValue1305(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1302(value: unknown): boolean {
+function EventSubscribeSseValue1306(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1303(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "key") &&
     EventSubscribeSseValue5(value["key"]) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1303(value["type"]) &&
+    EventSubscribeSseValue1304(value["type"]) &&
     Object.hasOwn(value, "url") &&
     EventSubscribeSseValue5(value["url"]) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1304(value["title"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1305(value["description"]))
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1305(value["title"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1306(value["description"]))
+  )
+}
+
+function EventSubscribeSseValue1256(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1257(value) ||
+    EventSubscribeSseValue1283(value) ||
+    EventSubscribeSseValue1288(value) ||
+    EventSubscribeSseValue1293(value) ||
+    EventSubscribeSseValue1296(value) ||
+    EventSubscribeSseValue1303(value)
   )
 }
 
 function EventSubscribeSseValue1255(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1256(value) ||
-    EventSubscribeSseValue1282(value) ||
-    EventSubscribeSseValue1287(value) ||
-    EventSubscribeSseValue1292(value) ||
-    EventSubscribeSseValue1295(value) ||
-    EventSubscribeSseValue1302(value)
-  )
-}
-
-function EventSubscribeSseValue1254(value: unknown): boolean {
-  return (
     isSseArray(value) &&
     value.length >= 1 &&
-    EventSubscribeSseValue1255(value[0]) &&
-    value.slice(1).every(EventSubscribeSseValue1255)
+    EventSubscribeSseValue1256(value[0]) &&
+    value.slice(1).every(EventSubscribeSseValue1256)
   )
 }
 
-function EventSubscribeSseValue1251(value: unknown): boolean {
+function EventSubscribeSseValue1252(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1252(value["id"]) &&
+    EventSubscribeSseValue1253(value["id"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue5(value["sessionID"]) &&
     Object.hasOwn(value, "title") &&
     EventSubscribeSseValue5(value["title"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1253(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1254(value["metadata"])) &&
     Object.hasOwn(value, "fields") &&
-    EventSubscribeSseValue1254(value["fields"])
+    EventSubscribeSseValue1255(value["fields"])
   )
 }
 
-function EventSubscribeSseValue1250(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "form") && EventSubscribeSseValue1251(value["form"])
+function EventSubscribeSseValue1251(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "form") && EventSubscribeSseValue1252(value["form"])
 }
 
-function EventSubscribeSseValue1247(value: unknown): boolean {
+function EventSubscribeSseValue1248(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1248(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1249(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1249(value["type"]) &&
+    EventSubscribeSseValue1250(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1250(value["data"])
+    EventSubscribeSseValue1251(value["data"])
   )
 }
 
-function EventSubscribeSseValue1307(value: unknown): boolean {
+function EventSubscribeSseValue1308(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1308(value: unknown): boolean {
+function EventSubscribeSseValue1309(value: unknown): boolean {
   return value === "form.replied"
 }
 
-function EventSubscribeSseValue1312(value: unknown): boolean {
+function EventSubscribeSseValue1313(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
 }
 
-function EventSubscribeSseValue1311(value: unknown): boolean {
+function EventSubscribeSseValue1312(value: unknown): boolean {
   return (
     EventSubscribeSseValue5(value) ||
     EventSubscribeSseValue918(value) ||
     EventSubscribeSseValue247(value) ||
-    EventSubscribeSseValue1312(value)
+    EventSubscribeSseValue1313(value)
+  )
+}
+
+function EventSubscribeSseValue1311(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue1312(item))
   )
 }
 
 function EventSubscribeSseValue1310(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue1311(item))
-  )
-}
-
-function EventSubscribeSseValue1309(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1252(value["id"]) &&
+    EventSubscribeSseValue1253(value["id"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue5(value["sessionID"]) &&
     Object.hasOwn(value, "answer") &&
-    EventSubscribeSseValue1310(value["answer"])
+    EventSubscribeSseValue1311(value["answer"])
   )
 }
 
-function EventSubscribeSseValue1306(value: unknown): boolean {
+function EventSubscribeSseValue1307(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1307(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1308(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1308(value["type"]) &&
+    EventSubscribeSseValue1309(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1309(value["data"])
+    EventSubscribeSseValue1310(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1315(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1316(value: unknown): boolean {
+  return value === "form.cancelled"
+}
+
+function EventSubscribeSseValue1317(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue1253(value["id"]) &&
+    Object.hasOwn(value, "sessionID") &&
+    EventSubscribeSseValue5(value["sessionID"])
   )
 }
 
 function EventSubscribeSseValue1314(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1315(value: unknown): boolean {
-  return value === "form.cancelled"
-}
-
-function EventSubscribeSseValue1316(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1252(value["id"]) &&
-    Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue5(value["sessionID"])
-  )
-}
-
-function EventSubscribeSseValue1313(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1314(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1315(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1315(value["type"]) &&
+    EventSubscribeSseValue1316(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1316(value["data"])
+    EventSubscribeSseValue1317(value["data"])
   )
 }
 
-function EventSubscribeSseValue1318(value: unknown): boolean {
+function EventSubscribeSseValue1319(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1319(value: unknown): boolean {
+function EventSubscribeSseValue1320(value: unknown): boolean {
   return value === "workflow.run.updated"
 }
 
-function EventSubscribeSseValue1321(value: unknown): boolean {
+function EventSubscribeSseValue1322(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1320(value: unknown): boolean {
+function EventSubscribeSseValue1321(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -19497,110 +19502,109 @@ function EventSubscribeSseValue1320(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1321(value["version"])
+    EventSubscribeSseValue1322(value["version"])
   )
 }
 
-function EventSubscribeSseValue1324(value: unknown): boolean {
+function EventSubscribeSseValue1325(value: unknown): boolean {
   return value === "pending"
 }
 
-function EventSubscribeSseValue1325(value: unknown): boolean {
+function EventSubscribeSseValue1326(value: unknown): boolean {
   return value === "running"
 }
 
-function EventSubscribeSseValue1326(value: unknown): boolean {
+function EventSubscribeSseValue1327(value: unknown): boolean {
   return value === "cancelling"
 }
 
-function EventSubscribeSseValue1327(value: unknown): boolean {
+function EventSubscribeSseValue1328(value: unknown): boolean {
   return value === "completed"
 }
 
-function EventSubscribeSseValue1328(value: unknown): boolean {
+function EventSubscribeSseValue1329(value: unknown): boolean {
   return value === "partial_success"
 }
 
-function EventSubscribeSseValue1329(value: unknown): boolean {
+function EventSubscribeSseValue1330(value: unknown): boolean {
   return value === "failed"
 }
 
-function EventSubscribeSseValue1330(value: unknown): boolean {
+function EventSubscribeSseValue1331(value: unknown): boolean {
   return value === "cancelled"
 }
 
-function EventSubscribeSseValue1331(value: unknown): boolean {
+function EventSubscribeSseValue1332(value: unknown): boolean {
   return value === "recovery_required"
 }
 
-function EventSubscribeSseValue1323(value: unknown): boolean {
+function EventSubscribeSseValue1324(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1324(value) ||
     EventSubscribeSseValue1325(value) ||
     EventSubscribeSseValue1326(value) ||
     EventSubscribeSseValue1327(value) ||
     EventSubscribeSseValue1328(value) ||
     EventSubscribeSseValue1329(value) ||
     EventSubscribeSseValue1330(value) ||
-    EventSubscribeSseValue1331(value)
+    EventSubscribeSseValue1331(value) ||
+    EventSubscribeSseValue1332(value)
   )
 }
 
-function EventSubscribeSseValue1332(value: unknown): boolean {
+function EventSubscribeSseValue1333(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
-function EventSubscribeSseValue1333(value: unknown): boolean {
+function EventSubscribeSseValue1334(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1335(value: unknown): boolean {
+function EventSubscribeSseValue1336(value: unknown): boolean {
   return value === "invalid_branch_output"
 }
 
-function EventSubscribeSseValue1336(value: unknown): boolean {
+function EventSubscribeSseValue1337(value: unknown): boolean {
   return value === "step_timeout"
 }
 
-function EventSubscribeSseValue1337(value: unknown): boolean {
+function EventSubscribeSseValue1338(value: unknown): boolean {
   return value === "step_failed"
 }
 
-function EventSubscribeSseValue1338(value: unknown): boolean {
+function EventSubscribeSseValue1339(value: unknown): boolean {
   return value === "step_cancelled"
 }
 
-function EventSubscribeSseValue1339(value: unknown): boolean {
+function EventSubscribeSseValue1340(value: unknown): boolean {
   return value === "max_attempts_exceeded"
 }
 
-function EventSubscribeSseValue1340(value: unknown): boolean {
+function EventSubscribeSseValue1341(value: unknown): boolean {
   return value === "custom_mode_disabled"
 }
 
-function EventSubscribeSseValue1341(value: unknown): boolean {
+function EventSubscribeSseValue1342(value: unknown): boolean {
   return value === "agent_not_allowed"
 }
 
-function EventSubscribeSseValue1342(value: unknown): boolean {
+function EventSubscribeSseValue1343(value: unknown): boolean {
   return value === "executor_unavailable"
 }
 
-function EventSubscribeSseValue1343(value: unknown): boolean {
+function EventSubscribeSseValue1344(value: unknown): boolean {
   return value === "root_handoff_failed"
 }
 
-function EventSubscribeSseValue1344(value: unknown): boolean {
+function EventSubscribeSseValue1345(value: unknown): boolean {
   return value === "execution_unknown"
 }
 
-function EventSubscribeSseValue1345(value: unknown): boolean {
+function EventSubscribeSseValue1346(value: unknown): boolean {
   return value === "unknown_error"
 }
 
-function EventSubscribeSseValue1334(value: unknown): boolean {
+function EventSubscribeSseValue1335(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1335(value) ||
     EventSubscribeSseValue1336(value) ||
     EventSubscribeSseValue1337(value) ||
     EventSubscribeSseValue1338(value) ||
@@ -19610,11 +19614,12 @@ function EventSubscribeSseValue1334(value: unknown): boolean {
     EventSubscribeSseValue1342(value) ||
     EventSubscribeSseValue1343(value) ||
     EventSubscribeSseValue1344(value) ||
-    EventSubscribeSseValue1345(value)
+    EventSubscribeSseValue1345(value) ||
+    EventSubscribeSseValue1346(value)
   )
 }
 
-function EventSubscribeSseValue1322(value: unknown): boolean {
+function EventSubscribeSseValue1323(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "runID") &&
@@ -19622,50 +19627,50 @@ function EventSubscribeSseValue1322(value: unknown): boolean {
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue5(value["sessionID"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1323(value["status"]) &&
+    EventSubscribeSseValue1324(value["status"]) &&
     Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue1332(value["revision"]) &&
-    (!Object.hasOwn(value, "currentStepId") || EventSubscribeSseValue1333(value["currentStepId"])) &&
-    (!Object.hasOwn(value, "errorCategory") || EventSubscribeSseValue1334(value["errorCategory"])) &&
+    EventSubscribeSseValue1333(value["revision"]) &&
+    (!Object.hasOwn(value, "currentStepId") || EventSubscribeSseValue1334(value["currentStepId"])) &&
+    (!Object.hasOwn(value, "errorCategory") || EventSubscribeSseValue1335(value["errorCategory"])) &&
     Object.hasOwn(value, "timeUpdated") &&
     EventSubscribeSseValue3(value["timeUpdated"])
   )
 }
 
-function EventSubscribeSseValue1317(value: unknown): boolean {
+function EventSubscribeSseValue1318(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1318(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1319(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1319(value["type"]) &&
+    EventSubscribeSseValue1320(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1320(value["durable"]) &&
+    EventSubscribeSseValue1321(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1322(value["data"])
+    EventSubscribeSseValue1323(value["data"])
   )
 }
 
-function EventSubscribeSseValue1347(value: unknown): boolean {
+function EventSubscribeSseValue1348(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1348(value: unknown): boolean {
+function EventSubscribeSseValue1349(value: unknown): boolean {
   return value === "delegation.created"
 }
 
-function EventSubscribeSseValue1350(value: unknown): boolean {
+function EventSubscribeSseValue1351(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1349(value: unknown): boolean {
+function EventSubscribeSseValue1350(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -19673,15 +19678,15 @@ function EventSubscribeSseValue1349(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1350(value["version"])
+    EventSubscribeSseValue1351(value["version"])
   )
 }
 
-function EventSubscribeSseValue1352(value: unknown): boolean {
+function EventSubscribeSseValue1353(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1353(value: unknown): boolean {
+function EventSubscribeSseValue1354(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -19693,53 +19698,52 @@ function EventSubscribeSseValue1353(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1355(value: unknown): boolean {
+function EventSubscribeSseValue1356(value: unknown): boolean {
   return value === "draft"
 }
 
-function EventSubscribeSseValue1356(value: unknown): boolean {
+function EventSubscribeSseValue1357(value: unknown): boolean {
   return value === "running"
 }
 
-function EventSubscribeSseValue1357(value: unknown): boolean {
+function EventSubscribeSseValue1358(value: unknown): boolean {
   return value === "waiting_review"
 }
 
-function EventSubscribeSseValue1358(value: unknown): boolean {
+function EventSubscribeSseValue1359(value: unknown): boolean {
   return value === "changes_requested"
 }
 
-function EventSubscribeSseValue1359(value: unknown): boolean {
+function EventSubscribeSseValue1360(value: unknown): boolean {
   return value === "approved"
 }
 
-function EventSubscribeSseValue1360(value: unknown): boolean {
+function EventSubscribeSseValue1361(value: unknown): boolean {
   return value === "failed"
 }
 
-function EventSubscribeSseValue1361(value: unknown): boolean {
+function EventSubscribeSseValue1362(value: unknown): boolean {
   return value === "recovery_required"
 }
 
-function EventSubscribeSseValue1362(value: unknown): boolean {
+function EventSubscribeSseValue1363(value: unknown): boolean {
   return value === "closing"
 }
 
-function EventSubscribeSseValue1363(value: unknown): boolean {
+function EventSubscribeSseValue1364(value: unknown): boolean {
   return value === "completed"
 }
 
-function EventSubscribeSseValue1364(value: unknown): boolean {
+function EventSubscribeSseValue1365(value: unknown): boolean {
   return value === "archived"
 }
 
-function EventSubscribeSseValue1365(value: unknown): boolean {
+function EventSubscribeSseValue1366(value: unknown): boolean {
   return value === "cancelled"
 }
 
-function EventSubscribeSseValue1354(value: unknown): boolean {
+function EventSubscribeSseValue1355(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1355(value) ||
     EventSubscribeSseValue1356(value) ||
     EventSubscribeSseValue1357(value) ||
     EventSubscribeSseValue1358(value) ||
@@ -19749,61 +19753,62 @@ function EventSubscribeSseValue1354(value: unknown): boolean {
     EventSubscribeSseValue1362(value) ||
     EventSubscribeSseValue1363(value) ||
     EventSubscribeSseValue1364(value) ||
-    EventSubscribeSseValue1365(value)
+    EventSubscribeSseValue1365(value) ||
+    EventSubscribeSseValue1366(value)
   )
 }
 
-function EventSubscribeSseValue1351(value: unknown): boolean {
+function EventSubscribeSseValue1352(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
     Object.hasOwn(value, "parentSessionID") &&
     EventSubscribeSseValue61(value["parentSessionID"]) &&
-    (!Object.hasOwn(value, "metaAgentID") || EventSubscribeSseValue1352(value["metaAgentID"])) &&
+    (!Object.hasOwn(value, "metaAgentID") || EventSubscribeSseValue1353(value["metaAgentID"])) &&
     Object.hasOwn(value, "title") &&
-    EventSubscribeSseValue1353(value["title"]) &&
+    EventSubscribeSseValue1354(value["title"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1354(value["status"]) &&
+    EventSubscribeSseValue1355(value["status"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1346(value: unknown): boolean {
+function EventSubscribeSseValue1347(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1347(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1348(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1348(value["type"]) &&
+    EventSubscribeSseValue1349(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1349(value["durable"]) &&
+    EventSubscribeSseValue1350(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1351(value["data"])
+    EventSubscribeSseValue1352(value["data"])
   )
 }
 
-function EventSubscribeSseValue1367(value: unknown): boolean {
+function EventSubscribeSseValue1368(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1368(value: unknown): boolean {
+function EventSubscribeSseValue1369(value: unknown): boolean {
   return value === "delegation.participant_added"
 }
 
-function EventSubscribeSseValue1370(value: unknown): boolean {
+function EventSubscribeSseValue1371(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1369(value: unknown): boolean {
+function EventSubscribeSseValue1370(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -19811,16 +19816,7 @@ function EventSubscribeSseValue1369(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1370(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1372(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length >= 1
+    EventSubscribeSseValue1371(value["version"])
   )
 }
 
@@ -19833,69 +19829,78 @@ function EventSubscribeSseValue1373(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1375(value: unknown): boolean {
-  return value === "implementer"
+function EventSubscribeSseValue1374(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length >= 1
+  )
 }
 
 function EventSubscribeSseValue1376(value: unknown): boolean {
-  return value === "reviewer"
+  return value === "implementer"
 }
 
 function EventSubscribeSseValue1377(value: unknown): boolean {
-  return value === "approver"
+  return value === "reviewer"
 }
 
 function EventSubscribeSseValue1378(value: unknown): boolean {
-  return value === "observer"
-}
-
-function EventSubscribeSseValue1374(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1375(value) ||
-    EventSubscribeSseValue1376(value) ||
-    EventSubscribeSseValue1377(value) ||
-    EventSubscribeSseValue1378(value)
-  )
-}
-
-function EventSubscribeSseValue1380(value: unknown): boolean {
-  return value === "fresh"
-}
-
-function EventSubscribeSseValue1381(value: unknown): boolean {
-  return value === "fork"
+  return value === "approver"
 }
 
 function EventSubscribeSseValue1379(value: unknown): boolean {
-  return EventSubscribeSseValue1380(value) || EventSubscribeSseValue1381(value)
+  return value === "observer"
 }
 
-function EventSubscribeSseValue1383(value: unknown): boolean {
-  return value === "provisioning"
-}
-
-function EventSubscribeSseValue1384(value: unknown): boolean {
-  return value === "active"
-}
-
-function EventSubscribeSseValue1385(value: unknown): boolean {
-  return value === "failed"
-}
-
-function EventSubscribeSseValue1386(value: unknown): boolean {
-  return value === "closed"
-}
-
-function EventSubscribeSseValue1382(value: unknown): boolean {
+function EventSubscribeSseValue1375(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1383(value) ||
-    EventSubscribeSseValue1384(value) ||
-    EventSubscribeSseValue1385(value) ||
-    EventSubscribeSseValue1386(value)
+    EventSubscribeSseValue1376(value) ||
+    EventSubscribeSseValue1377(value) ||
+    EventSubscribeSseValue1378(value) ||
+    EventSubscribeSseValue1379(value)
   )
 }
 
+function EventSubscribeSseValue1381(value: unknown): boolean {
+  return value === "fresh"
+}
+
+function EventSubscribeSseValue1382(value: unknown): boolean {
+  return value === "fork"
+}
+
+function EventSubscribeSseValue1380(value: unknown): boolean {
+  return EventSubscribeSseValue1381(value) || EventSubscribeSseValue1382(value)
+}
+
+function EventSubscribeSseValue1384(value: unknown): boolean {
+  return value === "provisioning"
+}
+
+function EventSubscribeSseValue1385(value: unknown): boolean {
+  return value === "active"
+}
+
+function EventSubscribeSseValue1386(value: unknown): boolean {
+  return value === "failed"
+}
+
 function EventSubscribeSseValue1387(value: unknown): boolean {
+  return value === "closed"
+}
+
+function EventSubscribeSseValue1383(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1384(value) ||
+    EventSubscribeSseValue1385(value) ||
+    EventSubscribeSseValue1386(value) ||
+    EventSubscribeSseValue1387(value)
+  )
+}
+
+function EventSubscribeSseValue1388(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "agent") &&
@@ -19908,11 +19913,11 @@ function EventSubscribeSseValue1387(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1388(value: unknown): boolean {
+function EventSubscribeSseValue1389(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1371(value: unknown): boolean {
+function EventSubscribeSseValue1372(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -19920,57 +19925,57 @@ function EventSubscribeSseValue1371(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "provider") &&
-    EventSubscribeSseValue1372(value["provider"]) &&
+    EventSubscribeSseValue1373(value["provider"]) &&
     Object.hasOwn(value, "target") &&
-    EventSubscribeSseValue1373(value["target"]) &&
+    EventSubscribeSseValue1374(value["target"]) &&
     Object.hasOwn(value, "role") &&
-    EventSubscribeSseValue1374(value["role"]) &&
+    EventSubscribeSseValue1375(value["role"]) &&
     Object.hasOwn(value, "context") &&
-    EventSubscribeSseValue1379(value["context"]) &&
+    EventSubscribeSseValue1380(value["context"]) &&
     Object.hasOwn(value, "phase") &&
-    EventSubscribeSseValue1382(value["phase"]) &&
+    EventSubscribeSseValue1383(value["phase"]) &&
     (!Object.hasOwn(value, "childSessionID") || EventSubscribeSseValue65(value["childSessionID"])) &&
-    (!Object.hasOwn(value, "executor") || EventSubscribeSseValue1387(value["executor"])) &&
-    (!Object.hasOwn(value, "externalThreadID") || EventSubscribeSseValue1388(value["externalThreadID"])) &&
+    (!Object.hasOwn(value, "executor") || EventSubscribeSseValue1388(value["executor"])) &&
+    (!Object.hasOwn(value, "externalThreadID") || EventSubscribeSseValue1389(value["externalThreadID"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1366(value: unknown): boolean {
+function EventSubscribeSseValue1367(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1367(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1368(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1368(value["type"]) &&
+    EventSubscribeSseValue1369(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1369(value["durable"]) &&
+    EventSubscribeSseValue1370(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1371(value["data"])
+    EventSubscribeSseValue1372(value["data"])
   )
 }
 
-function EventSubscribeSseValue1390(value: unknown): boolean {
+function EventSubscribeSseValue1391(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1391(value: unknown): boolean {
+function EventSubscribeSseValue1392(value: unknown): boolean {
   return value === "delegation.participant_bound"
 }
 
-function EventSubscribeSseValue1393(value: unknown): boolean {
+function EventSubscribeSseValue1394(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1392(value: unknown): boolean {
+function EventSubscribeSseValue1393(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -19978,11 +19983,11 @@ function EventSubscribeSseValue1392(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1393(value["version"])
+    EventSubscribeSseValue1394(value["version"])
   )
 }
 
-function EventSubscribeSseValue1395(value: unknown): boolean {
+function EventSubscribeSseValue1396(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -19991,7 +19996,7 @@ function EventSubscribeSseValue1395(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1394(value: unknown): boolean {
+function EventSubscribeSseValue1395(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -19999,46 +20004,113 @@ function EventSubscribeSseValue1394(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     (!Object.hasOwn(value, "childSessionID") || EventSubscribeSseValue65(value["childSessionID"])) &&
-    (!Object.hasOwn(value, "externalThreadID") || EventSubscribeSseValue1395(value["externalThreadID"])) &&
+    (!Object.hasOwn(value, "externalThreadID") || EventSubscribeSseValue1396(value["externalThreadID"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1389(value: unknown): boolean {
+function EventSubscribeSseValue1390(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1390(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1391(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1391(value["type"]) &&
+    EventSubscribeSseValue1392(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1392(value["durable"]) &&
+    EventSubscribeSseValue1393(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1394(value["data"])
+    EventSubscribeSseValue1395(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1398(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1399(value: unknown): boolean {
+  return value === "delegation.participant_interrupted"
+}
+
+function EventSubscribeSseValue1401(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1400(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1401(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1403(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 1000
+  )
+}
+
+function EventSubscribeSseValue1402(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    Object.hasOwn(value, "participantID") &&
+    EventSubscribeSseValue124(value["participantID"]) &&
+    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1403(value["reason"])) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
 function EventSubscribeSseValue1397(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1398(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1399(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1400(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1402(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1405(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1398(value: unknown): boolean {
-  return value === "delegation.participant_interrupted"
+function EventSubscribeSseValue1406(value: unknown): boolean {
+  return value === "delegation.participant_closed"
 }
 
-function EventSubscribeSseValue1400(value: unknown): boolean {
+function EventSubscribeSseValue1408(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1399(value: unknown): boolean {
+function EventSubscribeSseValue1407(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20046,11 +20118,11 @@ function EventSubscribeSseValue1399(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1400(value["version"])
+    EventSubscribeSseValue1408(value["version"])
   )
 }
 
-function EventSubscribeSseValue1402(value: unknown): boolean {
+function EventSubscribeSseValue1410(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20059,53 +20131,53 @@ function EventSubscribeSseValue1402(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1401(value: unknown): boolean {
+function EventSubscribeSseValue1409(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
-    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1402(value["reason"])) &&
+    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1410(value["reason"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1396(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1397(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1398(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1399(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1401(value["data"])
   )
 }
 
 function EventSubscribeSseValue1404(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1405(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1406(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1407(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1409(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1412(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1405(value: unknown): boolean {
-  return value === "delegation.participant_closed"
+function EventSubscribeSseValue1413(value: unknown): boolean {
+  return value === "delegation.turn_admitted"
 }
 
-function EventSubscribeSseValue1407(value: unknown): boolean {
+function EventSubscribeSseValue1415(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1406(value: unknown): boolean {
+function EventSubscribeSseValue1414(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20113,66 +20185,134 @@ function EventSubscribeSseValue1406(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1407(value["version"])
+    EventSubscribeSseValue1415(value["version"])
   )
 }
 
-function EventSubscribeSseValue1409(value: unknown): boolean {
+function EventSubscribeSseValue1417(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
+}
+
+function EventSubscribeSseValue1419(value: unknown): boolean {
+  return value === "task"
+}
+
+function EventSubscribeSseValue1420(value: unknown): boolean {
+  return value === "evidence"
+}
+
+function EventSubscribeSseValue1421(value: unknown): boolean {
+  return value === "review"
+}
+
+function EventSubscribeSseValue1422(value: unknown): boolean {
+  return value === "repair"
+}
+
+function EventSubscribeSseValue1423(value: unknown): boolean {
+  return value === "close"
+}
+
+function EventSubscribeSseValue1418(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1419(value) ||
+    EventSubscribeSseValue1420(value) ||
+    EventSubscribeSseValue1421(value) ||
+    EventSubscribeSseValue1422(value) ||
+    EventSubscribeSseValue1423(value)
+  )
+}
+
+function EventSubscribeSseValue1424(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
-    value.length <= 1000
+    value.length <= 1024
   )
 }
 
-function EventSubscribeSseValue1408(value: unknown): boolean {
+function EventSubscribeSseValue1425(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1426(value: unknown): boolean {
+  return typeof value === "string" && typeof value === "string" && new RegExp("^rev_[a-f0-9]{64}$", "").test(value)
+}
+
+function EventSubscribeSseValue1427(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue124)
+}
+
+function EventSubscribeSseValue1429(value: unknown): boolean {
+  return value === "steer"
+}
+
+function EventSubscribeSseValue1430(value: unknown): boolean {
+  return value === "queue"
+}
+
+function EventSubscribeSseValue1428(value: unknown): boolean {
+  return EventSubscribeSseValue1429(value) || EventSubscribeSseValue1430(value)
+}
+
+function EventSubscribeSseValue1416(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "participantID") &&
-    EventSubscribeSseValue124(value["participantID"]) &&
-    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1409(value["reason"])) &&
+    Object.hasOwn(value, "turnID") &&
+    EventSubscribeSseValue312(value["turnID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue1417(value["seq"]) &&
+    Object.hasOwn(value, "kind") &&
+    EventSubscribeSseValue1418(value["kind"]) &&
+    (!Object.hasOwn(value, "promptSummary") || EventSubscribeSseValue1424(value["promptSummary"])) &&
+    (!Object.hasOwn(value, "evidenceDigest") || EventSubscribeSseValue1425(value["evidenceDigest"])) &&
+    (!Object.hasOwn(value, "revisionDigest") || EventSubscribeSseValue1426(value["revisionDigest"])) &&
+    Object.hasOwn(value, "participantIDs") &&
+    EventSubscribeSseValue1427(value["participantIDs"]) &&
+    Object.hasOwn(value, "delivery") &&
+    EventSubscribeSseValue1428(value["delivery"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1403(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1404(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1405(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1406(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1408(value["data"])
   )
 }
 
 function EventSubscribeSseValue1411(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1412(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1413(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1414(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1416(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1432(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1412(value: unknown): boolean {
-  return value === "delegation.turn_admitted"
+function EventSubscribeSseValue1433(value: unknown): boolean {
+  return value === "delegation.turn_appended"
 }
 
-function EventSubscribeSseValue1414(value: unknown): boolean {
+function EventSubscribeSseValue1435(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1413(value: unknown): boolean {
+function EventSubscribeSseValue1434(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20180,45 +20320,15 @@ function EventSubscribeSseValue1413(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1414(value["version"])
+    EventSubscribeSseValue1435(value["version"])
   )
 }
 
-function EventSubscribeSseValue1416(value: unknown): boolean {
+function EventSubscribeSseValue1437(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
 }
 
-function EventSubscribeSseValue1418(value: unknown): boolean {
-  return value === "task"
-}
-
-function EventSubscribeSseValue1419(value: unknown): boolean {
-  return value === "evidence"
-}
-
-function EventSubscribeSseValue1420(value: unknown): boolean {
-  return value === "review"
-}
-
-function EventSubscribeSseValue1421(value: unknown): boolean {
-  return value === "repair"
-}
-
-function EventSubscribeSseValue1422(value: unknown): boolean {
-  return value === "close"
-}
-
-function EventSubscribeSseValue1417(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1418(value) ||
-    EventSubscribeSseValue1419(value) ||
-    EventSubscribeSseValue1420(value) ||
-    EventSubscribeSseValue1421(value) ||
-    EventSubscribeSseValue1422(value)
-  )
-}
-
-function EventSubscribeSseValue1423(value: unknown): boolean {
+function EventSubscribeSseValue1438(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20227,31 +20337,15 @@ function EventSubscribeSseValue1423(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1424(value: unknown): boolean {
+function EventSubscribeSseValue1439(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1425(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && new RegExp("^rev_[a-f0-9]{64}$", "").test(value)
-}
-
-function EventSubscribeSseValue1426(value: unknown): boolean {
+function EventSubscribeSseValue1440(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue124)
 }
 
-function EventSubscribeSseValue1428(value: unknown): boolean {
-  return value === "steer"
-}
-
-function EventSubscribeSseValue1429(value: unknown): boolean {
-  return value === "queue"
-}
-
-function EventSubscribeSseValue1427(value: unknown): boolean {
-  return EventSubscribeSseValue1428(value) || EventSubscribeSseValue1429(value)
-}
-
-function EventSubscribeSseValue1415(value: unknown): boolean {
+function EventSubscribeSseValue1436(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -20259,55 +20353,55 @@ function EventSubscribeSseValue1415(value: unknown): boolean {
     Object.hasOwn(value, "turnID") &&
     EventSubscribeSseValue312(value["turnID"]) &&
     Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue1416(value["seq"]) &&
+    EventSubscribeSseValue1437(value["seq"]) &&
     Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue1417(value["kind"]) &&
-    (!Object.hasOwn(value, "promptSummary") || EventSubscribeSseValue1423(value["promptSummary"])) &&
-    (!Object.hasOwn(value, "evidenceDigest") || EventSubscribeSseValue1424(value["evidenceDigest"])) &&
-    (!Object.hasOwn(value, "revisionDigest") || EventSubscribeSseValue1425(value["revisionDigest"])) &&
+    EventSubscribeSseValue1418(value["kind"]) &&
+    (!Object.hasOwn(value, "promptSummary") || EventSubscribeSseValue1438(value["promptSummary"])) &&
+    (!Object.hasOwn(value, "evidenceDigest") || EventSubscribeSseValue1439(value["evidenceDigest"])) &&
+    (!Object.hasOwn(value, "revisionDigest") || EventSubscribeSseValue1426(value["revisionDigest"])) &&
     Object.hasOwn(value, "participantIDs") &&
-    EventSubscribeSseValue1426(value["participantIDs"]) &&
+    EventSubscribeSseValue1440(value["participantIDs"]) &&
     Object.hasOwn(value, "delivery") &&
-    EventSubscribeSseValue1427(value["delivery"]) &&
+    EventSubscribeSseValue1428(value["delivery"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1410(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1411(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1412(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1413(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1415(value["data"])
   )
 }
 
 function EventSubscribeSseValue1431(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1432(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1433(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1434(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1436(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1442(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1432(value: unknown): boolean {
-  return value === "delegation.turn_appended"
+function EventSubscribeSseValue1443(value: unknown): boolean {
+  return value === "delegation.delivery_admitted"
 }
 
-function EventSubscribeSseValue1434(value: unknown): boolean {
+function EventSubscribeSseValue1445(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1433(value: unknown): boolean {
+function EventSubscribeSseValue1444(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20315,88 +20409,94 @@ function EventSubscribeSseValue1433(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1434(value["version"])
+    EventSubscribeSseValue1445(value["version"])
   )
 }
 
-function EventSubscribeSseValue1436(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
-}
-
-function EventSubscribeSseValue1437(value: unknown): boolean {
+function EventSubscribeSseValue1447(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
-    value.length <= 1024
+    value.length >= 1 &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 512
   )
 }
 
-function EventSubscribeSseValue1438(value: unknown): boolean {
-  return typeof value === "string"
+function EventSubscribeSseValue1448(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
-function EventSubscribeSseValue1439(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue124)
+function EventSubscribeSseValue1450(value: unknown): boolean {
+  return value === "admitted"
 }
 
-function EventSubscribeSseValue1435(value: unknown): boolean {
+function EventSubscribeSseValue1451(value: unknown): boolean {
+  return value === "queued"
+}
+
+function EventSubscribeSseValue1449(value: unknown): boolean {
+  return EventSubscribeSseValue1450(value) || EventSubscribeSseValue1451(value)
+}
+
+function EventSubscribeSseValue1446(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
     Object.hasOwn(value, "turnID") &&
     EventSubscribeSseValue312(value["turnID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue1436(value["seq"]) &&
-    Object.hasOwn(value, "kind") &&
-    EventSubscribeSseValue1417(value["kind"]) &&
-    (!Object.hasOwn(value, "promptSummary") || EventSubscribeSseValue1437(value["promptSummary"])) &&
-    (!Object.hasOwn(value, "evidenceDigest") || EventSubscribeSseValue1438(value["evidenceDigest"])) &&
-    (!Object.hasOwn(value, "revisionDigest") || EventSubscribeSseValue1425(value["revisionDigest"])) &&
-    Object.hasOwn(value, "participantIDs") &&
-    EventSubscribeSseValue1439(value["participantIDs"]) &&
-    Object.hasOwn(value, "delivery") &&
-    EventSubscribeSseValue1427(value["delivery"]) &&
+    Object.hasOwn(value, "participantID") &&
+    EventSubscribeSseValue124(value["participantID"]) &&
+    Object.hasOwn(value, "deliveryOrigin") &&
+    EventSubscribeSseValue1447(value["deliveryOrigin"]) &&
+    Object.hasOwn(value, "senderParticipantID") &&
+    EventSubscribeSseValue124(value["senderParticipantID"]) &&
+    Object.hasOwn(value, "attempt") &&
+    EventSubscribeSseValue1448(value["attempt"]) &&
+    Object.hasOwn(value, "status") &&
+    EventSubscribeSseValue1449(value["status"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1430(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1431(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1432(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1433(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1435(value["data"])
   )
 }
 
 function EventSubscribeSseValue1441(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1442(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1443(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1444(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1446(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1453(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1442(value: unknown): boolean {
-  return value === "delegation.delivery_admitted"
+function EventSubscribeSseValue1454(value: unknown): boolean {
+  return value === "delegation.delivery_started"
 }
 
-function EventSubscribeSseValue1444(value: unknown): boolean {
+function EventSubscribeSseValue1456(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1443(value: unknown): boolean {
+function EventSubscribeSseValue1455(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20404,11 +20504,11 @@ function EventSubscribeSseValue1443(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1444(value["version"])
+    EventSubscribeSseValue1456(value["version"])
   )
 }
 
-function EventSubscribeSseValue1446(value: unknown): boolean {
+function EventSubscribeSseValue1458(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20420,23 +20520,11 @@ function EventSubscribeSseValue1446(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1447(value: unknown): boolean {
+function EventSubscribeSseValue1459(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
-function EventSubscribeSseValue1449(value: unknown): boolean {
-  return value === "admitted"
-}
-
-function EventSubscribeSseValue1450(value: unknown): boolean {
-  return value === "queued"
-}
-
-function EventSubscribeSseValue1448(value: unknown): boolean {
-  return EventSubscribeSseValue1449(value) || EventSubscribeSseValue1450(value)
-}
-
-function EventSubscribeSseValue1445(value: unknown): boolean {
+function EventSubscribeSseValue1457(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -20446,133 +20534,50 @@ function EventSubscribeSseValue1445(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1446(value["deliveryOrigin"]) &&
+    EventSubscribeSseValue1458(value["deliveryOrigin"]) &&
     Object.hasOwn(value, "senderParticipantID") &&
     EventSubscribeSseValue124(value["senderParticipantID"]) &&
     Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1447(value["attempt"]) &&
-    Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1448(value["status"]) &&
+    EventSubscribeSseValue1459(value["attempt"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1440(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1441(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1442(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1443(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1445(value["data"])
   )
 }
 
 function EventSubscribeSseValue1452(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1453(value: unknown): boolean {
-  return value === "delegation.delivery_started"
-}
-
-function EventSubscribeSseValue1455(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1454(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1455(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1457(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length >= 1 &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 512
-  )
-}
-
-function EventSubscribeSseValue1458(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
-}
-
-function EventSubscribeSseValue1456(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "turnID") &&
-    EventSubscribeSseValue312(value["turnID"]) &&
-    Object.hasOwn(value, "participantID") &&
-    EventSubscribeSseValue124(value["participantID"]) &&
-    Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1457(value["deliveryOrigin"]) &&
-    Object.hasOwn(value, "senderParticipantID") &&
-    EventSubscribeSseValue124(value["senderParticipantID"]) &&
-    Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1458(value["attempt"]) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1451(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1452(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1453(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1453(value["type"]) &&
+    EventSubscribeSseValue1454(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1454(value["durable"]) &&
+    EventSubscribeSseValue1455(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1456(value["data"])
+    EventSubscribeSseValue1457(value["data"])
   )
 }
 
-function EventSubscribeSseValue1460(value: unknown): boolean {
+function EventSubscribeSseValue1461(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1461(value: unknown): boolean {
+function EventSubscribeSseValue1462(value: unknown): boolean {
   return value === "delegation.delivery_completed"
 }
 
-function EventSubscribeSseValue1463(value: unknown): boolean {
+function EventSubscribeSseValue1464(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1462(value: unknown): boolean {
+function EventSubscribeSseValue1463(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20580,11 +20585,11 @@ function EventSubscribeSseValue1462(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1463(value["version"])
+    EventSubscribeSseValue1464(value["version"])
   )
 }
 
-function EventSubscribeSseValue1465(value: unknown): boolean {
+function EventSubscribeSseValue1466(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20596,15 +20601,15 @@ function EventSubscribeSseValue1465(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1466(value: unknown): boolean {
+function EventSubscribeSseValue1467(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
-function EventSubscribeSseValue1467(value: unknown): boolean {
+function EventSubscribeSseValue1468(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1468(value: unknown): boolean {
+function EventSubscribeSseValue1469(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20613,7 +20618,7 @@ function EventSubscribeSseValue1468(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1464(value: unknown): boolean {
+function EventSubscribeSseValue1465(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -20623,52 +20628,52 @@ function EventSubscribeSseValue1464(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1465(value["deliveryOrigin"]) &&
+    EventSubscribeSseValue1466(value["deliveryOrigin"]) &&
     Object.hasOwn(value, "senderParticipantID") &&
     EventSubscribeSseValue124(value["senderParticipantID"]) &&
     Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1466(value["attempt"]) &&
-    (!Object.hasOwn(value, "externalTurnID") || EventSubscribeSseValue1467(value["externalTurnID"])) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1468(value["summary"])) &&
+    EventSubscribeSseValue1467(value["attempt"]) &&
+    (!Object.hasOwn(value, "externalTurnID") || EventSubscribeSseValue1468(value["externalTurnID"])) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1469(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1459(value: unknown): boolean {
+function EventSubscribeSseValue1460(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1460(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1461(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1461(value["type"]) &&
+    EventSubscribeSseValue1462(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1462(value["durable"]) &&
+    EventSubscribeSseValue1463(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1464(value["data"])
+    EventSubscribeSseValue1465(value["data"])
   )
 }
 
-function EventSubscribeSseValue1470(value: unknown): boolean {
+function EventSubscribeSseValue1471(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1471(value: unknown): boolean {
+function EventSubscribeSseValue1472(value: unknown): boolean {
   return value === "delegation.delivery_failed"
 }
 
-function EventSubscribeSseValue1473(value: unknown): boolean {
+function EventSubscribeSseValue1474(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1472(value: unknown): boolean {
+function EventSubscribeSseValue1473(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20676,11 +20681,11 @@ function EventSubscribeSseValue1472(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1473(value["version"])
+    EventSubscribeSseValue1474(value["version"])
   )
 }
 
-function EventSubscribeSseValue1475(value: unknown): boolean {
+function EventSubscribeSseValue1476(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20692,17 +20697,8 @@ function EventSubscribeSseValue1475(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1476(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
-}
-
 function EventSubscribeSseValue1477(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 256
-  )
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
 function EventSubscribeSseValue1478(value: unknown): boolean {
@@ -20710,11 +20706,20 @@ function EventSubscribeSseValue1478(value: unknown): boolean {
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
+    value.length <= 256
+  )
+}
+
+function EventSubscribeSseValue1479(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
     value.length <= 4096
   )
 }
 
-function EventSubscribeSseValue1474(value: unknown): boolean {
+function EventSubscribeSseValue1475(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -20724,143 +20729,143 @@ function EventSubscribeSseValue1474(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1475(value["deliveryOrigin"]) &&
+    EventSubscribeSseValue1476(value["deliveryOrigin"]) &&
     Object.hasOwn(value, "senderParticipantID") &&
     EventSubscribeSseValue124(value["senderParticipantID"]) &&
     Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1476(value["attempt"]) &&
-    (!Object.hasOwn(value, "errorCode") || EventSubscribeSseValue1477(value["errorCode"])) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1478(value["summary"])) &&
+    EventSubscribeSseValue1477(value["attempt"]) &&
+    (!Object.hasOwn(value, "errorCode") || EventSubscribeSseValue1478(value["errorCode"])) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1479(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1469(value: unknown): boolean {
+function EventSubscribeSseValue1470(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1470(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1471(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1471(value["type"]) &&
+    EventSubscribeSseValue1472(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1472(value["durable"]) &&
+    EventSubscribeSseValue1473(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1474(value["data"])
+    EventSubscribeSseValue1475(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1481(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1482(value: unknown): boolean {
+  return value === "delegation.delivery_cancelled"
+}
+
+function EventSubscribeSseValue1484(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1483(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1484(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1486(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length >= 1 &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 512
+  )
+}
+
+function EventSubscribeSseValue1487(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
+}
+
+function EventSubscribeSseValue1488(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 4096
+  )
+}
+
+function EventSubscribeSseValue1485(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    Object.hasOwn(value, "turnID") &&
+    EventSubscribeSseValue312(value["turnID"]) &&
+    Object.hasOwn(value, "participantID") &&
+    EventSubscribeSseValue124(value["participantID"]) &&
+    Object.hasOwn(value, "deliveryOrigin") &&
+    EventSubscribeSseValue1486(value["deliveryOrigin"]) &&
+    Object.hasOwn(value, "senderParticipantID") &&
+    EventSubscribeSseValue124(value["senderParticipantID"]) &&
+    Object.hasOwn(value, "attempt") &&
+    EventSubscribeSseValue1487(value["attempt"]) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1488(value["summary"])) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
 function EventSubscribeSseValue1480(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1481(value: unknown): boolean {
-  return value === "delegation.delivery_cancelled"
-}
-
-function EventSubscribeSseValue1483(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1482(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1483(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1485(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length >= 1 &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 512
-  )
-}
-
-function EventSubscribeSseValue1486(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
-}
-
-function EventSubscribeSseValue1487(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 4096
-  )
-}
-
-function EventSubscribeSseValue1484(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "turnID") &&
-    EventSubscribeSseValue312(value["turnID"]) &&
-    Object.hasOwn(value, "participantID") &&
-    EventSubscribeSseValue124(value["participantID"]) &&
-    Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1485(value["deliveryOrigin"]) &&
-    Object.hasOwn(value, "senderParticipantID") &&
-    EventSubscribeSseValue124(value["senderParticipantID"]) &&
-    Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1486(value["attempt"]) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1487(value["summary"])) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1479(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1480(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1481(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1481(value["type"]) &&
+    EventSubscribeSseValue1482(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1482(value["durable"]) &&
+    EventSubscribeSseValue1483(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1484(value["data"])
+    EventSubscribeSseValue1485(value["data"])
   )
 }
 
-function EventSubscribeSseValue1489(value: unknown): boolean {
+function EventSubscribeSseValue1490(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1490(value: unknown): boolean {
+function EventSubscribeSseValue1491(value: unknown): boolean {
   return value === "delegation.delivery_recovery_required"
 }
 
-function EventSubscribeSseValue1492(value: unknown): boolean {
+function EventSubscribeSseValue1493(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1491(value: unknown): boolean {
+function EventSubscribeSseValue1492(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20868,11 +20873,11 @@ function EventSubscribeSseValue1491(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1492(value["version"])
+    EventSubscribeSseValue1493(value["version"])
   )
 }
 
-function EventSubscribeSseValue1494(value: unknown): boolean {
+function EventSubscribeSseValue1495(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20884,11 +20889,11 @@ function EventSubscribeSseValue1494(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1495(value: unknown): boolean {
+function EventSubscribeSseValue1496(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 1
 }
 
-function EventSubscribeSseValue1496(value: unknown): boolean {
+function EventSubscribeSseValue1497(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20897,7 +20902,7 @@ function EventSubscribeSseValue1496(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1497(value: unknown): boolean {
+function EventSubscribeSseValue1498(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20906,7 +20911,7 @@ function EventSubscribeSseValue1497(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1493(value: unknown): boolean {
+function EventSubscribeSseValue1494(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -20916,52 +20921,52 @@ function EventSubscribeSseValue1493(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "deliveryOrigin") &&
-    EventSubscribeSseValue1494(value["deliveryOrigin"]) &&
+    EventSubscribeSseValue1495(value["deliveryOrigin"]) &&
     Object.hasOwn(value, "senderParticipantID") &&
     EventSubscribeSseValue124(value["senderParticipantID"]) &&
     Object.hasOwn(value, "attempt") &&
-    EventSubscribeSseValue1495(value["attempt"]) &&
-    (!Object.hasOwn(value, "errorCode") || EventSubscribeSseValue1496(value["errorCode"])) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1497(value["summary"])) &&
+    EventSubscribeSseValue1496(value["attempt"]) &&
+    (!Object.hasOwn(value, "errorCode") || EventSubscribeSseValue1497(value["errorCode"])) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1498(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1488(value: unknown): boolean {
+function EventSubscribeSseValue1489(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1489(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1490(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1490(value["type"]) &&
+    EventSubscribeSseValue1491(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1491(value["durable"]) &&
+    EventSubscribeSseValue1492(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1493(value["data"])
+    EventSubscribeSseValue1494(value["data"])
   )
 }
 
-function EventSubscribeSseValue1499(value: unknown): boolean {
+function EventSubscribeSseValue1500(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1500(value: unknown): boolean {
+function EventSubscribeSseValue1501(value: unknown): boolean {
   return value === "delegation.revision_recorded"
 }
 
-function EventSubscribeSseValue1502(value: unknown): boolean {
+function EventSubscribeSseValue1503(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1501(value: unknown): boolean {
+function EventSubscribeSseValue1502(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -20969,11 +20974,11 @@ function EventSubscribeSseValue1501(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1502(value["version"])
+    EventSubscribeSseValue1503(value["version"])
   )
 }
 
-function EventSubscribeSseValue1504(value: unknown): boolean {
+function EventSubscribeSseValue1505(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -20985,36 +20990,36 @@ function EventSubscribeSseValue1504(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1505(value: unknown): boolean {
+function EventSubscribeSseValue1506(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && new RegExp("^rev_[a-f0-9]{64}$", "").test(value)
 }
 
-function EventSubscribeSseValue1507(value: unknown): boolean {
+function EventSubscribeSseValue1508(value: unknown): boolean {
   return value === "no_change"
 }
 
-function EventSubscribeSseValue1508(value: unknown): boolean {
+function EventSubscribeSseValue1509(value: unknown): boolean {
   return value === "no_code_change"
 }
 
-function EventSubscribeSseValue1509(value: unknown): boolean {
+function EventSubscribeSseValue1510(value: unknown): boolean {
   return value === "formatting_only"
 }
 
-function EventSubscribeSseValue1510(value: unknown): boolean {
+function EventSubscribeSseValue1511(value: unknown): boolean {
   return value === "rework"
 }
 
-function EventSubscribeSseValue1506(value: unknown): boolean {
+function EventSubscribeSseValue1507(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1507(value) ||
     EventSubscribeSseValue1508(value) ||
     EventSubscribeSseValue1509(value) ||
-    EventSubscribeSseValue1510(value)
+    EventSubscribeSseValue1510(value) ||
+    EventSubscribeSseValue1511(value)
   )
 }
 
-function EventSubscribeSseValue1511(value: unknown): boolean {
+function EventSubscribeSseValue1512(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21023,7 +21028,7 @@ function EventSubscribeSseValue1511(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1503(value: unknown): boolean {
+function EventSubscribeSseValue1504(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -21033,51 +21038,51 @@ function EventSubscribeSseValue1503(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "commitSha") &&
-    EventSubscribeSseValue1504(value["commitSha"]) &&
+    EventSubscribeSseValue1505(value["commitSha"]) &&
     Object.hasOwn(value, "revisionDigest") &&
-    EventSubscribeSseValue1505(value["revisionDigest"]) &&
+    EventSubscribeSseValue1506(value["revisionDigest"]) &&
     Object.hasOwn(value, "changeKind") &&
-    EventSubscribeSseValue1506(value["changeKind"]) &&
-    (!Object.hasOwn(value, "diffSummary") || EventSubscribeSseValue1511(value["diffSummary"])) &&
+    EventSubscribeSseValue1507(value["changeKind"]) &&
+    (!Object.hasOwn(value, "diffSummary") || EventSubscribeSseValue1512(value["diffSummary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1498(value: unknown): boolean {
+function EventSubscribeSseValue1499(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1499(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1500(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1500(value["type"]) &&
+    EventSubscribeSseValue1501(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1501(value["durable"]) &&
+    EventSubscribeSseValue1502(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1503(value["data"])
+    EventSubscribeSseValue1504(value["data"])
   )
 }
 
-function EventSubscribeSseValue1513(value: unknown): boolean {
+function EventSubscribeSseValue1514(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1514(value: unknown): boolean {
+function EventSubscribeSseValue1515(value: unknown): boolean {
   return value === "delegation.review_approved"
 }
 
-function EventSubscribeSseValue1516(value: unknown): boolean {
+function EventSubscribeSseValue1517(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1515(value: unknown): boolean {
+function EventSubscribeSseValue1516(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21085,11 +21090,11 @@ function EventSubscribeSseValue1515(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1516(value["version"])
+    EventSubscribeSseValue1517(value["version"])
   )
 }
 
-function EventSubscribeSseValue1520(value: unknown): boolean {
+function EventSubscribeSseValue1521(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21098,44 +21103,32 @@ function EventSubscribeSseValue1520(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1521(value: unknown): boolean {
+function EventSubscribeSseValue1522(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value >= 0
 }
 
-function EventSubscribeSseValue1523(value: unknown): boolean {
+function EventSubscribeSseValue1524(value: unknown): boolean {
   return value === "blocking"
 }
 
-function EventSubscribeSseValue1524(value: unknown): boolean {
+function EventSubscribeSseValue1525(value: unknown): boolean {
   return value === "major"
 }
 
-function EventSubscribeSseValue1525(value: unknown): boolean {
+function EventSubscribeSseValue1526(value: unknown): boolean {
   return value === "minor"
 }
 
-function EventSubscribeSseValue1526(value: unknown): boolean {
+function EventSubscribeSseValue1527(value: unknown): boolean {
   return value === "note"
 }
 
-function EventSubscribeSseValue1522(value: unknown): boolean {
+function EventSubscribeSseValue1523(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1523(value) ||
     EventSubscribeSseValue1524(value) ||
     EventSubscribeSseValue1525(value) ||
-    EventSubscribeSseValue1526(value)
-  )
-}
-
-function EventSubscribeSseValue1527(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length >= 1 &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 2048
+    EventSubscribeSseValue1526(value) ||
+    EventSubscribeSseValue1527(value)
   )
 }
 
@@ -21144,31 +21137,10 @@ function EventSubscribeSseValue1528(value: unknown): boolean {
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
-    value.length <= 4096
-  )
-}
-
-function EventSubscribeSseValue1519(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    (!Object.hasOwn(value, "file") || EventSubscribeSseValue1520(value["file"])) &&
-    (!Object.hasOwn(value, "line") || EventSubscribeSseValue1521(value["line"])) &&
-    Object.hasOwn(value, "severity") &&
-    EventSubscribeSseValue1522(value["severity"]) &&
-    Object.hasOwn(value, "summary") &&
-    EventSubscribeSseValue1527(value["summary"]) &&
-    (!Object.hasOwn(value, "message") || EventSubscribeSseValue1528(value["message"]))
-  )
-}
-
-function EventSubscribeSseValue1518(value: unknown): boolean {
-  return (
-    isSseArray(value) &&
-    value.length >= 0 &&
-    value.slice(0).every(EventSubscribeSseValue1519) &&
+    value.length >= 1 &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
-    value.length <= 100
+    value.length <= 2048
   )
 }
 
@@ -21181,7 +21153,40 @@ function EventSubscribeSseValue1529(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1517(value: unknown): boolean {
+function EventSubscribeSseValue1520(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    (!Object.hasOwn(value, "file") || EventSubscribeSseValue1521(value["file"])) &&
+    (!Object.hasOwn(value, "line") || EventSubscribeSseValue1522(value["line"])) &&
+    Object.hasOwn(value, "severity") &&
+    EventSubscribeSseValue1523(value["severity"]) &&
+    Object.hasOwn(value, "summary") &&
+    EventSubscribeSseValue1528(value["summary"]) &&
+    (!Object.hasOwn(value, "message") || EventSubscribeSseValue1529(value["message"]))
+  )
+}
+
+function EventSubscribeSseValue1519(value: unknown): boolean {
+  return (
+    isSseArray(value) &&
+    value.length >= 0 &&
+    value.slice(0).every(EventSubscribeSseValue1520) &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 100
+  )
+}
+
+function EventSubscribeSseValue1530(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 4096
+  )
+}
+
+function EventSubscribeSseValue1518(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -21191,49 +21196,133 @@ function EventSubscribeSseValue1517(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "reviewedRevisionDigest") &&
-    EventSubscribeSseValue1505(value["reviewedRevisionDigest"]) &&
+    EventSubscribeSseValue1506(value["reviewedRevisionDigest"]) &&
     Object.hasOwn(value, "findings") &&
-    EventSubscribeSseValue1518(value["findings"]) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1529(value["summary"])) &&
+    EventSubscribeSseValue1519(value["findings"]) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1530(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1512(value: unknown): boolean {
+function EventSubscribeSseValue1513(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1513(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1514(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1514(value["type"]) &&
+    EventSubscribeSseValue1515(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1515(value["durable"]) &&
+    EventSubscribeSseValue1516(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1517(value["data"])
+    EventSubscribeSseValue1518(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1532(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1533(value: unknown): boolean {
+  return value === "delegation.review_changes_requested"
+}
+
+function EventSubscribeSseValue1535(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1534(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1535(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1537(value: unknown): boolean {
+  return (
+    isSseArray(value) &&
+    value.length >= 0 &&
+    value.slice(0).every(EventSubscribeSseValue1520) &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 100
+  )
+}
+
+function EventSubscribeSseValue1538(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 4096
+  )
+}
+
+function EventSubscribeSseValue1536(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    Object.hasOwn(value, "turnID") &&
+    EventSubscribeSseValue312(value["turnID"]) &&
+    Object.hasOwn(value, "participantID") &&
+    EventSubscribeSseValue124(value["participantID"]) &&
+    Object.hasOwn(value, "reviewedRevisionDigest") &&
+    EventSubscribeSseValue1506(value["reviewedRevisionDigest"]) &&
+    Object.hasOwn(value, "findings") &&
+    EventSubscribeSseValue1537(value["findings"]) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1538(value["summary"])) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
 function EventSubscribeSseValue1531(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1532(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1533(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1534(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1536(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1540(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1532(value: unknown): boolean {
-  return value === "delegation.review_changes_requested"
+function EventSubscribeSseValue1541(value: unknown): boolean {
+  return value === "delegation.review_rejected"
 }
 
-function EventSubscribeSseValue1534(value: unknown): boolean {
+function EventSubscribeSseValue1543(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1533(value: unknown): boolean {
+function EventSubscribeSseValue1542(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21241,22 +21330,22 @@ function EventSubscribeSseValue1533(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1534(value["version"])
+    EventSubscribeSseValue1543(value["version"])
   )
 }
 
-function EventSubscribeSseValue1536(value: unknown): boolean {
+function EventSubscribeSseValue1545(value: unknown): boolean {
   return (
     isSseArray(value) &&
     value.length >= 0 &&
-    value.slice(0).every(EventSubscribeSseValue1519) &&
+    value.slice(0).every(EventSubscribeSseValue1520) &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
     typeof value.length === "number" &&
     value.length <= 100
   )
 }
 
-function EventSubscribeSseValue1537(value: unknown): boolean {
+function EventSubscribeSseValue1546(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21265,7 +21354,7 @@ function EventSubscribeSseValue1537(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1535(value: unknown): boolean {
+function EventSubscribeSseValue1544(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
@@ -21275,133 +21364,49 @@ function EventSubscribeSseValue1535(value: unknown): boolean {
     Object.hasOwn(value, "participantID") &&
     EventSubscribeSseValue124(value["participantID"]) &&
     Object.hasOwn(value, "reviewedRevisionDigest") &&
-    EventSubscribeSseValue1505(value["reviewedRevisionDigest"]) &&
+    EventSubscribeSseValue1506(value["reviewedRevisionDigest"]) &&
     Object.hasOwn(value, "findings") &&
-    EventSubscribeSseValue1536(value["findings"]) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1537(value["summary"])) &&
+    EventSubscribeSseValue1545(value["findings"]) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1546(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1530(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1531(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1532(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1533(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1535(value["data"])
   )
 }
 
 function EventSubscribeSseValue1539(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1540(value: unknown): boolean {
-  return value === "delegation.review_rejected"
-}
-
-function EventSubscribeSseValue1542(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1541(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1542(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1544(value: unknown): boolean {
-  return (
-    isSseArray(value) &&
-    value.length >= 0 &&
-    value.slice(0).every(EventSubscribeSseValue1519) &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 100
-  )
-}
-
-function EventSubscribeSseValue1545(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 4096
-  )
-}
-
-function EventSubscribeSseValue1543(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "turnID") &&
-    EventSubscribeSseValue312(value["turnID"]) &&
-    Object.hasOwn(value, "participantID") &&
-    EventSubscribeSseValue124(value["participantID"]) &&
-    Object.hasOwn(value, "reviewedRevisionDigest") &&
-    EventSubscribeSseValue1505(value["reviewedRevisionDigest"]) &&
-    Object.hasOwn(value, "findings") &&
-    EventSubscribeSseValue1544(value["findings"]) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1545(value["summary"])) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1538(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1539(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1540(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1540(value["type"]) &&
+    EventSubscribeSseValue1541(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1541(value["durable"]) &&
+    EventSubscribeSseValue1542(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1543(value["data"])
+    EventSubscribeSseValue1544(value["data"])
   )
 }
 
-function EventSubscribeSseValue1547(value: unknown): boolean {
+function EventSubscribeSseValue1548(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1548(value: unknown): boolean {
+function EventSubscribeSseValue1549(value: unknown): boolean {
   return value === "delegation.rejection_retracted"
 }
 
-function EventSubscribeSseValue1550(value: unknown): boolean {
+function EventSubscribeSseValue1551(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1549(value: unknown): boolean {
+function EventSubscribeSseValue1550(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21409,11 +21414,11 @@ function EventSubscribeSseValue1549(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1550(value["version"])
+    EventSubscribeSseValue1551(value["version"])
   )
 }
 
-function EventSubscribeSseValue1552(value: unknown): boolean {
+function EventSubscribeSseValue1553(value: unknown): boolean {
   return (
     typeof value === "string" &&
     typeof value === "string" &&
@@ -21424,7 +21429,7 @@ function EventSubscribeSseValue1552(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1553(value: unknown): boolean {
+function EventSubscribeSseValue1554(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21433,118 +21438,118 @@ function EventSubscribeSseValue1553(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1551(value: unknown): boolean {
+function EventSubscribeSseValue1552(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
-    (!Object.hasOwn(value, "participantID") || EventSubscribeSseValue1552(value["participantID"])) &&
+    (!Object.hasOwn(value, "participantID") || EventSubscribeSseValue1553(value["participantID"])) &&
     Object.hasOwn(value, "reason") &&
-    EventSubscribeSseValue1553(value["reason"]) &&
+    EventSubscribeSseValue1554(value["reason"]) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1546(value: unknown): boolean {
+function EventSubscribeSseValue1547(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1547(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1548(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1548(value["type"]) &&
+    EventSubscribeSseValue1549(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1549(value["durable"]) &&
+    EventSubscribeSseValue1550(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1551(value["data"])
+    EventSubscribeSseValue1552(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1556(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1557(value: unknown): boolean {
+  return value === "delegation.closing"
+}
+
+function EventSubscribeSseValue1559(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1558(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1559(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1561(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 1000
+  )
+}
+
+function EventSubscribeSseValue1560(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1561(value["reason"])) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
 function EventSubscribeSseValue1555(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1556(value: unknown): boolean {
-  return value === "delegation.closing"
-}
-
-function EventSubscribeSseValue1558(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1557(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1558(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1560(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 1000
-  )
-}
-
-function EventSubscribeSseValue1559(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1560(value["reason"])) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1554(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1555(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1556(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1556(value["type"]) &&
+    EventSubscribeSseValue1557(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1557(value["durable"]) &&
+    EventSubscribeSseValue1558(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1559(value["data"])
+    EventSubscribeSseValue1560(value["data"])
   )
 }
 
-function EventSubscribeSseValue1562(value: unknown): boolean {
+function EventSubscribeSseValue1563(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1563(value: unknown): boolean {
+function EventSubscribeSseValue1564(value: unknown): boolean {
   return value === "delegation.completed"
 }
 
-function EventSubscribeSseValue1565(value: unknown): boolean {
+function EventSubscribeSseValue1566(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1564(value: unknown): boolean {
+function EventSubscribeSseValue1565(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21552,11 +21557,11 @@ function EventSubscribeSseValue1564(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1565(value["version"])
+    EventSubscribeSseValue1566(value["version"])
   )
 }
 
-function EventSubscribeSseValue1567(value: unknown): boolean {
+function EventSubscribeSseValue1568(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21565,171 +21570,116 @@ function EventSubscribeSseValue1567(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1566(value: unknown): boolean {
+function EventSubscribeSseValue1567(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
-    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1567(value["summary"])) &&
+    (!Object.hasOwn(value, "summary") || EventSubscribeSseValue1568(value["summary"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1561(value: unknown): boolean {
+function EventSubscribeSseValue1562(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1562(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1563(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1563(value["type"]) &&
+    EventSubscribeSseValue1564(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1564(value["durable"]) &&
+    EventSubscribeSseValue1565(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1566(value["data"])
+    EventSubscribeSseValue1567(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1570(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1571(value: unknown): boolean {
+  return value === "delegation.cancelled"
+}
+
+function EventSubscribeSseValue1573(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1572(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1573(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1575(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
+    typeof value.length === "number" &&
+    value.length <= 1000
+  )
+}
+
+function EventSubscribeSseValue1574(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1575(value["reason"])) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
 function EventSubscribeSseValue1569(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1570(value: unknown): boolean {
-  return value === "delegation.cancelled"
-}
-
-function EventSubscribeSseValue1572(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1571(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1572(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1574(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
-    typeof value.length === "number" &&
-    value.length <= 1000
-  )
-}
-
-function EventSubscribeSseValue1573(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1574(value["reason"])) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1568(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1569(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1570(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1570(value["type"]) &&
+    EventSubscribeSseValue1571(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1571(value["durable"]) &&
+    EventSubscribeSseValue1572(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1573(value["data"])
-  )
-}
-
-function EventSubscribeSseValue1576(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+    EventSubscribeSseValue1574(value["data"])
   )
 }
 
 function EventSubscribeSseValue1577(value: unknown): boolean {
-  return value === "delegation.archived"
-}
-
-function EventSubscribeSseValue1579(value: unknown): boolean {
-  return value === 1
-}
-
-function EventSubscribeSseValue1578(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "aggregateID") &&
-    EventSubscribeSseValue5(value["aggregateID"]) &&
-    Object.hasOwn(value, "seq") &&
-    EventSubscribeSseValue58(value["seq"]) &&
-    Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1579(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1580(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
-  )
-}
-
-function EventSubscribeSseValue1575(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue2(value["id"]) &&
-    Object.hasOwn(value, "created") &&
-    EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1576(value["metadata"])) &&
-    Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1577(value["type"]) &&
-    Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1578(value["durable"]) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
-    Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1580(value["data"])
-  )
-}
-
-function EventSubscribeSseValue1582(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1583(value: unknown): boolean {
-  return value === "delegation.unarchived"
+function EventSubscribeSseValue1578(value: unknown): boolean {
+  return value === "delegation.archived"
 }
 
-function EventSubscribeSseValue1585(value: unknown): boolean {
+function EventSubscribeSseValue1580(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1584(value: unknown): boolean {
+function EventSubscribeSseValue1579(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21737,54 +21687,54 @@ function EventSubscribeSseValue1584(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1585(value["version"])
-  )
-}
-
-function EventSubscribeSseValue1586(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.hasOwn(value, "delegationID") &&
-    EventSubscribeSseValue123(value["delegationID"]) &&
-    Object.hasOwn(value, "timestamp") &&
-    EventSubscribeSseValue918(value["timestamp"])
+    EventSubscribeSseValue1580(value["version"])
   )
 }
 
 function EventSubscribeSseValue1581(value: unknown): boolean {
   return (
     isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
+  )
+}
+
+function EventSubscribeSseValue1576(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1582(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1577(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1583(value["type"]) &&
+    EventSubscribeSseValue1578(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1584(value["durable"]) &&
+    EventSubscribeSseValue1579(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1586(value["data"])
+    EventSubscribeSseValue1581(value["data"])
   )
 }
 
-function EventSubscribeSseValue1588(value: unknown): boolean {
+function EventSubscribeSseValue1583(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1589(value: unknown): boolean {
-  return value === "delegation.forked"
+function EventSubscribeSseValue1584(value: unknown): boolean {
+  return value === "delegation.unarchived"
 }
 
-function EventSubscribeSseValue1591(value: unknown): boolean {
+function EventSubscribeSseValue1586(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1590(value: unknown): boolean {
+function EventSubscribeSseValue1585(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -21792,11 +21742,66 @@ function EventSubscribeSseValue1590(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1591(value["version"])
+    EventSubscribeSseValue1586(value["version"])
   )
 }
 
-function EventSubscribeSseValue1593(value: unknown): boolean {
+function EventSubscribeSseValue1587(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "delegationID") &&
+    EventSubscribeSseValue123(value["delegationID"]) &&
+    Object.hasOwn(value, "timestamp") &&
+    EventSubscribeSseValue918(value["timestamp"])
+  )
+}
+
+function EventSubscribeSseValue1582(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "id") &&
+    EventSubscribeSseValue2(value["id"]) &&
+    Object.hasOwn(value, "created") &&
+    EventSubscribeSseValue3(value["created"]) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1583(value["metadata"])) &&
+    Object.hasOwn(value, "type") &&
+    EventSubscribeSseValue1584(value["type"]) &&
+    Object.hasOwn(value, "durable") &&
+    EventSubscribeSseValue1585(value["durable"]) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
+    Object.hasOwn(value, "data") &&
+    EventSubscribeSseValue1587(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1589(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1590(value: unknown): boolean {
+  return value === "delegation.forked"
+}
+
+function EventSubscribeSseValue1592(value: unknown): boolean {
+  return value === 1
+}
+
+function EventSubscribeSseValue1591(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.hasOwn(value, "aggregateID") &&
+    EventSubscribeSseValue5(value["aggregateID"]) &&
+    Object.hasOwn(value, "seq") &&
+    EventSubscribeSseValue58(value["seq"]) &&
+    Object.hasOwn(value, "version") &&
+    EventSubscribeSseValue1592(value["version"])
+  )
+}
+
+function EventSubscribeSseValue1594(value: unknown): boolean {
   return (
     typeof value === "string" &&
     (typeof value === "string" || isSseArray(value) || isSseRecord(value)) &&
@@ -21805,109 +21810,105 @@ function EventSubscribeSseValue1593(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1592(value: unknown): boolean {
+function EventSubscribeSseValue1593(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "delegationID") &&
     EventSubscribeSseValue123(value["delegationID"]) &&
     Object.hasOwn(value, "forkedDelegationID") &&
     EventSubscribeSseValue123(value["forkedDelegationID"]) &&
-    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1593(value["reason"])) &&
+    (!Object.hasOwn(value, "reason") || EventSubscribeSseValue1594(value["reason"])) &&
     Object.hasOwn(value, "timestamp") &&
     EventSubscribeSseValue918(value["timestamp"])
   )
 }
 
-function EventSubscribeSseValue1587(value: unknown): boolean {
+function EventSubscribeSseValue1588(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1588(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1589(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1589(value["type"]) &&
+    EventSubscribeSseValue1590(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1590(value["durable"]) &&
+    EventSubscribeSseValue1591(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1592(value["data"])
+    EventSubscribeSseValue1593(value["data"])
   )
 }
 
-function EventSubscribeSseValue1595(value: unknown): boolean {
+function EventSubscribeSseValue1596(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1596(value: unknown): boolean {
+function EventSubscribeSseValue1597(value: unknown): boolean {
   return value === "task.updated"
-}
-
-function EventSubscribeSseValue1600(value: unknown): boolean {
-  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1601(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1603(value: unknown): boolean {
-  return value === "pending"
+function EventSubscribeSseValue1602(value: unknown): boolean {
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1604(value: unknown): boolean {
-  return value === "in_progress"
+  return value === "pending"
 }
 
 function EventSubscribeSseValue1605(value: unknown): boolean {
-  return value === "completed"
+  return value === "in_progress"
 }
 
 function EventSubscribeSseValue1606(value: unknown): boolean {
-  return value === "cancelled"
+  return value === "completed"
 }
 
 function EventSubscribeSseValue1607(value: unknown): boolean {
-  return value === "scheduled"
+  return value === "cancelled"
 }
 
 function EventSubscribeSseValue1608(value: unknown): boolean {
+  return value === "scheduled"
+}
+
+function EventSubscribeSseValue1609(value: unknown): boolean {
   return value === "failed"
 }
 
-function EventSubscribeSseValue1602(value: unknown): boolean {
+function EventSubscribeSseValue1603(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1603(value) ||
     EventSubscribeSseValue1604(value) ||
     EventSubscribeSseValue1605(value) ||
     EventSubscribeSseValue1606(value) ||
     EventSubscribeSseValue1607(value) ||
-    EventSubscribeSseValue1608(value)
+    EventSubscribeSseValue1608(value) ||
+    EventSubscribeSseValue1609(value)
   )
 }
 
-function EventSubscribeSseValue1610(value: unknown): boolean {
+function EventSubscribeSseValue1611(value: unknown): boolean {
   return value === "high"
 }
 
-function EventSubscribeSseValue1611(value: unknown): boolean {
+function EventSubscribeSseValue1612(value: unknown): boolean {
   return value === "medium"
 }
 
-function EventSubscribeSseValue1612(value: unknown): boolean {
+function EventSubscribeSseValue1613(value: unknown): boolean {
   return value === "low"
 }
 
-function EventSubscribeSseValue1609(value: unknown): boolean {
-  return EventSubscribeSseValue1610(value) || EventSubscribeSseValue1611(value) || EventSubscribeSseValue1612(value)
-}
-
-function EventSubscribeSseValue1613(value: unknown): boolean {
-  return typeof value === "string"
+function EventSubscribeSseValue1610(value: unknown): boolean {
+  return EventSubscribeSseValue1611(value) || EventSubscribeSseValue1612(value) || EventSubscribeSseValue1613(value)
 }
 
 function EventSubscribeSseValue1614(value: unknown): boolean {
@@ -21923,7 +21924,7 @@ function EventSubscribeSseValue1616(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1617(value: unknown): boolean {
-  return typeof value === "number"
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1618(value: unknown): boolean {
@@ -21931,14 +21932,18 @@ function EventSubscribeSseValue1618(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1619(value: unknown): boolean {
-  return typeof value === "string"
+  return typeof value === "number"
 }
 
 function EventSubscribeSseValue1620(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
+  return typeof value === "string"
 }
 
 function EventSubscribeSseValue1621(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue5)
+}
+
+function EventSubscribeSseValue1622(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sourceSessionID") &&
@@ -21948,34 +21953,34 @@ function EventSubscribeSseValue1621(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1622(value: unknown): boolean {
+function EventSubscribeSseValue1623(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1599(value: unknown): boolean {
+function EventSubscribeSseValue1600(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
-    EventSubscribeSseValue1600(value["id"]) &&
+    EventSubscribeSseValue1601(value["id"]) &&
     Object.hasOwn(value, "content") &&
-    EventSubscribeSseValue1601(value["content"]) &&
+    EventSubscribeSseValue1602(value["content"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1602(value["status"]) &&
+    EventSubscribeSseValue1603(value["status"]) &&
     Object.hasOwn(value, "priority") &&
-    EventSubscribeSseValue1609(value["priority"]) &&
+    EventSubscribeSseValue1610(value["priority"]) &&
     Object.hasOwn(value, "sessionID") &&
-    EventSubscribeSseValue1613(value["sessionID"]) &&
-    (!Object.hasOwn(value, "parentID") || EventSubscribeSseValue1614(value["parentID"])) &&
-    (!Object.hasOwn(value, "outputDigest") || EventSubscribeSseValue1615(value["outputDigest"])) &&
-    (!Object.hasOwn(value, "agentID") || EventSubscribeSseValue1616(value["agentID"])) &&
-    (!Object.hasOwn(value, "scheduledAt") || EventSubscribeSseValue1617(value["scheduledAt"])) &&
-    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue940(value["recurrence"])) &&
-    (!Object.hasOwn(value, "nextRun") || EventSubscribeSseValue1618(value["nextRun"])) &&
-    (!Object.hasOwn(value, "spawnedFrom") || EventSubscribeSseValue1619(value["spawnedFrom"])) &&
-    (!Object.hasOwn(value, "dependsOn") || EventSubscribeSseValue1620(value["dependsOn"])) &&
-    (!Object.hasOwn(value, "operationRef") || EventSubscribeSseValue1621(value["operationRef"])) &&
+    EventSubscribeSseValue1614(value["sessionID"]) &&
+    (!Object.hasOwn(value, "parentID") || EventSubscribeSseValue1615(value["parentID"])) &&
+    (!Object.hasOwn(value, "outputDigest") || EventSubscribeSseValue1616(value["outputDigest"])) &&
+    (!Object.hasOwn(value, "agentID") || EventSubscribeSseValue1617(value["agentID"])) &&
+    (!Object.hasOwn(value, "scheduledAt") || EventSubscribeSseValue1618(value["scheduledAt"])) &&
+    (!Object.hasOwn(value, "recurrence") || EventSubscribeSseValue941(value["recurrence"])) &&
+    (!Object.hasOwn(value, "nextRun") || EventSubscribeSseValue1619(value["nextRun"])) &&
+    (!Object.hasOwn(value, "spawnedFrom") || EventSubscribeSseValue1620(value["spawnedFrom"])) &&
+    (!Object.hasOwn(value, "dependsOn") || EventSubscribeSseValue1621(value["dependsOn"])) &&
+    (!Object.hasOwn(value, "operationRef") || EventSubscribeSseValue1622(value["operationRef"])) &&
     Object.hasOwn(value, "revision") &&
-    EventSubscribeSseValue1622(value["revision"]) &&
+    EventSubscribeSseValue1623(value["revision"]) &&
     Object.hasOwn(value, "createdAt") &&
     EventSubscribeSseValue918(value["createdAt"]) &&
     Object.hasOwn(value, "updatedAt") &&
@@ -21983,48 +21988,48 @@ function EventSubscribeSseValue1599(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1598(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1599)
+function EventSubscribeSseValue1599(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1600)
 }
 
-function EventSubscribeSseValue1597(value: unknown): boolean {
+function EventSubscribeSseValue1598(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "tasks") &&
-    EventSubscribeSseValue1598(value["tasks"])
+    EventSubscribeSseValue1599(value["tasks"])
   )
 }
 
-function EventSubscribeSseValue1594(value: unknown): boolean {
+function EventSubscribeSseValue1595(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1595(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1596(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1596(value["type"]) &&
+    EventSubscribeSseValue1597(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1597(value["data"])
+    EventSubscribeSseValue1598(value["data"])
   )
 }
 
-function EventSubscribeSseValue1624(value: unknown): boolean {
+function EventSubscribeSseValue1625(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1625(value: unknown): boolean {
+function EventSubscribeSseValue1626(value: unknown): boolean {
   return value === "todo.updated"
 }
 
-function EventSubscribeSseValue1628(value: unknown): boolean {
+function EventSubscribeSseValue1629(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "content") &&
@@ -22036,74 +22041,70 @@ function EventSubscribeSseValue1628(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1627(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1628)
+function EventSubscribeSseValue1628(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1629)
 }
 
-function EventSubscribeSseValue1626(value: unknown): boolean {
+function EventSubscribeSseValue1627(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "todos") &&
-    EventSubscribeSseValue1627(value["todos"])
+    EventSubscribeSseValue1628(value["todos"])
   )
 }
 
-function EventSubscribeSseValue1623(value: unknown): boolean {
+function EventSubscribeSseValue1624(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1624(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1625(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1625(value["type"]) &&
+    EventSubscribeSseValue1626(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1626(value["data"])
+    EventSubscribeSseValue1627(value["data"])
   )
 }
 
-function EventSubscribeSseValue1630(value: unknown): boolean {
+function EventSubscribeSseValue1631(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1631(value: unknown): boolean {
+function EventSubscribeSseValue1632(value: unknown): boolean {
   return value === "task.progress"
 }
 
-function EventSubscribeSseValue1634(value: unknown): boolean {
+function EventSubscribeSseValue1635(value: unknown): boolean {
   return value === "thinking"
 }
 
-function EventSubscribeSseValue1635(value: unknown): boolean {
+function EventSubscribeSseValue1636(value: unknown): boolean {
   return value === "streaming"
 }
 
-function EventSubscribeSseValue1636(value: unknown): boolean {
+function EventSubscribeSseValue1637(value: unknown): boolean {
   return value === "tool"
 }
 
-function EventSubscribeSseValue1637(value: unknown): boolean {
+function EventSubscribeSseValue1638(value: unknown): boolean {
   return value === "waiting"
 }
 
-function EventSubscribeSseValue1633(value: unknown): boolean {
+function EventSubscribeSseValue1634(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1634(value) ||
     EventSubscribeSseValue1635(value) ||
     EventSubscribeSseValue1636(value) ||
-    EventSubscribeSseValue1637(value)
+    EventSubscribeSseValue1637(value) ||
+    EventSubscribeSseValue1638(value)
   )
-}
-
-function EventSubscribeSseValue1638(value: unknown): boolean {
-  return typeof value === "number"
 }
 
 function EventSubscribeSseValue1639(value: unknown): boolean {
@@ -22114,7 +22115,11 @@ function EventSubscribeSseValue1640(value: unknown): boolean {
   return typeof value === "number"
 }
 
-function EventSubscribeSseValue1632(value: unknown): boolean {
+function EventSubscribeSseValue1641(value: unknown): boolean {
+  return typeof value === "number"
+}
+
+function EventSubscribeSseValue1633(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
@@ -22122,47 +22127,47 @@ function EventSubscribeSseValue1632(value: unknown): boolean {
     Object.hasOwn(value, "taskID") &&
     EventSubscribeSseValue5(value["taskID"]) &&
     Object.hasOwn(value, "phase") &&
-    EventSubscribeSseValue1633(value["phase"]) &&
-    (!Object.hasOwn(value, "progress") || EventSubscribeSseValue1638(value["progress"])) &&
-    (!Object.hasOwn(value, "current") || EventSubscribeSseValue1639(value["current"])) &&
-    (!Object.hasOwn(value, "total") || EventSubscribeSseValue1640(value["total"])) &&
+    EventSubscribeSseValue1634(value["phase"]) &&
+    (!Object.hasOwn(value, "progress") || EventSubscribeSseValue1639(value["progress"])) &&
+    (!Object.hasOwn(value, "current") || EventSubscribeSseValue1640(value["current"])) &&
+    (!Object.hasOwn(value, "total") || EventSubscribeSseValue1641(value["total"])) &&
     Object.hasOwn(value, "updatedAt") &&
     EventSubscribeSseValue918(value["updatedAt"])
   )
 }
 
-function EventSubscribeSseValue1629(value: unknown): boolean {
+function EventSubscribeSseValue1630(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1630(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1631(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1631(value["type"]) &&
+    EventSubscribeSseValue1632(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1632(value["data"])
+    EventSubscribeSseValue1633(value["data"])
   )
 }
 
-function EventSubscribeSseValue1642(value: unknown): boolean {
+function EventSubscribeSseValue1643(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1643(value: unknown): boolean {
+function EventSubscribeSseValue1644(value: unknown): boolean {
   return value === "task.operation.reserved"
 }
 
-function EventSubscribeSseValue1645(value: unknown): boolean {
+function EventSubscribeSseValue1646(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1644(value: unknown): boolean {
+function EventSubscribeSseValue1645(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -22170,45 +22175,41 @@ function EventSubscribeSseValue1644(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1645(value["version"])
+    EventSubscribeSseValue1646(value["version"])
   )
 }
 
-function EventSubscribeSseValue1648(value: unknown): boolean {
+function EventSubscribeSseValue1649(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && new RegExp("^top_[A-Za-z0-9_-]+$", "").test(value)
 }
 
-function EventSubscribeSseValue1649(value: unknown): boolean {
+function EventSubscribeSseValue1650(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1650(value: unknown): boolean {
+function EventSubscribeSseValue1651(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
 }
 
-function EventSubscribeSseValue1653(value: unknown): boolean {
+function EventSubscribeSseValue1654(value: unknown): boolean {
   return value === "existing_root"
 }
 
-function EventSubscribeSseValue1652(value: unknown): boolean {
+function EventSubscribeSseValue1653(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1653(value["type"]) &&
+    EventSubscribeSseValue1654(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"])
   )
 }
 
-function EventSubscribeSseValue1651(value: unknown): boolean {
-  return EventSubscribeSseValue947(value) || EventSubscribeSseValue1652(value)
+function EventSubscribeSseValue1652(value: unknown): boolean {
+  return EventSubscribeSseValue948(value) || EventSubscribeSseValue1653(value)
 }
 
-function EventSubscribeSseValue1654(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1657(value: unknown): boolean {
+function EventSubscribeSseValue1655(value: unknown): boolean {
   return typeof value === "string"
 }
 
@@ -22216,22 +22217,26 @@ function EventSubscribeSseValue1658(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1656(value: unknown): boolean {
+function EventSubscribeSseValue1659(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1657(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "uri") &&
     EventSubscribeSseValue5(value["uri"]) &&
-    (!Object.hasOwn(value, "name") || EventSubscribeSseValue1657(value["name"])) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1658(value["description"])) &&
+    (!Object.hasOwn(value, "name") || EventSubscribeSseValue1658(value["name"])) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1659(value["description"])) &&
     (!Object.hasOwn(value, "mention") || EventSubscribeSseValue163(value["mention"]))
   )
 }
 
-function EventSubscribeSseValue1655(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1656)
+function EventSubscribeSseValue1656(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1657)
 }
 
-function EventSubscribeSseValue1659(value: unknown): boolean {
+function EventSubscribeSseValue1660(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sourceSessionID") &&
@@ -22241,44 +22246,44 @@ function EventSubscribeSseValue1659(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1660(value: unknown): boolean {
+function EventSubscribeSseValue1661(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1647(value: unknown): boolean {
+function EventSubscribeSseValue1648(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "operationID") &&
     EventSubscribeSseValue256(value["operationID"]) &&
     Object.hasOwn(value, "inputID") &&
     EventSubscribeSseValue127(value["inputID"]) &&
-    (!Object.hasOwn(value, "replacesOperationID") || EventSubscribeSseValue1648(value["replacesOperationID"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1649(value["taskID"])) &&
-    (!Object.hasOwn(value, "expectedRevision") || EventSubscribeSseValue1650(value["expectedRevision"])) &&
+    (!Object.hasOwn(value, "replacesOperationID") || EventSubscribeSseValue1649(value["replacesOperationID"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1650(value["taskID"])) &&
+    (!Object.hasOwn(value, "expectedRevision") || EventSubscribeSseValue1651(value["expectedRevision"])) &&
     Object.hasOwn(value, "target") &&
-    EventSubscribeSseValue1651(value["target"]) &&
-    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1654(value["description"])) &&
+    EventSubscribeSseValue1652(value["target"]) &&
+    (!Object.hasOwn(value, "description") || EventSubscribeSseValue1655(value["description"])) &&
     Object.hasOwn(value, "prompt") &&
     EventSubscribeSseValue5(value["prompt"]) &&
-    (!Object.hasOwn(value, "files") || EventSubscribeSseValue1655(value["files"])) &&
-    (!Object.hasOwn(value, "reference") || EventSubscribeSseValue1659(value["reference"])) &&
+    (!Object.hasOwn(value, "files") || EventSubscribeSseValue1656(value["files"])) &&
+    (!Object.hasOwn(value, "reference") || EventSubscribeSseValue1660(value["reference"])) &&
     Object.hasOwn(value, "delivery") &&
     EventSubscribeSseValue277(value["delivery"]) &&
     Object.hasOwn(value, "resume") &&
     EventSubscribeSseValue247(value["resume"]) &&
-    (!Object.hasOwn(value, "background") || EventSubscribeSseValue1660(value["background"]))
+    (!Object.hasOwn(value, "background") || EventSubscribeSseValue1661(value["background"]))
   )
 }
 
-function EventSubscribeSseValue1663(value: unknown): boolean {
+function EventSubscribeSseValue1664(value: unknown): boolean {
   return value === "model_tool"
 }
 
-function EventSubscribeSseValue1662(value: unknown): boolean {
+function EventSubscribeSseValue1663(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1663(value["type"]) &&
+    EventSubscribeSseValue1664(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "agent") &&
@@ -22290,15 +22295,15 @@ function EventSubscribeSseValue1662(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1665(value: unknown): boolean {
+function EventSubscribeSseValue1666(value: unknown): boolean {
   return value === "user_coordination"
 }
 
-function EventSubscribeSseValue1664(value: unknown): boolean {
+function EventSubscribeSseValue1665(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1665(value["type"]) &&
+    EventSubscribeSseValue1666(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "agent") &&
@@ -22306,15 +22311,15 @@ function EventSubscribeSseValue1664(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1667(value: unknown): boolean {
+function EventSubscribeSseValue1668(value: unknown): boolean {
   return value === "goal_round"
 }
 
-function EventSubscribeSseValue1666(value: unknown): boolean {
+function EventSubscribeSseValue1667(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1667(value["type"]) &&
+    EventSubscribeSseValue1668(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "agent") &&
@@ -22328,15 +22333,15 @@ function EventSubscribeSseValue1666(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1669(value: unknown): boolean {
+function EventSubscribeSseValue1670(value: unknown): boolean {
   return value === "schedule_occurrence"
 }
 
-function EventSubscribeSseValue1668(value: unknown): boolean {
+function EventSubscribeSseValue1669(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1669(value["type"]) &&
+    EventSubscribeSseValue1670(value["type"]) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "agent") &&
@@ -22350,92 +22355,92 @@ function EventSubscribeSseValue1668(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1661(value: unknown): boolean {
+function EventSubscribeSseValue1662(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1662(value) ||
-    EventSubscribeSseValue1664(value) ||
-    EventSubscribeSseValue1666(value) ||
-    EventSubscribeSseValue1668(value)
+    EventSubscribeSseValue1663(value) ||
+    EventSubscribeSseValue1665(value) ||
+    EventSubscribeSseValue1667(value) ||
+    EventSubscribeSseValue1669(value)
   )
 }
 
-function EventSubscribeSseValue1670(value: unknown): boolean {
+function EventSubscribeSseValue1671(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "agent") &&
     EventSubscribeSseValue112(value["agent"]) &&
-    (!Object.hasOwn(value, "eventID") || EventSubscribeSseValue1053(value["eventID"])) &&
+    (!Object.hasOwn(value, "eventID") || EventSubscribeSseValue1054(value["eventID"])) &&
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     (!Object.hasOwn(value, "compositionDigest") || EventSubscribeSseValue823(value["compositionDigest"]))
   )
 }
 
-function EventSubscribeSseValue1671(value: unknown): boolean {
+function EventSubscribeSseValue1672(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value)
 }
 
-function EventSubscribeSseValue1672(value: unknown): boolean {
+function EventSubscribeSseValue1673(value: unknown): boolean {
   return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue307)
 }
 
-function EventSubscribeSseValue1646(value: unknown): boolean {
+function EventSubscribeSseValue1647(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "request") &&
-    EventSubscribeSseValue1647(value["request"]) &&
+    EventSubscribeSseValue1648(value["request"]) &&
     Object.hasOwn(value, "source") &&
-    EventSubscribeSseValue1661(value["source"]) &&
+    EventSubscribeSseValue1662(value["source"]) &&
     Object.hasOwn(value, "selection") &&
-    EventSubscribeSseValue1670(value["selection"]) &&
+    EventSubscribeSseValue1671(value["selection"]) &&
     Object.hasOwn(value, "sourceLocation") &&
     EventSubscribeSseValue63(value["sourceLocation"]) &&
     Object.hasOwn(value, "sourceMode") &&
-    EventSubscribeSseValue949(value["sourceMode"]) &&
+    EventSubscribeSseValue950(value["sourceMode"]) &&
     Object.hasOwn(value, "targetSessionID") &&
     EventSubscribeSseValue61(value["targetSessionID"]) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1671(value["taskRevision"])) &&
-    (!Object.hasOwn(value, "predecessorID") || EventSubscribeSseValue1648(value["predecessorID"])) &&
-    (!Object.hasOwn(value, "goalRounds") || EventSubscribeSseValue1672(value["goalRounds"]))
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1672(value["taskRevision"])) &&
+    (!Object.hasOwn(value, "predecessorID") || EventSubscribeSseValue1649(value["predecessorID"])) &&
+    (!Object.hasOwn(value, "goalRounds") || EventSubscribeSseValue1673(value["goalRounds"]))
   )
 }
 
-function EventSubscribeSseValue1641(value: unknown): boolean {
+function EventSubscribeSseValue1642(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1642(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1643(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1643(value["type"]) &&
+    EventSubscribeSseValue1644(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1644(value["durable"]) &&
+    EventSubscribeSseValue1645(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1646(value["data"])
+    EventSubscribeSseValue1647(value["data"])
   )
 }
 
-function EventSubscribeSseValue1674(value: unknown): boolean {
+function EventSubscribeSseValue1675(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1675(value: unknown): boolean {
+function EventSubscribeSseValue1676(value: unknown): boolean {
   return value === "task.operation.changed"
 }
 
-function EventSubscribeSseValue1677(value: unknown): boolean {
+function EventSubscribeSseValue1678(value: unknown): boolean {
   return value === 1
 }
 
-function EventSubscribeSseValue1676(value: unknown): boolean {
+function EventSubscribeSseValue1677(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "aggregateID") &&
@@ -22443,65 +22448,64 @@ function EventSubscribeSseValue1676(value: unknown): boolean {
     Object.hasOwn(value, "seq") &&
     EventSubscribeSseValue58(value["seq"]) &&
     Object.hasOwn(value, "version") &&
-    EventSubscribeSseValue1677(value["version"])
+    EventSubscribeSseValue1678(value["version"])
   )
 }
 
-function EventSubscribeSseValue1681(value: unknown): boolean {
+function EventSubscribeSseValue1682(value: unknown): boolean {
   return value === "waiting"
 }
 
-function EventSubscribeSseValue1682(value: unknown): boolean {
+function EventSubscribeSseValue1683(value: unknown): boolean {
   return value === "reserved"
 }
 
-function EventSubscribeSseValue1683(value: unknown): boolean {
+function EventSubscribeSseValue1684(value: unknown): boolean {
   return value === "permission_pending"
 }
 
-function EventSubscribeSseValue1684(value: unknown): boolean {
+function EventSubscribeSseValue1685(value: unknown): boolean {
   return value === "prepared"
 }
 
-function EventSubscribeSseValue1685(value: unknown): boolean {
+function EventSubscribeSseValue1686(value: unknown): boolean {
   return value === "created"
 }
 
-function EventSubscribeSseValue1686(value: unknown): boolean {
+function EventSubscribeSseValue1687(value: unknown): boolean {
   return value === "admitted"
 }
 
-function EventSubscribeSseValue1687(value: unknown): boolean {
+function EventSubscribeSseValue1688(value: unknown): boolean {
   return value === "running"
 }
 
-function EventSubscribeSseValue1688(value: unknown): boolean {
+function EventSubscribeSseValue1689(value: unknown): boolean {
   return value === "settled"
 }
 
-function EventSubscribeSseValue1689(value: unknown): boolean {
+function EventSubscribeSseValue1690(value: unknown): boolean {
   return value === "blocked"
 }
 
-function EventSubscribeSseValue1690(value: unknown): boolean {
+function EventSubscribeSseValue1691(value: unknown): boolean {
   return value === "failed"
 }
 
-function EventSubscribeSseValue1691(value: unknown): boolean {
+function EventSubscribeSseValue1692(value: unknown): boolean {
   return value === "cancelled"
 }
 
-function EventSubscribeSseValue1692(value: unknown): boolean {
+function EventSubscribeSseValue1693(value: unknown): boolean {
   return value === "recovery_required"
 }
 
-function EventSubscribeSseValue1693(value: unknown): boolean {
+function EventSubscribeSseValue1694(value: unknown): boolean {
   return value === "superseded"
 }
 
-function EventSubscribeSseValue1680(value: unknown): boolean {
+function EventSubscribeSseValue1681(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1681(value) ||
     EventSubscribeSseValue1682(value) ||
     EventSubscribeSseValue1683(value) ||
     EventSubscribeSseValue1684(value) ||
@@ -22513,23 +22517,24 @@ function EventSubscribeSseValue1680(value: unknown): boolean {
     EventSubscribeSseValue1690(value) ||
     EventSubscribeSseValue1691(value) ||
     EventSubscribeSseValue1692(value) ||
-    EventSubscribeSseValue1693(value)
+    EventSubscribeSseValue1693(value) ||
+    EventSubscribeSseValue1694(value)
   )
 }
 
-function EventSubscribeSseValue1694(value: unknown): boolean {
+function EventSubscribeSseValue1695(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1695(value: unknown): boolean {
+function EventSubscribeSseValue1696(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && typeof value === "number" && value > 0
 }
 
-function EventSubscribeSseValue1697(value: unknown): boolean {
+function EventSubscribeSseValue1698(value: unknown): boolean {
   return typeof value === "string" && typeof value === "string" && new RegExp("^[a-f0-9]{64}$", "").test(value)
 }
 
-function EventSubscribeSseValue1698(value: unknown): boolean {
+function EventSubscribeSseValue1699(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sourceSessionID") &&
@@ -22549,7 +22554,7 @@ function EventSubscribeSseValue1698(value: unknown): boolean {
   )
 }
 
-function EventSubscribeSseValue1696(value: unknown): boolean {
+function EventSubscribeSseValue1697(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "payload") &&
@@ -22557,27 +22562,27 @@ function EventSubscribeSseValue1696(value: unknown): boolean {
     Object.hasOwn(value, "delivery") &&
     EventSubscribeSseValue277(value["delivery"]) &&
     Object.hasOwn(value, "digest") &&
-    EventSubscribeSseValue1697(value["digest"]) &&
-    (!Object.hasOwn(value, "reference") || EventSubscribeSseValue1698(value["reference"]))
+    EventSubscribeSseValue1698(value["digest"]) &&
+    (!Object.hasOwn(value, "reference") || EventSubscribeSseValue1699(value["reference"]))
   )
 }
 
-function EventSubscribeSseValue1699(value: unknown): boolean {
+function EventSubscribeSseValue1700(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "inputID") &&
     EventSubscribeSseValue127(value["inputID"]) &&
-    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1051(value["messageIDs"])) &&
-    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1052(value["sharedInputs"])) &&
-    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1053(value["resultEventID"])) &&
-    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1054(value["text"])) &&
-    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1055(value["digest"]))
+    (!Object.hasOwn(value, "messageIDs") || EventSubscribeSseValue1052(value["messageIDs"])) &&
+    (!Object.hasOwn(value, "sharedInputs") || EventSubscribeSseValue1053(value["sharedInputs"])) &&
+    (!Object.hasOwn(value, "resultEventID") || EventSubscribeSseValue1054(value["resultEventID"])) &&
+    (!Object.hasOwn(value, "text") || EventSubscribeSseValue1055(value["text"])) &&
+    (!Object.hasOwn(value, "digest") || EventSubscribeSseValue1056(value["digest"]))
   )
 }
 
-function EventSubscribeSseValue1701(value: unknown): boolean {
+function EventSubscribeSseValue1702(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "consumerSessionID") &&
@@ -22587,52 +22592,52 @@ function EventSubscribeSseValue1701(value: unknown): boolean {
     Object.hasOwn(value, "eventID") &&
     EventSubscribeSseValue2(value["eventID"]) &&
     Object.hasOwn(value, "resultDigest") &&
-    EventSubscribeSseValue1697(value["resultDigest"])
+    EventSubscribeSseValue1698(value["resultDigest"])
   )
 }
 
-function EventSubscribeSseValue1700(value: unknown): boolean {
-  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1701)
+function EventSubscribeSseValue1701(value: unknown): boolean {
+  return isSseArray(value) && value.length >= 0 && value.slice(0).every(EventSubscribeSseValue1702)
 }
 
-function EventSubscribeSseValue1704(value: unknown): boolean {
+function EventSubscribeSseValue1705(value: unknown): boolean {
   return typeof value === "string"
 }
 
-function EventSubscribeSseValue1703(value: unknown): boolean {
+function EventSubscribeSseValue1704(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "code") &&
-    EventSubscribeSseValue1704(value["code"]) &&
+    EventSubscribeSseValue1705(value["code"]) &&
     Object.hasOwn(value, "message") &&
     EventSubscribeSseValue5(value["message"])
   )
 }
 
-function EventSubscribeSseValue1702(value: unknown): boolean {
-  return EventSubscribeSseValue1703(value) || EventSubscribeSseValue27(value)
+function EventSubscribeSseValue1703(value: unknown): boolean {
+  return EventSubscribeSseValue1704(value) || EventSubscribeSseValue27(value)
 }
 
-function EventSubscribeSseValue1705(value: unknown): boolean {
+function EventSubscribeSseValue1706(value: unknown): boolean {
   return typeof value === "boolean"
 }
 
-function EventSubscribeSseValue1679(value: unknown): boolean {
+function EventSubscribeSseValue1680(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    (!Object.hasOwn(value, "phase") || EventSubscribeSseValue1680(value["phase"])) &&
-    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1694(value["taskID"])) &&
-    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1695(value["taskRevision"])) &&
+    (!Object.hasOwn(value, "phase") || EventSubscribeSseValue1681(value["phase"])) &&
+    (!Object.hasOwn(value, "taskID") || EventSubscribeSseValue1695(value["taskID"])) &&
+    (!Object.hasOwn(value, "taskRevision") || EventSubscribeSseValue1696(value["taskRevision"])) &&
     (!Object.hasOwn(value, "targetSessionID") || EventSubscribeSseValue65(value["targetSessionID"])) &&
-    (!Object.hasOwn(value, "prepared") || EventSubscribeSseValue1696(value["prepared"])) &&
-    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1699(value["result"])) &&
-    (!Object.hasOwn(value, "consumers") || EventSubscribeSseValue1700(value["consumers"])) &&
-    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1702(value["error"])) &&
-    (!Object.hasOwn(value, "cancelIntent") || EventSubscribeSseValue1705(value["cancelIntent"]))
+    (!Object.hasOwn(value, "prepared") || EventSubscribeSseValue1697(value["prepared"])) &&
+    (!Object.hasOwn(value, "result") || EventSubscribeSseValue1700(value["result"])) &&
+    (!Object.hasOwn(value, "consumers") || EventSubscribeSseValue1701(value["consumers"])) &&
+    (!Object.hasOwn(value, "error") || EventSubscribeSseValue1703(value["error"])) &&
+    (!Object.hasOwn(value, "cancelIntent") || EventSubscribeSseValue1706(value["cancelIntent"]))
   )
 }
 
-function EventSubscribeSseValue1678(value: unknown): boolean {
+function EventSubscribeSseValue1679(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
@@ -22640,87 +22645,87 @@ function EventSubscribeSseValue1678(value: unknown): boolean {
     Object.hasOwn(value, "operationID") &&
     EventSubscribeSseValue256(value["operationID"]) &&
     Object.hasOwn(value, "change") &&
-    EventSubscribeSseValue1679(value["change"])
+    EventSubscribeSseValue1680(value["change"])
   )
 }
 
-function EventSubscribeSseValue1673(value: unknown): boolean {
+function EventSubscribeSseValue1674(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1674(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1675(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1675(value["type"]) &&
+    EventSubscribeSseValue1676(value["type"]) &&
     Object.hasOwn(value, "durable") &&
-    EventSubscribeSseValue1676(value["durable"]) &&
+    EventSubscribeSseValue1677(value["durable"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1678(value["data"])
+    EventSubscribeSseValue1679(value["data"])
   )
+}
+
+function EventSubscribeSseValue1708(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1709(value: unknown): boolean {
+  return value === "websearch.updated"
+}
+
+function EventSubscribeSseValue1710(value: unknown): boolean {
+  return value !== null && value !== undefined
 }
 
 function EventSubscribeSseValue1707(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1708(value: unknown): boolean {
-  return value === "websearch.updated"
-}
-
-function EventSubscribeSseValue1709(value: unknown): boolean {
-  return value !== null && value !== undefined
-}
-
-function EventSubscribeSseValue1706(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1707(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1708(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1708(value["type"]) &&
+    EventSubscribeSseValue1709(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1709(value["data"])
+    EventSubscribeSseValue1710(value["data"])
   )
 }
 
-function EventSubscribeSseValue1711(value: unknown): boolean {
+function EventSubscribeSseValue1712(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1712(value: unknown): boolean {
+function EventSubscribeSseValue1713(value: unknown): boolean {
   return value === "session.status"
 }
 
-function EventSubscribeSseValue1716(value: unknown): boolean {
+function EventSubscribeSseValue1717(value: unknown): boolean {
   return value === "idle"
 }
 
-function EventSubscribeSseValue1715(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "type") && EventSubscribeSseValue1716(value["type"])
-}
-
-function EventSubscribeSseValue1718(value: unknown): boolean {
-  return value === "retry"
-}
-
-function EventSubscribeSseValue1720(value: unknown): boolean {
-  return typeof value === "string"
+function EventSubscribeSseValue1716(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "type") && EventSubscribeSseValue1717(value["type"])
 }
 
 function EventSubscribeSseValue1719(value: unknown): boolean {
+  return value === "retry"
+}
+
+function EventSubscribeSseValue1721(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1720(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "reason") &&
@@ -22733,207 +22738,206 @@ function EventSubscribeSseValue1719(value: unknown): boolean {
     EventSubscribeSseValue5(value["message"]) &&
     Object.hasOwn(value, "label") &&
     EventSubscribeSseValue5(value["label"]) &&
-    (!Object.hasOwn(value, "link") || EventSubscribeSseValue1720(value["link"]))
+    (!Object.hasOwn(value, "link") || EventSubscribeSseValue1721(value["link"]))
   )
 }
 
-function EventSubscribeSseValue1717(value: unknown): boolean {
+function EventSubscribeSseValue1718(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1718(value["type"]) &&
+    EventSubscribeSseValue1719(value["type"]) &&
     Object.hasOwn(value, "attempt") &&
     EventSubscribeSseValue428(value["attempt"]) &&
     Object.hasOwn(value, "message") &&
     EventSubscribeSseValue5(value["message"]) &&
-    (!Object.hasOwn(value, "action") || EventSubscribeSseValue1719(value["action"])) &&
+    (!Object.hasOwn(value, "action") || EventSubscribeSseValue1720(value["action"])) &&
     Object.hasOwn(value, "next") &&
     EventSubscribeSseValue428(value["next"])
   )
 }
 
-function EventSubscribeSseValue1722(value: unknown): boolean {
+function EventSubscribeSseValue1723(value: unknown): boolean {
   return value === "busy"
 }
 
-function EventSubscribeSseValue1721(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "type") && EventSubscribeSseValue1722(value["type"])
+function EventSubscribeSseValue1722(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "type") && EventSubscribeSseValue1723(value["type"])
+}
+
+function EventSubscribeSseValue1715(value: unknown): boolean {
+  return EventSubscribeSseValue1716(value) || EventSubscribeSseValue1718(value) || EventSubscribeSseValue1722(value)
 }
 
 function EventSubscribeSseValue1714(value: unknown): boolean {
-  return EventSubscribeSseValue1715(value) || EventSubscribeSseValue1717(value) || EventSubscribeSseValue1721(value)
-}
-
-function EventSubscribeSseValue1713(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "sessionID") &&
     EventSubscribeSseValue61(value["sessionID"]) &&
     Object.hasOwn(value, "status") &&
-    EventSubscribeSseValue1714(value["status"])
+    EventSubscribeSseValue1715(value["status"])
   )
 }
 
-function EventSubscribeSseValue1710(value: unknown): boolean {
+function EventSubscribeSseValue1711(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1711(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1712(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1712(value["type"]) &&
+    EventSubscribeSseValue1713(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1713(value["data"])
+    EventSubscribeSseValue1714(value["data"])
   )
+}
+
+function EventSubscribeSseValue1725(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1726(value: unknown): boolean {
+  return value === "session.idle"
+}
+
+function EventSubscribeSseValue1727(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "sessionID") && EventSubscribeSseValue61(value["sessionID"])
 }
 
 function EventSubscribeSseValue1724(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1725(value: unknown): boolean {
-  return value === "session.idle"
-}
-
-function EventSubscribeSseValue1726(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "sessionID") && EventSubscribeSseValue61(value["sessionID"])
-}
-
-function EventSubscribeSseValue1723(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1724(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1725(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1725(value["type"]) &&
+    EventSubscribeSseValue1726(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1726(value["data"])
+    EventSubscribeSseValue1727(value["data"])
   )
+}
+
+function EventSubscribeSseValue1729(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1730(value: unknown): boolean {
+  return value === "tui.prompt.append"
+}
+
+function EventSubscribeSseValue1731(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "text") && EventSubscribeSseValue5(value["text"])
 }
 
 function EventSubscribeSseValue1728(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1729(value: unknown): boolean {
-  return value === "tui.prompt.append"
-}
-
-function EventSubscribeSseValue1730(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "text") && EventSubscribeSseValue5(value["text"])
-}
-
-function EventSubscribeSseValue1727(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1728(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1729(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1729(value["type"]) &&
+    EventSubscribeSseValue1730(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1730(value["data"])
+    EventSubscribeSseValue1731(value["data"])
   )
 }
 
-function EventSubscribeSseValue1732(value: unknown): boolean {
+function EventSubscribeSseValue1733(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1733(value: unknown): boolean {
+function EventSubscribeSseValue1734(value: unknown): boolean {
   return value === "tui.command.execute"
 }
 
-function EventSubscribeSseValue1737(value: unknown): boolean {
+function EventSubscribeSseValue1738(value: unknown): boolean {
   return value === "session.list"
 }
 
-function EventSubscribeSseValue1738(value: unknown): boolean {
+function EventSubscribeSseValue1739(value: unknown): boolean {
   return value === "session.new"
 }
 
-function EventSubscribeSseValue1739(value: unknown): boolean {
+function EventSubscribeSseValue1740(value: unknown): boolean {
   return value === "session.share"
 }
 
-function EventSubscribeSseValue1740(value: unknown): boolean {
+function EventSubscribeSseValue1741(value: unknown): boolean {
   return value === "session.interrupt"
 }
 
-function EventSubscribeSseValue1741(value: unknown): boolean {
+function EventSubscribeSseValue1742(value: unknown): boolean {
   return value === "session.background"
 }
 
-function EventSubscribeSseValue1742(value: unknown): boolean {
+function EventSubscribeSseValue1743(value: unknown): boolean {
   return value === "session.compact"
 }
 
-function EventSubscribeSseValue1743(value: unknown): boolean {
+function EventSubscribeSseValue1744(value: unknown): boolean {
   return value === "session.page.up"
 }
 
-function EventSubscribeSseValue1744(value: unknown): boolean {
+function EventSubscribeSseValue1745(value: unknown): boolean {
   return value === "session.page.down"
 }
 
-function EventSubscribeSseValue1745(value: unknown): boolean {
+function EventSubscribeSseValue1746(value: unknown): boolean {
   return value === "session.line.up"
 }
 
-function EventSubscribeSseValue1746(value: unknown): boolean {
+function EventSubscribeSseValue1747(value: unknown): boolean {
   return value === "session.line.down"
 }
 
-function EventSubscribeSseValue1747(value: unknown): boolean {
+function EventSubscribeSseValue1748(value: unknown): boolean {
   return value === "session.half.page.up"
 }
 
-function EventSubscribeSseValue1748(value: unknown): boolean {
+function EventSubscribeSseValue1749(value: unknown): boolean {
   return value === "session.half.page.down"
 }
 
-function EventSubscribeSseValue1749(value: unknown): boolean {
+function EventSubscribeSseValue1750(value: unknown): boolean {
   return value === "session.first"
 }
 
-function EventSubscribeSseValue1750(value: unknown): boolean {
+function EventSubscribeSseValue1751(value: unknown): boolean {
   return value === "session.last"
 }
 
-function EventSubscribeSseValue1751(value: unknown): boolean {
+function EventSubscribeSseValue1752(value: unknown): boolean {
   return value === "prompt.clear"
 }
 
-function EventSubscribeSseValue1752(value: unknown): boolean {
+function EventSubscribeSseValue1753(value: unknown): boolean {
   return value === "prompt.submit"
 }
 
-function EventSubscribeSseValue1753(value: unknown): boolean {
+function EventSubscribeSseValue1754(value: unknown): boolean {
   return value === "agent.cycle"
 }
 
-function EventSubscribeSseValue1736(value: unknown): boolean {
+function EventSubscribeSseValue1737(value: unknown): boolean {
   return (
-    EventSubscribeSseValue1737(value) ||
     EventSubscribeSseValue1738(value) ||
     EventSubscribeSseValue1739(value) ||
     EventSubscribeSseValue1740(value) ||
@@ -22949,301 +22953,321 @@ function EventSubscribeSseValue1736(value: unknown): boolean {
     EventSubscribeSseValue1750(value) ||
     EventSubscribeSseValue1751(value) ||
     EventSubscribeSseValue1752(value) ||
-    EventSubscribeSseValue1753(value)
+    EventSubscribeSseValue1753(value) ||
+    EventSubscribeSseValue1754(value)
   )
 }
 
+function EventSubscribeSseValue1736(value: unknown): boolean {
+  return EventSubscribeSseValue1737(value) || EventSubscribeSseValue5(value)
+}
+
 function EventSubscribeSseValue1735(value: unknown): boolean {
-  return EventSubscribeSseValue1736(value) || EventSubscribeSseValue5(value)
+  return isSseRecord(value) && Object.hasOwn(value, "command") && EventSubscribeSseValue1736(value["command"])
 }
 
-function EventSubscribeSseValue1734(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "command") && EventSubscribeSseValue1735(value["command"])
-}
-
-function EventSubscribeSseValue1731(value: unknown): boolean {
+function EventSubscribeSseValue1732(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1732(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1733(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1733(value["type"]) &&
+    EventSubscribeSseValue1734(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1734(value["data"])
+    EventSubscribeSseValue1735(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1756(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1757(value: unknown): boolean {
+  return value === "tui.toast.show"
+}
+
+function EventSubscribeSseValue1759(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1761(value: unknown): boolean {
+  return value === "info"
+}
+
+function EventSubscribeSseValue1762(value: unknown): boolean {
+  return value === "success"
+}
+
+function EventSubscribeSseValue1763(value: unknown): boolean {
+  return value === "warning"
+}
+
+function EventSubscribeSseValue1764(value: unknown): boolean {
+  return value === "error"
+}
+
+function EventSubscribeSseValue1760(value: unknown): boolean {
+  return (
+    EventSubscribeSseValue1761(value) ||
+    EventSubscribeSseValue1762(value) ||
+    EventSubscribeSseValue1763(value) ||
+    EventSubscribeSseValue1764(value)
+  )
+}
+
+function EventSubscribeSseValue1765(value: unknown): boolean {
+  return EventSubscribeSseValue309(value) || EventSubscribeSseValue726(value)
+}
+
+function EventSubscribeSseValue1758(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1759(value["title"])) &&
+    Object.hasOwn(value, "message") &&
+    EventSubscribeSseValue5(value["message"]) &&
+    Object.hasOwn(value, "variant") &&
+    EventSubscribeSseValue1760(value["variant"]) &&
+    (!Object.hasOwn(value, "duration") || EventSubscribeSseValue1765(value["duration"]))
   )
 }
 
 function EventSubscribeSseValue1755(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1756(value: unknown): boolean {
-  return value === "tui.toast.show"
-}
-
-function EventSubscribeSseValue1758(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1760(value: unknown): boolean {
-  return value === "info"
-}
-
-function EventSubscribeSseValue1761(value: unknown): boolean {
-  return value === "success"
-}
-
-function EventSubscribeSseValue1762(value: unknown): boolean {
-  return value === "warning"
-}
-
-function EventSubscribeSseValue1763(value: unknown): boolean {
-  return value === "error"
-}
-
-function EventSubscribeSseValue1759(value: unknown): boolean {
-  return (
-    EventSubscribeSseValue1760(value) ||
-    EventSubscribeSseValue1761(value) ||
-    EventSubscribeSseValue1762(value) ||
-    EventSubscribeSseValue1763(value)
-  )
-}
-
-function EventSubscribeSseValue1764(value: unknown): boolean {
-  return EventSubscribeSseValue309(value) || EventSubscribeSseValue726(value)
-}
-
-function EventSubscribeSseValue1757(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    (!Object.hasOwn(value, "title") || EventSubscribeSseValue1758(value["title"])) &&
-    Object.hasOwn(value, "message") &&
-    EventSubscribeSseValue5(value["message"]) &&
-    Object.hasOwn(value, "variant") &&
-    EventSubscribeSseValue1759(value["variant"]) &&
-    (!Object.hasOwn(value, "duration") || EventSubscribeSseValue1764(value["duration"]))
-  )
-}
-
-function EventSubscribeSseValue1754(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1755(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1756(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1756(value["type"]) &&
+    EventSubscribeSseValue1757(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1757(value["data"])
+    EventSubscribeSseValue1758(value["data"])
   )
+}
+
+function EventSubscribeSseValue1767(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1768(value: unknown): boolean {
+  return value === "tui.session.select"
+}
+
+function EventSubscribeSseValue1770(value: unknown): boolean {
+  return typeof value === "string" && typeof value === "string" && value.startsWith("ses")
+}
+
+function EventSubscribeSseValue1769(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "sessionID") && EventSubscribeSseValue1770(value["sessionID"])
 }
 
 function EventSubscribeSseValue1766(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1767(value: unknown): boolean {
-  return value === "tui.session.select"
-}
-
-function EventSubscribeSseValue1769(value: unknown): boolean {
-  return typeof value === "string" && typeof value === "string" && value.startsWith("ses")
-}
-
-function EventSubscribeSseValue1768(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "sessionID") && EventSubscribeSseValue1769(value["sessionID"])
-}
-
-function EventSubscribeSseValue1765(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1766(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1767(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1767(value["type"]) &&
+    EventSubscribeSseValue1768(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1768(value["data"])
+    EventSubscribeSseValue1769(value["data"])
   )
+}
+
+function EventSubscribeSseValue1772(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1773(value: unknown): boolean {
+  return value === "installation.updated"
+}
+
+function EventSubscribeSseValue1774(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "version") && EventSubscribeSseValue5(value["version"])
 }
 
 function EventSubscribeSseValue1771(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1772(value: unknown): boolean {
-  return value === "installation.updated"
-}
-
-function EventSubscribeSseValue1773(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "version") && EventSubscribeSseValue5(value["version"])
-}
-
-function EventSubscribeSseValue1770(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1771(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1772(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1772(value["type"]) &&
+    EventSubscribeSseValue1773(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1773(value["data"])
+    EventSubscribeSseValue1774(value["data"])
   )
+}
+
+function EventSubscribeSseValue1776(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1777(value: unknown): boolean {
+  return value === "installation.update-available"
+}
+
+function EventSubscribeSseValue1778(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "version") && EventSubscribeSseValue5(value["version"])
 }
 
 function EventSubscribeSseValue1775(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1776(value: unknown): boolean {
-  return value === "installation.update-available"
-}
-
-function EventSubscribeSseValue1777(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "version") && EventSubscribeSseValue5(value["version"])
-}
-
-function EventSubscribeSseValue1774(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1775(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1776(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1776(value["type"]) &&
+    EventSubscribeSseValue1777(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1777(value["data"])
+    EventSubscribeSseValue1778(value["data"])
   )
+}
+
+function EventSubscribeSseValue1780(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1781(value: unknown): boolean {
+  return value === "vcs.branch.updated"
+}
+
+function EventSubscribeSseValue1783(value: unknown): boolean {
+  return typeof value === "string"
+}
+
+function EventSubscribeSseValue1782(value: unknown): boolean {
+  return isSseRecord(value) && (!Object.hasOwn(value, "branch") || EventSubscribeSseValue1783(value["branch"]))
 }
 
 function EventSubscribeSseValue1779(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1780(value: unknown): boolean {
-  return value === "vcs.branch.updated"
-}
-
-function EventSubscribeSseValue1782(value: unknown): boolean {
-  return typeof value === "string"
-}
-
-function EventSubscribeSseValue1781(value: unknown): boolean {
-  return isSseRecord(value) && (!Object.hasOwn(value, "branch") || EventSubscribeSseValue1782(value["branch"]))
-}
-
-function EventSubscribeSseValue1778(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1779(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1780(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1780(value["type"]) &&
+    EventSubscribeSseValue1781(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1781(value["data"])
+    EventSubscribeSseValue1782(value["data"])
   )
+}
+
+function EventSubscribeSseValue1785(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1786(value: unknown): boolean {
+  return value === "mcp.status.changed"
+}
+
+function EventSubscribeSseValue1787(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "server") && EventSubscribeSseValue5(value["server"])
 }
 
 function EventSubscribeSseValue1784(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1785(value: unknown): boolean {
-  return value === "mcp.status.changed"
-}
-
-function EventSubscribeSseValue1786(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "server") && EventSubscribeSseValue5(value["server"])
-}
-
-function EventSubscribeSseValue1783(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1784(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1785(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1785(value["type"]) &&
+    EventSubscribeSseValue1786(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1786(value["data"])
+    EventSubscribeSseValue1787(value["data"])
   )
+}
+
+function EventSubscribeSseValue1789(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
+  )
+}
+
+function EventSubscribeSseValue1790(value: unknown): boolean {
+  return value === "mcp.resources.changed"
+}
+
+function EventSubscribeSseValue1791(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "server") && EventSubscribeSseValue5(value["server"])
 }
 
 function EventSubscribeSseValue1788(value: unknown): boolean {
   return (
     isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1789(value: unknown): boolean {
-  return value === "mcp.resources.changed"
-}
-
-function EventSubscribeSseValue1790(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "server") && EventSubscribeSseValue5(value["server"])
-}
-
-function EventSubscribeSseValue1787(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1788(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1789(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1789(value["type"]) &&
+    EventSubscribeSseValue1790(value["type"]) &&
     (!Object.hasOwn(value, "location") || EventSubscribeSseValue8(value["location"])) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1790(value["data"])
+    EventSubscribeSseValue1791(value["data"])
+  )
+}
+
+function EventSubscribeSseValue1794(value: unknown): boolean {
+  return (
+    isSseRecord(value) &&
+    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
 function EventSubscribeSseValue1793(value: unknown): boolean {
+  return EventSubscribeSseValue1794(value) || EventSubscribeSseValue726(value)
+}
+
+function EventSubscribeSseValue1795(value: unknown): boolean {
+  return typeof value === "string" && new RegExp("^(?:rpc\\.[\\s\\S]*)(?![\\s\\S])").test(value)
+}
+
+function EventSubscribeSseValue1796(value: unknown): boolean {
+  return isSseRecord(value) && Object.hasOwn(value, "directory") && EventSubscribeSseValue9(value["directory"])
+}
+
+function EventSubscribeSseValue1797(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
@@ -23251,75 +23275,56 @@ function EventSubscribeSseValue1793(value: unknown): boolean {
 }
 
 function EventSubscribeSseValue1792(value: unknown): boolean {
-  return EventSubscribeSseValue1793(value) || EventSubscribeSseValue726(value)
-}
-
-function EventSubscribeSseValue1794(value: unknown): boolean {
-  return typeof value === "string" && new RegExp("^(?:rpc\\.[\\s\\S]*)(?![\\s\\S])").test(value)
-}
-
-function EventSubscribeSseValue1795(value: unknown): boolean {
-  return isSseRecord(value) && Object.hasOwn(value, "directory") && EventSubscribeSseValue9(value["directory"])
-}
-
-function EventSubscribeSseValue1796(value: unknown): boolean {
-  return (
-    isSseRecord(value) &&
-    Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
-  )
-}
-
-function EventSubscribeSseValue1791(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
     Object.hasOwn(value, "created") &&
     EventSubscribeSseValue3(value["created"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1792(value["metadata"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1793(value["metadata"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1794(value["type"]) &&
+    EventSubscribeSseValue1795(value["type"]) &&
     Object.hasOwn(value, "location") &&
-    EventSubscribeSseValue1795(value["location"]) &&
+    EventSubscribeSseValue1796(value["location"]) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1796(value["data"])
+    EventSubscribeSseValue1797(value["data"])
   )
 }
 
-function EventSubscribeSseValue1799(value: unknown): boolean {
+function EventSubscribeSseValue1800(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.entries(value).every(([key, item]) => !EventSubscribeSseValue5(key) || EventSubscribeSseValue6(item))
   )
 }
 
-function EventSubscribeSseValue1798(value: unknown): boolean {
-  return EventSubscribeSseValue1799(value) || EventSubscribeSseValue726(value)
-}
-
-function EventSubscribeSseValue1800(value: unknown): boolean {
-  return EventSubscribeSseValue1795(value) || EventSubscribeSseValue726(value)
+function EventSubscribeSseValue1799(value: unknown): boolean {
+  return EventSubscribeSseValue1800(value) || EventSubscribeSseValue726(value)
 }
 
 function EventSubscribeSseValue1801(value: unknown): boolean {
-  return value === "server.connected"
+  return EventSubscribeSseValue1796(value) || EventSubscribeSseValue726(value)
 }
 
 function EventSubscribeSseValue1802(value: unknown): boolean {
+  return value === "server.connected"
+}
+
+function EventSubscribeSseValue1803(value: unknown): boolean {
   return value !== null && value !== undefined
 }
 
-function EventSubscribeSseValue1797(value: unknown): boolean {
+function EventSubscribeSseValue1798(value: unknown): boolean {
   return (
     isSseRecord(value) &&
     Object.hasOwn(value, "id") &&
     EventSubscribeSseValue2(value["id"]) &&
-    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1798(value["metadata"])) &&
-    (!Object.hasOwn(value, "location") || EventSubscribeSseValue1800(value["location"])) &&
+    (!Object.hasOwn(value, "metadata") || EventSubscribeSseValue1799(value["metadata"])) &&
+    (!Object.hasOwn(value, "location") || EventSubscribeSseValue1801(value["location"])) &&
     Object.hasOwn(value, "type") &&
-    EventSubscribeSseValue1801(value["type"]) &&
+    EventSubscribeSseValue1802(value["type"]) &&
     Object.hasOwn(value, "data") &&
-    EventSubscribeSseValue1802(value["data"])
+    EventSubscribeSseValue1803(value["data"])
   )
 }
 
@@ -23394,79 +23399,79 @@ function EventSubscribeSseValue0(value: unknown): boolean {
     EventSubscribeSseValue816(value) ||
     EventSubscribeSseValue900(value) ||
     EventSubscribeSseValue923(value) ||
-    EventSubscribeSseValue930(value) ||
-    EventSubscribeSseValue1018(value) ||
-    EventSubscribeSseValue1065(value) ||
-    EventSubscribeSseValue1071(value) ||
-    EventSubscribeSseValue1093(value) ||
-    EventSubscribeSseValue1099(value) ||
-    EventSubscribeSseValue1124(value) ||
-    EventSubscribeSseValue1132(value) ||
-    EventSubscribeSseValue1136(value) ||
-    EventSubscribeSseValue1150(value) ||
-    EventSubscribeSseValue1158(value) ||
-    EventSubscribeSseValue1162(value) ||
-    EventSubscribeSseValue1176(value) ||
-    EventSubscribeSseValue1180(value) ||
-    EventSubscribeSseValue1187(value) ||
-    EventSubscribeSseValue1191(value) ||
-    EventSubscribeSseValue1195(value) ||
-    EventSubscribeSseValue1199(value) ||
-    EventSubscribeSseValue1210(value) ||
-    EventSubscribeSseValue1214(value) ||
-    EventSubscribeSseValue1218(value) ||
-    EventSubscribeSseValue1222(value) ||
-    EventSubscribeSseValue1230(value) ||
-    EventSubscribeSseValue1234(value) ||
-    EventSubscribeSseValue1238(value) ||
-    EventSubscribeSseValue1243(value) ||
-    EventSubscribeSseValue1247(value) ||
-    EventSubscribeSseValue1306(value) ||
-    EventSubscribeSseValue1313(value) ||
-    EventSubscribeSseValue1317(value) ||
-    EventSubscribeSseValue1346(value) ||
-    EventSubscribeSseValue1366(value) ||
-    EventSubscribeSseValue1389(value) ||
-    EventSubscribeSseValue1396(value) ||
-    EventSubscribeSseValue1403(value) ||
-    EventSubscribeSseValue1410(value) ||
-    EventSubscribeSseValue1430(value) ||
-    EventSubscribeSseValue1440(value) ||
-    EventSubscribeSseValue1451(value) ||
-    EventSubscribeSseValue1459(value) ||
-    EventSubscribeSseValue1469(value) ||
-    EventSubscribeSseValue1479(value) ||
-    EventSubscribeSseValue1488(value) ||
-    EventSubscribeSseValue1498(value) ||
-    EventSubscribeSseValue1512(value) ||
-    EventSubscribeSseValue1530(value) ||
-    EventSubscribeSseValue1538(value) ||
-    EventSubscribeSseValue1546(value) ||
-    EventSubscribeSseValue1554(value) ||
-    EventSubscribeSseValue1561(value) ||
-    EventSubscribeSseValue1568(value) ||
-    EventSubscribeSseValue1575(value) ||
-    EventSubscribeSseValue1581(value) ||
-    EventSubscribeSseValue1587(value) ||
-    EventSubscribeSseValue1594(value) ||
-    EventSubscribeSseValue1623(value) ||
-    EventSubscribeSseValue1629(value) ||
-    EventSubscribeSseValue1641(value) ||
-    EventSubscribeSseValue1673(value) ||
-    EventSubscribeSseValue1706(value) ||
-    EventSubscribeSseValue1710(value) ||
-    EventSubscribeSseValue1723(value) ||
-    EventSubscribeSseValue1727(value) ||
-    EventSubscribeSseValue1731(value) ||
-    EventSubscribeSseValue1754(value) ||
-    EventSubscribeSseValue1765(value) ||
-    EventSubscribeSseValue1770(value) ||
-    EventSubscribeSseValue1774(value) ||
-    EventSubscribeSseValue1778(value) ||
-    EventSubscribeSseValue1783(value) ||
-    EventSubscribeSseValue1787(value) ||
-    EventSubscribeSseValue1791(value) ||
-    EventSubscribeSseValue1797(value)
+    EventSubscribeSseValue931(value) ||
+    EventSubscribeSseValue1019(value) ||
+    EventSubscribeSseValue1066(value) ||
+    EventSubscribeSseValue1072(value) ||
+    EventSubscribeSseValue1094(value) ||
+    EventSubscribeSseValue1100(value) ||
+    EventSubscribeSseValue1125(value) ||
+    EventSubscribeSseValue1133(value) ||
+    EventSubscribeSseValue1137(value) ||
+    EventSubscribeSseValue1151(value) ||
+    EventSubscribeSseValue1159(value) ||
+    EventSubscribeSseValue1163(value) ||
+    EventSubscribeSseValue1177(value) ||
+    EventSubscribeSseValue1181(value) ||
+    EventSubscribeSseValue1188(value) ||
+    EventSubscribeSseValue1192(value) ||
+    EventSubscribeSseValue1196(value) ||
+    EventSubscribeSseValue1200(value) ||
+    EventSubscribeSseValue1211(value) ||
+    EventSubscribeSseValue1215(value) ||
+    EventSubscribeSseValue1219(value) ||
+    EventSubscribeSseValue1223(value) ||
+    EventSubscribeSseValue1231(value) ||
+    EventSubscribeSseValue1235(value) ||
+    EventSubscribeSseValue1239(value) ||
+    EventSubscribeSseValue1244(value) ||
+    EventSubscribeSseValue1248(value) ||
+    EventSubscribeSseValue1307(value) ||
+    EventSubscribeSseValue1314(value) ||
+    EventSubscribeSseValue1318(value) ||
+    EventSubscribeSseValue1347(value) ||
+    EventSubscribeSseValue1367(value) ||
+    EventSubscribeSseValue1390(value) ||
+    EventSubscribeSseValue1397(value) ||
+    EventSubscribeSseValue1404(value) ||
+    EventSubscribeSseValue1411(value) ||
+    EventSubscribeSseValue1431(value) ||
+    EventSubscribeSseValue1441(value) ||
+    EventSubscribeSseValue1452(value) ||
+    EventSubscribeSseValue1460(value) ||
+    EventSubscribeSseValue1470(value) ||
+    EventSubscribeSseValue1480(value) ||
+    EventSubscribeSseValue1489(value) ||
+    EventSubscribeSseValue1499(value) ||
+    EventSubscribeSseValue1513(value) ||
+    EventSubscribeSseValue1531(value) ||
+    EventSubscribeSseValue1539(value) ||
+    EventSubscribeSseValue1547(value) ||
+    EventSubscribeSseValue1555(value) ||
+    EventSubscribeSseValue1562(value) ||
+    EventSubscribeSseValue1569(value) ||
+    EventSubscribeSseValue1576(value) ||
+    EventSubscribeSseValue1582(value) ||
+    EventSubscribeSseValue1588(value) ||
+    EventSubscribeSseValue1595(value) ||
+    EventSubscribeSseValue1624(value) ||
+    EventSubscribeSseValue1630(value) ||
+    EventSubscribeSseValue1642(value) ||
+    EventSubscribeSseValue1674(value) ||
+    EventSubscribeSseValue1707(value) ||
+    EventSubscribeSseValue1711(value) ||
+    EventSubscribeSseValue1724(value) ||
+    EventSubscribeSseValue1728(value) ||
+    EventSubscribeSseValue1732(value) ||
+    EventSubscribeSseValue1755(value) ||
+    EventSubscribeSseValue1766(value) ||
+    EventSubscribeSseValue1771(value) ||
+    EventSubscribeSseValue1775(value) ||
+    EventSubscribeSseValue1779(value) ||
+    EventSubscribeSseValue1784(value) ||
+    EventSubscribeSseValue1788(value) ||
+    EventSubscribeSseValue1792(value) ||
+    EventSubscribeSseValue1798(value)
   )
 }
 
@@ -24984,6 +24989,7 @@ function isEventSubscribeSse(value: unknown): value is
           content: string
           deliveredAt: number
           caughtUp: boolean
+          isRead?: boolean
           createdAt: number
         }
       }
@@ -30525,7 +30531,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30562,7 +30568,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30575,7 +30581,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30588,7 +30594,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30601,7 +30607,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30614,7 +30620,7 @@ export function make(options: ClientOptions) {
             query: { directory: input["directory"], workspace: input["workspace"] },
             body: input["payload"],
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,
@@ -30638,7 +30644,7 @@ export function make(options: ClientOptions) {
             path: `/schedule/run/${encodeURIComponent(input.occurrenceID)}/cancel`,
             query: { directory: input["directory"], workspace: input["workspace"] },
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: false,
           },
           requestOptions,

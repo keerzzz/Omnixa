@@ -2097,9 +2097,10 @@ export type ScheduleDelivery = {
   sessionID: string
   kind: ScheduleKind
   content: string
-  deliveredAt: number
+  deliveredAt: number | "Infinity" | "-Infinity" | "NaN"
   caughtUp: boolean
-  createdAt: number
+  isRead?: boolean
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
 export type ScheduleInfo = {
@@ -3800,6 +3801,7 @@ export type ScheduleDelivered = {
       content: string
       deliveredAt: number
       caughtUp: boolean
+      isRead?: boolean
       createdAt: number
     }
   }
@@ -20753,6 +20755,7 @@ export type ScheduleCreateInput = {
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
     readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly clientIntentID?: string
   }
 }
 
@@ -20938,6 +20941,7 @@ export type ScheduleEditInput = {
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
     readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly clientIntentID?: string
   }
 }
 
