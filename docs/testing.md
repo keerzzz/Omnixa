@@ -81,6 +81,10 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 | 数据/存储         | 新库和旧库副本升级、实体/关系/快照/输入结果、重复启动和失败保留；不重编号 migration |
 | 服务/发布         | 同源 bundled CLI、认证/IPC/PTY、冷启动/复用/接管和产物可重建                        |
 
+排查「模型把工具调用写成正文」时，按同一次 Physical Attempt 对齐四项证据：请求实际发布的 `tools`、脱敏响应中 `content` 或 `tool_calls` 及结束原因、Runner 收到的事件、持久 `Tool.Called`。Core 的 [Chat SSE 对照测试](../packages/core/test/session-runner-recorded.test.ts)用同一个本地工具验证两种响应。缺少原始请求或响应时，不能从历史正文判定是哪一层生成了它。
+
+验证本地文件写入的重启恢复，运行 [进程退出测试](../packages/core/test/session-write-restart.test.ts)。它在真实写入前、写入后尚未结算、成功结算后三处退出，再用新进程打开同一 SQLite 库，同时核对文件字节、实际写入次数和原调用结果。
+
 某小节只关闭明确验证的合同；其余未交付范围在本地技术债账本登记，不能用技术债登记把核心功能算完成。
 
 ## 4. 真实桌面与环境保护

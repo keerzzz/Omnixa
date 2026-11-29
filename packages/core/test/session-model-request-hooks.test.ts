@@ -11,6 +11,7 @@ import { Location } from "@omnixa/core/location"
 import { Config } from "@omnixa/core/config"
 import { ConfigMeta } from "@omnixa/core/config/meta"
 import { Document, Info } from "@omnixa/schema/config"
+import { Tool } from "@omnixa/core/tool"
 import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Project } from "@omnixa/core/project"
 import { AbsolutePath } from "@omnixa/core/schema"
@@ -57,6 +58,53 @@ const transport = SessionModelTransport.Service.of({
   close: () => Effect.void,
   closeAll: Effect.void,
 })
+
+for (const codemode of [false, true]) {
+  it.effect(`follows the request-local ${codemode ? "Code Mode" : "direct"} skill loader`, () =>
+    Effect.gen(function* () {
+      const registry = yield* Tool.Service
+      const hooks = yield* PluginHooks.Service
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
+      )
+      yield* registry.transform((editor) =>
+        editor.add({
+          name: "skill",
+          description: "Load a skill by ID",
+          options: { codemode },
+          input: Schema.Struct({}),
+          output: Schema.String,
+          execute: () => Effect.die(new Error("Discovery must not execute a tool")),
+        }),
+      )
+      const tools = yield* registry.snapshot()
+      const input = { session, agent: Agent.ID.make("build"), model, tools, system: [], messages: [] }
+      const carrier = codemode ? "execute" : "skill"
+      for (const change of ["rename", "remove", "unchanged"]) {
+        const hook = yield* hooks.register("session", "context", (event) =>
+          Effect.sync(() => {
+            if (change === "unchanged") return
+            if (change === "rename") event.tools.loader_alias = event.tools[carrier]!
+            delete event.tools[carrier]
+          }),
+        )
+        const prepared = yield* requests.primary(input)
+        const note = prepared.request.system.find((part) => part.text.startsWith("Skill loading for this request:"))
+        expect(prepared.request.tools.some((tool) => tool.name === carrier)).toBe(change === "unchanged")
+        if (change === "rename") {
+          expect(prepared.request.tools.some((tool) => tool.name === "loader_alias")).toBe(true)
+          expect(note?.text).toContain('"loader_alias"')
+        }
+        if (change === "remove") expect(note?.text).toContain("unavailable")
+        if (change === "unchanged") expect(note).toBeUndefined()
+        const final = yield* requests.primary({ ...input, toolChoice: codemode ? "none" : { type: "none" } })
+        expect(final.request.toolChoice?.type).toBe("none")
+        expect(final.request.system).toEqual(input.system)
+        yield* hook.dispose
+      }
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+}
 
 describe("SessionModelRequest HTTP hooks", () => {
   for (const kind of ["primary", "compaction"] as const) {
