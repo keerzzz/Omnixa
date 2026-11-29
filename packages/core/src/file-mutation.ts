@@ -284,8 +284,8 @@ function randomHex() {
  * Deferred until the corresponding integrations exist.
  */
 // TODO: Publish watcher/file-edit events after watcher integration exists.
-// TODO: Add snapshots / undo after snapshot design exists.
+// Session revert uses Step snapshots; individual file mutations do not have their own undo record.
 // TODO: Notify LSP and collect diagnostics after LSP runtime exists.
 // TODO: Design multi-file transactions / rollback if patch needs atomic edits.
 // Until then, edits are sequential and report partial application.
-// TODO: Define crash recovery and idempotency for side effects between Tool.Called and durable settlement.
+// A crash after writing but before tool settlement leaves the external outcome unknown to the runner.

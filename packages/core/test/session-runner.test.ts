@@ -8460,7 +8460,13 @@ describe("SessionRunnerLLM", () => {
       Expected.assistant({}, [
         Expected.failedTool(
           { id: "call-interrupted" },
-          { error: { type: "aborted", message: "Tool execution interrupted: echo" } },
+          {
+            error: {
+              type: "aborted",
+              message:
+                "Tool execution interrupted: echo. The outcome is unknown; verify any side effects before retrying.",
+            },
+          },
         ),
       ]),
       Expected.assistant({}, []),

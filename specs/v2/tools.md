@@ -48,7 +48,7 @@ Effect interruption is the cancellation mechanism. Tools may translate expected 
 
 ## Plans And Execution Claims
 
-Meta's built-in permissions allow `task_create`, `task_update`, `task_delete`, `task_reorder` and `taskwrite`; effective permission evaluation still applies explicit user rules. These tools maintain the existing Session Task store. The automatic Composer dock consumes its snapshots and remains read-only.
+Meta's built-in permissions allow `task_create`, `task_update`, `task_delete`, `task_reorder` and `taskwrite`; effective permission evaluation still applies explicit user rules. These tools maintain the existing Session Task store. The automatic Composer dock consumes its snapshots and remains read-only. A root Meta request includes `session_task_snapshot` when the Session has tasks. Without that projection, the model must not infer a count or claim completion.
 
 SessionTask receives automatic management identity through internal write options, outside model and HTTP input schemas. The first execution claim captures the actual Tool source and Task revision in the same transaction as Task append or patch, before child or Run admission. An exact source retry reuses that claim; a different source cannot claim the same unsettled Task. Ordinary unbound `in_progress` plan items remain editable.
 
@@ -147,7 +147,7 @@ The Location-scoped registry owns effective lookup and execution through one req
 7. Runs `execute.after` hooks with the canonical outcome and managed output paths.
 8. Returns one `ToolOutcome` — completed with output, content, and optional metadata, or an error with an optional final partial snapshot — to the runner for durable publication.
 
-Invalid input never executes the tool. Invalid output never produces a successful execution.
+Only a structured tool call dispatches a local tool. Tool-shaped text in an assistant message stays text, including when the model stops immediately afterward. Invalid input never executes the tool. Invalid output never produces a successful execution.
 
 When an output-bearing tool omits `content`, an encoded string becomes one text item and any other encoded JSON is serialized once. A tool without `output` must provide non-empty model content.
 
