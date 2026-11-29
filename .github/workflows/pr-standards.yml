@@ -2,7 +2,7 @@ name: pr-standards
 
 on:
   pull_request_target:
-    types: [opened, edited, synchronize]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 jobs:
   check-standards:
@@ -153,12 +153,39 @@ jobs:
             await removeLabel('needs:issue');
             console.log('PR meets all standards');
 
+  edit-coverage:
+    if: github.event.action == 'edited'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      # Read only the verifier from the trusted workflow revision. Never execute PR code here.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: packages/script/src/pr-edit-coverage.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const { verifyEdit } = await import(`${process.env.GITHUB_WORKSPACE}/packages/script/src/pr-edit-coverage.mjs`)
+            await verifyEdit(github, context)
+
   check-compliance:
+    needs: edit-coverage
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
     steps:
+      - name: Require coverage for the edited target
+        if: github.event.action == 'edited' && needs.edit-coverage.result != 'success'
+        run: exit 1
       - name: Check PR template compliance
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
