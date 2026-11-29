@@ -3654,6 +3654,7 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   const edited = expected + edit
   await editor.press("ControlOrMeta+End")
   await editor.pressSequentially(edit)
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
 
   const createResponse = page.waitForResponse(
     (response) =>
