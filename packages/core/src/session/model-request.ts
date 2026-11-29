@@ -10,6 +10,7 @@ import {
   type Media,
   Message,
   SystemPart,
+  ToolChoice,
 } from "@omnixa/ai"
 import type { StreamOptions } from "@omnixa/ai/route"
 import type {
@@ -300,6 +301,24 @@ export const layer = Layer.effect(
           return t ? [[name, { ...t, description: d.description, inputSchema: d.input }] as const] : []
         }),
       )
+      // A context hook can remove or rename the loader after the durable instruction boundary.
+      // Correct only this request; do not rewrite the epoch baseline or a later request's catalog.
+      const toolChoice = input.toolChoice ? ToolChoice.make(input.toolChoice) : undefined
+      const system = [...shaped.system]
+      const skill = input.tools?.catalog.find((tool) => tool.name === "skill")
+      if (skill && kind !== "title" && toolChoice?.type !== "none") {
+        const carrier = skill.placement === "codemode" ? "execute" : "skill"
+        if (hooked.get(carrier)?.name !== carrier) {
+          const alias = Array.from(hooked).find(([, tool]) => tool.name === carrier)?.[0]
+          system.push(
+            SystemPart.make(
+              alias === undefined
+                ? "Skill loading for this request: unavailable. Do not invoke previously listed skills."
+                : `Skill loading for this request: use ${JSON.stringify(alias)}${skill.placement === "codemode" ? " to access skill through Code Mode" : " to load a skill by ID"}.`,
+            ),
+          )
+        }
+      }
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
@@ -325,10 +344,10 @@ export const layer = Layer.effect(
         },
         // TODO: Persist cache lineage so nested forks reuse the root session's cache key.
         promptCacheKey: /^ses_[0-9a-f]{64}$/.test(affinity) ? affinity.slice(4) : affinity,
-        system: shaped.system,
+        system,
         messages: boundImages(unsupportedParts(shaped.messages, model.capabilities, model.model.provider)),
         tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
-        toolChoice: input.toolChoice,
+        toolChoice,
         generation: Object.keys(generation).length === 0 ? undefined : generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,
       })

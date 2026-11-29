@@ -1882,17 +1882,16 @@ function pauseExitAnimations(locator: Locator) {
   return locator.evaluateHandle((element) => {
     const animations: Animation[] = []
 
-    const pause = (event: Event) => {
-      if (!(event instanceof AnimationEvent)) return
+    // A delayed frame can dispatch animationstart and animationend together. Pause at the class change instead.
+    const observer = new MutationObserver(() => {
+      const active = element.getAnimations()
+      if (!active.some((animation) => animation instanceof CSSAnimation && animation.animationName === "exit")) return
 
-      if (event.target !== element || event.animationName !== "exit") return
-
-      animations.push(...element.getAnimations())
-      animations.forEach((animation) => animation.pause())
-      element.removeEventListener("animationstart", pause)
-    }
-
-    element.addEventListener("animationstart", pause)
+      observer.disconnect()
+      active.forEach((animation) => animation.pause())
+      animations.push(...active)
+    })
+    observer.observe(element, { attributeFilter: ["class"] })
 
     return animations
   })

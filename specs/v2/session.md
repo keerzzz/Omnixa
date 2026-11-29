@@ -111,6 +111,8 @@ Instruction sync persists content-addressed values and may freeze rendered chron
 
 Before each Physical Attempt that reaches model execution, the runner reads every source concurrently exactly once, hashes encoded values, and admits one delta atomically with its new blobs before input delivery. The initial delta must be complete; it carries no update text. An unavailable source blocks only that initial delta and otherwise silently retains the stored value. Request assembly renders the epoch baseline from stored values. Later changes render once at admission, freeze optional `text` in the durable event, and project that text as a chronological System message; clients display changed keys rather than privileged prose.
 
+Model-facing skill guidance requires both a captured skill loader and permitted skills. Losing the loader removes its guidance at the next instruction boundary. A hook that renames or removes the loader for one request changes only that request, not instruction history or explicit user activation.
+
 An instruction epoch spans completed compactions. `session.compaction.ended` moves the epoch start to its exact sequence, making current values initial, without reading sources or authoring an instruction event. Session movement retains state so destination changes become chronological updates; committed revert clears state so the next boundary establishes a fresh baseline. A fork copies messages only through its selected boundary but adopts the parent's newest instruction values as its baseline. Model selection affects request assembly but is not itself an instruction source.
 
 ## Compaction Rebuilds Active History
@@ -132,5 +134,7 @@ There is no separate finite Session-history endpoint. Request/response consumers
 ## Recovery Boundaries Stay Explicit
 
 An advisory wake is not itself crash recovery. Crash recovery is driven by a write-ahead execution claim that survives without a releasing terminal. Startup recovery resumes claimed top-level Sessions from durable projected history with bounded attempt accounting. It fails stale running tool projections before continuing, but it cannot prove whether an interrupted external operation already took effect and does not guarantee exactly-once provider or tool behavior.
+
+A recovered local file write can therefore have an aborted receipt even when its bytes are already on disk. Check the file before retrying; recovery does not redispatch that original call.
 
 Event replay ownership is separate from Session execution ownership. Local execution remains process-owned until clustering introduces an explicit placement and fencing protocol.

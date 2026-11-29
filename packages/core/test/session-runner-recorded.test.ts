@@ -38,7 +38,7 @@ import { OptimizePlugin } from "@omnixa/core/plugin/optimize"
 import { IdentityPlugin } from "@omnixa/core/plugin/identity"
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import path from "node:path"
 import { testEffect } from "./lib/effect"
@@ -169,6 +169,42 @@ const gateway = testEffect(
 )
 const sessionID = Session.ID.make("ses_runner_recorded")
 
+const openGateway = Effect.fnUntraced(function* (baseURL: string) {
+  const hooks = yield* PluginHooks.Service
+  const agents = yield* Agent.Service
+  yield* agents.transform((editor) =>
+    editor.update(Agent.ID.make("build"), (agent) => {
+      agent.originKind = "builtin"
+      agent.mode = "primary"
+    }),
+  )
+  yield* hooks.register("session", "model.request", (event) =>
+    Effect.sync(() => {
+      event.baseURL = baseURL
+    }),
+  )
+  const db = (yield* Database.Service).db
+  yield* db
+    .insert(ProjectTable)
+    .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+    .onConflictDoNothing()
+    .run()
+    .pipe(Effect.orDie)
+  yield* db
+    .insert(SessionTable)
+    .values({
+      id: sessionID,
+      project_id: Project.ID.global,
+      slug: "gateway",
+      directory: "/project",
+      title: "Gateway fixture",
+      version: "test",
+    })
+    .run()
+    .pipe(Effect.orDie)
+  return yield* Session.Service
+})
+
 describe("SessionRunnerLLM recorded", () => {
   it.effect("executes one recorded prompt through the recorded HTTP transport", () =>
     Effect.gen(function* () {
@@ -249,6 +285,97 @@ describe("SessionRunnerLLM recorded", () => {
     }),
   )
 
+  gateway.live("keeps tool-shaped Chat SSE content inert and executes only structured tool_calls", () =>
+    Effect.gen(function* () {
+      const calls: string[] = []
+      const requests: unknown[] = []
+      const registry = yield* Tool.Service
+      yield* registry.transform((editor) =>
+        editor.add({
+          name: "receipt",
+          description: "Record a test receipt",
+          options: { codemode: false },
+          input: Schema.Struct({ value: Schema.String }),
+          output: Schema.String,
+          execute: ({ value }) =>
+            Effect.sync(() => {
+              calls.push(value)
+              return { output: value, content: value }
+            }),
+        }),
+      )
+      const call = {
+        id: "wire-call",
+        type: "function",
+        function: { name: "receipt", arguments: JSON.stringify({ value: "once" }) },
+      }
+      const prose = JSON.stringify({ tool_calls: [call] })
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            async fetch(request) {
+              requests.push(await request.json())
+              const structured = requests.length === 2
+              const frames = [
+                {
+                  delta: structured
+                    ? { tool_calls: [{ index: 0, ...call }] }
+                    : { content: requests.length === 1 ? prose : "Done" },
+                  finish_reason: null,
+                },
+                { delta: {}, finish_reason: structured ? "tool_calls" : "stop" },
+              ]
+              return new Response(
+                frames
+                  .map(
+                    (choice) =>
+                      `data: ${JSON.stringify({ id: `wire-${requests.length}`, model: "fixture", choices: [choice] })}\n\n`,
+                  )
+                  .join("") + "data: [DONE]\n\n",
+                { headers: { "content-type": "text/event-stream" } },
+              )
+            },
+          }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      )
+      const session = yield* openGateway(`${server.url}v1`)
+      const database = yield* Database.Service
+      const called = () =>
+        database.db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, sessionID))
+          .all()
+          .pipe(Effect.map((rows) => rows.filter((event) => event.type === "session.tool.called.1")))
+      yield* session.prompt({ sessionID, text: "Show the example", resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]).toMatchObject({
+        tools: expect.arrayContaining([
+          expect.objectContaining({ function: expect.objectContaining({ name: "receipt" }) }),
+        ]),
+      })
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        finish: "stop",
+        content: [{ type: "text", text: prose }],
+      })
+      expect(calls).toEqual([])
+      expect(yield* called()).toHaveLength(0)
+      yield* session.prompt({ sessionID, text: "Now call it", resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(3)
+      expect(calls).toEqual(["once"])
+      expect(yield* called()).toMatchObject([{ data: expect.objectContaining({ id: "wire-call" }) }])
+      expect(requests[2]).toMatchObject({
+        messages: expect.arrayContaining([expect.objectContaining({ role: "tool", tool_call_id: "wire-call" })]),
+      })
+    }),
+  )
+
   gateway.live("records Magpie early headers as gateway diagnostics and measures the physical stream", () =>
     Effect.gen(function* () {
       const requests: { path: string; session: string | null }[] = []
@@ -284,39 +411,7 @@ describe("SessionRunnerLLM recorded", () => {
         ),
         (server) => Effect.promise(() => server.stop(true)),
       )
-      const hooks = yield* PluginHooks.Service
-      const agents = yield* Agent.Service
-      yield* agents.transform((editor) =>
-        editor.update(Agent.ID.make("build"), (agent) => {
-          agent.originKind = "builtin"
-          agent.mode = "primary"
-        }),
-      )
-      yield* hooks.register("session", "model.request", (event) =>
-        Effect.sync(() => {
-          event.baseURL = `${running.url}v1`
-        }),
-      )
-      const db = (yield* Database.Service).db
-      yield* db
-        .insert(ProjectTable)
-        .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
-        .onConflictDoNothing()
-        .run()
-        .pipe(Effect.orDie)
-      yield* db
-        .insert(SessionTable)
-        .values({
-          id: sessionID,
-          project_id: Project.ID.global,
-          slug: "gateway",
-          directory: "/project",
-          title: "Gateway fixture",
-          version: "test",
-        })
-        .run()
-        .pipe(Effect.orDie)
-      const session = yield* Session.Service
+      const session = yield* openGateway(`${running.url}v1`)
       yield* session.prompt({ sessionID, text: "Gateway fixture", resume: false })
       yield* session.resume(sessionID)
       const assistant = (yield* session.context(sessionID)).find((message) => message.type === "assistant")
