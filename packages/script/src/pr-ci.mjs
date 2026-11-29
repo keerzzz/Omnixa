@@ -12,7 +12,8 @@ function lane() {
     const fields = Object.keys(event.changes ?? {})
     return fields.length && fields.every((field) => field === "title" || field === "body") ? "metadata" : "full"
   }
-  if (!["opened", "synchronize", "reopened", "ready_for_review"].includes(event.action)) return "full"
+  // Reopening is the recovery path for a missed validation after a base change.
+  if (!["opened", "synchronize", "ready_for_review"].includes(event.action)) return "full"
 
   const parents = spawnSync("git", ["show", "-s", "--format=%P", "HEAD"], { encoding: "utf8" })
   if (parents.status !== 0 || parents.stdout.trim() !== `${pr.base?.sha} ${pr.head.sha}`) return "full"

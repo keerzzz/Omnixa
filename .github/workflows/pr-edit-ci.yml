@@ -1,0 +1,20 @@
+name: PR edit validation
+run-name: >-
+  ${{ github.event.changes.base && 'Retarget' || 'Edit' }} PR #${{ github.event.number }} ${{ github.base_ref }}@${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.updated_at }}
+
+on:
+  pull_request:
+    types: [edited]
+
+# This worker uses the same fork-safe pull_request context as the original product jobs.
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    uses: ./.github/workflows/ci-scope.yml
+
+  full:
+    needs: scope
+    if: needs.scope.outputs.lane == 'full'
+    uses: ./.github/workflows/ci.yml
