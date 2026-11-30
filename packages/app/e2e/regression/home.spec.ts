@@ -417,9 +417,15 @@ test("assistant Studio copies only a saved artifact after review and recovers th
   await book.getByRole("button", { name: "Target", exact: true }).click()
   await expect(action).toBeVisible()
   await page.setViewportSize({ width: 700, height: 850 })
-  const titleRect = await book.getByRole("heading", { name: "Target", exact: true }).boundingBox()
-  const actionRect = await action.boundingBox()
-  expect(actionRect!.y).toBeGreaterThanOrEqual(titleRect!.y + titleRect!.height)
+  await expect(page.locator(".mode-navigation")).toHaveCSS("width", "0px")
+  const heading = book.getByRole("heading", { name: "Target", exact: true })
+  await expect
+    .poll(() =>
+      heading
+        .or(action)
+        .evaluateAll(([title, copy]) => copy.getBoundingClientRect().top - title.getBoundingClientRect().bottom),
+    )
+    .toBeGreaterThanOrEqual(0)
   expect(journey.previews).toEqual([])
   await action.press("Enter")
   await expect(dialog.getByText("Published copy with [[Target]].", { exact: true })).toBeVisible()
