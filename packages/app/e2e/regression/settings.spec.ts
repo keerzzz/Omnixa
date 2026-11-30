@@ -1474,6 +1474,7 @@ test("project list menus rename, close, edit, add, and stay inside the scrollpor
   await settings.getByRole("button", { name: "Back to projects", exact: true }).click()
 
   await page.setViewportSize({ width: 600, height: 720 })
+  await expect(page.locator(".mode-navigation")).toHaveCSS("width", "0px")
   // Each project card stays fully inside every horizontal clip ancestor.
   await expect
     .poll(() =>
@@ -1491,7 +1492,7 @@ test("project list menus rename, close, edit, add, and stay inside the scrollpor
       }),
     )
     .toBeGreaterThanOrEqual(4)
-  await expect(panel).toHaveJSProperty("scrollWidth", await panel.evaluate((element) => element.clientWidth))
+  await expect.poll(() => panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
   await page.setViewportSize({ width: 1280, height: 720 })
 
   await list
