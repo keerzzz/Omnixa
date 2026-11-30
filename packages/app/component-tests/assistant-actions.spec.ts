@@ -10,7 +10,7 @@ const modules = {
 
 story.beforeEach(async ({ page }) => {
   await page.goto(source("./assistant-host.html"), { waitUntil: "commit" })
-  await expect(page.locator("html")).toHaveAttribute("data-host-ready", "true")
+  await page.locator('html[data-host-ready="true"]').waitFor({ state: "attached" })
 })
 
 story(

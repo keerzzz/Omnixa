@@ -3,6 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <title>Assistant extension host fixture</title>
+    <!-- /@fs serves raw HTML. Connect before the host imports so a cold Vite reload can recover them. -->
+    <script type="module" src="/@vite/client"></script>
   </head>
   <body>
     <script type="module">
