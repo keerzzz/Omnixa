@@ -241,6 +241,8 @@ export type SessionTaskOperationDigest = string
 
 export type SessionInterruptResponse = { interrupted: boolean }
 
+export type SessionAnswerSourceKind = "kb" | "notebook"
+
 export type FormID = string
 
 export type FormMetadata = { [x: string]: JsonValue }
@@ -826,6 +828,26 @@ export type KBNoteTitle = string
 export type KBNoteScope = "global" | "project"
 
 export type KBNoteFormat = "note" | "summary" | "faq" | "timeline" | "study_guide" | "briefing" | "mindmap"
+
+export type NotebookID = string
+
+export type NotebookSourceID = string
+
+export type NotebookVersionID = string
+
+export type NotebookSegmentID = string
+
+export type NotebookNoteID = string
+
+export type NotebookRunID = string
+
+export type NotebookResearchKind = "ask" | "studio"
+
+export type NotebookStudioFormat = "briefing" | "flashcards" | "audio_script"
+
+export type NotebookResearchStatus = "pending" | "completed" | "failed" | "interrupted" | "unverified" | "shared"
+
+export type NotebookArtifactID = string
 
 export type ScheduleGoalResumeAuthorization = { goalRevision: number; pauseVersion: number }
 
@@ -1901,6 +1923,11 @@ export type SessionTaskOperationConsumer = {
   resultDigest: SessionTaskOperationDigest
 }
 
+export type SessionAnswerSourceView =
+  | { status: "listed"; kinds: Array<SessionAnswerSourceKind> }
+  | { status: "available"; title: string; line: number; text: string }
+  | { status: "unavailable" | "deleted" | "changed" }
+
 export type FormNumberField = {
   key: string
   title?: string
@@ -2097,9 +2124,10 @@ export type ScheduleDelivery = {
   sessionID: string
   kind: ScheduleKind
   content: string
-  deliveredAt: number
+  deliveredAt: number | "Infinity" | "-Infinity" | "NaN"
   caughtUp: boolean
-  createdAt: number
+  isRead?: boolean
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
 export type ScheduleInfo = {
@@ -2434,12 +2462,13 @@ export type PersonalMemoryInfo = {
   trustLevel: MemoryTrustLevel
   sensitivityLevel: MemorySensitivityLevel
   status: MemoryStatus
-  sourceSessionID?: string | undefined
-  sourceMessageID?: string | undefined
-  createdBy?: string | undefined
-  confirmedAt?: number | undefined
-  createdAt: number
-  updatedAt: number
+  sourceSessionID?: string | null
+  sourceMessageID?: string | null
+  createdBy?: string | null
+  revision?: number
+  confirmedAt?: number | "Infinity" | "-Infinity" | "NaN" | null
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
 export type KBNoteDanglingLink = { sourceNoteID: KBNoteID; sourceTitle: string; targetTitle: string }
@@ -2454,6 +2483,79 @@ export type KBNoteNote = {
   format: KBNoteFormat
   createdAt: number
   updatedAt: number
+}
+
+export type KBNoteBacklink = {
+  id: KBNoteID
+  title: KBNoteTitle
+  content: string
+  scope: KBNoteScope
+  tags: Array<string>
+  aliases?: Array<string> | undefined
+  format: KBNoteFormat
+  createdAt: number
+  updatedAt: number
+  occurrences?: Array<{ line: number; offset: number; excerpt: string }> | undefined
+}
+
+export type NotebookInfo = { id: NotebookID; title: string; createdAt: number; updatedAt: number }
+
+export type NotebookSource = {
+  id: NotebookSourceID
+  notebookID: NotebookID
+  title: string
+  currentVersionID: NotebookVersionID
+  currentVersion: number
+  segmentCount: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type NotebookSegment = { id: NotebookSegmentID; versionID: NotebookVersionID; ordinal: number; text: string }
+
+export type NotebookSelectedSegmentRef = {
+  sourceID: NotebookSourceID
+  versionID: NotebookVersionID
+  segmentID: NotebookSegmentID
+  ordinal: number
+}
+
+export type NotebookFlashcard = { front: string; back: string; segmentID: NotebookSegmentID }
+
+export type NotebookScriptLine = { speaker: "A" | "B"; text: string; segmentID: NotebookSegmentID }
+
+export type NotebookCitation = {
+  sourceID: NotebookSourceID
+  sourceTitle: string
+  versionID: NotebookVersionID
+  segmentID: NotebookSegmentID
+  ordinal: number
+  excerpt: string
+  deleted: boolean
+}
+
+export type NotebookPromoteProvenance = {
+  notebookID: NotebookID
+  sourceKind: "note" | "artifact"
+  sourceID: string
+  sourceIDs: Array<NotebookSourceID>
+  segmentIDs: Array<NotebookSegmentID>
+}
+
+export type NotebookNote = {
+  id: NotebookNoteID
+  notebookID: NotebookID
+  title: string
+  content: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type NotebookRunSummary = {
+  id: NotebookRunID
+  kind: NotebookResearchKind
+  studioFormat?: NotebookStudioFormat
+  prompt: string
 }
 
 export type ScheduleGoalTarget = {
@@ -3799,6 +3901,7 @@ export type ScheduleDelivered = {
       content: string
       deliveredAt: number
       caughtUp: boolean
+      isRead?: boolean
       createdAt: number
     }
   }
@@ -5065,6 +5168,40 @@ export type WorkflowAssetListResponse = {
   invalid: Array<WorkflowAssetInvalidEntry>
 }
 
+export type NotebookSourceVersion = {
+  id: NotebookVersionID
+  sourceID: NotebookSourceID
+  notebookID: NotebookID
+  version: number
+  content: string
+  segments: Array<NotebookSegment>
+  createdAt: number
+}
+
+export type NotebookFlashcards = Array<NotebookFlashcard>
+
+export type NotebookAudioScript = Array<NotebookScriptLine>
+
+export type NotebookPromotePreview = {
+  revision: string
+  unavailableSourceCount: number
+  title: string
+  scope: "global" | "project"
+  content: string
+  wikilinks: Array<string>
+  conflict: boolean
+  provenance: NotebookPromoteProvenance
+}
+
+export type NotebookPromoteResult = {
+  intentID: string
+  kbNoteID: string
+  title: string
+  scope: "global" | "project"
+  created: boolean
+  provenance: NotebookPromoteProvenance
+}
+
 export type LSPSymbol = { name: string; kind: number; location: { uri: string; range: LSPRange } }
 
 export type PermissionRuleConfig = PermissionActionConfig | PermissionObjectConfig
@@ -5847,6 +5984,41 @@ export type FormFields = [FormField, ...Array<FormField>]
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type FormFields2 = [FormField1, ...Array<FormField1>]
+
+export type NotebookSourceDetail = { source: NotebookSource; version: NotebookSourceVersion }
+
+export type NotebookResearchRun = {
+  id: NotebookRunID
+  notebookID: NotebookID
+  intentID: string
+  kind: NotebookResearchKind
+  studioFormat?: NotebookStudioFormat
+  prompt: string
+  sessionID: SessionID
+  inputID: SessionMessageID
+  selectedRefs: Array<NotebookSelectedSegmentRef>
+  status: NotebookResearchStatus
+  resultText?: string
+  cards?: NotebookFlashcards
+  scriptLines?: NotebookAudioScript
+  artifactID?: NotebookArtifactID
+  citations: Array<NotebookCitation>
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+}
+
+export type NotebookStudioArtifact = {
+  id: NotebookArtifactID
+  notebookID: NotebookID
+  runID: NotebookRunID
+  format: NotebookStudioFormat
+  title: string
+  content: string
+  cards?: NotebookFlashcards
+  scriptLines?: NotebookAudioScript
+  citations: Array<NotebookCitation>
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+}
 
 export type Config = {
   $schema?: string
@@ -12872,6 +13044,48 @@ export type SessionInterruptOutput = SessionInterruptResponse
 export type SessionBackgroundInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
 export type SessionBackgroundOutput = void
+
+export type SessionAnswerSourceInput = {
+  readonly sessionID: { readonly sessionID: string; readonly messageID: string }["sessionID"]
+  readonly messageID: { readonly sessionID: string; readonly messageID: string }["messageID"]
+  readonly userMessageID: {
+    readonly userMessageID: string
+    readonly readMessageID: string
+    readonly callID: string
+    readonly contentIndex: number
+    readonly kind?: ("kb" | "notebook") | undefined
+  }["userMessageID"]
+  readonly readMessageID: {
+    readonly userMessageID: string
+    readonly readMessageID: string
+    readonly callID: string
+    readonly contentIndex: number
+    readonly kind?: ("kb" | "notebook") | undefined
+  }["readMessageID"]
+  readonly callID: {
+    readonly userMessageID: string
+    readonly readMessageID: string
+    readonly callID: string
+    readonly contentIndex: number
+    readonly kind?: ("kb" | "notebook") | undefined
+  }["callID"]
+  readonly contentIndex: {
+    readonly userMessageID: string
+    readonly readMessageID: string
+    readonly callID: string
+    readonly contentIndex: number
+    readonly kind?: ("kb" | "notebook") | undefined
+  }["contentIndex"]
+  readonly kind?: {
+    readonly userMessageID: string
+    readonly readMessageID: string
+    readonly callID: string
+    readonly contentIndex: number
+    readonly kind?: ("kb" | "notebook") | undefined
+  }["kind"]
+}
+
+export type SessionAnswerSourceOutput = SessionAnswerSourceView
 
 export type SessionMessageGetInput = {
   readonly sessionID: { readonly sessionID: string; readonly messageID: string }["sessionID"]
@@ -20390,11 +20604,70 @@ export type MemoryListOutput = Array<PersonalMemoryInfo>
 
 export type MemoryPendingOutput = Array<PersonalMemoryInfo>
 
-export type MemoryConfirmInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryProposeInput = {
+  readonly content: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["content"]
+  readonly source: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["source"]
+  readonly trustLevel: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["trustLevel"]
+  readonly sensitivityLevel: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sensitivityLevel"]
+  readonly sourceSessionID?: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sourceSessionID"]
+  readonly sourceMessageID?: {
+    readonly content: string
+    readonly source: "explicit" | "derived"
+    readonly trustLevel: "high" | "medium" | "low"
+    readonly sensitivityLevel: "high" | "medium" | "low"
+    readonly sourceSessionID?: string | undefined
+    readonly sourceMessageID?: string | undefined
+  }["sourceMessageID"]
+}
+
+export type MemoryProposeOutput = PersonalMemoryInfo
+
+export type MemoryConfirmInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryConfirmOutput = PersonalMemoryInfo
 
-export type MemoryRejectInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryRejectInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryRejectOutput = PersonalMemoryInfo
 
@@ -20404,22 +20677,34 @@ export type MemoryEditInput = {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["content"]
   readonly trustLevel?: {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["trustLevel"]
   readonly sensitivityLevel?: {
     readonly content?: string | undefined
     readonly trustLevel?: ("high" | "medium" | "low") | undefined
     readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
   }["sensitivityLevel"]
+  readonly expectedRevision?: {
+    readonly content?: string | undefined
+    readonly trustLevel?: ("high" | "medium" | "low") | undefined
+    readonly sensitivityLevel?: ("high" | "medium" | "low") | undefined
+    readonly expectedRevision?: number | undefined
+  }["expectedRevision"]
 }
 
 export type MemoryEditOutput = PersonalMemoryInfo
 
-export type MemoryRemoveInput = { readonly id: { readonly id: string }["id"] }
+export type MemoryRemoveInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision?: { readonly expectedRevision?: number | undefined }["expectedRevision"]
+}
 
 export type MemoryRemoveOutput = PersonalMemoryInfo
 
@@ -20430,7 +20715,10 @@ export type KbListInput = {
 
 export type KbListOutput = Array<KBNoteNote>
 
-export type KbGetInput = { readonly id: { readonly id: string }["id"] }
+export type KbGetInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"]
+}
 
 export type KbGetOutput = KBNoteNote
 
@@ -20521,9 +20809,14 @@ export type KbRemoveInput = { readonly id: { readonly id: string }["id"] }
 
 export type KbRemoveOutput = void
 
-export type KbBacklinksInput = { readonly id: { readonly id: string }["id"] }
+export type KbBacklinksInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"]
+}
 
-export type KbBacklinksOutput = Array<KBNoteNote>
+export type KbBacklinksOutput = Array<KBNoteBacklink>
+
+export type KbDanglingInput = { readonly scope?: { readonly scope?: ("global" | "project") | undefined }["scope"] }
 
 export type KbDanglingOutput = Array<KBNoteDanglingLink>
 
@@ -20546,6 +20839,255 @@ export type KbSearchInput = {
 }
 
 export type KbSearchOutput = Array<KBNoteNote>
+
+export type NotebookListOutput = Array<NotebookInfo>
+
+export type NotebookCreateInput = { readonly title: { readonly title: string }["title"] }
+
+export type NotebookCreateOutput = NotebookInfo
+
+export type NotebookGetInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookGetOutput = NotebookInfo
+
+export type NotebookSourcesInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookSourcesOutput = Array<NotebookSource>
+
+export type NotebookSearchSourcesInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly query: { readonly query: string }["query"]
+}
+
+export type NotebookSearchSourcesOutput = Array<NotebookSource>
+
+export type NotebookAddTextSourceInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly title: { readonly title: string; readonly content: string }["title"]
+  readonly content: { readonly title: string; readonly content: string }["content"]
+}
+
+export type NotebookAddTextSourceOutput = NotebookSourceDetail
+
+export type NotebookGetSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+}
+
+export type NotebookGetSourceOutput = NotebookSourceDetail
+
+export type NotebookReviseSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+  readonly content: { readonly content: string; readonly title?: string | undefined }["content"]
+  readonly title?: { readonly content: string; readonly title?: string | undefined }["title"]
+}
+
+export type NotebookReviseSourceOutput = NotebookSourceDetail
+
+export type NotebookGetVersionInput = {
+  readonly id: { readonly id: string; readonly versionID: string }["id"]
+  readonly versionID: { readonly id: string; readonly versionID: string }["versionID"]
+}
+
+export type NotebookGetVersionOutput = NotebookSourceVersion
+
+export type NotebookRemoveSourceInput = {
+  readonly id: { readonly id: string; readonly sourceID: string }["id"]
+  readonly sourceID: { readonly id: string; readonly sourceID: string }["sourceID"]
+}
+
+export type NotebookRemoveSourceOutput = void
+
+export type NotebookNotesInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookNotesOutput = Array<NotebookNote>
+
+export type NotebookSaveNoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly title: { readonly title: string; readonly content: string }["title"]
+  readonly content: { readonly title: string; readonly content: string }["content"]
+}
+
+export type NotebookSaveNoteOutput = NotebookNote
+
+export type NotebookAskInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly intentID: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["intentID"]
+  readonly prompt: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["prompt"]
+  readonly sourceIDs?: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["sourceIDs"]
+  readonly segmentIDs?: {
+    readonly intentID: string
+    readonly prompt: string
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["segmentIDs"]
+}
+
+export type NotebookAskOutput = NotebookResearchRun
+
+export type NotebookGenerateStudioInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly intentID: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["intentID"]
+  readonly format: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["format"]
+  readonly prompt?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["prompt"]
+  readonly sourceIDs?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["sourceIDs"]
+  readonly segmentIDs?: {
+    readonly intentID: string
+    readonly format: "briefing" | "flashcards" | "audio_script"
+    readonly prompt?: string | undefined
+    readonly sourceIDs?: ReadonlyArray<string> | undefined
+    readonly segmentIDs?: ReadonlyArray<string> | undefined
+  }["segmentIDs"]
+}
+
+export type NotebookGenerateStudioOutput = NotebookResearchRun
+
+export type NotebookRunsInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookRunsOutput = Array<NotebookRunSummary>
+
+export type NotebookGetRunInput = {
+  readonly id: { readonly id: string; readonly runID: string }["id"]
+  readonly runID: { readonly id: string; readonly runID: string }["runID"]
+}
+
+export type NotebookGetRunOutput = NotebookResearchRun
+
+export type NotebookSaveArtifactInput = {
+  readonly id: { readonly id: string; readonly runID: string }["id"]
+  readonly runID: { readonly id: string; readonly runID: string }["runID"]
+  readonly title: { readonly title: string }["title"]
+}
+
+export type NotebookSaveArtifactOutput = NotebookStudioArtifact
+
+export type NotebookArtifactsInput = { readonly id: { readonly id: string }["id"] }
+
+export type NotebookArtifactsOutput = Array<NotebookStudioArtifact>
+
+export type NotebookPreviewPromoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly sourceKind: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceKind"]
+  readonly sourceID: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceID"]
+  readonly title?: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["title"]
+  readonly scope?: {
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["scope"]
+}
+
+export type NotebookPreviewPromoteOutput = NotebookPromotePreview
+
+export type NotebookConfirmPromoteInput = {
+  readonly id: { readonly id: string }["id"]
+  readonly expectedRevision: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["expectedRevision"]
+  readonly intentID: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["intentID"]
+  readonly sourceKind: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceKind"]
+  readonly sourceID: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["sourceID"]
+  readonly title?: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["title"]
+  readonly scope?: {
+    readonly expectedRevision: string
+    readonly intentID: string
+    readonly sourceKind: "note" | "artifact"
+    readonly sourceID: string
+    readonly title?: string | undefined
+    readonly scope?: ("global" | "project") | undefined
+  }["scope"]
+}
+
+export type NotebookConfirmPromoteOutput = NotebookPromoteResult
 
 export type SchedulePendingInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
@@ -20734,6 +21276,7 @@ export type ScheduleCreateInput = {
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
     readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly clientIntentID?: string
   }
 }
 
@@ -20919,6 +21462,7 @@ export type ScheduleEditInput = {
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
     readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly clientIntentID?: string
   }
 }
 

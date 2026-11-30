@@ -97,4 +97,75 @@ describe("PersonalMemory", () => {
       expect(yield* memories.list()).toHaveLength(1)
     }),
   )
+
+  it.effect("confirm, reject, edit, and remove reject stale expectedRevision without promoting or mutating", () =>
+    Effect.gen(function* () {
+      const memories = yield* PersonalMemory.Service
+      const v1 = yield* memories.propose(makeInput({ content: "v1 preference", sensitivityLevel: "low" }))
+      expect(v1.revision).toBe(1)
+
+      const v2 = yield* memories.edit({
+        id: v1.id,
+        content: "v2 sensitive preference",
+        sensitivityLevel: "high",
+        expectedRevision: v1.revision,
+      })
+      expect(v2?.status).toBe("pending")
+      expect(v2?.revision).toBe(2)
+
+      const staleConfirm = yield* memories.confirm(v1.id, { expectedRevision: v1.revision }).pipe(Effect.flip)
+      expect(staleConfirm._tag).toBe("RevisionConflictError")
+      expect(yield* memories.listConfirmed()).toHaveLength(0)
+      expect((yield* memories.listPending())[0]?.content).toBe("v2 sensitive preference")
+
+      const staleEdit = yield* memories
+        .edit({ id: v1.id, content: "stale overwrite", expectedRevision: v1.revision })
+        .pipe(Effect.flip)
+      expect(staleEdit._tag).toBe("RevisionConflictError")
+
+      const confirmed = yield* memories.confirm(v1.id, { expectedRevision: v2!.revision })
+      expect(confirmed?.status).toBe("confirmed")
+      expect(confirmed?.revision).toBe(3)
+      expect(yield* memories.listConfirmed()).toHaveLength(1)
+
+      const staleRemove = yield* memories.remove(v1.id, { expectedRevision: v2!.revision }).pipe(Effect.flip)
+      expect(staleRemove._tag).toBe("RevisionConflictError")
+      expect(yield* memories.listConfirmed()).toHaveLength(1)
+
+      const removed = yield* memories.remove(v1.id, { expectedRevision: confirmed!.revision })
+      expect(removed?.status).toBe("deleted")
+      expect(removed?.revision).toBe(4)
+
+      const second = yield* memories.propose(makeInput({ content: "second pending" }))
+      yield* memories.edit({ id: second.id, content: "second v2", expectedRevision: second.revision })
+      const staleReject = yield* memories.reject(second.id, { expectedRevision: second.revision }).pipe(Effect.flip)
+      expect(staleReject._tag).toBe("RevisionConflictError")
+    }),
+  )
+
+  it.effect(
+    "editing content or sensitivityLevel on a confirmed entry invalidates injection until re-confirmed (AC04)",
+    () =>
+      Effect.gen(function* () {
+        const memories = yield* PersonalMemory.Service
+        const created = yield* memories.propose(
+          makeInput({ content: "User prefers dark mode", sensitivityLevel: "low" }),
+        )
+        const confirmed = yield* memories.confirm(created.id, { expectedRevision: created.revision })
+        expect(confirmed?.status).toBe("confirmed")
+        expect(yield* memories.listInjectable()).toHaveLength(1)
+
+        const edited = yield* memories.edit({
+          id: created.id,
+          content: "User prefers light mode",
+          expectedRevision: confirmed!.revision,
+        })
+        expect(edited?.status).toBe("confirmed")
+        expect(yield* memories.listInjectable()).toHaveLength(0)
+
+        const reconfirmed = yield* memories.confirm(created.id, { expectedRevision: edited!.revision })
+        expect(reconfirmed?.status).toBe("confirmed")
+        expect((yield* memories.listInjectable()).map((m) => m.content)).toEqual(["User prefers light mode"])
+      }),
+  )
 })

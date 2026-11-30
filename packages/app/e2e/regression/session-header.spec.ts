@@ -79,6 +79,68 @@ test("status bar follows the main location and preserves navigation controls acr
   await expect(page.locator("#global-mode-navigation")).toHaveAttribute("aria-hidden", "false")
 })
 
+test("narrow workspace footer keeps location, input navigation and extension actions usable", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await mockStressTimeline(page, { sessions: fixture.sessions.map((item) => ({ ...item, cost: 12.34 })) })
+  await seed(page, { projects: { local: [{ worktree: fixture.directory, expanded: true }] }, tabs: [fixture.sourceID] })
+  await page.goto(sessionHref(fixture.sourceID))
+  const footer = page.getByRole("contentinfo", { name: "Workspace status" })
+  const location = footer.getByRole("button", { name: /^Main session location/ })
+  const inputs = footer.getByRole("button", { name: "Session inputs", exact: true })
+  const context = footer.getByRole("button", { name: "View context usage", exact: true })
+  const details = footer.getByRole("button", { name: "Session details", exact: true })
+  await expect(context).toContainText("$12.34")
+  await expect(details).toBeVisible()
+  for (const width of [320, 390, 720, 767, 768, 1280]) {
+    await page.setViewportSize({ width, height: 700 })
+    for (const control of [location, inputs, context, details]) await expect(control).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    if (width < 768) {
+      await expect(footer).not.toContainText(
+        /SmokeProject|Main session location|127\.0\.0\.1|Connected|Context|Cost|Session inputs|\bmain\b/,
+        { useInnerText: true },
+      )
+      await expect(inputs).toHaveText("12/12", { useInnerText: true })
+      await expect(context).toHaveText(/^0%\s*\$12\.34$/, { useInnerText: true })
+      await expect(context).toHaveAccessibleDescription(/Context\s+0%.*Cost\s+\$12\.34/)
+    } else {
+      await expect(location.getByText("SmokeProject", { exact: true })).toBeVisible()
+      await expect(context).toContainText("Cost $12.34", { useInnerText: true })
+    }
+    if (width === 390) {
+      await expect
+        .poll(
+          async () => {
+            const start = await location.boundingBox()
+            const end = await context.boundingBox()
+            return !!start && !!end && Math.max(start.y, end.y) < Math.min(start.y + start.height, end.y + end.height)
+          },
+          { message: "Workspace and usage controls share one row at 390px" },
+        )
+        .toBe(true)
+    }
+    if (width === 390 || width === 320 || width === 1280)
+      await footer.screenshot({ path: testInfo.outputPath(`compact-footer-${width}.png`), animations: "disabled" })
+  }
+  await page.setViewportSize({ width: 320, height: 700 })
+  await inputs.click()
+  await expect(page.getByRole("dialog", { name: "Session inputs", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await location.press("Enter")
+  await expect(page.getByRole("dialog", { name: "Main session location" }).locator("code")).toHaveText(
+    fixture.directory,
+  )
+  await expect(
+    page.getByRole("dialog", { name: "Main session location" }).getByText("main", { exact: true }),
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(location).toBeFocused()
+  await details.click()
+  await expect(page.getByRole("dialog", { name: "Session details", exact: true })).toBeVisible()
+})
+
 for (const direction of ["ltr", "rtl"] as const) {
   test(`session header groups controls and exposes session details in ${direction}`, async ({ page }, testInfo) => {
     const work = homeModeSessions(0).find((item) => item.id === "ses_home_mode_work_case")

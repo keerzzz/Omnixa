@@ -5,6 +5,21 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
   up(tx) {
     return Effect.gen(function* () {
       yield* tx.run(`
+        CREATE TABLE \`assistant_source_read\` (
+          \`session_id\` text NOT NULL,
+          \`message_id\` text NOT NULL,
+          \`call_id\` text NOT NULL,
+          \`note_id\` text NOT NULL,
+          \`line\` integer NOT NULL,
+          \`body_hash\` text NOT NULL,
+          \`line_hash\` text NOT NULL,
+          \`notebook\` text,
+          CONSTRAINT \`assistant_source_read_pk\` PRIMARY KEY(\`session_id\`, \`message_id\`, \`call_id\`),
+          CONSTRAINT \`fk_assistant_source_read_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_assistant_source_read_message_id_session_message_id_fk\` FOREIGN KEY (\`message_id\`) REFERENCES \`session_message\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`kb_link\` (
           \`id\` integer PRIMARY KEY AUTOINCREMENT,
           \`source_note_id\` text NOT NULL,
@@ -30,6 +45,109 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`notebook_kb_promotion\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`intent_id\` text NOT NULL,
+          \`digest\` text NOT NULL,
+          \`kb_note_id\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`scope\` text NOT NULL,
+          \`provenance\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_kb_promotion_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_note\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`content\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_note_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_research_run\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`intent_id\` text NOT NULL,
+          \`kind\` text NOT NULL,
+          \`studio_format\` text,
+          \`digest\` text NOT NULL,
+          \`prompt\` text NOT NULL,
+          \`session_id\` text NOT NULL,
+          \`input_id\` text NOT NULL,
+          \`ask_target\` text,
+          \`selected_refs\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_research_run_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_segment\` (
+          \`id\` text PRIMARY KEY,
+          \`version_id\` text NOT NULL,
+          \`notebook_id\` text NOT NULL,
+          \`source_id\` text NOT NULL,
+          \`ordinal\` integer NOT NULL,
+          \`text\` text NOT NULL,
+          CONSTRAINT \`fk_notebook_segment_version_id_notebook_source_version_id_fk\` FOREIGN KEY (\`version_id\`) REFERENCES \`notebook_source_version\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_notebook_segment_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_notebook_segment_source_id_notebook_source_id_fk\` FOREIGN KEY (\`source_id\`) REFERENCES \`notebook_source\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_source\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`current_version_id\` text NOT NULL,
+          \`current_version\` integer DEFAULT 1 NOT NULL,
+          \`deleted_at\` integer,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_source_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_source_version\` (
+          \`id\` text PRIMARY KEY,
+          \`source_id\` text NOT NULL,
+          \`notebook_id\` text NOT NULL,
+          \`version\` integer NOT NULL,
+          \`content\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_source_version_source_id_notebook_source_id_fk\` FOREIGN KEY (\`source_id\`) REFERENCES \`notebook_source\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_notebook_source_version_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook_studio_artifact\` (
+          \`id\` text PRIMARY KEY,
+          \`notebook_id\` text NOT NULL,
+          \`run_id\` text NOT NULL,
+          \`format\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`content\` text NOT NULL,
+          \`citations\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_notebook_studio_artifact_notebook_id_notebook_id_fk\` FOREIGN KEY (\`notebook_id\`) REFERENCES \`notebook\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_notebook_studio_artifact_run_id_notebook_research_run_id_fk\` FOREIGN KEY (\`run_id\`) REFERENCES \`notebook_research_run\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`notebook\` (
+          \`id\` text PRIMARY KEY,
+          \`title\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`personal_memory\` (
           \`id\` text PRIMARY KEY,
           \`content\` text NOT NULL,
@@ -40,6 +158,8 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`source_session_id\` text,
           \`source_message_id\` text,
           \`created_by\` text,
+          \`revision\` integer DEFAULT 1 NOT NULL,
+          \`approved_revision\` integer,
           \`confirmed_at\` integer,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL
@@ -671,6 +791,31 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
       yield* tx.run(`CREATE UNIQUE INDEX \`kb_note_scope_title_unique\` ON \`kb_note\` (\`scope\`,\`title\`);`)
       yield* tx.run(`CREATE INDEX \`kb_note_scope_idx\` ON \`kb_note\` (\`scope\`);`)
       yield* tx.run(`CREATE INDEX \`kb_note_updated_idx\` ON \`kb_note\` (\`time_updated\`);`)
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_kb_promotion_intent_unique\` ON \`notebook_kb_promotion\` (\`notebook_id\`,\`intent_id\`);`,
+      )
+      yield* tx.run(`CREATE INDEX \`notebook_note_notebook_idx\` ON \`notebook_note\` (\`notebook_id\`);`)
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_research_intent_unique\` ON \`notebook_research_run\` (\`notebook_id\`,\`intent_id\`);`,
+      )
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_research_session_unique\` ON \`notebook_research_run\` (\`session_id\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`notebook_segment_version_idx\` ON \`notebook_segment\` (\`version_id\`,\`ordinal\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`notebook_source_notebook_idx\` ON \`notebook_source\` (\`notebook_id\`,\`deleted_at\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`notebook_source_version_source_idx\` ON \`notebook_source_version\` (\`source_id\`,\`version\`);`,
+      )
+      yield* tx.run(
+        `CREATE UNIQUE INDEX \`notebook_studio_artifact_run_unique\` ON \`notebook_studio_artifact\` (\`run_id\`);`,
+      )
+      yield* tx.run(
+        `CREATE INDEX \`notebook_studio_artifact_notebook_idx\` ON \`notebook_studio_artifact\` (\`notebook_id\`);`,
+      )
       yield* tx.run(`CREATE INDEX \`personal_memory_status_idx\` ON \`personal_memory\` (\`status\`);`)
       yield* tx.run(
         `CREATE INDEX \`personal_memory_source_session_idx\` ON \`personal_memory\` (\`source_session_id\`);`,

@@ -60,6 +60,7 @@ import type { CustomProfile } from "@omnixa/schema/custom-profile"
 import type { Composition } from "@omnixa/schema/composition"
 import type { PersonalMemory } from "@omnixa/schema/personal-memory"
 import type { KBNote } from "@omnixa/schema/kb-note"
+import type { Notebook } from "@omnixa/schema/notebook"
 import type { Schedule } from "@omnixa/schema/schedule"
 import type { ImportParser } from "@omnixa/schema/import-parser"
 import type { SessionTask } from "@omnixa/schema/session-task"
@@ -627,6 +628,23 @@ export type SessionBackgroundOperation<E = never> = (
   input: SessionBackgroundInput,
 ) => Effect.Effect<SessionBackgroundOutput, E>
 
+export type SessionAnswerSourceInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly userMessageID: SessionMessage.ID
+  readonly readMessageID: SessionMessage.ID
+  readonly callID: string
+  readonly contentIndex: number
+  readonly kind?: ("kb" | "notebook") | undefined
+}
+export type SessionAnswerSourceOutput =
+  | { readonly status: "listed"; readonly kinds: ReadonlyArray<"kb" | "notebook"> }
+  | { readonly status: "available"; readonly title: string; readonly line: number; readonly text: string }
+  | { readonly status: "unavailable" | "deleted" | "changed" }
+export type SessionAnswerSourceOperation<E = never> = (
+  input: SessionAnswerSourceInput,
+) => Effect.Effect<SessionAnswerSourceOutput, E>
+
 export type SessionMessageGetInput = { readonly sessionID: Session.ID; readonly messageID: SessionMessage.ID }
 export type SessionMessageGetOutput = SessionMessage.Info
 export type SessionMessageGetOperation<E = never> = (
@@ -735,6 +753,7 @@ export interface SessionApi<E = never> {
   readonly log: SessionLogOperation<E>
   readonly interrupt: SessionInterruptOperation<E>
   readonly background: SessionBackgroundOperation<E>
+  readonly answerSource: SessionAnswerSourceOperation<E>
   readonly message: { readonly get: SessionMessageGetOperation<E> }
   readonly form: {
     readonly list: SessionFormListOperation<E>
@@ -2605,11 +2624,22 @@ export type MemoryListOperation<E = never> = () => Effect.Effect<MemoryListOutpu
 export type MemoryPendingOutput = ReadonlyArray<PersonalMemory.Info>
 export type MemoryPendingOperation<E = never> = () => Effect.Effect<MemoryPendingOutput, E>
 
-export type MemoryConfirmInput = { readonly id: PersonalMemory.ID }
+export type MemoryProposeInput = {
+  readonly content: string
+  readonly source: PersonalMemory.Source
+  readonly trustLevel: PersonalMemory.TrustLevel
+  readonly sensitivityLevel: PersonalMemory.SensitivityLevel
+  readonly sourceSessionID?: string | undefined
+  readonly sourceMessageID?: string | undefined
+}
+export type MemoryProposeOutput = PersonalMemory.Info
+export type MemoryProposeOperation<E = never> = (input: MemoryProposeInput) => Effect.Effect<MemoryProposeOutput, E>
+
+export type MemoryConfirmInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryConfirmOutput = PersonalMemory.Info
 export type MemoryConfirmOperation<E = never> = (input: MemoryConfirmInput) => Effect.Effect<MemoryConfirmOutput, E>
 
-export type MemoryRejectInput = { readonly id: PersonalMemory.ID }
+export type MemoryRejectInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryRejectOutput = PersonalMemory.Info
 export type MemoryRejectOperation<E = never> = (input: MemoryRejectInput) => Effect.Effect<MemoryRejectOutput, E>
 
@@ -2618,17 +2648,19 @@ export type MemoryEditInput = {
   readonly content?: string | undefined
   readonly trustLevel?: PersonalMemory.TrustLevel | undefined
   readonly sensitivityLevel?: PersonalMemory.SensitivityLevel | undefined
+  readonly expectedRevision?: number | undefined
 }
 export type MemoryEditOutput = PersonalMemory.Info
 export type MemoryEditOperation<E = never> = (input: MemoryEditInput) => Effect.Effect<MemoryEditOutput, E>
 
-export type MemoryRemoveInput = { readonly id: PersonalMemory.ID }
+export type MemoryRemoveInput = { readonly id: PersonalMemory.ID; readonly expectedRevision?: number | undefined }
 export type MemoryRemoveOutput = PersonalMemory.Info
 export type MemoryRemoveOperation<E = never> = (input: MemoryRemoveInput) => Effect.Effect<MemoryRemoveOutput, E>
 
 export interface MemoryApi<E = never> {
   readonly list: MemoryListOperation<E>
   readonly pending: MemoryPendingOperation<E>
+  readonly propose: MemoryProposeOperation<E>
   readonly confirm: MemoryConfirmOperation<E>
   readonly reject: MemoryRejectOperation<E>
   readonly edit: MemoryEditOperation<E>
@@ -2639,7 +2671,7 @@ export type KbListInput = { readonly scope?: KBNote.NoteScope | undefined; reado
 export type KbListOutput = ReadonlyArray<KBNote.Note>
 export type KbListOperation<E = never> = (input?: KbListInput) => Effect.Effect<KbListOutput, E>
 
-export type KbGetInput = { readonly id: KBNote.NoteID }
+export type KbGetInput = { readonly id: KBNote.NoteID; readonly scope?: KBNote.NoteScope | undefined }
 export type KbGetOutput = KBNote.Note
 export type KbGetOperation<E = never> = (input: KbGetInput) => Effect.Effect<KbGetOutput, E>
 
@@ -2668,12 +2700,13 @@ export type KbRemoveInput = { readonly id: KBNote.NoteID }
 export type KbRemoveOutput = void
 export type KbRemoveOperation<E = never> = (input: KbRemoveInput) => Effect.Effect<KbRemoveOutput, E>
 
-export type KbBacklinksInput = { readonly id: KBNote.NoteID }
-export type KbBacklinksOutput = ReadonlyArray<KBNote.Note>
+export type KbBacklinksInput = { readonly id: KBNote.NoteID; readonly scope?: KBNote.NoteScope | undefined }
+export type KbBacklinksOutput = ReadonlyArray<KBNote.Backlink>
 export type KbBacklinksOperation<E = never> = (input: KbBacklinksInput) => Effect.Effect<KbBacklinksOutput, E>
 
+export type KbDanglingInput = { readonly scope?: KBNote.NoteScope | undefined }
 export type KbDanglingOutput = ReadonlyArray<KBNote.DanglingLink>
-export type KbDanglingOperation<E = never> = () => Effect.Effect<KbDanglingOutput, E>
+export type KbDanglingOperation<E = never> = (input?: KbDanglingInput) => Effect.Effect<KbDanglingOutput, E>
 
 export type KbSearchInput = {
   readonly query: string
@@ -2692,6 +2725,170 @@ export interface KbApi<E = never> {
   readonly backlinks: KbBacklinksOperation<E>
   readonly dangling: KbDanglingOperation<E>
   readonly search: KbSearchOperation<E>
+}
+
+export type NotebookListOutput = ReadonlyArray<Notebook.Info>
+export type NotebookListOperation<E = never> = () => Effect.Effect<NotebookListOutput, E>
+
+export type NotebookCreateInput = { readonly title: string }
+export type NotebookCreateOutput = Notebook.Info
+export type NotebookCreateOperation<E = never> = (input: NotebookCreateInput) => Effect.Effect<NotebookCreateOutput, E>
+
+export type NotebookGetInput = { readonly id: Notebook.ID }
+export type NotebookGetOutput = Notebook.Info
+export type NotebookGetOperation<E = never> = (input: NotebookGetInput) => Effect.Effect<NotebookGetOutput, E>
+
+export type NotebookSourcesInput = { readonly id: Notebook.ID }
+export type NotebookSourcesOutput = ReadonlyArray<Notebook.Source>
+export type NotebookSourcesOperation<E = never> = (
+  input: NotebookSourcesInput,
+) => Effect.Effect<NotebookSourcesOutput, E>
+
+export type NotebookSearchSourcesInput = { readonly id: Notebook.ID; readonly query: string }
+export type NotebookSearchSourcesOutput = ReadonlyArray<Notebook.Source>
+export type NotebookSearchSourcesOperation<E = never> = (
+  input: NotebookSearchSourcesInput,
+) => Effect.Effect<NotebookSearchSourcesOutput, E>
+
+export type NotebookAddTextSourceInput = { readonly id: Notebook.ID; readonly title: string; readonly content: string }
+export type NotebookAddTextSourceOutput = Notebook.SourceDetail
+export type NotebookAddTextSourceOperation<E = never> = (
+  input: NotebookAddTextSourceInput,
+) => Effect.Effect<NotebookAddTextSourceOutput, E>
+
+export type NotebookGetSourceInput = { readonly id: Notebook.ID; readonly sourceID: Notebook.SourceID }
+export type NotebookGetSourceOutput = Notebook.SourceDetail
+export type NotebookGetSourceOperation<E = never> = (
+  input: NotebookGetSourceInput,
+) => Effect.Effect<NotebookGetSourceOutput, E>
+
+export type NotebookReviseSourceInput = {
+  readonly id: Notebook.ID
+  readonly sourceID: Notebook.SourceID
+  readonly content: string
+  readonly title?: string | undefined
+}
+export type NotebookReviseSourceOutput = Notebook.SourceDetail
+export type NotebookReviseSourceOperation<E = never> = (
+  input: NotebookReviseSourceInput,
+) => Effect.Effect<NotebookReviseSourceOutput, E>
+
+export type NotebookGetVersionInput = { readonly id: Notebook.ID; readonly versionID: Notebook.VersionID }
+export type NotebookGetVersionOutput = Notebook.SourceVersion
+export type NotebookGetVersionOperation<E = never> = (
+  input: NotebookGetVersionInput,
+) => Effect.Effect<NotebookGetVersionOutput, E>
+
+export type NotebookRemoveSourceInput = { readonly id: Notebook.ID; readonly sourceID: Notebook.SourceID }
+export type NotebookRemoveSourceOutput = void
+export type NotebookRemoveSourceOperation<E = never> = (
+  input: NotebookRemoveSourceInput,
+) => Effect.Effect<NotebookRemoveSourceOutput, E>
+
+export type NotebookNotesInput = { readonly id: Notebook.ID }
+export type NotebookNotesOutput = ReadonlyArray<Notebook.Note>
+export type NotebookNotesOperation<E = never> = (input: NotebookNotesInput) => Effect.Effect<NotebookNotesOutput, E>
+
+export type NotebookSaveNoteInput = { readonly id: Notebook.ID; readonly title: string; readonly content: string }
+export type NotebookSaveNoteOutput = Notebook.Note
+export type NotebookSaveNoteOperation<E = never> = (
+  input: NotebookSaveNoteInput,
+) => Effect.Effect<NotebookSaveNoteOutput, E>
+
+export type NotebookAskInput = {
+  readonly id: Notebook.ID
+  readonly intentID: string
+  readonly prompt: string
+  readonly sourceIDs?: ReadonlyArray<Notebook.SourceID> | undefined
+  readonly segmentIDs?: ReadonlyArray<Notebook.SegmentID> | undefined
+}
+export type NotebookAskOutput = Notebook.ResearchRun
+export type NotebookAskOperation<E = never> = (input: NotebookAskInput) => Effect.Effect<NotebookAskOutput, E>
+
+export type NotebookGenerateStudioInput = {
+  readonly id: Notebook.ID
+  readonly intentID: string
+  readonly format: Notebook.StudioFormat
+  readonly prompt?: string | undefined
+  readonly sourceIDs?: ReadonlyArray<Notebook.SourceID> | undefined
+  readonly segmentIDs?: ReadonlyArray<Notebook.SegmentID> | undefined
+}
+export type NotebookGenerateStudioOutput = Notebook.ResearchRun
+export type NotebookGenerateStudioOperation<E = never> = (
+  input: NotebookGenerateStudioInput,
+) => Effect.Effect<NotebookGenerateStudioOutput, E>
+
+export type NotebookRunsInput = { readonly id: Notebook.ID }
+export type NotebookRunsOutput = ReadonlyArray<Notebook.RunSummary>
+export type NotebookRunsOperation<E = never> = (input: NotebookRunsInput) => Effect.Effect<NotebookRunsOutput, E>
+
+export type NotebookGetRunInput = { readonly id: Notebook.ID; readonly runID: Notebook.RunID }
+export type NotebookGetRunOutput = Notebook.ResearchRun
+export type NotebookGetRunOperation<E = never> = (input: NotebookGetRunInput) => Effect.Effect<NotebookGetRunOutput, E>
+
+export type NotebookSaveArtifactInput = {
+  readonly id: Notebook.ID
+  readonly runID: Notebook.RunID
+  readonly title: string
+}
+export type NotebookSaveArtifactOutput = Notebook.StudioArtifact
+export type NotebookSaveArtifactOperation<E = never> = (
+  input: NotebookSaveArtifactInput,
+) => Effect.Effect<NotebookSaveArtifactOutput, E>
+
+export type NotebookArtifactsInput = { readonly id: Notebook.ID }
+export type NotebookArtifactsOutput = ReadonlyArray<Notebook.StudioArtifact>
+export type NotebookArtifactsOperation<E = never> = (
+  input: NotebookArtifactsInput,
+) => Effect.Effect<NotebookArtifactsOutput, E>
+
+export type NotebookPreviewPromoteInput = {
+  readonly id: Notebook.ID
+  readonly sourceKind: "note" | "artifact"
+  readonly sourceID: string
+  readonly title?: KBNote.Title | undefined
+  readonly scope?: KBNote.NoteScope | undefined
+}
+export type NotebookPreviewPromoteOutput = Notebook.PromotePreview
+export type NotebookPreviewPromoteOperation<E = never> = (
+  input: NotebookPreviewPromoteInput,
+) => Effect.Effect<NotebookPreviewPromoteOutput, E>
+
+export type NotebookConfirmPromoteInput = {
+  readonly id: Notebook.ID
+  readonly expectedRevision: string
+  readonly intentID: string
+  readonly sourceKind: "note" | "artifact"
+  readonly sourceID: string
+  readonly title?: KBNote.Title | undefined
+  readonly scope?: KBNote.NoteScope | undefined
+}
+export type NotebookConfirmPromoteOutput = Notebook.PromoteResult
+export type NotebookConfirmPromoteOperation<E = never> = (
+  input: NotebookConfirmPromoteInput,
+) => Effect.Effect<NotebookConfirmPromoteOutput, E>
+
+export interface NotebookApi<E = never> {
+  readonly list: NotebookListOperation<E>
+  readonly create: NotebookCreateOperation<E>
+  readonly get: NotebookGetOperation<E>
+  readonly sources: NotebookSourcesOperation<E>
+  readonly searchSources: NotebookSearchSourcesOperation<E>
+  readonly addTextSource: NotebookAddTextSourceOperation<E>
+  readonly getSource: NotebookGetSourceOperation<E>
+  readonly reviseSource: NotebookReviseSourceOperation<E>
+  readonly getVersion: NotebookGetVersionOperation<E>
+  readonly removeSource: NotebookRemoveSourceOperation<E>
+  readonly notes: NotebookNotesOperation<E>
+  readonly saveNote: NotebookSaveNoteOperation<E>
+  readonly ask: NotebookAskOperation<E>
+  readonly generateStudio: NotebookGenerateStudioOperation<E>
+  readonly runs: NotebookRunsOperation<E>
+  readonly getRun: NotebookGetRunOperation<E>
+  readonly saveArtifact: NotebookSaveArtifactOperation<E>
+  readonly artifacts: NotebookArtifactsOperation<E>
+  readonly previewPromote: NotebookPreviewPromoteOperation<E>
+  readonly confirmPromote: NotebookConfirmPromoteOperation<E>
 }
 
 export type SchedulePendingInput = { readonly directory?: string | undefined; readonly workspace?: string | undefined }
@@ -6392,6 +6589,7 @@ export interface AppApi<E = never> {
   readonly "custom-composition": CustomCompositionApi<E>
   readonly memory: MemoryApi<E>
   readonly kb: KbApi<E>
+  readonly notebook: NotebookApi<E>
   readonly schedule: ScheduleApi<E>
   readonly "import-parser": ImportParserApi<E>
   readonly "agent-task": AgentTaskApi<E>

@@ -24,6 +24,7 @@ import { CustomProfile } from "./custom-profile.js"
 import { CustomProfileService } from "./custom-profile-service.js"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Node } from "@omnixa/util/effect/app-node"
+import { KBService } from "./session/kb-service.js"
 import { FileMutation } from "./file-mutation.js"
 import { Environment } from "./environment/index.js"
 import { Formatter } from "./formatter.js"
@@ -131,6 +132,7 @@ const nodes = [
   InstructionDiscovery.node,
   FileAccess.node,
   FileMutation.node,
+  KBService.node,
   WorkArtifact.node,
   Formatter.node,
   Mcp.node,

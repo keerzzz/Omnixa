@@ -1,7 +1,7 @@
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { InvalidRequestError } from "../errors.js"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "../errors.js"
 import { Authorization } from "../middleware/authorization.js"
 import { InstanceContext, WorkspaceRouting } from "../middleware/workspace-routing.js"
 import { described } from "./metadata.js"
@@ -33,7 +33,10 @@ export const KBGroup = HttpApiGroup.make("kb")
   .add(
     HttpApiEndpoint.get("kb.get", `${root}/:id`, {
       params: Schema.Struct({ id: KBNote.NoteID }),
-      error: InvalidRequestError,
+      query: Schema.Struct({
+        scope: Schema.optional(KBNote.NoteScope),
+      }),
+      error: [ApiNotFoundError, InvalidRequestError],
       success: described(KBNote.Note, "A knowledge base note"),
     }).annotateMerge(
       OpenApi.annotations({
@@ -52,6 +55,7 @@ export const KBGroup = HttpApiGroup.make("kb")
         aliases: Schema.optional(Schema.Array(Schema.String)),
         format: Schema.optional(KBNote.NoteFormat),
       }),
+      error: [ConflictError, InvalidRequestError],
       success: described(KBNote.Note, "The created note"),
     }).annotateMerge(
       OpenApi.annotations({
@@ -63,7 +67,7 @@ export const KBGroup = HttpApiGroup.make("kb")
   .add(
     HttpApiEndpoint.post("kb.update", `${root}/:id`, {
       params: Schema.Struct({ id: KBNote.NoteID }),
-      error: InvalidRequestError,
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
       payload: Schema.Struct({
         title: Schema.optional(KBNote.Title),
         content: Schema.optional(Schema.String),
@@ -81,7 +85,7 @@ export const KBGroup = HttpApiGroup.make("kb")
   .add(
     HttpApiEndpoint.post("kb.remove", `${root}/:id/remove`, {
       params: Schema.Struct({ id: KBNote.NoteID }),
-      error: InvalidRequestError,
+      error: [ApiNotFoundError, ConflictError, InvalidRequestError],
       success: described(Schema.Void, "The removed note"),
     }).annotateMerge(
       OpenApi.annotations({
@@ -93,8 +97,14 @@ export const KBGroup = HttpApiGroup.make("kb")
   .add(
     HttpApiEndpoint.get("kb.backlinks", `${root}/:id/backlinks`, {
       params: Schema.Struct({ id: KBNote.NoteID }),
-      error: InvalidRequestError,
-      success: described(Schema.Array(KBNote.Note), "Notes that link to the given note"),
+      query: Schema.Struct({
+        scope: Schema.optional(KBNote.NoteScope),
+      }),
+      error: [ApiNotFoundError, InvalidRequestError],
+      success: described(
+        Schema.Array(KBNote.Backlink),
+        "Notes that link to the given note, with their citing passages",
+      ),
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "kb.backlinks",
@@ -105,6 +115,9 @@ export const KBGroup = HttpApiGroup.make("kb")
   )
   .add(
     HttpApiEndpoint.get("kb.dangling", `${root}/dangling`, {
+      query: Schema.Struct({
+        scope: Schema.optional(KBNote.NoteScope),
+      }),
       success: described(Schema.Array(KBNote.DanglingLink), "Dangling wikilinks"),
     }).annotateMerge(
       OpenApi.annotations({

@@ -62,6 +62,13 @@ import m59 from "./migration/20261110171408_session_consultation.js"
 import m60 from "./migration/20261113012729_task-operation.js"
 import m61 from "./migration/20261113121533_goal-schedule.js"
 import m62 from "./migration/20261114221321_model-groups.js"
+import m63 from "./migration/20261128122050_personal-memory-revision.js"
+import m64 from "./migration/20261128125159_notebook-core.js"
+import m65 from "./migration/20261128132106_notebook-research.js"
+import m66 from "./migration/20261128142847_personal-memory-approved-revision.js"
+import m67 from "./migration/20261128143207_notebook-kb-promotion.js"
+import m68 from "./migration/20261129020114_notebook-ask-target.js"
+import m69 from "./migration/20261129085456_assistant-source-read.js"
 
 export const migrations = [
   m00,
@@ -127,4 +134,11 @@ export const migrations = [
   m60,
   m61,
   m62,
+  m63,
+  m64,
+  m65,
+  m66,
+  m67,
+  m68,
+  m69,
 ] satisfies DatabaseMigration.Migration[]

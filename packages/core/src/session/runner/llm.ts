@@ -33,6 +33,13 @@ import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { llmClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
+import { notebookBinding } from "../notebook-execution.js"
+import { notebookModel } from "../notebook-model.js"
+import { Model } from "../../model.js"
+import { ModelResolver } from "../../model-resolver.js"
+import { Provider } from "../../provider.js"
+import { Location } from "../../location.js"
+import { runNotebookResearch } from "./notebook.js"
 import { SessionStep } from "./step.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
@@ -60,13 +67,31 @@ const layer = Layer.effect(
     const plugins = yield* Plugin.Service
     const title = yield* SessionTitle.Service
     const steps = yield* SessionStep.make
+    const modelServices = yield* Effect.context<
+      Model.Service | Provider.Service | ModelResolver.Service | Location.Service
+    >()
     const goals = yield* SessionGoal.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
 
     const drain = Effect.fn("SessionRunner.drain")(function* (input: Parameters<Interface["drain"]>[0]) {
       const sessionID = input.sessionID
-      yield* ProductModePolicy.assertRuntimeSupported((yield* store.get(sessionID))?.mode)
+      const session = yield* store.get(sessionID)
+      yield* ProductModePolicy.assertRuntimeSupported(session?.mode)
+      const bound = session?.mode === "assistant" && (yield* notebookBinding(db, sessionID))
+      if (session && bound) {
+        yield* runNotebookResearch({
+          bound,
+          session,
+          db,
+          bus,
+          steps,
+          selectModel: notebookModel.pipe(Effect.provideContext(modelServices)),
+          reconcile: SessionStep.reconcile(db, bus, goals, sessionID),
+          isClosed: lifecycle.isClosed,
+        })
+        return DrainResult.Complete()
+      }
       let force = input.force
       let anchorInputID = (yield* SessionInputResult.current(db, sessionID))?.anchorInputID
       let continuing = input.continuation !== undefined || (input.force && anchorInputID !== undefined)
@@ -564,6 +589,10 @@ export const node = makeLocationNode({
   service: Service,
   layer,
   deps: [
+    Model.node,
+    ModelResolver.node,
+    Provider.node,
+    Location.node,
     Bus.node,
     LocationLifecycle.node,
     llmClient,

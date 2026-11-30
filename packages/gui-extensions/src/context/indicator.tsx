@@ -1,4 +1,4 @@
-import { Show, createMemo, type ComponentProps, type JSX } from "solid-js"
+import { Show, createMemo, createUniqueId, type ComponentProps, type JSX } from "solid-js"
 import { ProgressCircle } from "@omnixa/ui/progress-circle"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Button } from "@omnixa/ui/button"
@@ -28,6 +28,7 @@ export function SessionContextUsage(props: {
   const layout = ctx.layout
   const i18n = useI18n()
   const expanded = useSessionControlsExpanded()
+  const summaryID = createUniqueId()
   syncCatalog(() => props.session)
 
   const variant = createMemo(() => props.variant ?? "button")
@@ -64,6 +65,7 @@ export function SessionContextUsage(props: {
   })
 
   const formatter = createMemo(() => createSessionContextFormatter(i18n.locale()))
+  const percent = () => formatter().percent(context()?.usage)
 
   const cost = createMemo(() => {
     const value = info()?.cost
@@ -97,15 +99,15 @@ export function SessionContextUsage(props: {
   )
 
   const compactCircle = () => (
-    <div class="flex items-center justify-center">
+    <span class="inline-flex items-center justify-center" aria-hidden="true">
       <ProgressCircle appearance="compact" percentage={context()?.usage ?? 0} />
-    </div>
+    </span>
   )
 
   const tooltipValue = () => (
     <div class="flex w-[120px] flex-col gap-2">
       <ContextTooltipRow name={ctx.t("usage.cost")} value={cost()} />
-      <ContextTooltipRow name={ctx.t("usage.usage")} value={formatter().percent(context()?.usage)} />
+      <ContextTooltipRow name={ctx.t("usage.usage")} value={percent()} />
       <ContextTooltipRow name={ctx.t("usage.tokens")} value={formatter().number(context()?.total)} />
     </div>
   )
@@ -135,14 +137,24 @@ export function SessionContextUsage(props: {
                 size="small"
                 onClick={openContext}
                 aria-label={ctx.t("usage.view")}
+                aria-describedby={summaryID}
                 class="flex items-center gap-2 whitespace-nowrap text-13-regular tabular-nums"
               >
-                <span>
-                  {ctx.t("usage.usage")} {formatter().percent(context()?.usage)}
+                <span id={summaryID} class={layout.narrow() ? "hidden" : "contents"}>
+                  <span>
+                    {ctx.t("usage.usage")} {percent()}
+                  </span>{" "}
+                  <span>
+                    {ctx.t("usage.cost")} {cost()}
+                  </span>
                 </span>
-                <span>
-                  {ctx.t("usage.cost")} {cost()}
-                </span>
+                <Show when={layout.narrow()}>
+                  <span class="inline-flex items-center gap-1" aria-hidden="true">
+                    {compactCircle()}
+                    {percent()}
+                  </span>
+                  <span aria-hidden="true">{cost()}</span>
+                </Show>
               </Button>
             </Show>
           }

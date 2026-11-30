@@ -37,6 +37,7 @@ import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { PersonalMemory } from "@omnixa/schema/personal-memory"
 import { KBNote } from "@omnixa/schema/kb-note"
+import { Notebook } from "@omnixa/schema/notebook"
 import { Schedule } from "@omnixa/schema/schedule"
 import { ImportParser } from "@omnixa/schema/import-parser"
 import { SessionTask } from "@omnixa/schema/session-task"
@@ -114,6 +115,7 @@ const effectTypeReferences = [
   ...namespaceTypes("CustomProfile", "@omnixa/schema/custom-profile", CustomProfile),
   ...namespaceTypes("PersonalMemory", "@omnixa/schema/personal-memory", PersonalMemory),
   ...namespaceTypes("KBNote", "@omnixa/schema/kb-note", KBNote),
+  ...namespaceTypes("Notebook", "@omnixa/schema/notebook", Notebook),
   ...namespaceTypes("Schedule", "@omnixa/schema/schedule", Schedule),
   ...namespaceTypes("ImportParser", "@omnixa/schema/import-parser", ImportParser),
   ...namespaceTypes("SessionTask", "@omnixa/schema/session-task", SessionTask),

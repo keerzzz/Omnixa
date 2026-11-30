@@ -2,7 +2,7 @@ export * as PersonalMemory from "./personal-memory.js"
 
 import { Schema } from "effect"
 import { descending } from "./identifier.js"
-import { statics } from "./schema.js"
+import { optional, PositiveInt, statics } from "./schema.js"
 
 /**
  * Personal memory contract (Assistant PRD §9, M2): user-level memory that
@@ -48,6 +48,7 @@ export class Info extends Schema.Class<Info>("PersonalMemory.Info")({
   sourceSessionID: Schema.optional(Schema.String).annotate({ description: "Session that proposed the memory" }),
   sourceMessageID: Schema.optional(Schema.String),
   createdBy: Schema.optional(Schema.String).annotate({ description: "Who created the entry (agent id or user)" }),
+  revision: optional(PositiveInt).annotate({ description: "Monotonic revision for optimistic concurrency" }),
   confirmedAt: Schema.optional(Schema.Number),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,

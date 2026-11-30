@@ -1,5 +1,5 @@
 import { afterAll, describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, FileSystem, Layer, PlatformError } from "effect"
 import fs from "fs/promises"
 import { Database } from "@omnixa/core/database/database"
 import { Bus } from "@omnixa/core/bus"
@@ -404,18 +404,8 @@ describe("KBService atomicity", () => {
       const fs = yield* FSUtil.Service
       const dir = base()
       yield* fs.writeWithDirs(`${dir}/knowledge-base/Boot.md`, "boot content").pipe(Effect.orDie)
-      // startupLayer reads Global.Path.config once at layer-build time (the
-      // forked sweep captures globalDir then), so swapping it just around the
-      // build is race-free. Same mutable-Path pattern as
-      // omnixa/test/config/config.test.ts.
-      const previous = Global.Path.config
-      ;(Global.Path as { config: string }).config = dir
       yield* Layer.build(KBService.startupLayer).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            ;(Global.Path as { config: string }).config = previous
-          }),
-        ),
+        Effect.provideService(Global.Service, Global.make({ config: dir })),
       )
       const found = yield* pollWithTimeout(
         kb.list({ scope: "global" }).pipe(
@@ -425,6 +415,98 @@ describe("KBService atomicity", () => {
         "startup sweep did not import the global mirror from the config directory",
       )
       expect(found.content).toBe("boot content")
+    }),
+  )
+})
+
+describe("KBService AC10 & AC11 isolation and recovery", () => {
+  it.effect(
+    "filters personal scope before FTS ranking and limit so project notes cannot crowd out personal quota",
+    () =>
+      Effect.gen(function* () {
+        const kb = yield* KBService.Service
+        const dir = base()
+        yield* kb.create({ title: "Proj1", content: "roadmap alpha roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Proj2", content: "roadmap beta roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Proj3", content: "roadmap gamma roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Personal1", content: "roadmap personal alpha one", scope: "global", baseDir: dir })
+        yield* kb.create({ title: "Personal2", content: "roadmap personal alpha two", scope: "global", baseDir: dir })
+
+        const hits = yield* kb.search("alpha roadmap", { scope: "global", limit: 2 })
+        expect(hits.map((n) => n.title).sort()).toEqual(["Personal1", "Personal2"])
+        expect(hits.every((n) => n.scope === "global")).toBe(true)
+      }),
+  )
+
+  it.effect("scopes listDangling and countDangling to personal scope", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const dir = base()
+      yield* kb.create({ title: "ProjA", content: "[[ProjMissing]]", scope: "project", baseDir: dir })
+      yield* kb.create({ title: "PersA", content: "[[PersMissing]]", scope: "global", baseDir: dir })
+
+      expect((yield* kb.listDangling({ scope: "global" })).map((d) => d.targetTitle)).toEqual(["PersMissing"])
+      expect(yield* kb.countDangling({ scope: "global" })).toBe(1)
+    }),
+  )
+
+  it.effect("does not fall back across scopes when a single candidate exists only in another scope", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const dir = base()
+      yield* kb.create({ title: "ProjectSecret", content: "secret", scope: "project", baseDir: dir })
+      const personal = yield* kb.create({
+        title: "PersonalNote",
+        content: "Links to [[ProjectSecret]].",
+        scope: "global",
+        baseDir: dir,
+      })
+
+      const links = yield* kb.linksFrom(personal.id)
+      expect(links).toHaveLength(1)
+      expect(links[0]?.dangling).toBe(true)
+      expect(links[0]?.targetNoteID).toBeUndefined()
+    }),
+  )
+
+  it.effect("preserves indexed content when an existing mirror file becomes unreadable (S3)", () =>
+    Effect.gen(function* () {
+      const kb = yield* KBService.Service
+      const fsService = yield* FSUtil.Service
+      const dir = base()
+      const keep = `${dir}/Keep.md`
+      yield* fsService.writeWithDirs(keep, "Original indexed [[Target]]").pipe(Effect.orDie)
+      yield* fsService.writeWithDirs(`${dir}/Target.md`, "target").pipe(Effect.orDie)
+      expect(yield* kb.syncFromDirectory(dir, "global")).toBe(2)
+
+      const before = (yield* kb.list({ scope: "global" })).find((n) => n.title === "Keep")!
+      expect(before.content).toBe("Original indexed [[Target]]")
+
+      // chmod cannot deny reads on every host. Inject the denial at the OS read boundary only.
+      const denied = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "readFileString",
+        pathOrDescriptor: keep,
+      })
+      yield* fsService.writeFileString(keep, "Unindexed external edit")
+      yield* fsService.writeFileString(`${dir}/Target.md`, "Readable sibling updated")
+      const synced = yield* KBService.Service.use((service) => service.syncFromDirectory(dir, "global")).pipe(
+        Effect.provide(Layer.fresh(KBService.layer.pipe(Layer.provide(FSUtil.layer)))),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fsService,
+          readFileString: (file, encoding) =>
+            file === keep ? Effect.fail(denied) : fsService.readFileString(file, encoding),
+        }),
+      )
+
+      expect(synced).toBe(1)
+      expect((yield* kb.get(before.id))?.content).toBe("Original indexed [[Target]]")
+      expect((yield* kb.search("Original")).map((note) => note.id)).toEqual([before.id])
+      expect((yield* kb.linksFrom(before.id)).map((link) => [link.targetTitle, link.dangling])).toEqual([
+        ["Target", false],
+      ])
+      expect((yield* kb.search("sibling")).map((note) => note.title)).toEqual(["Target"])
     }),
   )
 })

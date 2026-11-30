@@ -404,7 +404,9 @@ export const make = Effect.fn("ScheduleRule.make")(function* (db: ReadDatabase, 
         Effect.gen(function* () {
           const key = source
             ? `schedule:create:${Hash.sha256(JSON.stringify([input.sessionID, source.messageID, source.id]))}`
-            : undefined
+            : input.clientIntentID
+              ? `schedule:intent:${Hash.sha256(JSON.stringify([input.sessionID, input.clientIntentID]))}`
+              : undefined
           const digest = CompositionDigest.computeDigest({
             input: Schema.encodeSync(Schedule.Create)(input),
             sourceAgent,
@@ -439,7 +441,11 @@ export const make = Effect.fn("ScheduleRule.make")(function* (db: ReadDatabase, 
           if (due instanceof ScheduleError) return yield* due
           const rule = new Schedule.Rule({
             ...input,
-            id: key ? Schedule.ID.make(`sch_tool_${Hash.sha256(key)}`) : Schedule.ID.create(),
+            id: source
+              ? Schedule.ID.make(`sch_tool_${Hash.sha256(key!)}`)
+              : key
+                ? Schedule.ID.make(`sch_intent_${Hash.sha256(key)}`)
+                : Schedule.ID.create(),
             dueAt: input.dueAt ?? due,
             executionPolicy: input.executionPolicy ?? defaultPolicy,
             sourceAgent,

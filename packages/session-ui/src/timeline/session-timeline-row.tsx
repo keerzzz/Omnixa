@@ -391,6 +391,9 @@ export function createSessionTimelineRowRenderer(input: {
       get assistantMessageID() {
         return message()!.id
       },
+      get contentIndex() {
+        return message()!.content.indexOf(content()!)
+      },
       get contentID() {
         return ref()!.partID
       },

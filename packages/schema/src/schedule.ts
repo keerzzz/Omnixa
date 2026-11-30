@@ -61,6 +61,7 @@ export class Delivery extends Schema.Class<Delivery>("Schedule.Delivery")({
   content: Schema.String.annotate({ description: "Displayable content snapshot at delivery time" }),
   deliveredAt: Schema.Number,
   caughtUp: Schema.Boolean.annotate({ description: "True when delivered by offline catch-up after restart" }),
+  isRead: optional(Schema.Boolean).annotate({ description: "Whether the delivery has been marked read" }),
   createdAt: Schema.Number,
 }) {}
 
@@ -163,6 +164,7 @@ export class Create extends Schema.Class<Create>("Schedule.Create")({
   timezone: Schema.String,
   target: optional(PublicTarget),
   executionPolicy: optional(ExecutionPolicy),
+  clientIntentID: optional(Schema.String.check(Schema.isMinLength(1))),
 }) {}
 
 export class Edit extends Schema.Class<Edit>("Schedule.Edit")({
@@ -173,6 +175,7 @@ export class Edit extends Schema.Class<Edit>("Schedule.Edit")({
   timezone: optional(Schema.String),
   target: optional(PublicTarget),
   executionPolicy: optional(ExecutionPolicy),
+  clientIntentID: optional(Schema.String.check(Schema.isMinLength(1))),
 }) {}
 
 export class Mutation extends Schema.Class<Mutation>("Schedule.Mutation")({

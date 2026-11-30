@@ -1,3 +1,4 @@
+import { SessionAnswerSource } from "@omnixa/schema/session-answer-source"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import { PromptInput } from "@omnixa/schema/prompt-input"
@@ -857,6 +858,24 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
               "Move active foreground backgroundable tools for this session into background observation. Idle requests are a no-op.",
           }),
         ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.answerSource", "/api/session/:sessionID/message/:messageID/answer-source", {
+        params: { sessionID: Session.ID, messageID: SessionMessage.ID },
+        query: {
+          userMessageID: SessionMessage.ID,
+          readMessageID: SessionMessage.ID,
+          callID: Schema.NonEmptyString,
+          contentIndex: Schema.NumberFromString.pipe(Schema.decodeTo(NonNegativeInt)),
+          kind: SessionAnswerSource.Kind.pipe(optional),
+        },
+        success: SessionAnswerSource.View,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.answerSource",
+          summary: "List or open a verified quoted passage of this answer",
+        }),
+      ),
     )
     .add(
       HttpApiEndpoint.get("session.message", "/api/session/:sessionID/message/:messageID", {

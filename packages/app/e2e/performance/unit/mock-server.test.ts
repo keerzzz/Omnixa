@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import type { Page, Route } from "@playwright/test"
 import { createMockServerHandler, mockOmnixaServer } from "../../utils/mock-server"
 import { Schema } from "effect"
+import { ConflictError } from "@omnixa/protocol/errors"
 import { Session } from "@omnixa/schema/session"
 import { ParticipantID } from "@omnixa/schema/delegation-id"
 import type {
@@ -16,6 +17,30 @@ type SessionRequestBody =
   | Omit<SessionForkInput, "sessionID">
   | SessionSelectExecutorInput["payload"]
   | Omit<SessionSwitchAgentInput, "sessionID">
+
+test("schedule pause preserves the protocol's revision conflict", async () => {
+  const server = createMockServerHandler({
+    provider: {},
+    project: {},
+    directory: "/fixture",
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    onScheduleMutation: () => new ConflictError({ message: "Stale revision", resource: "schedule" }),
+  })
+  try {
+    const response = await server.handler(
+      new Request("http://localhost/schedule/rule/sch_demo/pause", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedRevision: 1 }),
+      }),
+    )
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ _tag: "ConflictError", message: "Stale revision" })
+  } finally {
+    await server.dispose()
+  }
+})
 
 test("Meta mock selection keeper: creation, activation and forks preserve actual Agent and captured model", async () => {
   const sessions: Parameters<typeof createMockServerHandler>[0]["sessions"] = []
@@ -183,6 +208,7 @@ test("applies message latency after a list response gate is released", async () 
 
   const page = {
     addInitScript: () => Promise.resolve(),
+    context: () => ({ route: () => Promise.resolve() }),
     on: () => page,
     route: (_url: string, callback: (route: Route) => Promise<void>) => {
       handler = callback
@@ -241,6 +267,7 @@ test("routes requests through the HttpApi contract", async () => {
 
   const page = {
     addInitScript: () => Promise.resolve(),
+    context: () => ({ route: () => Promise.resolve() }),
     on: () => page,
     route: (_url: string, callback: (route: Route) => Promise<void>) => {
       handler = callback

@@ -60,12 +60,9 @@ export default defineMain({
           { find: "@", replacement: app },
         ],
       },
-      // Browser-side test imports are outside Storybook's story index.
+      // Browser-only imports are outside the story index. Root-relative globs avoid Windows path separators.
       optimizeDeps: {
-        entries: [
-          path.resolve(here, "../../app/component-tests/extension-host.fixture.tsx"),
-          path.join(extensions, "renderer.ts"),
-        ],
+        entries: ["../app/component-tests/extension-host.fixture.tsx", "../gui-extensions/src/renderer.ts"],
       },
       worker: {
         format: "es",

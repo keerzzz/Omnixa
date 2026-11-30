@@ -10,10 +10,11 @@ import {
   SERVER,
   sessionHref,
 } from "../utils/app"
+import { assistantJourney } from "../utils/assistant-journey"
 import { mockOmnixaServer } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
-import type { PersonalMemoryInfo } from "@omnixa/client/promise"
-import { InvalidRequestError } from "@omnixa/protocol/errors"
+import type { NotebookStudioArtifact, PersonalMemoryInfo } from "@omnixa/client/promise"
+import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import type { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Composition } from "@omnixa/schema/composition"
@@ -98,6 +99,7 @@ for (const copy of [
         trustLevel: "high",
         sensitivityLevel: "low",
         status: "pending",
+        revision: 1,
         sourceSessionID: "ses_memory_source",
         createdAt: 1,
         updatedAt: 1,
@@ -109,6 +111,7 @@ for (const copy of [
         trustLevel: "low",
         sensitivityLevel: "medium",
         status: "pending",
+        revision: 1,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -116,44 +119,74 @@ for (const copy of [
 
     const state = { unreadable: false }
     const calls: string[] = []
-    await mockWorkspace(page, {
-      name: "Memory Consumer",
-      sessions: [{ id: "ses_memory_source", title: "Memory source", mode: "assistant" }],
-      memory,
-      onMemoryRead: () =>
-        state.unreadable ? new InvalidRequestError({ message: "Memory temporarily unavailable" }) : undefined,
-      onMemoryAction(action, id, body) {
-        calls.push(action)
-        const item = memory.find((item) => item.id === id)
+    const mount = (client: Page) =>
+      mockWorkspace(client, {
+        name: "Memory Consumer",
+        sessions: [{ id: "ses_memory_source", title: "Memory source", mode: "assistant" }],
+        memory,
+        onMemoryRead: () =>
+          state.unreadable ? new InvalidRequestError({ message: "Memory temporarily unavailable" }) : undefined,
+        onMemoryAction(action, id, body) {
+          calls.push(action)
+          const index = memory.findIndex((item) => item.id === id)
+          const item = index >= 0 ? memory[index] : undefined
 
-        if (!item) return new InvalidRequestError({ message: "Memory not found" })
+          if (!item) return new InvalidRequestError({ message: "Memory not found" })
 
-        if (action === "confirm") {
-          state.unreadable = true
+          if (body?.expectedRevision !== undefined && body.expectedRevision !== item.revision) {
+            return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
+          }
 
-          return { ...item, status: "confirmed", updatedAt: 2 }
-        }
+          const nextRevision = (item.revision ?? 1) + 1
 
-        if (action === "reject") return { ...item, status: "rejected", updatedAt: 3 }
+          if (action === "confirm") {
+            state.unreadable = true
 
-        if (action === "remove") return { ...item, status: "deleted", updatedAt: 4 }
+            return { ...item, status: "confirmed", revision: nextRevision, updatedAt: 2 }
+          }
 
-        if (body?.content !== undefined) return { ...item, content: body.content, updatedAt: 3 }
+          if (action === "reject") return { ...item, status: "rejected", revision: nextRevision, updatedAt: 3 }
 
-        return new InvalidRequestError({ message: "Invalid edit" })
-      },
-      seed: { tabs: [], locale: copy.locale },
-    })
+          if (action === "remove") return { ...item, status: "deleted", revision: nextRevision, updatedAt: 4 }
+
+          if (body && "content" in body && body.content !== undefined)
+            return { ...item, content: body.content, revision: nextRevision, updatedAt: 3 }
+
+          return new InvalidRequestError({ message: "Invalid edit" })
+        },
+        seed: { tabs: [], locale: copy.locale },
+      })
+    await mount(page)
     await page.goto("/")
     await page
       .getByRole("navigation", { name: copy.modes, exact: true })
       .getByRole("button", { name: copy.assistant, exact: true })
       .click()
-    await page.getByRole("button", { name: copy.memory, exact: true }).press("Enter")
     const inspector = page.getByRole("region", { name: copy.memory, exact: true })
     const first = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
     const second = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_second`, exact: true })
     await expect(first.getByText(memory[0].content, { exact: true })).toBeVisible()
+    // Both windows read v1. Only the other window edits it; the stale confirm must leave v2 pending.
+    const reviewer = await page.context().newPage()
+    await mount(reviewer)
+    await reviewer.goto("/")
+    await reviewer
+      .getByRole("navigation", { name: copy.modes, exact: true })
+      .getByRole("button", { name: copy.assistant, exact: true })
+      .click()
+    const otherInspector = reviewer.getByRole("region", { name: copy.memory, exact: true })
+    const otherItem = otherInspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
+    await expect(otherItem.getByText("Prefer precise updates 中文", { exact: true })).toBeVisible()
+    await otherItem.getByRole("button", { name: copy.edit, exact: true }).click()
+    await otherInspector.getByRole("textbox", { name: copy.content, exact: true }).fill("Prefer precise updates v2")
+    await otherInspector.getByRole("button", { name: copy.save, exact: true }).click()
+    await expect(otherItem.getByText("Prefer precise updates v2", { exact: true })).toBeVisible()
+    await expect(first.getByText("Prefer precise updates 中文", { exact: true })).toBeVisible()
+    await first.getByRole("button", { name: copy.confirm, exact: true }).click()
+    await expect(inspector.getByRole("alert")).toContainText("Memory revision conflict")
+    expect(memory[0]).toMatchObject({ status: "pending", revision: 2 })
+    await reviewer.close()
+    await expect(first.getByText("Prefer precise updates v2", { exact: true })).toBeVisible()
     await first.getByRole("button", { name: copy.confirm, exact: true }).click()
     await expect(inspector.getByRole("alert")).toContainText("Memory temporarily unavailable")
     await expect(first.getByRole("button", { name: copy.confirm, exact: true })).toHaveCount(0)
@@ -175,7 +208,7 @@ for (const copy of [
     await page.screenshot({ path: testInfo.outputPath("memory-narrow.png") })
     await first.getByRole("button", { name: copy.source, exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_memory_source$/)
-    expect(calls).toEqual(["confirm", "edit", "reject", "remove"])
+    expect(calls).toEqual(["edit", "confirm", "confirm", "edit", "reject", "remove"])
   })
 
   test(`MC09 Hub shows location-owned task progress and opens the actual owning Session (${copy.locale})`, async ({
@@ -245,6 +278,368 @@ async function openHome(
   })
   await page.goto("/")
 }
+
+test("assistant notebook switches material scope, saves pasted text and rechecks a historical citation", async ({
+  page,
+}) => {
+  await openHome(page)
+  const journey = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const notebook = page.getByRole("region", { name: "Research Notebooks" })
+  await expect(notebook.getByText("Only in first notebook", { exact: true })).toBeVisible()
+  await notebook.getByRole("button", { name: "Book B" }).click()
+  await expect(notebook.getByText("Only in first notebook", { exact: true })).toHaveCount(0)
+  await notebook.getByRole("textbox", { name: "Source title" }).fill("Hours")
+  const content = "The gallery opens at 10:00.\n\nStaff only.\n\nSaturday entry is free."
+  await notebook.getByRole("textbox", { name: "Source text" }).fill(content)
+  await notebook.getByRole("button", { name: "Save text source" }).click()
+  await expect(notebook.getByText("The gallery opens at 10:00.", { exact: true })).toBeVisible()
+  const ask = notebook.getByRole("button", { name: "Ask selected" })
+  await notebook.getByRole("checkbox", { name: "The gallery opens at 10:00." }).check()
+  await notebook.getByRole("checkbox", { name: "Saturday entry is free." }).check()
+  await notebook.getByRole("textbox", { name: "Question" }).fill("What should visitors know?")
+  expect(journey.asks).toEqual([])
+  await expect(ask).toBeDisabled()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: fixture.project.name }).click()
+  await ask.click()
+  await expect(notebook.getByRole("alert")).toBeVisible()
+  await ask.click()
+  await expect(notebook.getByText("Open at ten; Saturday is free.", { exact: true })).toBeVisible()
+  expect(journey.asks).toHaveLength(2)
+  expect(journey.asks[1]).toEqual({
+    intentID: expect.any(String),
+    prompt: "What should visitors know?",
+    segmentIDs: ["nbg_nb_b_0", "nbg_nb_b_2"],
+  })
+  expect(journey.asks[0]).toEqual(journey.asks[1])
+  expect(journey.askDirectories).toEqual([fixture.directory, fixture.directory])
+  await notebook.getByRole("button", { name: "Book A" }).click()
+  await notebook.getByRole("button", { name: "Book B" }).click()
+  await notebook.getByRole("button", { name: "What should visitors know?" }).click()
+  await notebook.getByRole("button", { name: "Hours #3" }).click()
+  await expect(notebook.getByRole("region", { name: "Cited passage" })).toHaveText("Saturday entry is free.")
+  await notebook.getByRole("button", { name: "Previous opening hours question" }).click()
+  const citation = notebook.getByRole("button", { name: "Hours #1" })
+  await citation.focus()
+  await citation.press("Enter")
+  await expect(notebook.getByRole("region", { name: "Cited passage" })).toHaveText("The gallery opens at 10:00.")
+  await notebook.getByRole("button", { name: "Remove source" }).click()
+  await notebook.getByRole("button", { name: "Confirm removal" }).click()
+  await expect(notebook.getByRole("button", { name: "Hours", exact: true })).toHaveCount(0)
+  await expect(citation).toHaveCount(0)
+  await notebook.getByRole("button", { name: "Source deleted #1" }).click()
+  await expect(notebook.getByRole("region", { name: "Cited passage" })).toHaveText("Source deleted")
+  expect(journey.versions).toHaveLength(2)
+  // A historical summary can still contain the old label; opening it must recheck the version, not its excerpt.
+  await notebook.getByRole("button", { name: "Previous opening hours question" }).click()
+  await citation.click()
+  await expect(notebook.getByRole("region", { name: "Cited passage" })).toHaveText("Source deleted")
+  expect(journey.pastes).toEqual([{ title: "Hours", content }])
+  expect(journey.asks).toHaveLength(2)
+  expect(journey.versions).toEqual(Array(3).fill("/notebook/nb_b/versions/nbv_nb_b"))
+})
+
+test("assistant Studio previews before save, recovers a lost save reply, and reopens the notebook copy", async ({
+  page,
+}) => {
+  await openHome(page)
+  const journey = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const book = page.getByRole("region", { name: "Research Notebooks" })
+  await expect(book.getByRole("checkbox", { name: "Only in first notebook" })).toBeVisible()
+  const generate = book.getByRole("button", { name: "Generate briefing" })
+  await expect(generate).toBeVisible()
+  await expect(generate).toBeDisabled()
+  await book.getByRole("checkbox", { name: "Only in first notebook" }).check()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: fixture.project.name }).click()
+  await book.getByLabel("Briefing focus (optional)").fill("Front desk")
+  const shelf = book.getByRole("button", { name: "Saved Studio work" })
+  await shelf.click()
+  await expect(book.getByText("No saved Studio work yet.", { exact: true })).toBeVisible()
+  expect(journey.studioPosts).toEqual([])
+  await generate.click()
+  await expect(book.getByText("A briefing for the desk.", { exact: true })).toBeVisible()
+  await expect(book.getByText("No saved Studio work yet.", { exact: true })).toBeVisible()
+  await expect(book.getByRole("button", { name: "Copy to personal knowledge base" })).toHaveCount(0)
+  expect(journey.saves).toEqual([])
+  await book.getByRole("textbox", { name: "Briefing title" }).fill("Desk handout")
+  const save = book.getByRole("button", { name: "Save briefing", exact: true })
+  await save.click()
+  await expect(book.getByRole("alert")).toBeVisible()
+  await save.click()
+  await expect(book.getByText("Saved in this notebook.", { exact: true })).toBeVisible()
+  await expect(book.getByRole("button", { name: "Copy to personal knowledge base" })).toBeVisible()
+  await book.getByRole("button", { name: "Book B" }).click()
+  await shelf.click()
+  await expect(book.getByText("No saved Studio work yet.", { exact: true })).toBeVisible()
+  await book.getByRole("button", { name: "Book A" }).click()
+  await shelf.click()
+  await book.getByRole("button", { name: "Desk handout", exact: true }).click()
+  await expect(book.getByRole("heading", { name: "Desk handout" })).toBeVisible()
+  await expect(book.getByText("A briefing for the desk.", { exact: true })).toBeVisible()
+  await book.getByRole("button", { name: "Hours #1" }).click()
+  await expect(book.getByRole("region", { name: "Cited passage" })).toHaveText("Only in first notebook")
+  await book.getByRole("button", { name: "Briefing: Front desk", exact: true }).click()
+  await expect(book.getByText("Saved in this notebook.", { exact: true })).toBeVisible()
+  await expect(save).toHaveCount(0)
+  expect(journey.saves).toEqual([{ title: "Desk handout" }, { title: "Desk handout" }])
+  expect(journey.studioPosts).toEqual([
+    { intentID: expect.any(String), format: "briefing", prompt: "Front desk", segmentIDs: ["nbg_nb_a_0"] },
+  ])
+  expect(journey.asks).toEqual([])
+})
+
+const copyArtifact: NotebookStudioArtifact = {
+  id: "nba_saved",
+  notebookID: "nb_a",
+  runID: "nbr_saved",
+  format: "briefing",
+  title: "Target",
+  content: "Saved original",
+  citations: [],
+  createdAt: 1,
+}
+
+test("assistant Studio copies only a saved artifact after review and recovers the same knowledge entry", async ({
+  page,
+}) => {
+  await openHome(page)
+  const journey = await assistantJourney(page, copyArtifact)
+  await selectGlobalMode(page, "Assistant")
+  const book = page.getByRole("region", { name: "Research Notebooks" })
+  const kb = page.getByRole("region", { name: "Personal Knowledge Base" })
+  const shelf = book.getByRole("button", { name: "Saved Studio work" })
+  const action = book.getByRole("button", { name: "Copy to personal knowledge base" })
+  const dialog = page.getByRole("dialog", { name: "Copy to personal knowledge base" })
+  const confirm = dialog.getByRole("button", { name: "Confirm copy", exact: true })
+  const read = book.getByRole("button", { name: "View knowledge entry" })
+  await shelf.click()
+  await book.getByRole("button", { name: "Target", exact: true }).click()
+  await expect(action).toBeVisible()
+  await page.setViewportSize({ width: 700, height: 850 })
+  await expect(page.locator(".mode-navigation")).toHaveCSS("width", "0px")
+  const heading = book.getByRole("heading", { name: "Target", exact: true })
+  await expect
+    .poll(() =>
+      heading
+        .or(action)
+        .evaluateAll(([title, copy]) => copy.getBoundingClientRect().top - title.getBoundingClientRect().bottom),
+    )
+    .toBeGreaterThanOrEqual(0)
+  expect(journey.previews).toEqual([])
+  await action.press("Enter")
+  await expect(dialog.getByText("Published copy with [[Target]].", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("[[Target]]", { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/Book A/)).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(action).toBeFocused()
+  expect(journey.confirmations).toEqual([])
+  await expect(kb.getByRole("button", { name: "Public guide" })).toHaveCount(0)
+  await action.click()
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole("textbox", { name: "Knowledge entry title" }).fill("Public guide")
+  await dialog.getByRole("button", { name: "Update preview" }).click()
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  expect(journey.confirmations).toHaveLength(1)
+  await page.reload()
+  await shelf.click()
+  await book.getByRole("button", { name: "Target", exact: true }).click()
+  await action.click()
+  await dialog.getByRole("textbox", { name: "Knowledge entry title" }).fill("Public guide")
+  await dialog.getByRole("button", { name: "Update preview" }).click()
+  await dialog.getByRole("button", { name: "Retry original copy" }).click()
+  await expect(read).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  const expected = {
+    scope: "global",
+    sourceID: "nba_saved",
+    sourceKind: "artifact",
+    title: "Public guide",
+    expectedRevision: "before-removal",
+  }
+  expect(journey.confirmations).toEqual([
+    { ...expected, intentID: expect.any(String) },
+    { ...expected, intentID: journey.confirmations[0].intentID },
+  ])
+  await kb.getByRole("button", { name: "Target", exact: true }).click()
+  await kb.getByRole("button", { name: "Edit note" }).click()
+  const unsaved = kb.getByRole("textbox", { name: "Note text" })
+  await unsaved.fill("Keep my pending edit")
+  await read.click()
+  await expect(kb.getByRole("alert")).toHaveText(
+    "Save or cancel your current knowledge edit before opening the copied entry.",
+  )
+  await expect(unsaved).toHaveValue("Keep my pending edit")
+  await kb.getByRole("button", { name: "Cancel", exact: true }).click()
+  await read.click()
+  await expect(kb.getByRole("heading", { name: "Public guide" })).toBeVisible()
+  await expect(kb.getByText("Published copy with [[Target]].", { exact: true })).toBeVisible()
+  await expect(kb.getByRole("button", { name: "Public guide", exact: true })).toHaveCount(1)
+  await expect(book.getByText("Saved original", { exact: true })).toBeVisible()
+})
+
+test("assistant Studio dismisses a pending copy preview when leaving its notebook owner", async ({ page }) => {
+  await openHome(page)
+  const journey = await assistantJourney(page, copyArtifact)
+  await selectGlobalMode(page, "Assistant")
+  const book = page.getByRole("region", { name: "Research Notebooks" })
+  const dialog = page.getByRole("dialog", { name: "Copy to personal knowledge base" })
+  await book.getByRole("button", { name: "Saved Studio work" }).click()
+  await book.getByRole("button", { name: copyArtifact.title, exact: true }).click()
+  const pending = await holdRoute(page, (url) => url.pathname === "/notebook/nb_a/promote/preview", { method: "POST" })
+  try {
+    await book.getByRole("button", { name: "Copy to personal knowledge base" }).click()
+    await pending.arrived
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole("button", { name: "Confirm copy" })).toBeDisabled()
+    await page.goBack()
+    await expect(book).toHaveCount(0)
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    pending.release()
+  }
+  await selectGlobalMode(page, "Assistant")
+  await expect(book).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(journey.confirmations).toEqual([])
+})
+
+test("assistant flashcards reveal one answer at a time and reset when changing cards or decks", async ({ page }) => {
+  await openHome(page)
+  const journey = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const book = page.getByRole("region", { name: "Research Notebooks" })
+  const generate = book.getByRole("button", { name: "Generate flashcards", exact: true })
+  await expect(generate).toBeVisible()
+  await expect(generate).toBeDisabled()
+  await book.getByRole("checkbox", { name: "Only in first notebook" }).check()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: fixture.project.name }).click()
+  await generate.click()
+  const deck = book.getByRole("region", { name: "Study flashcards" })
+  await expect(deck.getByText("Which book?", { exact: true })).toBeVisible()
+  await expect(deck.getByText("Book A", { exact: true })).toHaveCount(0)
+  const flip = deck.getByRole("button", { name: "Show answer" })
+  await flip.focus()
+  await flip.press("Enter")
+  await expect(deck.getByText("Book A", { exact: true })).toBeVisible()
+  await deck.getByRole("button", { name: "Hours #1" }).click()
+  const passage = book.getByRole("region", { name: "Cited passage" })
+  await expect(passage).toHaveText("Only in first notebook")
+  await deck.getByRole("button", { name: "Next card" }).click()
+  await expect(deck.getByText("What topic?", { exact: true })).toBeVisible()
+  await expect(deck.getByText("Opening hours", { exact: true })).toHaveCount(0)
+  await expect(passage).toHaveCount(0)
+  await expect(deck.getByRole("button", { name: "Next card" })).toBeDisabled()
+  await deck.getByRole("button", { name: "Previous card" }).click()
+  await expect(flip).toHaveAttribute("aria-expanded", "false")
+  await expect(deck.getByRole("button", { name: "Previous card" })).toBeDisabled()
+  await book.getByRole("button", { name: "Book B" }).click()
+  await expect(deck).toHaveCount(0)
+  await book.getByRole("button", { name: "Book A" }).click()
+  await book.getByRole("button", { name: "Flashcards", exact: true }).click()
+  await expect(flip).toBeVisible()
+  expect(journey.saves).toEqual([])
+  expect(journey.studioPosts).toEqual([
+    { intentID: expect.any(String), format: "flashcards", segmentIDs: ["nbg_nb_a_0"] },
+  ])
+})
+
+test("assistant audio overview is a readable script with keyboard citations and no player", async ({ page }) => {
+  await openHome(page)
+  const journey = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const book = page.getByRole("region", { name: "Research Notebooks" })
+  const generate = book.getByRole("button", { name: "Generate script", exact: true })
+  await expect(generate).toBeVisible()
+  await expect(generate).toBeDisabled()
+  await book.getByRole("checkbox", { name: "Only in first notebook" }).check()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: fixture.project.name }).click()
+  await book.getByRole("textbox", { name: "Script focus (optional)" }).fill("Visitor guide")
+  await generate.click()
+  const script = book.getByRole("region", { name: "Script transcript" })
+  const lines = script.getByRole("listitem")
+  await expect(lines).toHaveCount(2)
+  await expect(lines.nth(0)).toContainText("Speaker A")
+  await expect(lines.nth(0)).toContainText("Welcome to the gallery.")
+  await expect(lines.nth(1)).toContainText("Speaker B")
+  const cite = lines.nth(1).getByRole("button", { name: "Hours #1" })
+  await cite.focus()
+  await cite.press("Enter")
+  await expect(book.getByRole("region", { name: "Cited passage" })).toHaveText("Only in first notebook")
+  await expect(book.locator("audio, video")).toHaveCount(0)
+  await expect(book.getByRole("button", { name: /play|listen|synthesize/i })).toHaveCount(0)
+  expect(journey.saves).toEqual([])
+  expect(journey.studioPosts).toEqual([
+    { intentID: expect.any(String), format: "audio_script", prompt: "Visitor guide", segmentIDs: ["nbg_nb_a_0"] },
+  ])
+  await book.getByRole("button", { name: "Book B" }).click()
+  await expect(script).toHaveCount(0)
+  await book.getByRole("button", { name: "Book A" }).click()
+  await book.getByRole("button", { name: "Audio script: Visitor guide" }).click()
+  await expect(lines.nth(1)).toContainText("Check the posted hours.")
+})
+
+test("assistant keeps personal material on the canonical local connection when the focused server changes", async ({
+  page,
+}) => {
+  await openHome(page, { sessions: await mockHomeScopeServers(page) })
+  await assistantJourney(page)
+  const requested: string[] = []
+  await page.route(
+    (url) => url.origin === REMOTE_SERVER && /^\/(notebook|kb|memory|delivery|schedule)(?:\/|$)/.test(url.pathname),
+    (route) => {
+      requested.push(new URL(route.request().url()).pathname)
+      return route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } })
+    },
+  )
+  await selectGlobalMode(page, "Assistant")
+  await expect(page.getByText("Only in first notebook", { exact: true })).toBeVisible()
+  const remote = page
+    .locator("[data-home-row]")
+    .filter({ hasText: "Scope server B" })
+    .getByRole("button", { name: /Scope server B/ })
+  await remote.press("Enter")
+  await expect(
+    page.getByText("Personal materials stay on this computer. Select its local server to open them."),
+  ).toBeVisible()
+  await expect(page.getByText("Only in first notebook", { exact: true })).toHaveCount(0)
+  expect(requested).toEqual([])
+})
+
+test("assistant reminders preserve unknown read state from older servers", async ({ page }) => {
+  await openHome(page)
+  const fixture = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const panel = page.getByRole("region", { name: "Reminders & Schedules" })
+  const legacy = panel.getByRole("listitem").filter({ hasText: "Legacy reminder" })
+  await expect(legacy).toContainText("Read status unknown")
+  await expect(legacy.getByRole("button")).toHaveCount(0)
+  const recent = panel.getByRole("listitem").filter({ hasText: "Current reminder" })
+  await recent.getByRole("button", { name: "Mark read" }).click()
+  await expect(recent.getByRole("button")).toHaveCount(0)
+  await expect(recent).toContainText("Read")
+  expect(fixture.read).toEqual(["current"])
+})
+
+test("assistant KB opens the current backlink passage and saves only an explicit edit", async ({ page }) => {
+  await openHome(page)
+  const fixture = await assistantJourney(page)
+  await selectGlobalMode(page, "Assistant")
+  const panel = page.getByRole("region", { name: "Personal Knowledge Base" })
+  await panel.getByRole("button", { name: "Target", exact: true }).click()
+  await panel.getByRole("button", { name: /Roadmap.*See \[\[Target/ }).press("Enter")
+  await expect(panel.locator("mark")).toHaveText("See [[Target|hours]].")
+  expect(fixture.edits).toEqual([])
+  await panel.getByRole("button", { name: "Edit note" }).click()
+  await panel.getByRole("textbox", { name: "Note text" }).fill("New personal note")
+  await panel.getByRole("button", { name: "Save note" }).click()
+  await expect(panel.getByText("New personal note", { exact: true })).toBeVisible()
+  expect(fixture.edits).toEqual([{ content: "New personal note" }])
+})
 
 test("the session menu opens from row actions or context input and renames, exports, and deletes a Home session", async ({
   page,
@@ -1214,6 +1609,7 @@ test("global mode navigation drives Home and New without changing an existing dr
       creates.push(input)
     },
   })
+  await assistantJourney(page)
   await expect(homeSessionMode(page)).toHaveText("Choose a session mode")
   const navigation = page.getByRole("navigation", { name: "Modes", exact: true })
   await expect(navigation.getByRole("button")).toHaveCount(8)
@@ -1321,6 +1717,45 @@ test("global mode navigation drives Home and New without changing an existing dr
   await expectPath(page, "/mode/coding")
   await expect(navigation.getByRole("button", { name: "Settings", exact: true })).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test("narrow windows hide global navigation without changing the desktop preference", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openHome(page)
+  await assistantJourney(page)
+  const rail = page.getByRole("navigation", { name: "Modes", exact: true })
+  const expand = page.getByRole("button", { name: "Expand navigation", exact: true })
+  const collapse = page.getByRole("button", { name: "Collapse navigation", exact: true })
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
+  await expect(page.locator("#global-mode-navigation")).toHaveJSProperty("inert", true)
+  await expect
+    .poll(() => page.getByRole("main").evaluate((el) => el.parentElement!.clientWidth - el.clientWidth))
+    .toBe(0)
+  await expand.press("Enter")
+  await rail.getByRole("button", { name: "Assistant", exact: true }).click()
+  await expectPath(page, "/mode/assistant")
+  await expect(expand).toBeVisible()
+  await expect(page.getByRole("region", { name: "Research Notebooks" })).toBeVisible()
+  const footer = page.getByRole("contentinfo", { name: "Workspace status" })
+  await expect(footer.getByRole("button", { name: /^New session location/ })).toBeEnabled()
+  await expect(footer).toHaveText("", { useInnerText: true })
+  await page.screenshot({ path: testInfo.outputPath("assistant-home-390.png"), animations: "disabled" })
+  await expand.click()
+  await page.reload()
+  await expect(expand).toBeVisible()
+  await page.setViewportSize({ width: 768, height: 844 })
+  await expect(rail).toBeVisible()
+  await page.setViewportSize({ width: 767, height: 844 })
+  await expect(expand).toBeVisible()
+  await page.setViewportSize({ width: 1024, height: 844 })
+  await collapse.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expand.click()
+  await expect(rail).toBeVisible()
+  await page.setViewportSize({ width: 1024, height: 844 })
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rail).toHaveCount(0)
 })
 
 test("global navigation rail hosts Settings/Help on desktop and lets users add and remove custom modes", async ({

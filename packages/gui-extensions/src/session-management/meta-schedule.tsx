@@ -16,6 +16,7 @@ import type definition from "./index"
 class ScheduleDraft extends Schema.Class<ScheduleDraft>("SessionManagement.ScheduleDraft")({
   open: Schema.Boolean,
   selected: Schema.optional(Schema.String),
+  intentID: Schema.optional(Schema.String),
   editing: Schema.optional(Schema.Struct({ id: Schema.String, revision: Schema.Number, kind: Schedule.Kind })),
   kind: Schema.Literals(["reminder", "prompt", "goal"]),
   content: Schema.String,
@@ -506,6 +507,7 @@ export function MetaSchedule(props: {
       /* oxlint-enable anti-slop/no-conditional-empty-object-spread */
 
       const editing = captured.editing
+      const intentID = editing ? undefined : (captured.intentID ?? crypto.randomUUID())
 
       const request = editing
         ? {
@@ -518,7 +520,7 @@ export function MetaSchedule(props: {
         : {
             type: "create" as const,
             payload: Option.getOrUndefined(
-              decodeCreate({ ...fields, sessionID: value.sessionID, kind: captured.kind }),
+              decodeCreate({ ...fields, sessionID: value.sessionID, kind: captured.kind, clientIntentID: intentID }),
             ),
           }
 
@@ -526,6 +528,13 @@ export function MetaSchedule(props: {
         setState("error", ctx.t("session.schedule.invalid"))
 
         return
+      }
+
+      if (!editing && captured.intentID !== intentID) {
+        stored.update((draft) => {
+          draft.intentID = intentID
+        })
+        if (!current(value)) return
       }
 
       const result =
@@ -540,6 +549,7 @@ export function MetaSchedule(props: {
       if (!current(value)) return
       await stored.update((draft) => {
         draft.selected = result.id
+        draft.intentID = undefined
         draft.editing = undefined
         draft.open = false
       })

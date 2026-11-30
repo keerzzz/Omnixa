@@ -68,6 +68,7 @@ const toDelivery = (row: typeof DeliveryTable.$inferSelect): Schedule.Delivery =
     content: row.content,
     deliveredAt: row.delivered_at,
     caughtUp: row.caught_up,
+    isRead: row.is_read,
     createdAt: row.time_created,
   })
 

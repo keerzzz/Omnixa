@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { LanguageModel, LLMClient } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols"
+import { Auth } from "@omnixa/ai/route"
 import { TestLLM } from "@omnixa/ai/testing"
 import { Bus } from "@omnixa/core/bus"
 import { Database } from "@omnixa/core/database/database"
@@ -11,6 +12,8 @@ import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { Model } from "@omnixa/core/model"
 import { Plugin } from "@omnixa/core/plugin"
+import { SessionShareV2 } from "@omnixa/core/session/share-v2"
+import { SessionInbox } from "@omnixa/core/session/inbox"
 import { Session } from "@omnixa/core/session"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { Global } from "@omnixa/util/global"
@@ -28,7 +31,11 @@ export const setup = Effect.fnUntraced(function* (input: {
   model: Model.Ref
   files: readonly { relativePath: string; content: string }[]
   prepare?: (directory: string) => Promise<void>
+  /** Open an isolated, caller-owned snapshot instead of a fresh in-memory database. */
+  databasePath?: string
   watcher?: Layer.Layer<Watcher.Service>
+  /** Send to a receiver owned by the test using the production HTTP transport. */
+  loopbackPort?: number
 }) {
   const temporary = yield* tmpdirScoped(input.prefix)
   const directory = path.join(temporary.path, "project")
@@ -47,7 +54,7 @@ export const setup = Effect.fnUntraced(function* (input: {
       {
         password: "secret",
         app: { version: "test" },
-        database: { path: ":memory:" },
+        database: { path: input.databasePath ?? ":memory:" },
         events: { persist: true },
         config: { directory: path.join(temporary.path, "config"), project: true, content: "{}" },
         models: { fetch: false },
@@ -57,13 +64,25 @@ export const setup = Effect.fnUntraced(function* (input: {
       [
         Global.node.replace(tempGlobalLayer),
         ...(input.watcher ? [Watcher.node.replace(input.watcher)] : []),
-        LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+        ...(input.loopbackPort === undefined
+          ? [LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm))]
+          : []),
         SessionRunnerModel.node.replace(
           Layer.succeed(SessionRunnerModel.Service, {
             resolve: () =>
               Effect.succeed(
                 SessionRunnerModel.resolved(
-                  LanguageModel.make({ id: input.model.id, provider: input.model.providerID, route: OpenAIChat.route }),
+                  LanguageModel.make({
+                    id: input.model.id,
+                    provider: input.model.providerID,
+                    route:
+                      input.loopbackPort === undefined
+                        ? OpenAIChat.route
+                        : OpenAIChat.route.with({
+                            auth: Auth.none,
+                            endpoint: { baseURL: `http://127.0.0.1:${input.loopbackPort}/v1` },
+                          }),
+                  }),
                   {
                     capabilities: { tools: true, input: ["text"], output: ["text"] },
                     cost: [],
@@ -118,6 +137,8 @@ export const setup = Effect.fnUntraced(function* (input: {
     request,
     global: Context.get(context, Global.Service),
     sessions: Context.get(context, Session.Service),
+    inbox: Context.get(context, SessionInbox.Service),
+    share: Context.get(context, SessionShareV2.Service),
     bus: Context.get(context, Bus.Service),
     database: Context.get(context, Database.Service),
   }

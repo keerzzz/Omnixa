@@ -2912,6 +2912,72 @@ test("keeps the real Memory mutation ACK when following reads fail", async () =>
   }
 })
 
+test("forwards expectedRevision on memory confirm and preserves pending state on 409 conflict", async () => {
+  const v1: PersonalMemoryInfo = {
+    id: "pm_cas",
+    content: "v1 preference",
+    source: "explicit",
+    trustLevel: "high",
+    sensitivityLevel: "low",
+    status: "pending",
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  const v2: PersonalMemoryInfo = {
+    ...v1,
+    content: "v2 sensitive preference",
+    sensitivityLevel: "high",
+    revision: 2,
+    updatedAt: 2,
+  }
+  const confirmed: PersonalMemoryInfo = {
+    ...v2,
+    status: "confirmed",
+    revision: 3,
+    updatedAt: 3,
+  }
+  const state = { current: v1 }
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (request.method === "POST" && url.pathname.endsWith(`/memory/${v1.id}/confirm`)) {
+      const expected = Number(url.searchParams.get("expectedRevision"))
+      if (expected !== state.current.revision) {
+        return Response.json(
+          { _tag: "ConflictError", message: "Memory revision conflict", resource: "personal_memory" },
+          { status: 409 },
+        )
+      }
+      state.current = confirmed
+      return Response.json(confirmed)
+    }
+    return Response.json([state.current])
+  })
+  try {
+    await setup.data.memory.sync()
+    expect(setup.data.memory.pending()?.[0]?.revision).toBe(1)
+
+    state.current = v2
+    await expect(setup.data.memory.confirm({ id: v1.id, expectedRevision: v1.revision })).rejects.toMatchObject({
+      _tag: "ConflictError",
+    })
+    expect(setup.data.memory.pending()?.[0]?.status).toBe("pending")
+    expect(setup.data.memory.list()?.[0]?.status).toBe("pending")
+
+    setup.data.memory.invalidate()
+    await setup.data.memory.sync()
+    expect(setup.data.memory.pending()?.[0]?.revision).toBe(2)
+
+    const result = await setup.data.memory.confirm({ id: v1.id, expectedRevision: v2.revision })
+    expect(result.status).toBe("confirmed")
+    expect(result.revision).toBe(3)
+    expect(setup.data.memory.pending()).toEqual([])
+    expect(setup.data.memory.list()?.[0]?.status).toBe("confirmed")
+  } finally {
+    setup.dispose()
+  }
+})
+
 test.each(["workflow", "cache"] as const)(
   "revokes late %s reads across API replacement and canonical directory changes",
   async (name) => {

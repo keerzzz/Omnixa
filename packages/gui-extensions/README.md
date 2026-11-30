@@ -284,6 +284,8 @@ Contribute a lightweight action with `ctx.add(Slot, { at: "session.response.acti
 
 Render from these live getters and cached data. Keep the contribution and action mount stable while text streams; start asynchronous work only after an explicit click. Do not add row-owned connections, subscriptions, history parsing, or model work.
 
+The `assistant-citations` contribution uses `canonicalLocal` (the source and actual target belong to the canonical local server) and `contentIndex` (the index in the persisted assistant content array). It offers **View sources** for a quoted native personal KB line, not for text that just resembles a link. A text block with multiple distinct quoted reads gets one chooser in answer order. Its labels use the already-visible quotes, never unseen source titles or excerpts. Selecting one lists that read’s source kinds; opening a kind requests only its passage. Switching quotes aborts the previous request. An ambiguous same-text match is not offered as a unique source. The Server verifies the private read receipt. The inline reader belongs to the response, closes on owner/attempt change, and returns focus to its trigger on Escape. It neither navigates nor submits the composer.
+
 The shipping session-management Fork action uses the catalog's `branch` icon. It captures the source, target, client, message IDs, text, and inclusive boundary synchronously, then calls that client with the extension's abort signal. Success remembers the returned Session and opens it as the main conversation through `Sessions.open`; it sends no prompt. The same action uses the actual target for main content and side content across servers. Hidden or incomplete groups and Meta child targets show no Fork action, a disconnected server disables it, and a failed request reports its error. Results and errors are applied only while the owner, extension, and captured server attempt remain current.
 
 The shipping skill-proposals action offers **Save as asset** on an active target's latest completed non-Chat response while that target is idle. It captures the target's live server and client, Session ID, saved Location, assistant and content IDs, and the exact assistant's ordinary text before its first await. Reasoning, synthetic or ignored text and other assistants stay outside that captured body. `Sessions.draft` opens the original editable Chat draft with this body and its source details; later output or source navigation does not replace them. Draft preparation makes zero model calls. The user edits and sends before the existing seven proposal tools and their inspect, confirm, CAS and apply owners take over.
@@ -749,6 +751,10 @@ export const builtins = Extension.compose(
   { ...sessionManagement, renderer: eager(sessionManagementRenderer) },
   { ...context, renderer: eager(contextRenderer) },
   { ...skillProposals, renderer: eager(skillProposalsRenderer) },
+  { ...assistantCitations, renderer: eager(assistantCitationsRenderer) },
+  { ...assistantKb, renderer: eager(assistantKbRenderer) },
+  { ...assistantMemory, renderer: eager(assistantMemoryRenderer) },
+  { ...assistantReminder, renderer: eager(assistantReminderRenderer) },
   { ...btw, renderer: eager(btwRenderer) },
   { ...debug, renderer: eager(debugRenderer) },
   { ...terminal, renderer: eager(terminalRenderer) },

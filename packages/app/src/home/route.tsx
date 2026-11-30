@@ -3,7 +3,9 @@ import { createMediaQuery } from "@solid-primitives/media"
 import { Show, Suspense, lazy } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Button } from "@omnixa/ui/button"
+import { ServerScope } from "@/runtime/server/scope"
 import { useLanguage } from "@/runtime/i18n/language"
+import type { KnowledgeShelf } from "./kb-workbench"
 import { AgentHub } from "./agent-hub"
 import { CustomComposition } from "./custom-composition"
 import { createHomeController } from "./model"
@@ -23,6 +25,24 @@ const MemoryInspector = lazy(async () => {
   return { default: MemoryInspector }
 })
 
+const NotebookWorkbench = lazy(async () => {
+  const { NotebookWorkbench } = await import("./notebook-workbench")
+
+  return { default: NotebookWorkbench }
+})
+
+const KBWorkbench = lazy(async () => {
+  const { KBWorkbench } = await import("./kb-workbench")
+
+  return { default: KBWorkbench }
+})
+
+const ScheduleWorkbench = lazy(async () => {
+  const { ScheduleWorkbench } = await import("./schedule-workbench")
+
+  return { default: ScheduleWorkbench }
+})
+
 export function Home() {
   const mobile = createMediaQuery("(max-width: 767px)")
   const home = createHomeController()
@@ -32,6 +52,12 @@ export function Home() {
   const scroll = createHomeScrollController(sessions.data.groups)
   const language = useLanguage()
   const [consumers, setConsumers] = createStore({ memory: false, hub: false })
+
+  let knowledge: KnowledgeShelf | undefined
+  const personalLocal = () => {
+    const owner = home.server.focusedContext()
+    return owner?.sdk.scope === ServerScope.local && owner.isLocal
+  }
 
   const open = (id: string) => {
     const info = home.server.focusedContext()?.data.session.get(id)
@@ -112,7 +138,7 @@ export function Home() {
                   {language.t("home.hub.title")}
                 </Button>
               </Show>
-              <Show when={home.mode.current() === undefined || home.mode.current() === "assistant"}>
+              <Show when={home.mode.current() === undefined && personalLocal()}>
                 <Button
                   type="button"
                   size="small"
@@ -142,12 +168,38 @@ export function Home() {
                   </Show>
                   <Show
                     when={
-                      consumers.memory && (home.mode.current() === undefined || home.mode.current() === "assistant")
+                      personalLocal() &&
+                      (home.mode.current() === "assistant" || (consumers.memory && home.mode.current() === undefined))
                     }
                   >
                     <Suspense>
-                      <MemoryInspector context={context} active={consumers.memory} openSource={open} />
+                      <MemoryInspector
+                        context={context}
+                        active={home.mode.current() === "assistant" || consumers.memory}
+                        openSource={open}
+                      />
                     </Suspense>
+                  </Show>
+                  <Show when={home.mode.current() === "assistant"}>
+                    <Show when={personalLocal()} fallback={<p>{language.t("home.assistant.localOnly")}</p>}>
+                      <Suspense>
+                        <NotebookWorkbench
+                          context={context}
+                          onCopied={() => knowledge?.refresh()}
+                          onView={(id) => knowledge?.view(id)}
+                          directory={home.selection.value().directory}
+                          active={home.mode.current() === "assistant"}
+                        />
+                        <KBWorkbench
+                          bind={(shelf) => {
+                            knowledge = shelf
+                          }}
+                          context={context}
+                          active={home.mode.current() === "assistant"}
+                        />
+                        <ScheduleWorkbench context={context} active={home.mode.current() === "assistant"} />
+                      </Suspense>
+                    </Show>
                   </Show>
                 </>
               )}

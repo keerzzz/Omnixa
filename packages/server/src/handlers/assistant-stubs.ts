@@ -1,14 +1,15 @@
-import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { PersonalMemory } from "@omnixa/core/session/personal-memory"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
 import { HttpApiBuilder } from "effect/http-api"
 import { Effect, Layer } from "effect"
 import { Api } from "../api"
+import { KBLocation } from "./kb-location"
 
 /**
- * Personal memory and schedules use their domain services. KB and import
- * contracts keep their existing unavailable response.
+ * Personal memory, knowledge, and schedules use their domain services.
+ * Import operations retain their unavailable response.
  */
 const failClosed = (group: string, name: string) =>
   Effect.fail(
@@ -21,20 +22,27 @@ const failClosed = (group: string, name: string) =>
 export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
   Effect.gen(function* () {
     const memories = yield* PersonalMemory.Service
+    const conflict = (error: PersonalMemory.RevisionConflictError) =>
+      new ConflictError({ message: error.message, resource: "personal_memory" })
     return handlers
       .handle("memory.list", () => memories.list())
       .handle("memory.pending", () => memories.listPending())
-      .handle("memory.confirm", ({ params }) =>
+      .handle("memory.propose", ({ payload }) => memories.propose(payload))
+      .handle("memory.confirm", ({ params, query }) =>
         Effect.gen(function* () {
-          const confirmed = yield* memories.confirm(params.id)
+          const confirmed = yield* memories
+            .confirm(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!confirmed)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not pending` })
           return confirmed
         }),
       )
-      .handle("memory.reject", ({ params }) =>
+      .handle("memory.reject", ({ params, query }) =>
         Effect.gen(function* () {
-          const rejected = yield* memories.reject(params.id)
+          const rejected = yield* memories
+            .reject(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!rejected)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not pending` })
           return rejected
@@ -42,14 +50,16 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
       )
       .handle("memory.edit", ({ params, payload }) =>
         Effect.gen(function* () {
-          const edited = yield* memories.edit({ id: params.id, ...payload })
+          const edited = yield* memories.edit({ id: params.id, ...payload }).pipe(Effect.mapError(conflict))
           if (!edited) return yield* new InvalidRequestError({ message: `Memory ${params.id} not found` })
           return edited
         }),
       )
-      .handle("memory.remove", ({ params }) =>
+      .handle("memory.remove", ({ params, query }) =>
         Effect.gen(function* () {
-          const removed = yield* memories.remove(params.id)
+          const removed = yield* memories
+            .remove(params.id, { expectedRevision: query.expectedRevision })
+            .pipe(Effect.mapError(conflict))
           if (!removed)
             return yield* new InvalidRequestError({ message: `Memory ${params.id} not found or not confirmed` })
           return removed
@@ -59,15 +69,90 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
 ).pipe(Layer.provide(PersonalMemory.layer))
 
 export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
-  handlers
-    .handle("kb.list", () => failClosed("kb", "list"))
-    .handle("kb.get", () => failClosed("kb", "get"))
-    .handle("kb.create", () => failClosed("kb", "create"))
-    .handle("kb.update", () => failClosed("kb", "update"))
-    .handle("kb.remove", () => failClosed("kb", "remove"))
-    .handle("kb.backlinks", () => failClosed("kb", "backlinks"))
-    .handle("kb.dangling", () => failClosed("kb", "dangling"))
-    .handle("kb.search", () => failClosed("kb", "search")),
+  Effect.gen(function* () {
+    const withKB = yield* KBLocation.make()
+    const mirrorConflict = () =>
+      new ConflictError({
+        resource: "kb_note",
+        message: "The Markdown file changed outside the knowledge base. Reload its contents before making changes.",
+      })
+    const notFound = (message: string) => new ApiNotFoundError({ name: "NotFoundError", data: { message } })
+    return handlers
+      .handle("kb.list", ({ query }) => withKB((kb) => kb.list({ scope: query.scope, limit: query.limit })))
+      .handle("kb.get", ({ params, query }) =>
+        withKB((kb) =>
+          Effect.gen(function* () {
+            const note = yield* kb.get(params.id)
+            if (!note || (query.scope && note.scope !== query.scope)) {
+              return yield* notFound(`KB note ${params.id} not found`)
+            }
+            return note
+          }),
+        ),
+      )
+      .handle("kb.create", ({ payload }) =>
+        withKB((kb, baseDirFor) =>
+          Effect.gen(function* () {
+            const existing = yield* kb.list({ scope: payload.scope })
+            if (existing.some((n) => n.title === payload.title)) {
+              return yield* new ConflictError({
+                message: `A note titled "${payload.title}" already exists in scope "${payload.scope}"`,
+                resource: "kb_note",
+              })
+            }
+            return yield* kb.create({ ...payload, baseDir: baseDirFor(payload.scope) })
+          }),
+        ),
+      )
+      .handle("kb.update", ({ params, payload }) =>
+        withKB((kb, baseDirFor) =>
+          Effect.gen(function* () {
+            const current = yield* kb.get(params.id)
+            if (!current) return yield* notFound(`KB note ${params.id} not found`)
+            if (payload.title && payload.title !== current.title) {
+              const existing = yield* kb.list({ scope: current.scope })
+              if (existing.some((n) => n.id !== params.id && n.title === payload.title)) {
+                return yield* new ConflictError({
+                  message: `A note titled "${payload.title}" already exists in scope "${current.scope}"`,
+                  resource: "kb_note",
+                })
+              }
+            }
+            const updated = yield* kb
+              .update({ id: params.id, ...payload, baseDir: baseDirFor(current.scope) })
+              .pipe(Effect.mapError(mirrorConflict))
+            if (!updated) return yield* notFound(`KB note ${params.id} not found`)
+            return updated
+          }),
+        ),
+      )
+      .handle("kb.remove", ({ params }) =>
+        withKB((kb, baseDirFor) =>
+          Effect.gen(function* () {
+            const current = yield* kb.get(params.id)
+            if (!current) return yield* notFound(`KB note ${params.id} not found`)
+            return yield* kb
+              .remove({ id: params.id, baseDir: baseDirFor(current.scope) })
+              .pipe(Effect.mapError(mirrorConflict))
+          }),
+        ),
+      )
+      .handle("kb.backlinks", ({ params, query }) =>
+        withKB((kb) =>
+          Effect.gen(function* () {
+            const current = yield* kb.get(params.id)
+            if (!current || (query.scope && current.scope !== query.scope)) {
+              return yield* notFound(`KB note ${params.id} not found`)
+            }
+            return yield* kb.backlinks(params.id, query.scope)
+          }),
+        ),
+      )
+      .handle("kb.dangling", ({ query }) => withKB((kb) => kb.listDangling({ scope: query.scope })))
+      .handle("kb.search", ({ query }) =>
+        withKB((kb) => kb.search(query.query, { scope: query.scope, limit: query.limit })),
+      )
+  }),
 )
 
 export const ScheduleHandler = HttpApiBuilder.group(Api, "schedule", (handlers) =>
@@ -83,7 +168,11 @@ export const ScheduleHandler = HttpApiBuilder.group(Api, "schedule", (handlers) 
             rule ? Effect.succeed(rule) : Effect.fail(new InvalidRequestError({ message: `Schedule ${id} not found` })),
           ),
         )
-    const invalid = (error: Error) => new InvalidRequestError({ message: error.message })
+    const conflictReasons = new Set(["stale_revision", "conflicting_retry", "overlap"])
+    const invalid = (error: Error) =>
+      "reason" in error && typeof error.reason === "string" && conflictReasons.has(error.reason)
+        ? new ConflictError({ message: error.message, resource: "schedule" })
+        : new InvalidRequestError({ message: error.message })
     return handlers
       .handle("schedule.pending", () => schedules.listPending())
       .handle("schedule.list", ({ params }) => schedules.list(params.sessionID))

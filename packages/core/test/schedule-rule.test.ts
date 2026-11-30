@@ -110,6 +110,49 @@ describe("Schedule rule and occurrence ownership", () => {
     }),
   )
 
+  it.effect("enforces clientIntentID idempotency and conflict, and reads back Delivery.isRead", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const schedules = yield* ScheduleService.Service
+      const deliveries = yield* ScheduleService.DeliveryService
+      const base = {
+        sessionID,
+        kind: "reminder" as const,
+        content: "Review weekly notes",
+        dueAt: 60_000,
+        timezone: "Asia/Shanghai",
+      }
+      const first = yield* schedules.createRule(new Schedule.Create({ ...base, clientIntentID: "gui_intent_1" }))
+      const retried = yield* schedules.createRule(new Schedule.Create({ ...base, clientIntentID: "gui_intent_1" }))
+      expect(retried).toEqual(first)
+      expect(yield* schedules.listRules(sessionID)).toHaveLength(1)
+
+      const conflict = yield* schedules
+        .createRule(new Schedule.Create({ ...base, content: "Different text", clientIntentID: "gui_intent_1" }))
+        .pipe(Effect.flip)
+      expect(conflict).toMatchObject({ reason: "conflicting_retry", scheduleID: first.id })
+
+      const second = yield* schedules.createRule(new Schedule.Create({ ...base, clientIntentID: "gui_intent_2" }))
+      expect(second.id).not.toBe(first.id)
+      expect(yield* schedules.listRules(sessionID)).toHaveLength(2)
+
+      const deliveryKey = "dlv_readback_1"
+      yield* deliveries.deliver({
+        deliveryKey,
+        scheduleID: first.id,
+        sessionID,
+        kind: "reminder",
+        content: first.content,
+        deliveredAt: 60_000,
+        caughtUp: false,
+      })
+      expect((yield* deliveries.listInbox(sessionID))[0]?.isRead).toBe(false)
+      yield* deliveries.markRead(deliveryKey)
+      expect((yield* deliveries.listInbox(sessionID))[0]?.isRead).toBe(true)
+      expect((yield* deliveries.listRecent(10))[0]?.isRead).toBe(true)
+    }),
+  )
+
   it.effect("unchanged recovery reconciliation preserves timestamps and publishes no additional events", () =>
     Effect.gen(function* () {
       yield* setup

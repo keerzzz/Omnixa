@@ -66,6 +66,9 @@
   gap: 6px;
   min-width: 0;
 }
+.shell-footer-location-icon {
+  display: none;
+}
 .shell-footer-project {
   min-width: 0;
   overflow: hidden;
@@ -100,6 +103,12 @@
   flex-direction: column;
   gap: 12px;
   max-width: min(480px, calc(100vw - 40px));
+  overflow-wrap: anywhere;
+}
+.shell-footer-detail-branch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .shell-footer-location-detail code {
   user-select: text;
@@ -124,25 +133,49 @@
     max-width: 12ch;
   }
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   .shell-footer {
     flex-wrap: wrap;
-    column-gap: 4px;
-    row-gap: 0;
+    gap: 0 2px;
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
   }
-  .shell-footer-environment {
-    flex-basis: calc(100% - 40px);
-  }
-  .shell-footer-location {
-    flex: 1;
-    justify-content: flex-start;
-  }
-  .shell-footer-navigation {
-    flex: 1 0 140px;
-  }
+  .shell-footer-connection,
+  .shell-footer-position,
+  .shell-footer-project,
+  .shell-footer-branch,
   .shell-footer-navigation:empty,
   .shell-footer-actions:empty {
     display: none;
+  }
+  .shell-footer-environment {
+    flex: 1 0 auto;
+  }
+  .shell-footer-navigation,
+  .shell-footer-actions {
+    flex: none;
+  }
+  .shell-footer-actions {
+    margin-inline-start: auto;
+  }
+  .shell-footer [data-component="button-v2"][data-size="small"] {
+    padding-inline: 5px;
+  }
+  .shell-footer-toggle,
+  .shell-footer-location {
+    width: 36px;
+    padding: 0;
+  }
+  .shell-footer-location-icon {
+    position: relative;
+    display: inline-flex;
+    color: var(--v2-text-text-base);
+  }
+  .shell-footer-location-icon .shell-footer-status {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-end: -2px;
+    outline: 1px solid var(--v2-background-bg-deep);
   }
   .shell-footer [data-component="button-v2"] {
     min-height: 36px;

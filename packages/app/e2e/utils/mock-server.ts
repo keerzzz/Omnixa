@@ -313,7 +313,8 @@ export interface MockServerConfig {
     | ScheduleRule
     | ScheduleOccurrence
     | InvalidRequestError
-    | Promise<ScheduleRule | ScheduleOccurrence | InvalidRequestError>
+    | ConflictError
+    | Promise<ScheduleRule | ScheduleOccurrence | InvalidRequestError | ConflictError>
   delegations?: Resolvable<DelegationLegacyState[]>
   onDelegationResult?: (
     input: DelegationResultInput,
@@ -325,8 +326,13 @@ export interface MockServerConfig {
     id: string,
     body:
       | Schema.Schema.Type<HttpApiEndpoint.Payload<(typeof MockApi.groups.mock.endpoints)["memory.edit"]>>
+      | { readonly expectedRevision?: number }
       | undefined,
-  ) => PersonalMemoryInfo | InvalidRequestError | Promise<PersonalMemoryInfo | InvalidRequestError>
+  ) =>
+    | PersonalMemoryInfo
+    | InvalidRequestError
+    | ConflictError
+    | Promise<PersonalMemoryInfo | InvalidRequestError | ConflictError>
   meta?: Record<string, MetaAgentRead>
   projectMemory?: Record<string, MetaAgentMemoryRecord[]>
   cacheDiagnostics?: Record<string, SessionInstanceCacheDiagnostics>
@@ -676,7 +682,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
     // Production serves the UI and API from one origin; leave app assets to Vite.
     if (
       !url.pathname.startsWith("/api/") &&
-      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule)(?:\/|$)/.test(
+      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
       !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact\/apply)$/.test(
@@ -745,7 +751,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
   await page.context().route(/\/(?:prompt|skill|command|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact\/apply)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact\/apply)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -868,7 +874,7 @@ export function createMockServerHandler(config: MockServerConfig, emit: (events:
   return { ...web, pty }
 }
 
-const corsHeaders = {
+export const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
@@ -1192,7 +1198,7 @@ function mockHandlers(
       if (!config.onMemoryAction) return yield* new InvalidRequestError({ message: "Memory action is not configured" })
       const result = yield* Effect.promise(() => Promise.resolve(config.onMemoryAction?.(action, id, body)))
 
-      if (result instanceof InvalidRequestError) return yield* result
+      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
       if (!result) return yield* new InvalidRequestError({ message: "Memory not found" })
       const position = config.memory?.findIndex((item) => item.id === id) ?? -1
@@ -1238,7 +1244,7 @@ function mockHandlers(
         return yield* new InvalidRequestError({ message: "Schedule mutation is not configured" })
       const result = yield* Effect.promise(() => Promise.resolve(config.onScheduleMutation?.(input)))
 
-      if (result instanceof InvalidRequestError) return yield* result
+      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
 
       if (!result) return yield* new InvalidRequestError({ message: "Schedule mutation returned no acknowledgement" })
 
@@ -1723,12 +1729,23 @@ function mockHandlers(
           return undefined
         }),
       )
+      .handle("notebook.list", () => Effect.succeed([]))
+      .handle("kb.list", () => Effect.succeed([]))
+      .handle("kb.dangling", () => Effect.succeed([]))
+      .handle("schedule.pending", () => Effect.succeed([]))
+      .handle("delivery.recent", () => Effect.succeed([]))
       .handle("memory.list", () => memoryRead())
       .handle("memory.pending", () => memoryRead(true))
-      .handle("memory.confirm", ({ params }) => memoryAction("confirm", params.id, undefined))
-      .handle("memory.reject", ({ params }) => memoryAction("reject", params.id, undefined))
+      .handle("memory.confirm", ({ params, query }) =>
+        memoryAction("confirm", params.id, { expectedRevision: query.expectedRevision }),
+      )
+      .handle("memory.reject", ({ params, query }) =>
+        memoryAction("reject", params.id, { expectedRevision: query.expectedRevision }),
+      )
       .handle("memory.edit", ({ params, payload }) => memoryAction("edit", params.id, payload))
-      .handle("memory.remove", ({ params }) => memoryAction("remove", params.id, undefined))
+      .handle("memory.remove", ({ params, query }) =>
+        memoryAction("remove", params.id, { expectedRevision: query.expectedRevision }),
+      )
       .handle("hub.list", ({ query }) =>
         Effect.succeed((config.tasks ?? []).filter((task) => !!taskSession(task.sessionID, query))),
       )

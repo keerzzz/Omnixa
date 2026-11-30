@@ -1,6 +1,5 @@
 import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { createMediaQuery } from "@solid-primitives/media"
 import { useLocation, useNavigate } from "@solidjs/router"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Button } from "@omnixa/ui/button"
@@ -301,7 +300,7 @@ export function ModeNavigation() {
   const platform = usePlatform()
   const dialog = useDialog()
   const rail = useModeRail()
-  const mobile = createMediaQuery("(max-width: 767px)")
+  const mobile = layout.mobile
   const opened = layout.navigation.opened
 
   const activeCustomID = createMemo(() => {
@@ -363,7 +362,10 @@ export function ModeNavigation() {
                 icon={builtinIcons[mode]}
                 label={label(mode)}
                 active={current() === mode && activeCustomID() === undefined}
-                onClick={() => navigate(ModeRoute.href(mode))}
+                onClick={() => {
+                  if (mobile()) layout.navigation.setOpened(false)
+                  navigate(ModeRoute.href(mode))
+                }}
               />
             )}
           </For>
