@@ -10,9 +10,7 @@ import { described } from "./metadata.js"
 // Fork-retained instance-scoped surface (see prompt-asset.ts for the conventions).
 const root = "/memory"
 
-const OptionalExpectedRevision = Schema.optional(
-  Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
-)
+const OptionalExpectedRevision = Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)))
 
 export const MemoryGroup = HttpApiGroup.make("memory")
   .add(

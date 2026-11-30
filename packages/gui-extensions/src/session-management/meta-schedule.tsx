@@ -531,7 +531,7 @@ export function MetaSchedule(props: {
       }
 
       if (!editing && captured.intentID !== intentID) {
-        await stored.update((draft) => {
+        stored.update((draft) => {
           draft.intentID = intentID
         })
         if (!current(value)) return

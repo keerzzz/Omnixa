@@ -9,7 +9,6 @@ import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { FileMutation } from "../file-mutation"
-import { KeyedMutex } from "../effect/keyed-mutex"
 import { Bus } from "../bus"
 import { AbsolutePath } from "../schema"
 import { Global } from "@omnixa/util/global"
@@ -91,8 +90,11 @@ export interface Interface {
     readonly tags?: readonly string[]
     readonly aliases?: readonly string[]
     readonly baseDir?: string
-  }) => Effect.Effect<KBNote.Note | undefined>
-  readonly remove: (input: { readonly id: KBNote.NoteID; readonly baseDir?: string }) => Effect.Effect<void>
+  }) => Effect.Effect<KBNote.Note | undefined, FileMutation.StaleContentError>
+  readonly remove: (input: {
+    readonly id: KBNote.NoteID
+    readonly baseDir?: string
+  }) => Effect.Effect<void, FileMutation.StaleContentError>
   /**
    * Full-text search (PRD §7.4 / plan P3): FTS5 unicode61 first; exact Chinese
    * phrases fall back to LIKE on title/content so CJK matching stays exact.
@@ -105,7 +107,9 @@ export interface Interface {
   readonly linksFrom: (id: KBNote.NoteID) => Effect.Effect<ReadonlyArray<KBNote.Link>>
   /** Backlinks: notes that link TO the given note (single-sided + derived). */
   readonly backlinks: (id: KBNote.NoteID, scope?: KBNote.NoteScope) => Effect.Effect<ReadonlyArray<KBNote.Backlink>>
-  readonly listDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<ReadonlyArray<KBNote.DanglingLink>>
+  readonly listDangling: (options?: {
+    readonly scope?: KBNote.NoteScope
+  }) => Effect.Effect<ReadonlyArray<KBNote.DanglingLink>>
   readonly countDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<number>
   /**
    * Rebuild the index from the `.md` files in a knowledge-base directory
@@ -124,13 +128,6 @@ export const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const fileMutation = yield* FileMutation.Service
     const events = yield* Bus.Service
-    // FileMutation 的锁没有暴露在 Service 上（file-mutation.ts:92 的 locks 是内部的），
-    // 而「查重 + 写」必须在同一个临界区里，所以这里只能自带一把。后果要说清：
-    // 它序列化的是 KB 自己的写，**不覆盖** write/edit/apply-patch 工具对同一个
-    // .md 的写（那些走 FileMutation 内部的锁）。要真正单 owner，需要 FileMutation
-    // 提供「在锁内跑调用方前置检查」的组合子 —— 直接把 writeAtomic 包进外层同键锁
-    // 会重入死锁（KeyedMutex 非重入）。见 docs/technical-debt.md。
-    const kbLocks = KeyedMutex.makeUnsafe<string>()
     yield* db.run(sql.raw(FTS_MAYBE)).pipe(Effect.orDie)
 
     const ensureFts = Effect.fn("KBService.ensureFts")(function* (noteID: string, title: string, content: string) {
@@ -138,10 +135,6 @@ export const layer = Layer.effect(
       yield* db
         .run(sql`INSERT INTO kb_note_fts (note_id, title, content) VALUES (${noteID}, ${title}, ${content})`)
         .pipe(Effect.orDie)
-    })
-
-    const removeFts = Effect.fn("KBService.removeFts")(function* (noteID: string) {
-      yield* db.run(sql`DELETE FROM kb_note_fts WHERE note_id = ${noteID}`).pipe(Effect.orDie)
     })
 
     // Scope-aware title index (review MAJOR #4): the unique key is
@@ -295,7 +288,7 @@ export const layer = Layer.effect(
             const target: FileMutation.Target = { absolute: AbsolutePath.make(absolute), resource: `${input.title}.md` }
             // Serialize per-target: check DB duplicate and file existence inside the lock
             // BEFORE the file write so a duplicate DB row does not clobber the existing .md.
-            yield* kbLocks.withLock(absolute)(
+            yield* fileMutation.withLock([absolute])(
               Effect.uninterruptible(
                 // oxlint-disable-next-line typescript/consistent-return -- Effect.gen with early returns via Effect.die is intentional
                 Effect.gen(function* () {
@@ -384,6 +377,14 @@ export const layer = Layer.effect(
         }),
     )
 
+    const requireCurrentMirror = (absolute: string, expected: string) =>
+      fs.readFileStringSafe(absolute).pipe(
+        Effect.orDie,
+        Effect.flatMap((current) =>
+          current === expected ? Effect.void : Effect.fail(new FileMutation.StaleContentError({ path: absolute })),
+        ),
+      )
+
     const update = Effect.fn("KBService.update")(
       (input: {
         readonly id: KBNote.NoteID
@@ -428,10 +429,10 @@ export const layer = Layer.effect(
               // Rename: write new mirror first, then remove old, both inside locks.
               // Lock both paths in sorted order to avoid deadlock; check duplicate/title
               // inside the lock so a concurrent create/rename cannot slip between check and write.
-              const keys = [oldAbsolute, newAbsolute].sort()
               const doRename = Effect.uninterruptible(
                 // oxlint-disable-next-line typescript/consistent-return -- Effect.gen with early returns via Effect.die is intentional
                 Effect.gen(function* () {
+                  yield* requireCurrentMirror(oldAbsolute, prior.content)
                   const duplicate = yield* db
                     .select()
                     .from(KBNoteTable)
@@ -470,18 +471,14 @@ export const layer = Layer.effect(
                     .pipe(Effect.orDie)
                 }),
               )
-              // Acquire both locks in order
-              if (keys[0] === keys[1]) {
-                yield* kbLocks.withLock(keys[0])(doRename)
-              } else {
-                yield* kbLocks.withLock(keys[0])(kbLocks.withLock(keys[1])(doRename))
-              }
+              yield* fileMutation.withLock([oldAbsolute, newAbsolute])(doRename)
             } else {
               // Content update or metadata update without rename
               const target: FileMutation.Target = { absolute: AbsolutePath.make(newAbsolute), resource: `${title}.md` }
-              yield* kbLocks.withLock(newAbsolute)(
+              yield* fileMutation.withLock([newAbsolute])(
                 Effect.uninterruptible(
                   Effect.gen(function* () {
+                    yield* requireCurrentMirror(newAbsolute, prior.content)
                     yield* fileMutation.writeAtomic({ target, content }).pipe(Effect.orDie)
                     yield* db
                       .update(KBNoteTable)
@@ -529,37 +526,36 @@ export const layer = Layer.effect(
     const remove = Effect.fn("KBService.remove")((input: { readonly id: KBNote.NoteID; readonly baseDir?: string }) =>
       Effect.gen(function* () {
         const prior = yield* db.select().from(KBNoteTable).where(eq(KBNoteTable.id, input.id)).get().pipe(Effect.orDie)
-        yield* removeFts(input.id)
-        yield* db.delete(KBNoteTable).where(eq(KBNoteTable.id, input.id)).run().pipe(Effect.orDie)
-        // Incoming links pointing at the removed note become dangling again
-        // (review MAJOR #6): the edge stays, the target reference is cleared.
-        yield* db
-          .update(KBLinkTable)
-          .set({ target_note_id: null, dangling: true })
-          .where(eq(KBLinkTable.target_note_id, input.id))
-          .run()
+        const removeIndex = db
+          .transaction((tx) =>
+            Effect.gen(function* () {
+              yield* tx.run(sql`DELETE FROM kb_note_fts WHERE note_id = ${input.id}`)
+              yield* tx.delete(KBNoteTable).where(eq(KBNoteTable.id, input.id)).run()
+              yield* tx
+                .update(KBLinkTable)
+                .set({ target_note_id: null, dangling: true })
+                .where(eq(KBLinkTable.target_note_id, input.id))
+                .run()
+            }),
+          )
           .pipe(Effect.orDie)
         if (input.baseDir && prior) {
           const dir = mirrorDir(input.baseDir, prior.scope)
           const absolute = path.resolve(dir, `${prior.title}.md`)
-          if (!FSUtil.contains(dir, absolute)) {
+          if (!FSUtil.contains(dir, absolute))
             return yield* Effect.die(new Error("Note title escapes the knowledge-base directory"))
-          }
-          // Same standard as the rename path: FileMutation under the per-path
-          // lock. A missing/unwritable mirror downgrades to a warning instead of
-          // failing the delete — the DB row is already gone and
-          // syncFromDirectory reconciles leftovers.
-          const target: FileMutation.Target = { absolute: AbsolutePath.make(absolute), resource: `${prior.title}.md` }
-          yield* kbLocks.withLock(absolute)(
-            fileMutation
-              .remove({ target })
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("failed to remove note mirror on delete", { noteID: input.id, error }),
-                ),
-              ),
+          yield* fileMutation.withLock([absolute])(
+            Effect.uninterruptible(
+              Effect.gen(function* () {
+                yield* requireCurrentMirror(absolute, prior.content)
+                yield* fileMutation
+                  .remove({ target: { absolute: AbsolutePath.make(absolute), resource: `${prior.title}.md` } })
+                  .pipe(Effect.orDie)
+                yield* removeIndex
+              }),
+            ),
           )
-        }
+        } else yield* removeIndex
         yield* events.publish(Event.NoteRemoved, { noteID: input.id })
       }),
     )
@@ -653,7 +649,7 @@ export const layer = Layer.effect(
           .pipe(Effect.orDie)
         // Multiple aliases may resolve to the same target; return one neighbour and every real occurrence.
         return Array.from(Map.groupBy(edges, (edge) => edge.source.id).values(), (group) => {
-          const source = toNote(group[0]!.source)
+          const source = toNote(group[0].source)
           const titles = new Set(group.map((edge) => edge.targetTitle))
           const occurrences = KBLink.extractWikilinkOccurrences(source.content).filter((occ) => titles.has(occ.title))
           return new KBNote.Backlink({ ...source, occurrences })
@@ -661,34 +657,82 @@ export const layer = Layer.effect(
       }),
     )
 
-    const listDangling = Effect.fn("KBService.listDangling")(
-      (options?: { readonly scope?: KBNote.NoteScope }) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .select({
-              sourceNoteID: KBNoteTable.id,
-              sourceTitle: KBNoteTable.title,
-              targetTitle: KBLinkTable.target_title,
-            })
-            .from(KBLinkTable)
-            .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
-            .where(
-              options?.scope
-                ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
-                : eq(KBLinkTable.dangling, true),
-            )
-            .all()
-            .pipe(Effect.orDie)
-          return rows.map(
-            (row) =>
-              new KBNote.DanglingLink({
-                sourceNoteID: row.sourceNoteID,
-                sourceTitle: row.sourceTitle,
-                targetTitle: row.targetTitle,
-              }),
+    const listDangling = Effect.fn("KBService.listDangling")((options?: { readonly scope?: KBNote.NoteScope }) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({
+            sourceNoteID: KBNoteTable.id,
+            sourceTitle: KBNoteTable.title,
+            targetTitle: KBLinkTable.target_title,
+          })
+          .from(KBLinkTable)
+          .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
+          .where(
+            options?.scope
+              ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
+              : eq(KBLinkTable.dangling, true),
           )
-        }),
+          .all()
+          .pipe(Effect.orDie)
+        return rows.map(
+          (row) =>
+            new KBNote.DanglingLink({
+              sourceNoteID: row.sourceNoteID,
+              sourceTitle: row.sourceTitle,
+              targetTitle: row.targetTitle,
+            }),
+        )
+      }),
     )
+
+    // A crash can leave the Markdown and note row intact while only the derived search/graph rows are stale.
+    // Compare these in one database snapshot; an ordinary, healthy scan does not rewrite them.
+    const repairIndexes = (scope: KBNote.NoteScope, verified: ReadonlySet<string>) =>
+      db
+        .transaction((tx) =>
+          Effect.gen(function* () {
+            const notes = yield* tx.select().from(KBNoteTable).where(eq(KBNoteTable.scope, scope)).all()
+            const index = buildTitleIndex(notes)
+            const fts = Map.groupBy(
+              yield* tx.all<{ id: string; matches: number }>(
+                sql`SELECT f.note_id AS id, (f.title=n.title AND f.content=n.content) AS matches FROM kb_note_fts f JOIN kb_note n ON n.id=f.note_id WHERE n.scope=${scope}`,
+              ),
+              (row) => row.id,
+            )
+            const links = Map.groupBy(
+              yield* tx
+                .select({
+                  source: KBLinkTable.source_note_id,
+                  title: KBLinkTable.target_title,
+                  target: KBLinkTable.target_note_id,
+                  dangling: KBLinkTable.dangling,
+                })
+                .from(KBLinkTable)
+                .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
+                .where(eq(KBNoteTable.scope, scope))
+                .all(),
+              (row) => row.source,
+            )
+            for (const note of notes) {
+              if (!verified.has(note.title)) continue
+              const found = fts.get(note.id)
+              if (found?.length !== 1 || !found[0].matches) yield* ensureFts(note.id, note.title, note.content)
+              const titles = KBLink.extractWikilinks(note.content)
+              const edges = links.get(note.id) ?? []
+              const named = new Map(edges.map((e) => [e.title, e]))
+              if (
+                edges.length !== titles.length ||
+                titles.some((title) => {
+                  const target = resolveInScope(title, scope, index)
+                  const edge = named.get(title)
+                  return !edge || edge.target !== (target ?? null) || edge.dangling !== (target === undefined)
+                })
+              )
+                yield* syncLinks(note.id, note.content, scope)
+            }
+          }),
+        )
+        .pipe(Effect.orDie)
 
     const syncFromDirectory = Effect.fn("KBService.syncFromDirectory")((dir: string, scope: KBNote.NoteScope) =>
       Effect.gen(function* () {
@@ -728,16 +772,20 @@ export const layer = Layer.effect(
             return 1
           }),
         )
+        const verified = new Set<string>()
         let synced = 0
         let skipped = 0
         for (const file of files) {
-          const imported = yield* importOne(file).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("skipping un-importable note file", { file: file.name, cause }).pipe(Effect.as(0)),
-            ),
-          )
+          const imported = yield* fileMutation
+            .withLock([path.join(dir, file.name)])(importOne(file))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("skipping un-importable note file", { file: file.name, cause }).pipe(Effect.as(0)),
+              ),
+            )
           synced += imported
           if (imported === 0) skipped++
+          if (imported) verified.add(file.name.slice(0, -3))
         }
         // Notes whose `.md` file disappeared are removed from the index
         // (review MINOR: the doc contract said so but nothing implemented it —
@@ -763,30 +811,40 @@ export const layer = Layer.effect(
           const fileTitles = new Set(files.map((file) => file.name.slice(0, -3)))
           for (const note of existingNotes) {
             if (!fileTitles.has(note.title)) {
-              yield* remove({ id: note.id, baseDir: undefined })
+              const absolute = path.join(dir, `${note.title}.md`)
+              yield* fileMutation.withLock([absolute])(
+                Effect.gen(function* () {
+                  const missing = yield* fs.stat(absolute).pipe(
+                    Effect.as(false),
+                    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+                    Effect.orElseSucceed(() => false),
+                  )
+                  if (missing) yield* remove({ id: note.id }).pipe(Effect.orDie)
+                }),
+              )
             }
           }
         }
+        if (verified.size) yield* repairIndexes(scope, verified)
         return synced
       }),
     )
 
-    const countDangling = Effect.fn("KBService.countDangling")(
-      (options?: { readonly scope?: KBNote.NoteScope }) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .select({ id: KBLinkTable.id })
-            .from(KBLinkTable)
-            .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
-            .where(
-              options?.scope
-                ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
-                : eq(KBLinkTable.dangling, true),
-            )
-            .all()
-            .pipe(Effect.orDie)
-          return rows.length
-        }),
+    const countDangling = Effect.fn("KBService.countDangling")((options?: { readonly scope?: KBNote.NoteScope }) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ id: KBLinkTable.id })
+          .from(KBLinkTable)
+          .innerJoin(KBNoteTable, eq(KBNoteTable.id, KBLinkTable.source_note_id))
+          .where(
+            options?.scope
+              ? and(eq(KBLinkTable.dangling, true), eq(KBNoteTable.scope, options.scope))
+              : eq(KBLinkTable.dangling, true),
+          )
+          .all()
+          .pipe(Effect.orDie)
+        return rows.length
+      }),
     )
 
     return Service.of({

@@ -59,7 +59,14 @@ export function extractWikilinkOccurrences(content: string): WikilinkOccurrence[
             i = nl === -1 ? len : nl + 1
             continue
           }
-          if (ch === fenceChar && count >= fenceLen && content.slice(j + count).split("\n")[0]?.trim() === "") {
+          if (
+            ch === fenceChar &&
+            count >= fenceLen &&
+            content
+              .slice(j + count)
+              .split("\n")[0]
+              ?.trim() === ""
+          ) {
             fenceChar = ""
             fenceLen = 0
             const nl = content.indexOf("\n", j + count)

@@ -161,7 +161,12 @@ export const layer = Layer.effect(
 
     const listNotebooks = Effect.fn("NotebookService.listNotebooks")(() =>
       Effect.gen(function* () {
-        const rows = yield* db.select().from(NotebookTable).orderBy(desc(NotebookTable.time_updated)).all().pipe(Effect.orDie)
+        const rows = yield* db
+          .select()
+          .from(NotebookTable)
+          .orderBy(desc(NotebookTable.time_updated))
+          .all()
+          .pipe(Effect.orDie)
         return rows.map(toNotebook)
       }),
     )
@@ -326,49 +331,47 @@ export const layer = Layer.effect(
       }),
     )
 
-    const getSource = Effect.fn("NotebookService.getSource")(
-      (notebookID: Notebook.ID, sourceID: Notebook.SourceID) =>
-        Effect.gen(function* () {
-          const row = yield* db
-            .select()
-            .from(NotebookSourceTable)
-            .where(
-              and(
-                eq(NotebookSourceTable.id, sourceID),
-                eq(NotebookSourceTable.notebook_id, notebookID),
-                isNull(NotebookSourceTable.deleted_at),
-              ),
-            )
-            .get()
-            .pipe(Effect.orDie)
-          if (!row) return undefined
-          const version = yield* readVersion(notebookID, row.current_version_id)
-          if (!version) return undefined
-          return new Notebook.SourceDetail({
-            source: toSource(row, version.segments.length),
-            version,
-          })
-        }),
+    const getSource = Effect.fn("NotebookService.getSource")((notebookID: Notebook.ID, sourceID: Notebook.SourceID) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .select()
+          .from(NotebookSourceTable)
+          .where(
+            and(
+              eq(NotebookSourceTable.id, sourceID),
+              eq(NotebookSourceTable.notebook_id, notebookID),
+              isNull(NotebookSourceTable.deleted_at),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
+        if (!row) return undefined
+        const version = yield* readVersion(notebookID, row.current_version_id)
+        if (!version) return undefined
+        return new Notebook.SourceDetail({
+          source: toSource(row, version.segments.length),
+          version,
+        })
+      }),
     )
 
     const getVersion = Effect.fn("NotebookService.getVersion")(
       (notebookID: Notebook.ID, versionID: Notebook.VersionID) => readVersion(notebookID, versionID),
     )
 
-    const searchSources = Effect.fn("NotebookService.searchSources")(
-      (notebookID: Notebook.ID, query: string) =>
-        Effect.gen(function* () {
-          const trimmed = query.trim().toLowerCase()
-          if (!trimmed) return yield* listSources(notebookID)
-          const sources = yield* listSources(notebookID)
-          return yield* Effect.forEach(sources, (source) =>
-            Effect.gen(function* () {
-              if (source.title.toLowerCase().includes(trimmed)) return source
-              const version = yield* readVersion(notebookID, source.currentVersionID)
-              return version?.content.toLowerCase().includes(trimmed) ? source : undefined
-            }),
-          ).pipe(Effect.map((items) => items.filter((item): item is Notebook.Source => item !== undefined)))
-        }),
+    const searchSources = Effect.fn("NotebookService.searchSources")((notebookID: Notebook.ID, query: string) =>
+      Effect.gen(function* () {
+        const trimmed = query.trim().toLowerCase()
+        if (!trimmed) return yield* listSources(notebookID)
+        const sources = yield* listSources(notebookID)
+        return yield* Effect.forEach(sources, (source) =>
+          Effect.gen(function* () {
+            if (source.title.toLowerCase().includes(trimmed)) return source
+            const version = yield* readVersion(notebookID, source.currentVersionID)
+            return version?.content.toLowerCase().includes(trimmed) ? source : undefined
+          }),
+        ).pipe(Effect.map((items) => items.filter((item): item is Notebook.Source => item !== undefined)))
+      }),
     )
 
     const removeSource = Effect.fn("NotebookService.removeSource")(

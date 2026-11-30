@@ -31,21 +31,23 @@ const setup: Setup<typeof definition> = (ctx) => {
 
         const handle = ctx.dialogs.open(() => (
           <Dialog size="normal">
-            <div data-assistant-action-dialog="memory" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "16px" }}>
+            <div
+              data-assistant-action-dialog="memory"
+              style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "16px" }}
+            >
               <h3>Remember for Assistant (Pending Review)</h3>
               <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
                 <span>Memory Candidate</span>
-                <textarea
-                  rows={4}
-                  value={content()}
-                  onInput={(e) => setContent(e.currentTarget.value)}
-                />
+                <textarea rows={4} value={content()} onInput={(e) => setContent(e.currentTarget.value)} />
               </label>
               <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
                 <span>Sensitivity</span>
                 <select
                   value={sensitivity()}
-                  onChange={(e) => setSensitivity(e.currentTarget.value as "low" | "medium" | "high")}
+                  onChange={(e) => {
+                    const value = e.currentTarget.value
+                    if (value === "low" || value === "medium" || value === "high") setSensitivity(value)
+                  }}
                 >
                   <option value="low">low</option>
                   <option value="medium">medium</option>

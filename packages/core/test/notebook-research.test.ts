@@ -42,7 +42,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
             notebookID: a.id,
             intentID: "mixed",
             prompt: "When?",
-            segmentIDs: [picked!.version.segments[0]!.id, bad.version.segments[0]!.id],
+            segmentIDs: [picked!.version.segments[0].id, bad.version.segments[0].id],
           })
           .pipe(Effect.result)
         expect(Result.isFailure(res) && res.failure.reason).toBe("source_missing")
@@ -72,7 +72,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
         notebookID: book.id,
         intentID: "same-click",
         prompt: "When?",
-        segmentIDs: [source!.version.segments[0]!.id],
+        segmentIDs: [source!.version.segments[0].id],
       }
       const [first, next] = yield* Effect.all([research.reserve(input), research.reserve(input)], {
         concurrency: 2,
@@ -137,12 +137,12 @@ describe("NotebookResearch (AC08, AC09)", () => {
             }),
           )
         }
-        const good = runs[1]!.citations[0]!
+        const good = runs[1].citations[0]
         const wrong = { ...good, sourceID: a!.source.id }
         yield* db
           .update(NotebookResearchRunTable)
           .set({ selected_refs: [wrong] })
-          .where(eq(NotebookResearchRunTable.id, runs[0]!.id))
+          .where(eq(NotebookResearchRunTable.id, runs[0].id))
           .run()
           .pipe(Effect.orDie)
         for (const [index, citation] of [wrong, good].entries()) {
@@ -151,7 +151,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
             .values({
               id: Notebook.ArtifactID.create(),
               notebook_id: book.id,
-              run_id: runs[index]!.id,
+              run_id: runs[index].id,
               format: "briefing",
               title: `Saved ${index}`,
               content: "Saved answer",
@@ -161,7 +161,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
             .run()
             .pipe(Effect.orDie)
         }
-        expect((yield* research.getRun(book.id, runs[0]!.id)).citations).toEqual([])
+        expect((yield* research.getRun(book.id, runs[0].id)).citations).toEqual([])
         const artifacts = yield* research.listArtifacts(book.id)
         expect(artifacts.find((item) => item.title === "Saved 0")).toMatchObject({
           content: "Saved answer",
@@ -198,28 +198,28 @@ describe("NotebookResearch (AC08, AC09)", () => {
         notebookID: nb.id,
         intentID: "intent_ask_a",
         prompt: "When was kickoff?",
-        segmentIDs: [s1!.version.segments[0]!.id],
+        segmentIDs: [s1!.version.segments[0].id],
       })
       const runB = yield* research.reserve({
         kind: "ask",
         notebookID: nb.id,
         intentID: "intent_ask_b",
         prompt: "When was kickoff?",
-        segmentIDs: [s1!.version.segments[0]!.id],
+        segmentIDs: [s1!.version.segments[0].id],
       })
       const studio = yield* research.reserve({
         kind: "studio",
         notebookID: nb.id,
         intentID: "intent_studio_1",
         format: "audio_script",
-        segmentIDs: [s1!.version.segments[0]!.id],
+        segmentIDs: [s1!.version.segments[0].id],
       })
 
       // Distinct sessions & inputs even for identical segment selection.
       expect(runA.sessionID).not.toBe(runB.sessionID)
       expect(runA.sessionID).not.toBe(studio.sessionID)
       expect(runA.inputID).not.toBe(runB.inputID)
-      expect(runA.citations.map((c) => c.segmentID)).toEqual([s1!.version.segments[0]!.id])
+      expect(runA.citations.map((c) => c.segmentID)).toEqual([s1!.version.segments[0].id])
       expect(runA.citations.some((c) => c.sourceID === s2!.source.id)).toBe(false)
 
       // Same intent + same selection returns the same binding; changed prompt conflicts.
@@ -228,7 +228,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
         notebookID: nb.id,
         intentID: "intent_ask_a",
         prompt: "When was kickoff?",
-        segmentIDs: [s1!.version.segments[0]!.id],
+        segmentIDs: [s1!.version.segments[0].id],
       })
       expect(retried.id).toBe(runA.id)
       expect(retried.sessionID).toBe(runA.sessionID)
@@ -239,7 +239,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
           notebookID: nb.id,
           intentID: "intent_ask_a",
           prompt: "Different question",
-          segmentIDs: [s1!.version.segments[0]!.id],
+          segmentIDs: [s1!.version.segments[0].id],
         })
         .pipe(Effect.flip)
       expect(conflict.reason).toBe("conflicting_intent")
@@ -262,7 +262,7 @@ describe("NotebookResearch (AC08, AC09)", () => {
         notebookID: nb.id,
         intentID: "intent_studio_save",
         format: "briefing",
-        segmentIDs: [src!.version.segments[0]!.id],
+        segmentIDs: [src!.version.segments[0].id],
       })
 
       // Pending / missing result cannot be saved.
@@ -303,16 +303,14 @@ describe("NotebookResearch (AC08, AC09)", () => {
             type: "user",
             seq: 1,
             time_created: now,
-            data: {
-              id: run.inputID,
-              sessionID: run.sessionID,
-              type: "user",
-              seq: 1,
-              agent: "build",
-              model: { providerID: "p", modelID: "m" },
-              time: { created: now },
-              content: [{ type: "text", text: "briefing" }],
-            } as never,
+            data: Schema.encodeSync(SessionMessage.User)(
+              Schema.decodeUnknownSync(SessionMessage.User)({
+                id: run.inputID,
+                type: "user",
+                time: { created: now },
+                text: "briefing",
+              }),
+            ),
           },
           {
             id: extraInput,
@@ -320,16 +318,14 @@ describe("NotebookResearch (AC08, AC09)", () => {
             type: "user",
             seq: 2,
             time_created: now,
-            data: {
-              id: extraInput,
-              sessionID: run.sessionID,
-              type: "user",
-              seq: 2,
-              agent: "build",
-              model: { providerID: "p", modelID: "m" },
-              time: { created: now },
-              content: [{ type: "text", text: "steer" }],
-            } as never,
+            data: Schema.encodeSync(SessionMessage.User)(
+              Schema.decodeUnknownSync(SessionMessage.User)({
+                id: extraInput,
+                type: "user",
+                time: { created: now },
+                text: "steer",
+              }),
+            ),
           },
           {
             id: assistantID,
@@ -431,16 +427,30 @@ describe("NotebookResearch (AC08, AC09)", () => {
 })
 
 test("lineage requires a saved card or script-line anchor, including when only one passage was selected", () => {
-  const ref = () => new Notebook.SelectedSegmentRef({ sourceID: Notebook.SourceID.create(), versionID: Notebook.VersionID.create(), segmentID: Notebook.SegmentID.create(), ordinal: 0 })
-  const a = ref(), b = ref()
-  const script = { format: "audio_script" as const, content: JSON.stringify([{speaker:"A",text:"First line\ncontinued",segmentID:b.segmentID}, {speaker:"B",text:"Second line",segmentID:a.segmentID}]), citations: [a,b] }
+  const ref = () =>
+    new Notebook.SelectedSegmentRef({
+      sourceID: Notebook.SourceID.create(),
+      versionID: Notebook.VersionID.create(),
+      segmentID: Notebook.SegmentID.create(),
+      ordinal: 0,
+    })
+  const a = ref(),
+    b = ref()
+  const script = {
+    format: "audio_script" as const,
+    content: JSON.stringify([
+      { speaker: "A", text: "First line\ncontinued", segmentID: b.segmentID },
+      { speaker: "B", text: "Second line", segmentID: a.segmentID },
+    ]),
+    citations: [a, b],
+  }
   const body = artifactBody(script).content
   expect(artifactLineSource(script, body, 2)).toEqual(b)
   expect(artifactLineSource(script, body, 3)).toBeUndefined()
   expect(artifactLineSource(script, body, 4)).toEqual(a)
   expect(artifactLineSource(script, body + "!", 1)).toBeUndefined()
   for (const format of ["flashcards", "audio_script", "briefing"] as const) {
-    const row = {format, content:"Previously saved text", citations:[a]}
+    const row = { format, content: "Previously saved text", citations: [a] }
     expect(artifactBody(row).content).toBe(row.content)
     expect(artifactLineSource(row, row.content, 1)).toBeUndefined()
   }

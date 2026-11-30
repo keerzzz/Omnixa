@@ -443,16 +443,26 @@ it.live("AC05/AC06 enforces clientIntentID 409 conflict, rule revision CAS 409, 
     expect(completed.deliveryKey).toBeDefined()
 
     const beforeInbox = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
-      yield* Effect.promise(() => fixture.request(`/delivery/${source.id}`).pipe(Effect.flatMap((r) => Effect.promise(() => r.json())), Effect.runPromise)),
+      yield* Effect.promise(() =>
+        fixture.request(`/delivery/${source.id}`).pipe(
+          Effect.flatMap((r) => Effect.promise(() => r.json())),
+          Effect.runPromise,
+        ),
+      ),
     )
     expect(beforeInbox[0]?.isRead).toBe(false)
 
     expect(
-      (yield* fixture.request(`/delivery/${encodeURIComponent(beforeInbox[0]!.deliveryKey)}/read`, { body: {} })).status,
+      (yield* fixture.request(`/delivery/${encodeURIComponent(beforeInbox[0].deliveryKey)}/read`, { body: {} })).status,
     ).toBe(200)
 
     const afterInbox = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
-      yield* Effect.promise(() => fixture.request(`/delivery/${source.id}`).pipe(Effect.flatMap((r) => Effect.promise(() => r.json())), Effect.runPromise)),
+      yield* Effect.promise(() =>
+        fixture.request(`/delivery/${source.id}`).pipe(
+          Effect.flatMap((r) => Effect.promise(() => r.json())),
+          Effect.runPromise,
+        ),
+      ),
     )
     expect(afterInbox[0]?.isRead).toBe(true)
   }),

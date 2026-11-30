@@ -440,7 +440,13 @@ test("assistant Studio copies only a saved artifact after review and recovers th
   await dialog.getByRole("button", { name: "Retry original copy" }).click()
   await expect(read).toBeVisible()
   await expect(dialog).toHaveCount(0)
-  const expected = { scope: "global", sourceID: "nba_saved", sourceKind: "artifact", title: "Public guide", expectedRevision: "before-removal" }
+  const expected = {
+    scope: "global",
+    sourceID: "nba_saved",
+    sourceKind: "artifact",
+    title: "Public guide",
+    expectedRevision: "before-removal",
+  }
   expect(journey.confirmations).toEqual([
     { ...expected, intentID: expect.any(String) },
     { ...expected, intentID: journey.confirmations[0].intentID },

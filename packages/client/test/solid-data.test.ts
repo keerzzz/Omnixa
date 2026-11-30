@@ -2958,9 +2958,9 @@ test("forwards expectedRevision on memory confirm and preserves pending state on
     expect(setup.data.memory.pending()?.[0]?.revision).toBe(1)
 
     state.current = v2
-    await expect(
-      setup.data.memory.confirm({ id: v1.id, expectedRevision: v1.revision }),
-    ).rejects.toMatchObject({ _tag: "ConflictError" })
+    await expect(setup.data.memory.confirm({ id: v1.id, expectedRevision: v1.revision })).rejects.toMatchObject({
+      _tag: "ConflictError",
+    })
     expect(setup.data.memory.pending()?.[0]?.status).toBe("pending")
     expect(setup.data.memory.list()?.[0]?.status).toBe("pending")
 

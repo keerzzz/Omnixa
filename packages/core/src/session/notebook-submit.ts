@@ -47,7 +47,7 @@ export const makeNotebookSubmission = Effect.gen(function* () {
         item: { type: "user", delivery: "queue", payload: { text: task.title } },
         beforeCommit: Effect.gen(function* () {
           if ((yield* notebookBinding(db, run.sessionID))?.ask_target?.cancelled)
-            return yield* Effect.die(new SessionInbox.LifecycleConflict({ id: run.inputID }))
+            yield* Effect.die(new SessionInbox.LifecycleConflict({ id: run.inputID }))
         }),
       })
       .pipe(Effect.result)

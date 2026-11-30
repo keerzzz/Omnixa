@@ -38,16 +38,16 @@ it.live("AC13: overlapping confirmations share one receipt and one mirror, and a
       Effect.promise(() => r.json()).pipe(Effect.map(Schema.decodeUnknownSync(Notebook.PromoteResult))),
     )
     expect(receipts.map((r) => r.created).sort()).toEqual([false, true])
-    expect(receipts[0]!.kbNoteID).toBe(receipts[1]!.kbNoteID)
+    expect(receipts[0].kbNoteID).toBe(receipts[1].kbNoteID)
     const retried = yield* confirm
     expect(Schema.decodeUnknownSync(Notebook.PromoteResult)(yield* Effect.promise(() => retried.json()))).toMatchObject(
-      { kbNoteID: receipts[0]!.kbNoteID, created: false },
+      { kbNoteID: receipts[0].kbNoteID, created: false },
     )
     expect(yield* fixture.database.db.select().from(NotebookKBPromotionTable)).toHaveLength(1)
     const list = yield* fixture.request("/kb?scope=global")
     const entries = Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => list.json()))
     expect(entries).toHaveLength(1)
-    expect(receipts[0]!.kbNoteID).toBe(entries[0]!.id)
+    expect(receipts[0].kbNoteID).toBe(entries[0].id)
     expect(yield* Effect.promise(() => Bun.file(`${fixture.global.config}/knowledge-base/Saved copy.md`).text())).toBe(
       note.content,
     )

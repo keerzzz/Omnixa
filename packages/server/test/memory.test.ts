@@ -133,7 +133,7 @@ it.live("rejects stale expectedRevision with 409 conflict without promoting or m
       body: { content: "v2 sensitive preference", sensitivityLevel: "high", expectedRevision: v1.revision },
     })
     expect(v2Response.status).toBe(200)
-    const v2 = (yield* Effect.promise(() => v2Response.json())) as PersonalMemorySchema.Info
+    const v2 = Schema.decodeUnknownSync(PersonalMemorySchema.Info)(yield* Effect.promise(() => v2Response.json()))
     expect(v2.revision).toBe(2)
     expect(v2.status).toBe("pending")
 
@@ -148,7 +148,9 @@ it.live("rejects stale expectedRevision with 409 conflict without promoting or m
       method: "POST",
     })
     expect(freshConfirm.status).toBe(200)
-    const confirmed = (yield* Effect.promise(() => freshConfirm.json())) as PersonalMemorySchema.Info
+    const confirmed = Schema.decodeUnknownSync(PersonalMemorySchema.Info)(
+      yield* Effect.promise(() => freshConfirm.json()),
+    )
     expect(confirmed.status).toBe("confirmed")
     expect(confirmed.revision).toBe(3)
   }),
@@ -157,120 +159,122 @@ it.live("rejects stale expectedRevision with 409 conflict without promoting or m
 it.live(
   "AC04 injects only confirmed low/medium memories into assistant sessions and never into coding or edited unreviewed entries",
   () =>
-  Effect.gen(function* () {
-    const model = Model.Ref.make({ id: Model.ID.make("memory-ac04"), providerID: Provider.ID.make("test") })
-    const fixture = yield* AssetHttpFixture.setup({
-      prefix: "omnixa-personal-memory-ac04-",
-      assetDirectory: ".omnixa",
-      files: [],
-      model,
-    })
-    yield* useOfflineCatalog([
-      {
-        info: Provider.Info.make({
-          ...Provider.Info.empty(model.providerID),
-          activation: "enabled",
-          package: "@omnixa/ai/providers/openai/responses",
-        }),
-        models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
-      },
-    ]).pipe(Effect.provideContext(fixture.local))
-
-    const memories = Context.get(
-      yield* Layer.build(
-        PersonalMemory.layer.pipe(
-          Layer.provide([Layer.succeed(Database.Service, fixture.database), Layer.succeed(Bus.Service, fixture.bus)]),
-        ),
-      ),
-      PersonalMemory.Service,
-    )
-
-    const low = yield* memories.propose({
-      content: "User prefers concise TypeScript",
-      source: "explicit",
-      trustLevel: "high",
-      sensitivityLevel: "low",
-    })
-    yield* memories.confirm(low.id, { expectedRevision: low.revision })
-
-    const high = yield* memories.propose({
-      content: "User secret token 999",
-      source: "explicit",
-      trustLevel: "high",
-      sensitivityLevel: "high",
-    })
-    yield* memories.confirm(high.id, { expectedRevision: high.revision })
-
-    yield* memories.propose({
-      content: "Unreviewed preference",
-      source: "derived",
-      trustLevel: "medium",
-      sensitivityLevel: "low",
-    })
-    const rejected = yield* memories.propose({
-      content: "Rejected preference",
-      source: "derived",
-      trustLevel: "medium",
-      sensitivityLevel: "low",
-    })
-    yield* memories.reject(rejected.id, { expectedRevision: rejected.revision })
-
-    const createAndPrompt = Effect.fnUntraced(function* (
-      mode: "assistant" | "coding",
-      agent: string,
-      replyText: string,
-      waitCount: number,
-    ) {
-      const createdRes = yield* fixture.request("/api/session", {
-        body: {
-          title: `AC04 ${mode}`,
-          location: { directory: fixture.directory },
-          mode,
-          agent,
-          model,
-        },
+    Effect.gen(function* () {
+      const model = Model.Ref.make({ id: Model.ID.make("memory-ac04"), providerID: Provider.ID.make("test") })
+      const fixture = yield* AssetHttpFixture.setup({
+        prefix: "omnixa-personal-memory-ac04-",
+        assetDirectory: ".omnixa",
+        files: [],
+        model,
       })
-      expect(createdRes.status).toBe(200)
-      const session = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
-        yield* Effect.promise(() => createdRes.json()),
-      ).data
-      yield* fixture.llm.push(TestLLM.text(replyText, `ac04-${waitCount}`))
-      const promptRes = yield* fixture.request(`/api/session/${session.id}/prompt`, { body: { text: "Hi" } })
-      expect(promptRes.status).toBe(200)
-      expect(
-        (yield* fixture.request(`/api/experimental/session/${session.id}/wait`, { method: "POST" })).status,
-      ).toBe(204)
-      const reqs = yield* fixture.llm.requests()
-      if (reqs.length < waitCount) {
-        const s = yield* fixture.request(`/api/session/${session.id}/message`)
-        throw new Error(`Expected ${waitCount} LLM requests, got ${reqs.length}: ${yield* Effect.promise(() => s.text())}`)
-      }
-    })
+      yield* useOfflineCatalog([
+        {
+          info: Provider.Info.make({
+            ...Provider.Info.empty(model.providerID),
+            activation: "enabled",
+            package: "@omnixa/ai/providers/openai/responses",
+          }),
+          models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
+        },
+      ]).pipe(Effect.provideContext(fixture.local))
 
-    // 1. Assistant session receives confirmed low-sensitivity memory only.
-    yield* createAndPrompt("assistant", "meta", "ok1", 1)
-    const req1 = JSON.stringify((yield* fixture.llm.requests())[0])
-    expect(req1).toContain("User prefers concise TypeScript")
-    expect(req1).not.toContain("User secret token 999")
-    expect(req1).not.toContain("Unreviewed preference")
-    expect(req1).not.toContain("Rejected preference")
+      const memories = Context.get(
+        yield* Layer.build(
+          PersonalMemory.layer.pipe(
+            Layer.provide([Layer.succeed(Database.Service, fixture.database), Layer.succeed(Bus.Service, fixture.bus)]),
+          ),
+        ),
+        PersonalMemory.Service,
+      )
 
-    // 2. Editing confirmed content resets approval -> unreviewed edit is NOT sent.
-    const edited = yield* memories.edit({
-      id: low.id,
-      content: "Edited unreviewed TypeScript",
-      expectedRevision: 2,
-    })
-    yield* createAndPrompt("assistant", "meta", "ok2", 2)
-    const req2 = JSON.stringify((yield* fixture.llm.requests())[1])
-    expect(req2).not.toContain("Edited unreviewed TypeScript")
-    expect(req2).not.toContain("User prefers concise TypeScript")
+      const low = yield* memories.propose({
+        content: "User prefers concise TypeScript",
+        source: "explicit",
+        trustLevel: "high",
+        sensitivityLevel: "low",
+      })
+      yield* memories.confirm(low.id, { expectedRevision: low.revision })
 
-    // 3. Re-confirming allows assistant mode, but coding mode never receives personal memory.
-    yield* memories.confirm(low.id, { expectedRevision: edited!.revision })
-    yield* createAndPrompt("coding", "build", "ok3", 3)
-    const req3 = JSON.stringify((yield* fixture.llm.requests())[2])
-    expect(req3).not.toContain("Edited unreviewed TypeScript")
-  }),
+      const high = yield* memories.propose({
+        content: "User secret token 999",
+        source: "explicit",
+        trustLevel: "high",
+        sensitivityLevel: "high",
+      })
+      yield* memories.confirm(high.id, { expectedRevision: high.revision })
+
+      yield* memories.propose({
+        content: "Unreviewed preference",
+        source: "derived",
+        trustLevel: "medium",
+        sensitivityLevel: "low",
+      })
+      const rejected = yield* memories.propose({
+        content: "Rejected preference",
+        source: "derived",
+        trustLevel: "medium",
+        sensitivityLevel: "low",
+      })
+      yield* memories.reject(rejected.id, { expectedRevision: rejected.revision })
+
+      const createAndPrompt = Effect.fnUntraced(function* (
+        mode: "assistant" | "coding",
+        agent: string,
+        replyText: string,
+        waitCount: number,
+      ) {
+        const createdRes = yield* fixture.request("/api/session", {
+          body: {
+            title: `AC04 ${mode}`,
+            location: { directory: fixture.directory },
+            mode,
+            agent,
+            model,
+          },
+        })
+        expect(createdRes.status).toBe(200)
+        const session = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
+          yield* Effect.promise(() => createdRes.json()),
+        ).data
+        yield* fixture.llm.push(TestLLM.text(replyText, `ac04-${waitCount}`))
+        const promptRes = yield* fixture.request(`/api/session/${session.id}/prompt`, { body: { text: "Hi" } })
+        expect(promptRes.status).toBe(200)
+        expect(
+          (yield* fixture.request(`/api/experimental/session/${session.id}/wait`, { method: "POST" })).status,
+        ).toBe(204)
+        const reqs = yield* fixture.llm.requests()
+        if (reqs.length < waitCount) {
+          const s = yield* fixture.request(`/api/session/${session.id}/message`)
+          throw new Error(
+            `Expected ${waitCount} LLM requests, got ${reqs.length}: ${yield* Effect.promise(() => s.text())}`,
+          )
+        }
+      })
+
+      // 1. Assistant session receives confirmed low-sensitivity memory only.
+      yield* createAndPrompt("assistant", "meta", "ok1", 1)
+      const req1 = JSON.stringify((yield* fixture.llm.requests())[0])
+      expect(req1).toContain("User prefers concise TypeScript")
+      expect(req1).not.toContain("User secret token 999")
+      expect(req1).not.toContain("Unreviewed preference")
+      expect(req1).not.toContain("Rejected preference")
+
+      // 2. Editing confirmed content resets approval -> unreviewed edit is NOT sent.
+      const edited = yield* memories.edit({
+        id: low.id,
+        content: "Edited unreviewed TypeScript",
+        expectedRevision: 2,
+      })
+      yield* createAndPrompt("assistant", "meta", "ok2", 2)
+      const req2 = JSON.stringify((yield* fixture.llm.requests())[1])
+      expect(req2).not.toContain("Edited unreviewed TypeScript")
+      expect(req2).not.toContain("User prefers concise TypeScript")
+
+      // 3. Re-confirming allows assistant mode, but coding mode never receives personal memory.
+      yield* memories.confirm(low.id, { expectedRevision: edited!.revision })
+      yield* createAndPrompt("coding", "build", "ok3", 3)
+      const req3 = JSON.stringify((yield* fixture.llm.requests())[2])
+      expect(req3).not.toContain("Edited unreviewed TypeScript")
+    }),
   { timeout: 20_000 },
 )

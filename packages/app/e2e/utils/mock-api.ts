@@ -343,7 +343,9 @@ const Group = HttpApiGroup.make("mock")
   .add(
     HttpApiEndpoint.post("memory.confirm", "/memory/:id/confirm", {
       params: { id: Schema.String },
-      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
+      query: {
+        expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))),
+      },
       success: Json,
       error: [InvalidRequestError, ConflictError],
     }),
@@ -351,7 +353,9 @@ const Group = HttpApiGroup.make("mock")
   .add(
     HttpApiEndpoint.post("memory.reject", "/memory/:id/reject", {
       params: { id: Schema.String },
-      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
+      query: {
+        expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))),
+      },
       success: Json,
       error: [InvalidRequestError, ConflictError],
     }),
@@ -367,7 +371,9 @@ const Group = HttpApiGroup.make("mock")
   .add(
     HttpApiEndpoint.post("memory.remove", "/memory/:id/remove", {
       params: { id: Schema.String },
-      query: { expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))) },
+      query: {
+        expectedRevision: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0))),
+      },
       success: Json,
       error: [InvalidRequestError, ConflictError],
     }),

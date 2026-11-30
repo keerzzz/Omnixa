@@ -13,7 +13,7 @@ export const notebookModel = Effect.gen(function* () {
   const resolver = yield* ModelResolver.Service
   const location = yield* Location.Service
   const ref = yield* models.selection({ fallback: false })
-  if (!ref || Model.Selection.isGroup(ref) || ref.variant) return
+  if (!ref || Model.Selection.isGroup(ref) || ref.variant) return undefined
   const provider = yield* providers.get(ref.providerID)
   const model = yield* models.get(ref.providerID, ref.id)
   if (
@@ -22,7 +22,7 @@ export const notebookModel = Effect.gen(function* () {
     provider?.activation !== "enabled" ||
     model.package !== "@omnixa/ai/providers/openai-compatible"
   )
-    return
+    return undefined
   if (
     Object.keys(model.headers ?? {}).length ||
     Object.keys(model.body ?? {}).length ||
@@ -31,15 +31,16 @@ export const notebookModel = Effect.gen(function* () {
       (key) => key !== "baseURL" && !(key === "transport" && provider.settings?.transport === "http"),
     )
   )
-    return
+    return undefined
   const configured = model.settings?.baseURL
-  if (typeof configured !== "string" || !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?\/v1\/?$/.test(configured)) return
+  if (typeof configured !== "string" || !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?\/v1\/?$/.test(configured))
+    return undefined
   const endpoint = URL.parse(configured)
-  if (!endpoint) return
+  if (!endpoint) return undefined
   // Bun fetch can use the environment proxy even for numeric loopback and even with proxy:"".
-  if (["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].some((key) => process.env[key])) return
+  if (["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].some((key) => process.env[key])) return undefined
   const runtime = yield* resolver.resolve(ref).pipe(Effect.orElseSucceed(() => undefined))
-  if (!runtime || runtime.connection || runtime.transport === "websocket") return
+  if (!runtime || runtime.connection || runtime.transport === "websocket") return undefined
   const route = runtime.model.route
   if (
     route.id !== "openai-compatible-chat" ||
@@ -47,7 +48,7 @@ export const notebookModel = Effect.gen(function* () {
     route.endpoint.path !== "/chat/completions" ||
     route.endpoint.baseURL !== configured
   )
-    return
+    return undefined
   const target: NotebookExecutionTarget = {
     location: Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
     model: runtime.ref,

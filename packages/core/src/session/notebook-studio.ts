@@ -21,7 +21,7 @@ function anchor<T extends { readonly passage: number }>(
   items: Option.Option<readonly T[]>,
   refs: readonly Notebook.SelectedSegmentRef[],
 ) {
-  if (Option.isNone(items) || items.value.some((item) => item.passage > refs.length)) return
+  if (Option.isNone(items) || items.value.some((item) => item.passage > refs.length)) return undefined
   return items.value.map(({ passage, ...item }) => ({ ...item, segmentID: refs[passage - 1].segmentID }))
 }
 
@@ -65,17 +65,18 @@ export function artifactLineSource(
   line: number,
 ) {
   const saved = artifactBody(row)
-  if (saved.content !== body) return
+  if (saved.content !== body) return undefined
   const blocks =
     saved.cards?.map((card) => ({ id: card.segmentID, text: cardBody([card]).content })) ??
     saved.scriptLines?.map((item) => ({ id: item.segmentID, text: scriptBody([item]).content }))
   // An artifact-wide selection, even a single passage, is not a saved line anchor.
-  if (!blocks) return
+  if (!blocks) return undefined
   let index = line - 1
   for (const block of blocks) {
     const size = block.text.split("\n").length
     if (index < size) return row.citations.find((ref) => ref.segmentID === block.id)
     index -= size + (saved.cards ? 3 : 1)
-    if (index < 0) return
+    if (index < 0) return undefined
   }
+  return undefined
 }

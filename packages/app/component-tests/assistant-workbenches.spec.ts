@@ -171,9 +171,9 @@ story(
             locale: "en",
             get children() {
               return [
-                nbMod.NotebookWorkbench({ context: fakeContext as never, active: false }),
-                kbMod.KBWorkbench({ context: fakeContext as never, active: false }),
-                schMod.ScheduleWorkbench({ context: fakeContext as never, active: false }),
+                nbMod.NotebookWorkbench({ context: fakeContext, active: false }),
+                kbMod.KBWorkbench({ context: fakeContext, active: false }),
+                schMod.ScheduleWorkbench({ context: fakeContext, active: false }),
               ]
             },
           }),
@@ -189,9 +189,9 @@ story(
             locale: "en",
             get children() {
               return [
-                nbMod.NotebookWorkbench({ context: fakeContext as never, active: true }),
-                kbMod.KBWorkbench({ context: fakeContext as never, active: true }),
-                schMod.ScheduleWorkbench({ context: fakeContext as never, active: true }),
+                nbMod.NotebookWorkbench({ context: fakeContext, active: true }),
+                kbMod.KBWorkbench({ context: fakeContext, active: true }),
+                schMod.ScheduleWorkbench({ context: fakeContext, active: true }),
               ]
             },
           }),

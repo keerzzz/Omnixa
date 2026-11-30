@@ -30534,7 +30534,7 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/kb/${encodeURIComponent(input.id)}/remove`,
             successStatus: 200,
-            declaredStatuses: [400, 401, 404],
+            declaredStatuses: [400, 401, 404, 409],
             empty: true,
           },
           requestOptions,

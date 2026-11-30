@@ -211,14 +211,23 @@ fallback for Chinese phrases.`,
                   const prior = yield* kb.get(input.id)
                   if (!prior)
                     return { output: { id: input.id, updated: false }, content: `Note ${input.id} not found.` }
-                  const updated = yield* kb.update({
-                    id: input.id,
-                    ...(input.title !== undefined ? { title: input.title } : {}),
-                    ...(input.content !== undefined ? { content: input.content } : {}),
-                    ...(input.tags !== undefined ? { tags: input.tags } : {}),
-                    ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
-                    baseDir: prior.scope === "global" ? global.config : location.directory,
-                  })
+                  const updated = yield* kb
+                    .update({
+                      id: input.id,
+                      ...(input.title !== undefined ? { title: input.title } : {}),
+                      ...(input.content !== undefined ? { content: input.content } : {}),
+                      ...(input.tags !== undefined ? { tags: input.tags } : {}),
+                      ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
+                      baseDir: prior.scope === "global" ? global.config : location.directory,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        () =>
+                          new ToolFailure({
+                            message: "The Markdown file changed. Reload the knowledge base before editing.",
+                          }),
+                      ),
+                    )
                   const changed = updated !== undefined
                   return {
                     output: { id: input.id, updated: changed },
@@ -243,10 +252,19 @@ links pointing at it become dangling.`,
                   const prior = yield* kb.get(input.id)
                   if (!prior)
                     return { output: { id: input.id, deleted: false }, content: `Note ${input.id} not found.` }
-                  yield* kb.remove({
-                    id: prior.id,
-                    baseDir: prior.scope === "global" ? global.config : location.directory,
-                  })
+                  yield* kb
+                    .remove({
+                      id: prior.id,
+                      baseDir: prior.scope === "global" ? global.config : location.directory,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        () =>
+                          new ToolFailure({
+                            message: "The Markdown file changed. Reload the knowledge base before deleting.",
+                          }),
+                      ),
+                    )
                   return { output: { id: input.id, deleted: true }, content: `Note ${input.id} deleted.` }
                 }),
               ),

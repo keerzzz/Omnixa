@@ -491,15 +491,12 @@ export const layer = Layer.effect(
     }) {
       const scope: KBNote.NoteScope = input.scope ?? "global"
       if (input.sourceKind === "note") {
+        if (!Schema.is(Notebook.NoteID)(input.sourceID))
+          return yield* new NotebookResearchError({ reason: "source_missing", message: "Notebook note not found" })
         const note = yield* db
           .select()
           .from(NotebookNoteTable)
-          .where(
-            and(
-              eq(NotebookNoteTable.id, input.sourceID as Notebook.NoteID),
-              eq(NotebookNoteTable.notebook_id, input.notebookID),
-            ),
-          )
+          .where(and(eq(NotebookNoteTable.id, input.sourceID), eq(NotebookNoteTable.notebook_id, input.notebookID)))
           .get()
           .pipe(Effect.orDie)
         if (!note) {
@@ -520,12 +517,14 @@ export const layer = Layer.effect(
         })
         return { title, scope, content: note.content, conflict, provenance }
       }
+      if (!Schema.is(Notebook.ArtifactID)(input.sourceID))
+        return yield* new NotebookResearchError({ reason: "source_missing", message: "Studio artifact not found" })
       const artifact = yield* db
         .select()
         .from(NotebookStudioArtifactTable)
         .where(
           and(
-            eq(NotebookStudioArtifactTable.id, input.sourceID as Notebook.ArtifactID),
+            eq(NotebookStudioArtifactTable.id, input.sourceID),
             eq(NotebookStudioArtifactTable.notebook_id, input.notebookID),
           ),
         )
@@ -675,7 +674,7 @@ export const layer = Layer.effect(
           created: true,
           provenance: resolved.provenance,
         })
-      }).pipe(Effect.uninterruptible, promotion.withPermit)
+      }).pipe(Effect.uninterruptible, (effect) => promotion.withPermit(effect))
 
     return Service.of({
       reserve,

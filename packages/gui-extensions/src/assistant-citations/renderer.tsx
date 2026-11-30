@@ -13,14 +13,14 @@ const setup: Setup<typeof definition> = (ctx) => {
     order: 15,
     render(input) {
       const owner = () => {
-        if (!input.canonicalLocal || !input.active || !input.completed || !input.text.trim()) return
+        if (!input.canonicalLocal || !input.active || !input.completed || !input.text.trim()) return undefined
         const target = input.session
         if (
           !target.server.connected ||
           !target.server.compatible ||
           target.server.data.session.get(target.id)?.mode !== "assistant"
         )
-          return
+          return undefined
         return JSON.stringify([
           input.source.key,
           target.key,

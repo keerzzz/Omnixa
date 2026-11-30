@@ -52,10 +52,10 @@ export const runNotebookResearch = Effect.fn("SessionRunner.notebookResearch")(f
   const target = bound.ask_target
   const task = notebookTask(bound.kind, bound.studio_format)
   if (!task || !target) return yield* blocked()
-  if (target.cancelled) return
+  if (target.cancelled) return undefined
   yield* SessionInbox.promoteBoundUser(input.db, input.bus, bound.session_id, bound.input_id)
   const receipt = yield* SessionInputResult.read(input.db, { sessionID: bound.session_id, inputID: bound.input_id })
-  if (["missing", "completed", "failed", "interrupted"].includes(receipt.status)) return
+  if (["missing", "completed", "failed", "interrupted"].includes(receipt.status)) return undefined
   if (
     receipt.status !== "processing" ||
     receipt.sharedInputs?.length !== 1 ||
@@ -152,4 +152,5 @@ export const runNotebookResearch = Effect.fn("SessionRunner.notebookResearch")(f
     recoverOverflow: Effect.succeed(false),
   })
   if (outcome._tag !== "Completed" || outcome.needsContinuation) return yield* blocked()
+  return undefined
 })

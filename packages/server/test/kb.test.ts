@@ -1,8 +1,12 @@
 import { expect } from "bun:test"
+import { cp } from "node:fs/promises"
+import { sql } from "drizzle-orm"
+import { KBService } from "@omnixa/core/session/kb-service"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { KBNote } from "@omnixa/schema/kb-note"
-import { Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
@@ -110,4 +114,72 @@ it.live("AC10 & AC11 serves all 8 /kb endpoints with personal-scope isolation an
     expect((yield* fixture.request(`/kb/${pers1.id}`)).status).toBe(404)
     expect(yield* fixture.llm.requests()).toHaveLength(0)
   }),
+)
+
+it.live(
+  "repairs a copied KB after a mirror-only edit and a torn search/backlink index without changing the original",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const options = { prefix: "omnixa-kb-copy-", assetDirectory: ".omnixa", files: [], model }
+      const original = yield* AssetHttpFixture.setup(options)
+      const note = Effect.fnUntraced(function* (title: string, content: string) {
+        const response = yield* original.request("/kb", { body: { title, content, scope: "global" } })
+        expect(response.status).toBe(200)
+        return Schema.decodeUnknownSync(KBNote.Note)(yield* Effect.promise(() => response.json()))
+      })
+      const target = yield* note("旅程", "Target content")
+      const external = yield* note("行程表", "Prior content")
+      const retained = yield* note("原稿", "Retained text [[旅程]]")
+      const snapshot = `${dir.path}/backup.sqlite`
+      yield* original.database.db.run(sql`VACUUM INTO ${snapshot}`)
+      const copiedDB = `${dir.path}/recovery.sqlite`
+      yield* Effect.promise(() => cp(snapshot, copiedDB))
+      const copy = yield* AssetHttpFixture.setup({ ...options, databasePath: copiedDB })
+      expect(copy.global.config).not.toBe(original.global.config)
+      const mirror = `${copy.global.config}/knowledge-base`
+      yield* Effect.promise(() => cp(`${original.global.config}/knowledge-base`, mirror, { recursive: true }))
+      const edited = "从东门出发 [[旅程]]\n再次参照 [[旅程|日程]]"
+      yield* Effect.promise(() => Bun.write(`${mirror}/行程表.md`, edited))
+      for (const [suffix, payload] of [
+        ["", { content: "stale change" }],
+        ["", { title: "stale rename" }],
+        ["/remove", {}],
+      ] as const) {
+        const rejected = yield* copy.request(`/kb/${external.id}${suffix}`, { body: payload })
+        expect(rejected.status).toBe(409)
+      }
+      expect(yield* Effect.promise(() => Bun.file(`${mirror}/行程表.md`).text())).toBe(edited)
+
+      yield* copy.database.db.run(sql`DELETE FROM kb_note_fts WHERE note_id = ${retained.id}`)
+      yield* copy.database.db.run(sql`DELETE FROM kb_link WHERE source_note_id = ${retained.id}`)
+      const kb = Context.get(copy.local, KBService.Service)
+      for (const _pass of [1, 2]) {
+        expect(yield* kb.syncFromDirectory(mirror, "global")).toBe(3)
+        const search = yield* copy.request(`/kb/search?scope=global&query=${encodeURIComponent("东门")}`)
+        expect(
+          Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => search.json())).map(
+            (n) => n.id,
+          ),
+        ).toEqual([external.id])
+        const response = yield* copy.request(`/kb/${target.id}/backlinks?scope=global`)
+        const backlinks = Schema.decodeUnknownSync(Schema.Array(KBNote.Backlink))(
+          yield* Effect.promise(() => response.json()),
+        )
+        expect(backlinks.map((n) => n.id).sort()).toEqual([retained.id, external.id].sort())
+        expect(backlinks.find((n) => n.id === external.id)?.occurrences?.map((o) => o.line)).toEqual([1, 2])
+        expect(yield* copy.database.db.all(sql`SELECT content FROM kb_note_fts WHERE note_id=${retained.id}`)).toEqual([
+          { content: retained.content },
+        ])
+      }
+      expect(yield* copy.database.db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+      expect(yield* Effect.promise(() => Bun.file(`${mirror}/行程表.md`).text())).toBe(edited)
+      expect(yield* Effect.promise(() => Bun.file(`${original.global.config}/knowledge-base/行程表.md`).text())).toBe(
+        external.content,
+      )
+      const old = yield* original.request(`/kb/${external.id}?scope=global`)
+      expect(Schema.decodeUnknownSync(KBNote.Note)(yield* Effect.promise(() => old.json())).content).toBe(
+        external.content,
+      )
+    }),
 )

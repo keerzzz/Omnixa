@@ -328,7 +328,11 @@ export interface MockServerConfig {
       | Schema.Schema.Type<HttpApiEndpoint.Payload<(typeof MockApi.groups.mock.endpoints)["memory.edit"]>>
       | { readonly expectedRevision?: number }
       | undefined,
-  ) => PersonalMemoryInfo | InvalidRequestError | ConflictError | Promise<PersonalMemoryInfo | InvalidRequestError | ConflictError>
+  ) =>
+    | PersonalMemoryInfo
+    | InvalidRequestError
+    | ConflictError
+    | Promise<PersonalMemoryInfo | InvalidRequestError | ConflictError>
   meta?: Record<string, MetaAgentRead>
   projectMemory?: Record<string, MetaAgentMemoryRecord[]>
   cacheDiagnostics?: Record<string, SessionInstanceCacheDiagnostics>

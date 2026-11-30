@@ -420,20 +420,22 @@ describe("KBService atomicity", () => {
 })
 
 describe("KBService AC10 & AC11 isolation and recovery", () => {
-  it.effect("filters personal scope before FTS ranking and limit so project notes cannot crowd out personal quota", () =>
-    Effect.gen(function* () {
-      const kb = yield* KBService.Service
-      const dir = base()
-      yield* kb.create({ title: "Proj1", content: "roadmap alpha roadmap", scope: "project", baseDir: dir })
-      yield* kb.create({ title: "Proj2", content: "roadmap beta roadmap", scope: "project", baseDir: dir })
-      yield* kb.create({ title: "Proj3", content: "roadmap gamma roadmap", scope: "project", baseDir: dir })
-      yield* kb.create({ title: "Personal1", content: "roadmap personal alpha one", scope: "global", baseDir: dir })
-      yield* kb.create({ title: "Personal2", content: "roadmap personal alpha two", scope: "global", baseDir: dir })
+  it.effect(
+    "filters personal scope before FTS ranking and limit so project notes cannot crowd out personal quota",
+    () =>
+      Effect.gen(function* () {
+        const kb = yield* KBService.Service
+        const dir = base()
+        yield* kb.create({ title: "Proj1", content: "roadmap alpha roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Proj2", content: "roadmap beta roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Proj3", content: "roadmap gamma roadmap", scope: "project", baseDir: dir })
+        yield* kb.create({ title: "Personal1", content: "roadmap personal alpha one", scope: "global", baseDir: dir })
+        yield* kb.create({ title: "Personal2", content: "roadmap personal alpha two", scope: "global", baseDir: dir })
 
-      const hits = yield* kb.search("alpha roadmap", { scope: "global", limit: 2 })
-      expect(hits.map((n) => n.title).sort()).toEqual(["Personal1", "Personal2"])
-      expect(hits.every((n) => n.scope === "global")).toBe(true)
-    }),
+        const hits = yield* kb.search("alpha roadmap", { scope: "global", limit: 2 })
+        expect(hits.map((n) => n.title).sort()).toEqual(["Personal1", "Personal2"])
+        expect(hits.every((n) => n.scope === "global")).toBe(true)
+      }),
   )
 
   it.effect("scopes listDangling and countDangling to personal scope", () =>

@@ -364,7 +364,10 @@ function NotebookEditor(
     }
   }
   const toggleShelf = () => {
-    if (studio.shelf === "closed") return void loadShelf()
+    if (studio.shelf === "closed") {
+      void loadShelf()
+      return
+    }
     ++shelfRead
     setStudio("shelf", "closed")
   }

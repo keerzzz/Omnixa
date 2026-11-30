@@ -93,7 +93,7 @@ it.live(
         caughtUp: true,
         isRead: false,
       })
-      yield* second.request(`/delivery/${encodeURIComponent(delivered[0]!.deliveryKey)}/read`, {})
+      yield* second.request(`/delivery/${encodeURIComponent(delivered[0].deliveryKey)}/read`, {})
       yield* second.stop
       const third = yield* boot
       expect(inbox(yield* third.request(inboxURL))).toEqual([{ ...delivered[0], isRead: true }])

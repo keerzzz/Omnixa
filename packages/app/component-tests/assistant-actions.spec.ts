@@ -64,13 +64,13 @@ story(
                     deferredKbResolve = resolve
                   })
                 }
-                return { id: "kb_1", ...((input as object) ?? {}) }
+                return { id: "kb_1" }
               },
             },
             memory: {
               propose: async (input: unknown) => {
                 memoryCalls.push(input)
-                return { id: "pm_1", status: "pending", ...((input as object) ?? {}) }
+                return { id: "pm_1", status: "pending" }
               },
             },
             schedule: {
@@ -93,12 +93,12 @@ story(
         definitions: defs,
         disabled: ["assistant-reminder"],
         responseActions: () => ({
-          screen: {} as never,
+          screen: {},
           get source() {
-            return activeSession() as never
+            return activeSession()
           },
           get session() {
-            return activeSession() as never
+            return activeSession()
           },
           active: true,
           userMessageID: "msg_u1",
@@ -118,7 +118,8 @@ story(
         until(fn).catch((err: unknown) => {
           throw new Error(`Step failed [${name}]: ${String(err)}`)
         })
-      const slotContainer = host.container.querySelector("[data-fixture-response-actions]") as HTMLDivElement
+      const slotContainer = document.querySelector<HTMLDivElement>("[data-fixture-response-actions]")
+      if (!slotContainer) throw new Error("Response actions fixture was not mounted")
       await waitStep("2 buttons", () => slotContainer.querySelectorAll("button").length >= 2)
       const labelsWhenReminderDisabled = Array.from(slotContainer.querySelectorAll("button")).map(
         (b) => b.textContent?.trim() ?? "",
@@ -130,7 +131,7 @@ story(
       )
       kbBtn?.click()
       await waitStep("kb dialog open", () => document.querySelector('[data-assistant-action-dialog="kb"]') !== null)
-      const cancelKb = document.querySelector('[data-assistant-action-cancel="kb"]') as HTMLButtonElement | null
+      const cancelKb = document.querySelector<HTMLButtonElement>('[data-assistant-action-cancel="kb"]')
       cancelKb?.click()
       await waitStep(
         "kb dialog cancel close",
@@ -144,7 +145,7 @@ story(
         "kb dialog confirm open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
       )
-      ;(document.querySelector('[data-assistant-action-confirm="kb"]') as HTMLButtonElement).click()
+      document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="kb"]')!.click()
       await waitStep(
         "kb confirm close",
         () => kbCalls.length === 1 && document.querySelector('[data-assistant-action-dialog="kb"]') === null,
@@ -156,7 +157,7 @@ story(
         "mem dialog open",
         () => document.querySelector('[data-assistant-action-confirm="memory"]') !== null,
       )
-      ;(document.querySelector('[data-assistant-action-confirm="memory"]') as HTMLButtonElement).click()
+      document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="memory"]')!.click()
       await waitStep(
         "mem confirm close",
         () => memoryCalls.length === 1 && document.querySelector('[data-assistant-action-dialog="memory"]') === null,
@@ -205,7 +206,7 @@ story(
         "late kb dialog open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
       )
-      ;(document.querySelector('[data-assistant-action-confirm="kb"]') as HTMLButtonElement).click()
+      document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="kb"]')!.click()
       setActiveSession(makeSession("ses_b"))
       deferredKbResolve?.()
       await new Promise((r) => setTimeout(r, 20))

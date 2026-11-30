@@ -64,7 +64,14 @@ export async function assistantJourney(page: Page, artifact?: NotebookStudioArti
   }
   const referrer = { ...target, id: "kb_ref", title: "Roadmap", content: "Not evidence.\nSee [[Target|hours]]." }
   const edits: unknown[] = []
-  const confirmations: { intentID: string; title: string; scope: string; sourceKind: string; sourceID: string }[] = []
+  const confirmations: {
+    intentID: string
+    expectedRevision: string
+    title: string
+    scope: string
+    sourceKind: string
+    sourceID: string
+  }[] = []
   const previews: unknown[] = []
   let promoted: KBNoteNote | undefined
   await page.route(

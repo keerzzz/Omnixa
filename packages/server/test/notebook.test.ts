@@ -638,7 +638,7 @@ it.live("local notebooks fail closed for generation and retain historical result
         body: {
           intentID: `blocked_${endpoint}`,
           ...(endpoint === "ask" ? { prompt: "What?" } : { format: "briefing" }),
-          segmentIDs: [s2.version.segments[0]!.id],
+          segmentIDs: [s2.version.segments[0].id],
         },
       })
       expect(response.status).toBe(400)
@@ -678,8 +678,8 @@ it.live("local notebooks fail closed for generation and retain historical result
               {
                 sourceID: s2.source.id,
                 versionID: s2.version.id,
-                segmentID: s2.version.segments[0]!.id,
-                ordinal: s2.version.segments[0]!.ordinal,
+                segmentID: s2.version.segments[0].id,
+                ordinal: s2.version.segments[0].ordinal,
               },
             ],
           })
@@ -715,7 +715,7 @@ it.live("local notebooks fail closed for generation and retain historical result
       yield* Effect.promise(() => artifactsRes.json()),
     )
     expect(artifacts).toHaveLength(1)
-    expect(artifacts[0]!.content).toBe("Audio script from Second.")
+    expect(artifacts[0].content).toBe("Audio script from Second.")
 
     // AC13: Saved Studio artifact is NOT searchable in KB before explicit promotion.
     const kbBefore = yield* fixture.request("/kb/search?query=Audio%20script&scope=global")
@@ -728,7 +728,7 @@ it.live("local notebooks fail closed for generation and retain historical result
     const previewRes = yield* fixture.request(`/notebook/${nb2.id}/promote/preview`, {
       body: {
         sourceKind: "artifact",
-        sourceID: artifacts[0]!.id,
+        sourceID: artifacts[0].id,
         title: "Promoted Script",
         scope: "global",
       },
@@ -746,7 +746,7 @@ it.live("local notebooks fail closed for generation and retain historical result
         intentID: "promote_1",
         expectedRevision: preview.revision,
         sourceKind: "artifact",
-        sourceID: artifacts[0]!.id,
+        sourceID: artifacts[0].id,
         title: "Promoted Script",
         scope: "global",
       },
@@ -760,7 +760,7 @@ it.live("local notebooks fail closed for generation and retain historical result
         intentID: "promote_1",
         expectedRevision: preview.revision,
         sourceKind: "artifact",
-        sourceID: artifacts[0]!.id,
+        sourceID: artifacts[0].id,
         title: "Promoted Script",
         scope: "global",
       },
@@ -776,7 +776,7 @@ it.live("local notebooks fail closed for generation and retain historical result
           intentID: "promote_1",
           expectedRevision: preview.revision,
           sourceKind: "artifact",
-          sourceID: artifacts[0]!.id,
+          sourceID: artifacts[0].id,
           title: "Different Title",
           scope: "global",
         },
@@ -788,7 +788,7 @@ it.live("local notebooks fail closed for generation and retain historical result
       Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(yield* Effect.promise(() => kbAfterPromote.json())),
     ).toHaveLength(1)
 
-    const laterCopy = { sourceKind: "artifact", sourceID: artifacts[0]!.id, title: "Later copy", scope: "global" }
+    const laterCopy = { sourceKind: "artifact", sourceID: artifacts[0].id, title: "Later copy", scope: "global" }
     const beforeRemoval = yield* fixture.request(`/notebook/${nb2.id}/promote/preview`, { body: laterCopy })
     const reviewedBeforeRemoval = Schema.decodeUnknownSync(Notebook.PromotePreview)(
       yield* Effect.promise(() => beforeRemoval.json()),

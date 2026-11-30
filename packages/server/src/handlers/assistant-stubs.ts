@@ -71,6 +71,11 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
 export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
   Effect.gen(function* () {
     const withKB = yield* KBLocation.make()
+    const mirrorConflict = () =>
+      new ConflictError({
+        resource: "kb_note",
+        message: "The Markdown file changed outside the knowledge base. Reload its contents before making changes.",
+      })
     const notFound = (message: string) => new ApiNotFoundError({ name: "NotFoundError", data: { message } })
     return handlers
       .handle("kb.list", ({ query }) => withKB((kb) => kb.list({ scope: query.scope, limit: query.limit })))
@@ -113,7 +118,9 @@ export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
                 })
               }
             }
-            const updated = yield* kb.update({ id: params.id, ...payload, baseDir: baseDirFor(current.scope) })
+            const updated = yield* kb
+              .update({ id: params.id, ...payload, baseDir: baseDirFor(current.scope) })
+              .pipe(Effect.mapError(mirrorConflict))
             if (!updated) return yield* notFound(`KB note ${params.id} not found`)
             return updated
           }),
@@ -124,7 +131,9 @@ export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
           Effect.gen(function* () {
             const current = yield* kb.get(params.id)
             if (!current) return yield* notFound(`KB note ${params.id} not found`)
-            yield* kb.remove({ id: params.id, baseDir: baseDirFor(current.scope) })
+            return yield* kb
+              .remove({ id: params.id, baseDir: baseDirFor(current.scope) })
+              .pipe(Effect.mapError(mirrorConflict))
           }),
         ),
       )

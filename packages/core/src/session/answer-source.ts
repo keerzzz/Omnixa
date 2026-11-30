@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { and, eq, gt, inArray, lt, ne, or } from "drizzle-orm"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { Notebook } from "@omnixa/schema/notebook"
 import type { KBNote } from "@omnixa/schema/kb-note"
 import { SessionAnswerSource } from "@omnixa/schema/session-answer-source"
 import type { SessionID } from "@omnixa/schema/session-id"
@@ -42,17 +43,14 @@ export const recordAnswerRead = Effect.fn("AnswerSource.record")(function* (
     .pipe(Effect.orDie)
   const promotion = promotions.length === 1 ? promotions[0] : undefined
   const artifact =
-    promotion?.source.sourceKind === "artifact"
+    promotion?.source.sourceKind === "artifact" && Schema.is(Notebook.ArtifactID)(promotion.source.sourceID)
       ? yield* db
           .select()
           .from(NotebookStudioArtifactTable)
           .where(
             and(
               eq(NotebookStudioArtifactTable.notebook_id, promotion.notebookID),
-              eq(
-                NotebookStudioArtifactTable.id,
-                promotion.source.sourceID as typeof NotebookStudioArtifactTable.$inferSelect.id,
-              ),
+              eq(NotebookStudioArtifactTable.id, promotion.source.sourceID),
             ),
           )
           .get()
@@ -206,7 +204,7 @@ export const answerSource = Effect.fn("AnswerSource.open")(function* (
 })
 
 function verifiedLine(message: SessionMessage.Info, receipt: typeof AnswerSourceReadTable.$inferSelect) {
-  if (message.type !== "assistant") return
+  if (message.type !== "assistant") return undefined
   const tool = message.content.find((part) => part.type === "tool" && part.id === receipt.call_id)
   if (
     tool?.type !== "tool" ||
@@ -216,7 +214,7 @@ function verifiedLine(message: SessionMessage.Info, receipt: typeof AnswerSource
     tool.state.input.line !== receipt.line ||
     tool.state.content.length !== 1
   )
-    return
+    return undefined
   const part = tool.state.content[0]
   return part.type === "text" && hash(part.text) === receipt.line_hash ? part.text : undefined
 }

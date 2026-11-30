@@ -31,6 +31,8 @@ export const setup = Effect.fnUntraced(function* (input: {
   model: Model.Ref
   files: readonly { relativePath: string; content: string }[]
   prepare?: (directory: string) => Promise<void>
+  /** Open an isolated, caller-owned snapshot instead of a fresh in-memory database. */
+  databasePath?: string
   watcher?: Layer.Layer<Watcher.Service>
   /** Send to a receiver owned by the test using the production HTTP transport. */
   loopbackPort?: number
@@ -52,7 +54,7 @@ export const setup = Effect.fnUntraced(function* (input: {
       {
         password: "secret",
         app: { version: "test" },
-        database: { path: ":memory:" },
+        database: { path: input.databasePath ?? ":memory:" },
         events: { persist: true },
         config: { directory: path.join(temporary.path, "config"), project: true, content: "{}" },
         models: { fetch: false },

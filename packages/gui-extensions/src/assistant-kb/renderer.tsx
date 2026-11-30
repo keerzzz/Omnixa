@@ -36,31 +36,21 @@ const setup: Setup<typeof definition> = (ctx) => {
 
         const handle = ctx.dialogs.open(() => (
           <Dialog size="normal">
-            <div data-assistant-action-dialog="kb" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "16px" }}>
+            <div
+              data-assistant-action-dialog="kb"
+              style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "16px" }}
+            >
               <h3>Save to Knowledge Base</h3>
               <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
                 <span>Title</span>
-                <input
-                  type="text"
-                  value={title()}
-                  onInput={(e) => setTitle(e.currentTarget.value)}
-                />
+                <input type="text" value={title()} onInput={(e) => setTitle(e.currentTarget.value)} />
               </label>
               <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
                 <span>Content (personal scope)</span>
-                <textarea
-                  rows={5}
-                  value={content()}
-                  onInput={(e) => setContent(e.currentTarget.value)}
-                />
+                <textarea rows={5} value={content()} onInput={(e) => setContent(e.currentTarget.value)} />
               </label>
               <div style={{ display: "flex", "justify-content": "flex-end", gap: "8px" }}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  data-assistant-action-cancel="kb"
-                  onClick={() => handle.close()}
-                >
+                <Button type="button" variant="ghost" data-assistant-action-cancel="kb" onClick={() => handle.close()}>
                   Cancel
                 </Button>
                 <Button
