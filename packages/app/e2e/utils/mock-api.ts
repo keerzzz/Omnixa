@@ -13,6 +13,8 @@ import { SessionGoal } from "@omnixa/schema/session-goal"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
 import { PositiveInt } from "@omnixa/schema/schema"
 import { Schedule } from "@omnixa/schema/schedule"
+import { Notebook } from "@omnixa/schema/notebook"
+import { KBNote } from "@omnixa/schema/kb-note"
 import { Worktree } from "@omnixa/schema/worktree"
 import { ApiNotFoundError, CompositionResolveError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import {
@@ -338,6 +340,11 @@ const Group = HttpApiGroup.make("mock")
       error: [InvalidRequestError, ConflictError],
     }),
   )
+  .add(HttpApiEndpoint.get("notebook.list", "/notebook", { success: Schema.Array(Notebook.Info) }))
+  .add(HttpApiEndpoint.get("kb.list", "/kb", { success: Schema.Array(KBNote.Note) }))
+  .add(HttpApiEndpoint.get("kb.dangling", "/kb/dangling", { success: Schema.Array(KBNote.DanglingLink) }))
+  .add(HttpApiEndpoint.get("schedule.pending", "/schedule/pending", { success: Schema.Array(Schedule.Info) }))
+  .add(HttpApiEndpoint.get("delivery.recent", "/delivery/recent", { success: Schema.Array(Schedule.Delivery) }))
   .add(HttpApiEndpoint.get("memory.list", "/memory", { success: Json, error: TaskErrors }))
   .add(HttpApiEndpoint.get("memory.pending", "/memory/pending", { success: Json, error: TaskErrors }))
   .add(

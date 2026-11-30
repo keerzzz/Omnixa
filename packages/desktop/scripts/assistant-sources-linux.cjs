@@ -85,6 +85,7 @@ async function modelReceiver() {
 }
 
 async function launch() {
+  const started = performance.now()
   const app = await _electron.launch({
     executablePath: binary,
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--lang=en-US"],
@@ -93,7 +94,9 @@ async function launch() {
   })
   try {
     const materialPaths = []
+    let requests = 0
     app.context().on("request", (request) => {
+      if (/^https?:/.test(request.url())) requests++
       const path = new URL(request.url()).pathname
       if (/^\/(notebook|kb|memory|delivery|schedule)(?:\/|$)/.test(path) || path.endsWith("/answer-source"))
         materialPaths.push(path)
@@ -101,6 +104,7 @@ async function launch() {
     const page = await app.firstWindow({ timeout: 35000 })
     page.setDefaultTimeout(18000)
     await expect(page.locator("html")).toHaveAttribute("data-startup-covering", "false", { timeout: 45000 })
+    const launchToUncoveredMs = performance.now() - started
     const main = await app.evaluate(({ app }) => ({
       packaged: app.isPackaged,
       pid: process.pid,
@@ -140,6 +144,8 @@ async function launch() {
       page,
       api,
       materialPaths,
+      requests: () => requests,
+      launchToUncoveredMs,
       identity: { ...main, origin: new URL(url).origin, servicePID: info.pid, cliSHA256: hashes[0] },
     }
   } catch (error) {
@@ -216,7 +222,10 @@ async function readSources(desktop, fixture, stage) {
   const button = (name) => pane.getByRole("button", { name, exact: true })
   const draft = page.locator('[data-component="composer-editor"][contenteditable="true"]').first()
   const views = []
+  const passages = []
   const open = async (name, call, kind, expected) => {
+    const start = performance.now()
+    const requestCount = desktop.materialPaths.length
     const [response] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/answer-source")),
       button(name).press("Enter"),
@@ -245,13 +254,23 @@ async function readSources(desktop, fixture, stage) {
     const cache = response.headers()["cache-control"]
     assert.equal(response.status(), 200)
     assert.equal(cache, "no-store")
+    if (expected.status === "available") {
+      await expect(pane.locator("p")).toHaveText(expected.text)
+      passages.push({
+        kind,
+        clickToTextMs: performance.now() - start,
+        materialRequests: desktop.materialPaths.length - requestCount,
+      })
+    }
     views.push({ path: url.pathname, owner, status: response.status(), cache, data })
   }
   await expect(trigger).toBeVisible({ timeout: 30000 })
   if (stage === "initial") await draft.fill(draftText)
   await expect(draft).toHaveText(draftText)
+  const chooserStart = performance.now()
   await trigger.press("Enter")
   await expect(pane.getByRole("list").getByRole("button")).toHaveText([entrance, quote])
+  const chooserMs = performance.now() - chooserStart
   const answerRequests = () => desktop.materialPaths.filter((path) => path.endsWith("/answer-source")).length
   const beforePicking = answerRequests()
   assert.equal(beforePicking, 0)
@@ -294,6 +313,7 @@ async function readSources(desktop, fixture, stage) {
   assert.equal(answerRequests(), views.length)
   return {
     stage,
+    timing: { launchToUncoveredMs: desktop.launchToUncoveredMs, chooserMs, passages },
     identity: desktop.identity,
     windowWidth: await page.evaluate(() => innerWidth),
     draft: await draft.innerText(),
@@ -360,10 +380,17 @@ async function main() {
     desktop = await launch()
     const page = desktop.page
     await expect(page.getByText("Draft location", { exact: true })).toBeVisible({ timeout: 25000 })
+    const homeStart = performance.now()
+    const homeRequests = desktop.requests()
     await page.getByRole("button", { name: "Home", exact: true }).press("Enter")
     const modes = page.getByRole("navigation", { name: "Modes", exact: true })
     await modes.getByRole("button", { name: "Chat", exact: true }).press("Enter")
     await expect(page.locator('[data-component="home-workspace-grid"][data-mode="chat"]')).toBeVisible()
+    const homeTiming = {
+      navigateToChatMs: performance.now() - homeStart,
+      observedRequests: desktop.requests() - homeRequests,
+      materialRequests: desktop.materialPaths.length,
+    }
     const fixture = await seed(desktop.api, receiver)
     const callsAtAnswer = receiver.calls.length
     const chatMaterialPaths = [...desktop.materialPaths]
@@ -417,6 +444,7 @@ async function main() {
     assert.equal(modelCallsAfterAnswer, 0)
     const receipt = {
       passed: true,
+      homeTiming,
       isolation,
       ids: fixture,
       replacements,

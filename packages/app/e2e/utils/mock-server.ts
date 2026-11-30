@@ -682,7 +682,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
     // Production serves the UI and API from one origin; leave app assets to Vite.
     if (
       !url.pathname.startsWith("/api/") &&
-      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule)(?:\/|$)/.test(
+      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
       !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact\/apply)$/.test(
@@ -751,7 +751,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
   await page.context().route(/\/(?:prompt|skill|command|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact\/apply)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact\/apply)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -1729,6 +1729,11 @@ function mockHandlers(
           return undefined
         }),
       )
+      .handle("notebook.list", () => Effect.succeed([]))
+      .handle("kb.list", () => Effect.succeed([]))
+      .handle("kb.dangling", () => Effect.succeed([]))
+      .handle("schedule.pending", () => Effect.succeed([]))
+      .handle("delivery.recent", () => Effect.succeed([]))
       .handle("memory.list", () => memoryRead())
       .handle("memory.pending", () => memoryRead(true))
       .handle("memory.confirm", ({ params, query }) =>

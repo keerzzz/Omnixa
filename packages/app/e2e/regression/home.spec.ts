@@ -117,56 +117,46 @@ for (const copy of [
       },
     ]
 
-    const state = { unreadable: false, staleConflictOnce: true }
+    const state = { unreadable: false }
     const calls: string[] = []
-    await mockWorkspace(page, {
-      name: "Memory Consumer",
-      sessions: [{ id: "ses_memory_source", title: "Memory source", mode: "assistant" }],
-      memory,
-      onMemoryRead: () =>
-        state.unreadable ? new InvalidRequestError({ message: "Memory temporarily unavailable" }) : undefined,
-      onMemoryAction(action, id, body) {
-        calls.push(action)
-        const index = memory.findIndex((item) => item.id === id)
-        const item = index >= 0 ? memory[index] : undefined
+    const mount = (client: Page) =>
+      mockWorkspace(client, {
+        name: "Memory Consumer",
+        sessions: [{ id: "ses_memory_source", title: "Memory source", mode: "assistant" }],
+        memory,
+        onMemoryRead: () =>
+          state.unreadable ? new InvalidRequestError({ message: "Memory temporarily unavailable" }) : undefined,
+        onMemoryAction(action, id, body) {
+          calls.push(action)
+          const index = memory.findIndex((item) => item.id === id)
+          const item = index >= 0 ? memory[index] : undefined
 
-        if (!item) return new InvalidRequestError({ message: "Memory not found" })
+          if (!item) return new InvalidRequestError({ message: "Memory not found" })
 
-        if (action === "confirm" && id === "pm_first" && state.staleConflictOnce) {
-          state.staleConflictOnce = false
-          memory[index] = {
-            ...item,
-            content: "Prefer precise updates v2",
-            sensitivityLevel: "high",
-            revision: 2,
-            updatedAt: 2,
+          if (body?.expectedRevision !== undefined && body.expectedRevision !== item.revision) {
+            return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
           }
-          return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
-        }
 
-        if (body?.expectedRevision !== undefined && body.expectedRevision !== item.revision) {
-          return new ConflictError({ message: "Memory revision conflict", resource: "personal_memory" })
-        }
+          const nextRevision = (item.revision ?? 1) + 1
 
-        const nextRevision = (item.revision ?? 1) + 1
+          if (action === "confirm") {
+            state.unreadable = true
 
-        if (action === "confirm") {
-          state.unreadable = true
+            return { ...item, status: "confirmed", revision: nextRevision, updatedAt: 2 }
+          }
 
-          return { ...item, status: "confirmed", revision: nextRevision, updatedAt: 2 }
-        }
+          if (action === "reject") return { ...item, status: "rejected", revision: nextRevision, updatedAt: 3 }
 
-        if (action === "reject") return { ...item, status: "rejected", revision: nextRevision, updatedAt: 3 }
+          if (action === "remove") return { ...item, status: "deleted", revision: nextRevision, updatedAt: 4 }
 
-        if (action === "remove") return { ...item, status: "deleted", revision: nextRevision, updatedAt: 4 }
+          if (body && "content" in body && body.content !== undefined)
+            return { ...item, content: body.content, revision: nextRevision, updatedAt: 3 }
 
-        if (body && "content" in body && body.content !== undefined)
-          return { ...item, content: body.content, revision: nextRevision, updatedAt: 3 }
-
-        return new InvalidRequestError({ message: "Invalid edit" })
-      },
-      seed: { tabs: [], locale: copy.locale },
-    })
+          return new InvalidRequestError({ message: "Invalid edit" })
+        },
+        seed: { tabs: [], locale: copy.locale },
+      })
+    await mount(page)
     await page.goto("/")
     await page
       .getByRole("navigation", { name: copy.modes, exact: true })
@@ -176,8 +166,26 @@ for (const copy of [
     const first = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
     const second = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_second`, exact: true })
     await expect(first.getByText(memory[0].content, { exact: true })).toBeVisible()
+    // Both windows read v1. Only the other window edits it; the stale confirm must leave v2 pending.
+    const reviewer = await page.context().newPage()
+    await mount(reviewer)
+    await reviewer.goto("/")
+    await reviewer
+      .getByRole("navigation", { name: copy.modes, exact: true })
+      .getByRole("button", { name: copy.assistant, exact: true })
+      .click()
+    const otherInspector = reviewer.getByRole("region", { name: copy.memory, exact: true })
+    const otherItem = otherInspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
+    await expect(otherItem.getByText("Prefer precise updates 中文", { exact: true })).toBeVisible()
+    await otherItem.getByRole("button", { name: copy.edit, exact: true }).click()
+    await otherInspector.getByRole("textbox", { name: copy.content, exact: true }).fill("Prefer precise updates v2")
+    await otherInspector.getByRole("button", { name: copy.save, exact: true }).click()
+    await expect(otherItem.getByText("Prefer precise updates v2", { exact: true })).toBeVisible()
+    await expect(first.getByText("Prefer precise updates 中文", { exact: true })).toBeVisible()
     await first.getByRole("button", { name: copy.confirm, exact: true }).click()
     await expect(inspector.getByRole("alert")).toContainText("Memory revision conflict")
+    expect(memory[0]).toMatchObject({ status: "pending", revision: 2 })
+    await reviewer.close()
     await expect(first.getByText("Prefer precise updates v2", { exact: true })).toBeVisible()
     await first.getByRole("button", { name: copy.confirm, exact: true }).click()
     await expect(inspector.getByRole("alert")).toContainText("Memory temporarily unavailable")
@@ -200,7 +208,7 @@ for (const copy of [
     await page.screenshot({ path: testInfo.outputPath("memory-narrow.png") })
     await first.getByRole("button", { name: copy.source, exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_memory_source$/)
-    expect(calls).toEqual(["confirm", "confirm", "edit", "reject", "remove"])
+    expect(calls).toEqual(["edit", "confirm", "confirm", "edit", "reject", "remove"])
   })
 
   test(`MC09 Hub shows location-owned task progress and opens the actual owning Session (${copy.locale})`, async ({
