@@ -22,7 +22,7 @@ on:
         required: false
         type: string
       release_notes:
-        description: "Reviewed release notes for the draft body (optional; generated when empty)"
+        description: "Reviewed English and Chinese release notes (optional; generated alongside packaging when empty)"
         required: false
         type: string
       release_mode:
@@ -144,14 +144,26 @@ jobs:
           OMNIXA_BUMP: ${{ inputs.bump }}
           OMNIXA_VERSION: ${{ needs.guard.outputs.version }}
           OMNIXA_RELEASE_NOTES: ${{ inputs.release_notes }}
-          OMNIXA_RELEASE_NOTES_STRICT: "true"
           GH_REPO: ${{ github.repository }}
     outputs:
+      needs_notes: ${{ steps.version.outputs.needs_notes }}
       published: ${{ steps.version.outputs.published }}
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.version.outputs.release }}
       tag: ${{ steps.version.outputs.tag }}
       repo: ${{ steps.version.outputs.repo }}
+
+  notes:
+    needs: [guard, version]
+    if: always() && !cancelled() && needs.version.result == 'success' && needs.version.outputs.needs_notes == 'true'
+    uses: ./.github/workflows/release-notes.yml
+    permissions:
+      contents: write # Only the deterministic apply job writes the verified body.
+    with:
+      version: ${{ needs.version.outputs.version }}
+      source: ${{ needs.guard.outputs.sha }}
+    secrets:
+      GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY || secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
 
   build-cli:
     needs:
@@ -473,6 +485,7 @@ jobs:
 
   finalize-desktop-draft:
     needs:
+      - notes
       - guard
       - version
       - build-electron
@@ -522,7 +535,7 @@ jobs:
           LATEST_YML_DIR: /tmp/latest-yml
 
       - name: Verify same-run assets and optionally publish
-        run: bun script/desktop-release.ts "${{ needs.guard.outputs.mode == 'desktop-release' && 'publish' || 'verify' }}"
+        run: bun script/desktop-release.ts "${{ needs.guard.outputs.mode == 'desktop-release' && (needs.notes.result == 'success' || needs.notes.result == 'skipped') && 'publish' || 'verify' }}"
         env:
           GH_TOKEN: ${{ steps.committer.outputs.token }}
           GH_REPO: ${{ needs.version.outputs.repo }}

@@ -10,6 +10,8 @@ const directories: string[] = []
 const servers: Array<ReturnType<typeof Bun.serve>> = []
 const source = "a".repeat(40)
 const other = "b".repeat(40)
+const notes = "## English\n\n- Open `Studio` to save your work.\n\n## 中文\n\n- 打开 `Studio` 即可保存。"
+const copied = "## English\n\n- Open Studio.\n\n## 中文\n\n> 以下为提交清单。\n\n- Open Studio."
 // Mirrors the real lockfile shape: bun records each workspace manifest version here.
 const initialLock = [
   "{",
@@ -102,7 +104,7 @@ function release(overrides: Partial<Release.Published> = {}) {
     target_commitish: source,
     draft: true,
     prerelease: false,
-    body: "Release notes",
+    body: notes,
     assets: [],
     ...overrides,
   })
@@ -429,6 +431,79 @@ describe("automatic planning", () => {
 })
 
 describe("GitHub release lifecycle", () => {
+  test("bilingual release notes require corresponding translated prose, not just headings or identifiers", () => {
+    expect(Release.bilingualNotes(notes.replaceAll("\n", "\r\n"))).toBe(true)
+    expect(
+      Release.bilingualNotes(
+        notes + "\n\n**Thank you to 1 community contributor:**\n- @reader:\n  - Keep original title",
+      ),
+    ).toBe(true)
+    expect(Release.bilingualNotes("## English\nNo notable changes.\n## 中文\n无重要变更。")).toBe(true)
+    for (const body of [
+      null,
+      "## English\n## 中文",
+      copied,
+      notes + "\n- 第二条。",
+      notes + "\n## 中文\n重复",
+      notes.replace("打开 `Studio` 即可保存。", "Open `中文`"),
+      notes.replace("打开 `Studio` 即可保存。", "Open Studio. <!-- 已翻译 -->"),
+      notes.replace("Open `Studio` to save your work.", "打开 `Studio` 即可保存。"),
+    ])
+      expect(Release.bilingualNotes(body)).toBe(false)
+  })
+
+  test("a pending or copied release body cannot be published", async () => {
+    for (const body of [Release.pendingNotes, copied]) {
+      const client = github((url, request) => {
+        expect(request.method).toBe("GET")
+        if (url.pathname.includes("/git/ref/")) return new Response(null, { status: 404 })
+        return Response.json([release({ body })])
+      })
+      await expect(client.publish("0.0.3", source)).rejects.toThrow("bilingual")
+    }
+  })
+
+  test("notes repair validates the body and source, reads it back and is idempotent", async () => {
+    const state = { value: release({ body: null }), writes: 0 }
+    const client = github(async (url, request) => {
+      if (url.pathname.includes("/git/ref/")) return new Response(null, { status: 404 })
+      if (request.method === "GET") return Response.json([state.value])
+      expect(request.method).toBe("PATCH")
+      expect(url.pathname).toBe("/repos/owner/repo/releases/1")
+      expect(await request.json()).toEqual({ body: notes })
+      state.writes++
+      state.value = release({ body: notes.replaceAll("\n", "\r\n") })
+      return Response.json(state.value)
+    })
+    await expect(client.setNotes("0.0.3", source, copied)).rejects.toThrow("bilingual")
+    await expect(client.setNotes("0.0.3", other, notes)).rejects.toThrow("source")
+    await client.setNotes("0.0.3", source, notes)
+    await client.setNotes("0.0.3", source, notes)
+    expect(state.writes).toBe(1)
+  })
+
+  test("a successful PATCH without persisted notes is not a successful repair", async () => {
+    const client = github((url, request) => {
+      if (url.pathname.includes("/git/ref/")) return new Response(null, { status: 404 })
+      if (request.method === "PATCH") return Response.json(release({ body: notes }))
+      return Response.json([release({ body: Release.pendingNotes })])
+    })
+    await expect(client.setNotes("0.0.3", source, notes)).rejects.toThrow("readback")
+  })
+
+  test("packaging and notes start independently, and the final gate sees both", async () => {
+    const workflow = Bun.YAML.parse(
+      await Bun.file(new URL("../../../.github/workflows/publish.yml", import.meta.url)).text(),
+    )
+    expect(workflow).toMatchObject({
+      jobs: {
+        notes: { needs: ["guard", "version"], uses: "./.github/workflows/release-notes.yml" },
+        "build-cli": { needs: ["guard", "version"] },
+        "finalize-desktop-draft": { needs: expect.arrayContaining(["notes", "build-electron"]) },
+      },
+    })
+  })
+
   test("creating and retrying the same draft is idempotent", async () => {
     const state = { releases: Array<Release.Published>(), creates: 0 }
     const client = github(async (url, request) => {
@@ -443,7 +518,7 @@ describe("GitHub release lifecycle", () => {
       }
       return Response.json(state.releases)
     })
-    expect((await client.draft("0.0.3", source, "notes"))?.draft).toBe(true)
+    expect((await client.draft("0.0.3", source, notes))?.draft).toBe(true)
     expect((await client.draft("0.0.3", source, "different notes"))?.id).toBe(1)
     expect(state.creates).toBe(1)
   })
@@ -454,7 +529,7 @@ describe("GitHub release lifecycle", () => {
       if (request.method === "POST") return Response.json(release())
       return Response.json([])
     })
-    expect((await client.draft("0.0.3", source, "notes"))?.id).toBe(1)
+    expect((await client.draft("0.0.3", source, notes))?.id).toBe(1)
   })
 
   test("published releases are a no-op only when the immutable source matches", async () => {
