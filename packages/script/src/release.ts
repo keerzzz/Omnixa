@@ -116,6 +116,35 @@ export function json<T>(schema: Schema.Decoder<T>, text: string, context: string
   return decode(schema, decode(Schema.fromJsonString(Schema.Unknown), text, `${context} JSON`), context)
 }
 
+// Private draft only: never present an English commit list as its own translation.
+export const pendingNotes = "Release notes pending / 发布说明待补全。"
+
+export function bilingualNotes(body: string | null) {
+  const sections = (body ?? "")
+    .replaceAll("\r\n", "\n")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim()
+    .split(/^##[ \t]+(.+?)[ \t]*$/m)
+  if (sections.length !== 5 || sections[0] || sections[1] !== "English" || sections[3] !== "中文") return false
+  const entries = (section: string) => {
+    // The shared contributor credits retain the original titles and handles in either locale.
+    const text = section
+      .split(/^\*\*Thank you to \d+ community contributors?:\*\*[ \t]*$/m, 1)[0]
+      .replace(/^(?:#{1,6}[ \t]|>).*$/gm, "")
+      .replace(/`[^`]*`|https?:\/\/[^\s)]+|@[a-z\d-]+/gi, "")
+      .trim()
+    const rows = text.split(/^[ \t]*[-*][ \t]+/m)
+    return rows.length === 1 ? (text ? [text] : []) : rows.slice(1).map((row) => row.trim())
+  }
+  const en = entries(sections[2])
+  const zh = entries(sections[4])
+  return (
+    en.length > 0 &&
+    en.length === zh.length &&
+    en.every((row, i) => /[a-z]{2}/i.test(row) && /\p{Script=Han}/u.test(zh[i]) && row !== zh[i])
+  )
+}
+
 export function version(value: string) {
   if (semver.valid(value) !== value || semver.prerelease(value)) {
     throw new Failure({ reason: "A desktop release requires an exact stable semver" })
@@ -509,6 +538,8 @@ export class GitHub {
       return existing
     }
     if (!notes?.trim()) return undefined
+    if (notes !== pendingNotes && !bilingualNotes(notes))
+      throw new Failure({ reason: "Expected bilingual release notes with matching English and Chinese entries" })
     const release = decode(
       Published,
       await this.request(`/repos/${this.repo}/releases`, "POST", {
@@ -526,10 +557,26 @@ export class GitHub {
     return release
   }
 
+  async setNotes(target: string, source: string, notes: string) {
+    if (!bilingualNotes(notes))
+      throw new Failure({ reason: "Expected bilingual release notes with matching English and Chinese entries" })
+    const release = await this.draft(target, source)
+    if (!release) throw new Failure({ reason: "Release not found" })
+    const expected = notes.replaceAll("\r\n", "\n").trim()
+    if (release.body?.replaceAll("\r\n", "\n").trim() === expected) return release
+    await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", { body: expected })
+    const actual = await this.draft(target, source)
+    if (actual?.id !== release.id || actual.body?.replaceAll("\r\n", "\n").trim() !== expected)
+      throw new Failure({ reason: "Release notes readback did not match the submitted text" })
+    return actual
+  }
+
   async publish(target: string, source: string) {
     const release = await this.draft(target, source)
     if (!release) throw new Failure({ reason: "Desktop draft is missing" })
     if (!release.draft) return release
+    if (!bilingualNotes(release.body))
+      throw new Failure({ reason: "Cannot publish without verified bilingual release notes" })
     const latest = await this.latest()
     if (latest && semver.gte(latest.tag_name.slice(1), target))
       throw new Failure({ reason: "Refusing to replace latest with an older or conflicting release" })
@@ -627,7 +674,7 @@ export async function automatic(root: string, github: GitHub, input: Plan, autom
     return new Plan({
       ...input,
       mode: "skip",
-      reason: `root version ${pkg.version} is ahead of the latest release ${latest.tag_name.slice(1)}; publish or reconcile it before the next release`,
+      reason: `root version ${pkg.version} is ahead of the latest release ${latest.tag_name.slice(1)}; finish the existing candidate or run publish in desktop-draft mode on a verified main with explicit version ${pkg.version}`,
     })
   if (pkg.version !== latest.tag_name.slice(1))
     throw new Failure({ reason: "Root version is behind the latest release" })

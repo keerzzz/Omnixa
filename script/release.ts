@@ -2,6 +2,7 @@
 
 import { $ } from "bun"
 import { Omnixa } from "@omnixa/client"
+import { Release } from "@omnixa/script/release"
 import { Service } from "@omnixa/client/service"
 import { rm } from "fs/promises"
 import path from "path"
@@ -92,7 +93,8 @@ const document = await Bun.file(review).text()
 const notes = document.match(/<!-- changelog:start -->\s*([\s\S]*?)\s*<!-- changelog:end -->/)
 if (!notes) throw new Error("Release review is missing its changelog markers")
 const releaseNotes = notes[1].trim()
-if (!releaseNotes) throw new Error("Release review has no changelog")
+if (!Release.bilingualNotes(releaseNotes))
+  throw new Error("Release review needs matching English and Chinese release notes")
 await Bun.write(changelog, `${releaseNotes}\n`)
 
 const answer = prompt(`Trigger the ${version} release? [y/N]`)
@@ -197,8 +199,9 @@ sections. For example:
   mistake. ([#123](https://github.com/keerzzz/Omnixa/pull/123))
 
 Every highlight must also appear in the detailed sections that follow. Use "###" for Highlights and each release section,
-"####" for Improvements and Bug fixes, and never use "#" or "##" headings in the changelog, since each release is filed
-under its own "##" heading.
+"####" for Improvements and Bug fixes. Inside the changelog markers write "## English" followed by "## 中文".
+Write equivalent entries in the same order, with translated headings and complete Simplified Chinese prose.
+Keep identifiers, links and contributor handles unchanged.
 
 Put the complete editable changelog between these markers, which must each appear exactly once outside code fences:
 

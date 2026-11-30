@@ -29,12 +29,18 @@ async function main() {
       process.env.OMNIXA_RELEASE_BOT ?? "",
     )
     console.log(JSON.stringify(plan))
+    if (process.env.GITHUB_STEP_SUMMARY)
+      await Bun.write(process.env.GITHUB_STEP_SUMMARY, `### Desktop release: ${plan.mode}\n\n${plan.reason}\n`)
     if (process.env.GITHUB_OUTPUT)
       await Bun.write(process.env.GITHUB_OUTPUT, `mode=${plan.mode}\nsha=${plan.sha}\nversion=${plan.version}\n`)
     return
   }
   const source = Release.sha(required("OMNIXA_RELEASE_SHA"))
   const version = Release.version(required("OMNIXA_VERSION"))
+  if (command === "apply-notes") {
+    await github.setNotes(version, source, await Bun.file(required("OMNIXA_NOTES_FILE")).text())
+    return
+  }
   if ((await $`git rev-parse HEAD`.quiet().text()).trim() !== source)
     throw new Release.Failure({ reason: "Release checkout does not match its pinned source SHA" })
   if (command === "prepare") {
@@ -56,6 +62,8 @@ async function main() {
     release.assets,
   )
   console.log(`Verified ${result.platforms} targets and ${result.assets} release assets`)
+  if (!Release.bilingualNotes(release.body))
+    throw new Release.Failure({ reason: "Assets verified; draft retained until bilingual release notes are ready" })
   if (command === "publish") {
     if (process.env.OMNIXA_DESKTOP_AUTOMATION !== "publish")
       throw new Release.Failure({ reason: "Automatic public releases are not enabled" })

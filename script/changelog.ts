@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 
+import { $ } from "bun"
+import { Release } from "@omnixa/script/release"
 import { rm } from "fs/promises"
 import path from "path"
 import { parseArgs } from "util"
@@ -12,6 +14,7 @@ const { values, positionals } = parseArgs({
     from: { type: "string", short: "f" },
     to: { type: "string", short: "t" },
     model: { type: "string" },
+    "text-only": { type: "boolean" },
     variant: { type: "string", default: "low" },
     quiet: { type: "boolean", default: false },
     print: { type: "boolean", default: false },
@@ -34,6 +37,7 @@ Options:
   -f, --from <version>   Starting version (default: latest non-draft GitHub release)
   -t, --to <ref>         Ending ref (default: HEAD)
       --model <name>     Model in provider/model or provider/model#variant form
+      --text-only       Translate a pinned commit range without an agent or tools (CI)
       --variant <name>   Variant for a model without #variant (default: low)
       --quiet            Suppress omnixa command output unless it fails
       --print            Print the generated UPCOMING_CHANGELOG.md after success
@@ -65,6 +69,23 @@ if (inputExit !== 0) {
   process.exit(inputExit)
 }
 
+if (values["text-only"]) {
+  const id = values.model?.match(/^google\/([a-zA-Z0-9._-]+)$/)?.[1]
+  if (!id || !process.env.GOOGLE_GENERATIVE_AI_API_KEY)
+    throw new Error("A configured Google model and API key are required, or supply reviewed notes")
+  const range = `${Release.sha(values.from ?? "")}..${Release.sha(values.to ?? "")}`
+  const { configure } = await import("@omnixa/ai/providers/google")
+  const { translatedNotes } = await import("./translate-release-notes")
+  const commits = await $`git -C ${root} log --first-parent --format=%s%n%b ${range} --`.quiet().text()
+  const text = await translatedNotes(
+    configure({ apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY }).model(id),
+    input,
+    commits,
+  )
+  await Bun.write(file, text + "\n")
+  if (values.print) process.stdout.write(text + "\n")
+  process.exit(0)
+}
 const template = await Bun.file(path.join(root, ".omnixa/command/changelog.md")).text()
 const marker = "!`bun script/raw-changelog.ts $ARGUMENTS`"
 if (!template.includes(marker)) throw new Error("Changelog template is missing its structured input marker")

@@ -1,6 +1,17 @@
 name: release-notes
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      source:
+        required: true
+        type: string
+    secrets:
+      GOOGLE_GENERATIVE_AI_API_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -12,7 +23,11 @@ on:
         required: true
         type: string
       from:
-        description: "Optional starting version; defaults to the latest published release"
+        description: "Optional starting version; defaults to the preceding stable release"
+        required: false
+        type: string
+      release_notes:
+        description: "Reviewed bilingual Markdown; skips model generation when supplied"
         required: false
         type: string
 
@@ -25,6 +40,9 @@ permissions:
 
 jobs:
   generate:
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      source: ${{ steps.range.outputs.source }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -32,48 +50,56 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          ref: ${{ inputs.source }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-bun
         with:
           install-flags: --frozen-lockfile
+      - name: Resolve release source on the trusted main history
+        id: range
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          sha=$(git rev-parse --verify --end-of-options "$SOURCE^{commit}")
+          git merge-base --is-ancestor "$sha" HEAD
+          echo "source=$sha" >> "$GITHUB_OUTPUT"
+      - name: Use reviewed notes
+        if: inputs.release_notes != ''
+        env:
+          NOTES: ${{ inputs.release_notes }}
+        run: printf '%s\n' "$NOTES" > UPCOMING_CHANGELOG.md
       - name: Generate bilingual release notes
+        if: inputs.release_notes == ''
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY || secrets.GEMINI_API_KEY || secrets.GOOGLE_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
           AI_MODEL: ${{ vars.AI_ROBOT_MODEL || 'google/gemini-3.8-flash' }}
-          SOURCE: ${{ inputs.source }}
+          SOURCE: ${{ steps.range.outputs.source }}
           FROM: ${{ inputs.from }}
-          OMNIXA_DISABLE_PROJECT_CONFIG: "true"
-          OMNIXA_CONFIG_CONTENT: |
-            {
-              "permission": {
-                "bash": {
-                  "*": "deny",
-                  "git show*": "allow",
-                  "git diff*": "allow"
-                },
-                "edit": {
-                  "*": "allow"
-                },
-                "webfetch": "deny"
-              }
-            }
         run: |
-          if [ -z "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
-            echo "::error::No Google API key is configured for release notes."
-            exit 1
+          set -euo pipefail
+          if [[ -z "$FROM" ]]; then
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/stable-tags"
+            while IFS= read -r tag; do
+              [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+              if grep -Fxq -- "$tag" "$RUNNER_TEMP/stable-tags"; then
+                FROM=$tag
+                break
+              fi
+            done < <(git tag --merged "$SOURCE^" --sort=-version:refname --list 'v*')
           fi
-
-          ARGS=(--to "$SOURCE" --model "$AI_MODEL")
-          if [ -n "$FROM" ]; then ARGS+=(--from "$FROM"); fi
-          bun script/changelog.ts "${ARGS[@]}"
-          test -s UPCOMING_CHANGELOG.md
-          grep -Eq '^## English[[:space:]]*$' UPCOMING_CHANGELOG.md
-          grep -Eq '^## 中文[[:space:]]*$' UPCOMING_CHANGELOG.md
+          test -n "$FROM"
+          if [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then FROM="v$FROM"; fi
+          base=$(git rev-parse --verify --end-of-options "${FROM}^{commit}")
+          test "$base" != "$SOURCE"
+          git merge-base --is-ancestor "$base" "$SOURCE"
+          bun script/changelog.ts --text-only --from "$base" --to "$SOURCE" --model "$AI_MODEL"
+      - name: Verify English and Chinese entries
+        run: |
+          bun -e 'import { Release } from "@omnixa/script/release"; if (!Release.bilingualNotes(await Bun.file("UPCOMING_CHANGELOG.md").text())) throw Error("Expected matching English and Chinese release notes")'
       - name: Upload release notes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -87,6 +113,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
       - name: Download generated release notes
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -96,16 +127,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          tag="v$VERSION"
-          release_id=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .id")
-          if [ -z "$release_id" ]; then
-            echo "::error::Release $tag was not found."
-            exit 1
-          fi
-          jq -n --rawfile body /tmp/release-notes/UPCOMING_CHANGELOG.md '{body: $body}' > /tmp/release-notes-payload.json
-          gh api --method PATCH "repos/$GH_REPO/releases/$release_id" --input /tmp/release-notes-payload.json > /dev/null
-          body=$(gh api "repos/$GH_REPO/releases/$release_id" --jq .body)
-          printf '%s\n' "$body" | grep -Eq '^## English[[:space:]]*$'
-          printf '%s\n' "$body" | grep -Eq '^## 中文[[:space:]]*$'
+          OMNIXA_VERSION: ${{ inputs.version }}
+          OMNIXA_RELEASE_SHA: ${{ needs.generate.outputs.source }}
+          OMNIXA_NOTES_FILE: /tmp/release-notes/UPCOMING_CHANGELOG.md
+        run: bun script/desktop-release.ts apply-notes
