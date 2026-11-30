@@ -693,13 +693,18 @@ export const reconcile = Effect.fn("SessionStep.reconcile")(function* (
       const metadata = tool.state.status === "running" ? tool.state.metadata : undefined
       const childID =
         tool.name === "subagent" && typeof metadata?.sessionID === "string" ? metadata.sessionID : undefined
+      const interrupted = `Tool execution interrupted: ${tool.name}`
       yield* bus.publish(SessionEvent.Tool.Failed, {
         sessionID,
         assistantMessageID: message.id,
         id: tool.id,
         error: {
           type: "aborted",
-          message: `Tool execution interrupted: ${tool.name}${childID ? ` (sessionID: ${childID})` : ""}`,
+          message: childID
+            ? `${interrupted} (sessionID: ${childID})`
+            : tool.state.status === "running" && !tool.executed
+              ? `${interrupted}. The outcome is unknown; verify any side effects before retrying.`
+              : interrupted,
         },
         ...(metadata && Object.keys(metadata).length > 0 ? { metadata } : {}),
         executed: tool.executed === true,

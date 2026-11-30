@@ -305,13 +305,15 @@ const layer = Layer.effect(
             )
       if (frozenSkills !== undefined && Result.isFailure(frozenSkills)) return yield* frozenSkills.failure
       const liveMeta = frozen === undefined && coordination.available && agent.info.system !== undefined
-      const liveSkills = liveMeta ? yield* skills.list() : undefined
+      const tools = yield* registry.snapshot(permissions, include)
+      const hasSkill = tools.catalog.some((tool) => tool.name === "skill")
+      const liveSkills = liveMeta && hasSkill ? yield* skills.list() : undefined
       const loaded = yield* Effect.all(
         {
-          tools: registry.snapshot(permissions, include),
           builtins: builtins.load(),
           discovery: discovery.load(),
-          skills: skillInstructions.load(permissions, frozenSkills === undefined ? liveSkills : frozenSkills.success),
+          // An empty observation publishes a removal; omitting the source would retain stale guidance.
+          skills: skillInstructions.load(permissions, hasSkill ? (frozenSkills?.success ?? liveSkills) : []),
           references: referenceInstructions.load(),
           mcp: frozen === undefined ? mcpInstructions.load(permissions) : Effect.succeed(Instructions.empty),
           entries: entries.load(sessionID),
@@ -319,7 +321,7 @@ const layer = Layer.effect(
         { concurrency: "unbounded" },
       )
       if (frozen && capture) {
-        if (capture.revision !== loaded.tools.revision)
+        if (capture.revision !== tools.revision)
           return yield* new SessionComposition.DependencyMissingError({
             sessionID,
             reason: "tool_runtime_revision_mismatch",
@@ -327,7 +329,7 @@ const layer = Layer.effect(
           })
         const validation = CompositionDigest.validateCurrentTools(
           frozen.snapshot.data.tools,
-          loaded.tools.catalog,
+          tools.catalog,
           placement,
           app.version,
           false,
@@ -342,16 +344,14 @@ const layer = Layer.effect(
                 ? yield* agents.list()
                 : (frozen.snapshot.data.executors ?? []).map((executor) => executor.info),
               permissions,
-              loaded.tools.catalog
-                .filter((tool) => tool.name === "task" || tool.name === "subagent")
-                .map((tool) => tool.name),
+              tools.catalog.filter((tool) => tool.name === "task" || tool.name === "subagent").map((tool) => tool.name),
               session.mode,
             )
           : undefined
       // Definition inventories belong to on-demand discovery, not every request.
       const assets = liveMeta
         ? [
-            ...(loaded.tools.catalog.some((tool) => tool.name === "list_assets")
+            ...(tools.catalog.some((tool) => tool.name === "list_assets")
               ? [
                   {
                     kind: "Asset catalogs",
@@ -359,7 +359,7 @@ const layer = Layer.effect(
                   },
                 ]
               : []),
-            ...(loaded.tools.catalog.some((tool) => tool.name === "skill")
+            ...(hasSkill
               ? Skill.available(liveSkills ?? [], permissions).map((skill) => ({
                   kind: "Registered skills",
                   name: JSON.stringify({
@@ -397,7 +397,7 @@ const layer = Layer.effect(
                                 description: executor.info.description ?? "",
                               })),
                           ),
-                          loaded.tools.catalog.some((tool) => tool.name === "skill")
+                          hasSkill
                             ? Skill.available(frozenSkills?.success ?? [], permissions).map((skill) => ({
                                 kind: "skill",
                                 name: skill.name,
@@ -412,7 +412,7 @@ const layer = Layer.effect(
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
         instructions: Instructions.combine([
-          CodeModeInstructions.make(loaded.tools.codeModeCatalog),
+          CodeModeInstructions.make(tools.codeModeCatalog),
           loaded.mcp,
           loaded.references,
           loaded.skills,
@@ -423,12 +423,12 @@ const layer = Layer.effect(
           loaded.entries,
         ]),
         tools: coordination.available
-          ? loaded.tools
+          ? tools
           : {
-              ...loaded.tools,
-              definitions: loaded.tools.definitions.map((tool) => {
+              ...tools,
+              definitions: tools.definitions.map((tool) => {
                 if (tool.name !== "task") return tool
-                const producer = loaded.tools.catalog.find((entry) => entry.name === tool.name)?.producer
+                const producer = tools.catalog.find((entry) => entry.name === tool.name)?.producer
                 if (producer && producer.id !== "omnixa.tool.task") return tool
                 const properties = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(
                   tool.inputSchema.properties,

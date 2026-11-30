@@ -50,6 +50,58 @@ async function select(root: string, event: object, name = "pull_request") {
   ).trim()
 }
 
+test("editing a PR cannot create a newer suite in the required product workflow", async () => {
+  const file = (name: string) => Bun.file(path.join(import.meta.dir, "../../../.github/workflows", name)).text()
+  const product = Bun.YAML.parse(await file("ci.yml"))
+  expect(product).toMatchObject({
+    on: { pull_request: { types: ["opened", "synchronize", "reopened", "ready_for_review"] }, workflow_call: null },
+    jobs: {
+      "unit-linux": { name: "unit (linux)" },
+      "unit-windows": { name: "unit (windows)" },
+      "e2e-linux": { name: "e2e (linux)" },
+      "e2e-windows": { name: "e2e (windows)" },
+      "lint-test-typecheck": { name: "Lint, Test, and Typecheck", if: "always()" },
+    },
+  })
+  const edits = Bun.YAML.parse(await file("pr-edit-ci.yml"))
+  expect(edits).toMatchObject({
+    on: { pull_request: { types: ["edited"] } },
+    permissions: { contents: "read" },
+    jobs: {
+      scope: { uses: "./.github/workflows/ci-scope.yml" },
+      full: { uses: "./.github/workflows/ci.yml", if: "needs.scope.outputs.lane == 'full'" },
+    },
+  })
+  expect(edits).not.toHaveProperty("on.pull_request_target")
+  expect(edits).not.toHaveProperty("jobs.full.secrets")
+  expect(edits).toHaveProperty("run-name", expect.stringContaining("${{ github.event.pull_request.updated_at }}"))
+  const standards = Bun.YAML.parse(await file("pr-standards.yml"))
+  expect(standards).toMatchObject({
+    on: { pull_request_target: { types: expect.arrayContaining(["edited", "reopened"]) } },
+    jobs: {
+      "edit-coverage": {
+        if: "github.event.action == 'edited'",
+        permissions: { actions: "read", contents: "read", "pull-requests": "read" },
+        steps: expect.arrayContaining([
+          expect.objectContaining({
+            with: expect.objectContaining({ ref: "${{ github.workflow_sha }}", "persist-credentials": false }),
+          }),
+        ]),
+      },
+      "check-compliance": {
+        if: "always()",
+        needs: "edit-coverage",
+        steps: expect.arrayContaining([
+          expect.objectContaining({
+            if: "github.event.action == 'edited' && needs.edit-coverage.result != 'success'",
+            run: "exit 1",
+          }),
+        ]),
+      },
+    },
+  })
+})
+
 test("only edits limited to the PR title and body leave existing product checks alone", async () => {
   const root = await repository()
   const pr = { head: { ref: "topic" } }
@@ -81,6 +133,7 @@ test("a README-only merge preview is bound to its actual base and head; pushes a
     await select(root, { ...event, pull_request: { ...pr, head: { ...pr.head, ref: "release-candidate" } } }),
   ).toBe("lane=full")
   for (const name of ["push", "workflow_dispatch"]) expect(await select(root, event, name)).toBe("lane=full")
+  expect(await select(root, { ...event, action: "reopened" })).toBe("lane=full")
   expect(await select(root, { ...event, action: "unknown" })).toBe("lane=full")
 })
 

@@ -6,17 +6,17 @@ on:
       - dev
       - main
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  # Preserve branch pushes for release consumers. An edit must not cancel a code run.
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' || (github.event.action == 'edited' && !github.event.changes.base && github.head_ref != 'release-candidate')) && github.run_id || github.event.pull_request.number || github.ref }}
+  # Reusable calls use the caller's workflow name; an edit never cancels native product CI.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  checks: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -26,7 +26,7 @@ jobs:
     uses: ./.github/workflows/ci-scope.yml
 
   quality:
-    name: ${{ needs.scope.outputs.prefix }}typecheck
+    name: typecheck
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-latest
@@ -62,7 +62,7 @@ jobs:
 
   # Fixed job names also exist when the platform tests are not applicable.
   unit-linux:
-    name: ${{ needs.scope.outputs.prefix }}unit (linux)
+    name: unit (linux)
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-latest
@@ -161,7 +161,7 @@ jobs:
         run: bun run check:generated
 
   unit-windows:
-    name: ${{ needs.scope.outputs.prefix }}unit (windows)
+    name: unit (windows)
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: windows-latest
@@ -169,7 +169,7 @@ jobs:
     steps: *unit-steps
 
   e2e-linux:
-    name: ${{ needs.scope.outputs.prefix }}e2e (linux)
+    name: e2e (linux)
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
@@ -312,7 +312,7 @@ jobs:
             packages/app/component-tests/playwright-report
 
   e2e-windows:
-    name: ${{ needs.scope.outputs.prefix }}e2e (windows)
+    name: e2e (windows)
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: windows-latest
@@ -321,9 +321,9 @@ jobs:
     steps: *e2e-steps
 
   lint-test-typecheck:
-    name: ${{ needs.scope.outputs.prefix }}Lint, Test, and Typecheck
+    name: Lint, Test, and Typecheck
     needs: [scope, quality, unit-linux, unit-windows, e2e-linux, e2e-windows]
-    if: always() && needs.scope.outputs.lane != 'metadata'
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Verify CI results

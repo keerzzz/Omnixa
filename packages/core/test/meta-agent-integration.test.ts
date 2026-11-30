@@ -296,10 +296,83 @@ const metaSetup = (
     }
   })
 
+effectTest.live("carries skill withdrawal and restoration through a Build → Meta → Build switch", () =>
+  Effect.gen(function* () {
+    const f = yield* metaSetup(Agent.ID.make("build"), false, Agent.ID.make("build"))
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const skills = yield* Skill.Service
+      const registry = yield* Tool.Service
+      const agents = yield* Agent.Service
+      yield* skills.transform((editor) =>
+        editor.add(
+          Skill.Info.make({
+            id: Skill.ID.make("switch-skill"),
+            name: Skill.Name.make("Switch skill"),
+            description: "Role switch fixture",
+            path: AbsolutePath.make(`${f.root.location.directory}/SKILL.md`),
+            content: "Explicit body",
+          }),
+        ),
+      )
+      yield* registry.transform((editor) =>
+        editor.update("skill", (tool) => {
+          tool.options = { ...tool.options, codemode: true }
+        }),
+      )
+      yield* agents.transform((editor) => {
+        for (const name of ["build", "meta"])
+          editor.update(Agent.ID.make(name), (agent) => {
+            agent.permissions.push(
+              { action: "skill", resource: "*", effect: "allow" },
+              { action: "execute", resource: "*", effect: name === "build" ? "allow" : "deny" },
+            )
+          })
+      })
+    }).pipe(Effect.provide(locations.get(f.root.location)))
+    for (const agent of ["build", "meta", "build"]) {
+      if ((yield* f.sessions.get(f.root.id)).agent !== agent)
+        yield* f.sessions.switchAgent({ sessionID: f.root.id, agent: Agent.ID.make(agent), model: f.metaModel })
+      yield* f.llm.push(TestLLM.text("Ready", agent))
+      yield* f.sessions.prompt({ sessionID: f.root.id, text: "Report readiness" })
+      yield* f.runs.awaitIdle(f.root.id)
+      const request = (yield* f.llm.requests()).at(-1)!
+      expect(request.tools.some((tool) => tool.name === "execute")).toBe(agent === "build")
+      expect(request.system.map((part) => part.text).join("\n")).toContain("<id>switch-skill</id>") // retained epoch baseline
+      if (agent === "meta")
+        expect(request.messages.flatMap((m) => m.content)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: "text",
+              text: expect.stringContaining("Skill guidance is no longer available"),
+            }),
+          ]),
+        )
+    }
+    const changes = (yield* f.sessions.messages({ sessionID: f.root.id, order: "asc" })).flatMap((m) =>
+      m.type === "system" ? [m.text] : [],
+    )
+    expect(changes.filter((text) => text.includes("Skill guidance is no longer available"))).toHaveLength(1)
+    expect(changes.at(-1)).toContain("<id>switch-skill</id>")
+  }),
+)
+
 effectTest.live("Meta requests carry current task state instead of stale completion counts", () =>
   Effect.gen(function* () {
     const fixture = yield* metaSetup()
     const tasks = yield* SessionTask.Service
+    yield* fixture.llm.push(TestLLM.text("No task count observed", "task-snapshot-empty"))
+    yield* fixture.sessions.prompt({ sessionID: fixture.root.id, text: "Report current progress" })
+    yield* fixture.runs.awaitIdle(fixture.root.id)
+    const empty = (yield* fixture.llm.requests()).at(-1)!
+    expect(empty.system.map((part) => part.text).join("\n")).toContain(
+      "If the snapshot is absent, do not infer task counts or completion.",
+    )
+    expect(
+      empty.messages
+        .flatMap((message) => message.content)
+        .some((part) => part.type === "text" && part.text.startsWith("<session_task_snapshot>")),
+    ).toBe(false)
     const plan = yield* tasks.append({
       sessionID: fixture.root.id,
       tasks: Array.from({ length: 6 }, (_, index) => ({

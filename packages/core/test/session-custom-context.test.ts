@@ -42,10 +42,11 @@ import { InstructionBlobTable, SessionCompositionSnapshotTable, SessionTable } f
 import { SessionStore } from "../src/session/store"
 import { Skill } from "../src/skill"
 import { Tool } from "../src/tool"
+import { SkillTool } from "../src/tool/plugin/skill"
 import { McpTool } from "../src/tool/mcp"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
-import { readInitial } from "./lib/instructions"
+import { readInitial, readUpdate } from "./lib/instructions"
 import { withCustomMode, withCustomModeEnabled } from "./lib/product-mode"
 
 withCustomModeEnabled()
@@ -264,6 +265,14 @@ const setup = Effect.gen(function* () {
     )
   })
   yield* registry.transform((editor) => {
+    editor.add({
+      name: SkillTool.name,
+      description: SkillTool.description,
+      input: SkillTool.Input,
+      output: SkillTool.Output,
+      options: { codemode: false },
+      execute: () => Effect.die(new Error("Selection must not execute the skill loader")),
+    })
     ;["read", "write"].forEach((name) =>
       editor.add({
         name,
@@ -544,11 +553,21 @@ describe("SessionContext effective Meta directory", () => {
       expect(selected.agent.info.system).toContain("Registered skills")
       expect(selected.agent.info.system).toContain('"id":"live-only"')
       expect(selected.agent.info.system).not.toContain("Live-only skill body.")
-      expect((yield* readInitial(selected.instructions)).text).toContain("Live-only skill guidance.")
-      yield* registry.transform((editor) => editor.remove("skill"))
+      const initial = yield* readInitial(selected.instructions)
+      expect(initial.text).toContain("Live-only skill guidance.")
+      const removal = yield* registry.transform((editor) => editor.remove("skill"))
       const withoutCallable = yield* context.select(liveSessionID)
       expect(withoutCallable.agent.info.system).not.toContain('"id":"live-only"')
-      expect((yield* readInitial(withoutCallable.instructions)).text).toContain("Live-only skill guidance.")
+      expect(withoutCallable.tools.catalog.some((tool) => tool.name === "skill")).toBe(false)
+      expect((yield* readInitial(withoutCallable.instructions)).text).not.toContain("<available_skills>")
+      const removed = yield* readUpdate(withoutCallable.instructions, initial)
+      expect(removed.text).toContain("no longer available")
+      expect(removed.values).not.toHaveProperty("core/skill-guidance")
+      expect((yield* readUpdate(withoutCallable.instructions, removed)).changed).toBe(false)
+      yield* removal.dispose
+      const restored = yield* context.select(liveSessionID)
+      expect(restored.tools.definitions.some((tool) => tool.name === "skill")).toBe(true)
+      expect((yield* readUpdate(restored.instructions, removed)).text).toContain("Live-only skill guidance.")
       yield* agents.transform((editor) =>
         editor.update(Agent.ID.make("meta"), (agent) => {
           agent.permissions = [{ action: "*", resource: "*", effect: "deny" }]
@@ -868,7 +887,7 @@ describe("SessionContext custom snapshots", () => {
       const before = yield* compositions.get(rootID)
       const selected = yield* context.select(rootID)
       expect(selected.agent.info).toEqual(info)
-      expect(selected.tools.definitions.map((tool) => tool.name)).toEqual(["read"])
+      expect(selected.tools.definitions.map((tool) => tool.name)).toEqual(["read", "skill"])
       yield* initialize(selected)
       const loaded = yield* context.load(selected)
       const transcript = SessionModelRequest.baseTranscript({ ...loaded, agent: loaded.agent.info })
@@ -1124,7 +1143,7 @@ describe("SessionContext custom snapshots", () => {
 
       const selected = yield* context.select(coderSessionID)
       expect(selected.agent.info).toEqual(frozenCoder)
-      expect(selected.tools.definitions.map((tool) => tool.name)).toEqual(["read"])
+      expect(selected.tools.definitions.map((tool) => tool.name)).toEqual(["read", "skill"])
       const initial = yield* readInitial(selected.instructions)
       expect(initial.text).toContain("Coder-only instruction.")
       expect(initial.text).toContain("Frozen coder system.")
