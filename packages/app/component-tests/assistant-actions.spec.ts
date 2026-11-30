@@ -8,8 +8,9 @@ const modules = {
   builtins: source("../../gui-extensions/src/renderer.ts"),
 }
 
-story.beforeEach(async ({ mount }) => {
-  await mount("ui-line-comment--editor")
+story.beforeEach(async ({ page }) => {
+  await page.goto(source("./assistant-host.html"), { waitUntil: "commit" })
+  await expect(page.locator("html")).toHaveAttribute("data-host-ready", "true")
 })
 
 story(

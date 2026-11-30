@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Assistant extension host fixture</title>
+  </head>
+  <body>
+    <script type="module">
+      import "./extension-host.fixture.tsx"
+      import "../../gui-extensions/src/renderer.ts"
+      document.documentElement.dataset.hostReady = "true"
+    </script>
+  </body>
+</html>

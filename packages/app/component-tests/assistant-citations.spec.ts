@@ -1,8 +1,9 @@
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const source = (path: string) => sourceURL(new URL(path, import.meta.url))
-story.beforeEach(async ({ mount }) => {
-  await mount("ui-line-comment--editor")
+story.beforeEach(async ({ page }) => {
+  await page.goto(source("./assistant-host.html"), { waitUntil: "commit" })
+  await expect(page.locator("html")).toHaveAttribute("data-host-ready", "true")
 })
 
 story(
