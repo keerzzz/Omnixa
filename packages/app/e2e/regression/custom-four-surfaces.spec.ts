@@ -1082,10 +1082,14 @@ test("Responsive narrow viewport, dark theme, and Chinese locale render cleanly 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/")
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans")
-  await page
-    .getByRole("navigation", { name: "模式", exact: true })
-    .getByRole("button", { name: "自定义", exact: true })
-    .click()
+  const rail = page.getByRole("navigation", { name: "模式", exact: true })
+  const expand = page.getByRole("button", { name: "展开全局导航", exact: true })
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
+  await expect(rail).toBeHidden()
+  await expand.click()
+  await rail.getByRole("button", { name: "自定义", exact: true }).click()
+  await expect(rail).toBeHidden()
+  await expect(expand).toHaveAttribute("aria-expanded", "false")
   await expect(page.getByRole("region", { name: "发起自定义任务", exact: true })).toBeVisible()
 
   const overflow = await page.evaluate(

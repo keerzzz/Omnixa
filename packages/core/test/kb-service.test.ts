@@ -1,5 +1,5 @@
 import { afterAll, describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, FileSystem, Layer, PlatformError } from "effect"
 import fs from "fs/promises"
 import { Database } from "@omnixa/core/database/database"
 import { Bus } from "@omnixa/core/bus"
@@ -474,22 +474,39 @@ describe("KBService AC10 & AC11 isolation and recovery", () => {
       const kb = yield* KBService.Service
       const fsService = yield* FSUtil.Service
       const dir = base()
-      yield* fsService.writeWithDirs(`${dir}/Keep.md`, "Original indexed [[Target]]").pipe(Effect.orDie)
+      const keep = `${dir}/Keep.md`
+      yield* fsService.writeWithDirs(keep, "Original indexed [[Target]]").pipe(Effect.orDie)
       yield* fsService.writeWithDirs(`${dir}/Target.md`, "target").pipe(Effect.orDie)
       expect(yield* kb.syncFromDirectory(dir, "global")).toBe(2)
 
       const before = (yield* kb.list({ scope: "global" })).find((n) => n.title === "Keep")!
       expect(before.content).toBe("Original indexed [[Target]]")
 
-      // Make Keep.md unreadable so readFileStringSafe returns undefined (S3).
-      yield* Effect.promise(() => fs.chmod(`${dir}/Keep.md`, 0o000))
-      const synced = yield* kb
-        .syncFromDirectory(dir, "global")
-        .pipe(Effect.ensuring(Effect.promise(() => fs.chmod(`${dir}/Keep.md`, 0o644).catch(() => undefined))))
+      // chmod cannot deny reads on every host. Inject the denial at the OS read boundary only.
+      const denied = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "readFileString",
+        pathOrDescriptor: keep,
+      })
+      yield* fsService.writeFileString(keep, "Unindexed external edit")
+      yield* fsService.writeFileString(`${dir}/Target.md`, "Readable sibling updated")
+      const synced = yield* KBService.Service.use((service) => service.syncFromDirectory(dir, "global")).pipe(
+        Effect.provide(Layer.fresh(KBService.layer.pipe(Layer.provide(FSUtil.layer)))),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fsService,
+          readFileString: (file, encoding) =>
+            file === keep ? Effect.fail(denied) : fsService.readFileString(file, encoding),
+        }),
+      )
 
       expect(synced).toBe(1)
-      const after = yield* kb.get(before.id)
-      expect(after?.content).toBe("Original indexed [[Target]]")
+      expect((yield* kb.get(before.id))?.content).toBe("Original indexed [[Target]]")
+      expect((yield* kb.search("Original")).map((note) => note.id)).toEqual([before.id])
+      expect((yield* kb.linksFrom(before.id)).map((link) => [link.targetTitle, link.dangling])).toEqual([
+        ["Target", false],
+      ])
+      expect((yield* kb.search("sibling")).map((note) => note.title)).toEqual(["Target"])
     }),
   )
 })
