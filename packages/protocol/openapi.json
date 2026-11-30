@@ -5095,6 +5095,105 @@
         "summary": "Background blocking session tools"
       }
     },
+    "/api/session/{sessionID}/message/{messageID}/answer-source": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.answerSource",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "messageID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Message.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "userMessageID",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Message.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "readMessageID",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Message.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "callID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "contentIndex",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.AnswerSource.Kind"
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Session.AnswerSource.View",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session.AnswerSource.View"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List or open a verified quoted passage of this answer"
+      }
+    },
     "/api/session/{sessionID}/message/{messageID}": {
       "get": {
         "tags": ["session"],
@@ -22962,15 +23061,15 @@
         "security": [],
         "responses": {
           "200": {
-            "description": "Notes that link to the given note",
+            "description": "Notes that link to the given note, with their citing passages",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/KBNote.NoteEncoded"
+                    "$ref": "#/components/schemas/KBNote.BacklinkEncoded"
                   },
-                  "description": "Notes that link to the given note"
+                  "description": "Notes that link to the given note, with their citing passages"
                 }
               }
             }
@@ -24193,7 +24292,7 @@
             }
           }
         },
-        "summary": "Generate a Studio script or briefing from selected notebook segments",
+        "summary": "Generate a supported Studio format from selected notebook segments",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24251,6 +24350,70 @@
           },
           "required": true
         }
+      }
+    },
+    "/notebook/{id}/runs": {
+      "get": {
+        "tags": ["notebook"],
+        "operationId": "notebook.runs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Notebook.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Questions and Studio generations in this notebook, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notebook.RunSummary"
+                  },
+                  "description": "Questions and Studio generations in this notebook, newest first"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List notebook research history"
       }
     },
     "/notebook/{id}/runs/{runID}": {
@@ -24396,7 +24559,7 @@
             }
           }
         },
-        "summary": "Save a completed Studio run as an artifact",
+        "summary": "Save a completed Studio run; retrying the same title returns its artifact",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24657,6 +24820,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedRevision": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "intentID": {
                     "type": "string",
                     "minLength": 1
@@ -24690,7 +24857,7 @@
                     ]
                   }
                 },
-                "required": ["intentID", "sourceKind", "sourceID"],
+                "required": ["expectedRevision", "intentID", "sourceKind", "sourceID"],
                 "additionalProperties": false
               }
             }
@@ -55696,6 +55863,98 @@
         "required": ["_tag", "message"],
         "additionalProperties": false
       },
+      "KBNote.BacklinkEncoded": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/KBNote.ID"
+          },
+          "title": {
+            "$ref": "#/components/schemas/KBNoteTitle"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown body (may contain [[wikilinks]])"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/KBNoteScope"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "aliases": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "format": {
+            "$ref": "#/components/schemas/KBNoteFormat"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "occurrences": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "excerpt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["line", "offset", "excerpt"],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "title", "content", "scope", "tags", "format", "createdAt", "updatedAt"],
+        "additionalProperties": false
+      },
       "KBNote.DanglingLinkEncoded": {
         "type": "object",
         "properties": {
@@ -58220,6 +58479,13 @@
         "type": "string",
         "pattern": "^nba_"
       },
+      "Notebook.AudioScript": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Notebook.ScriptLine"
+        },
+        "minItems": 1
+      },
       "Notebook.CitationEncoded": {
         "type": "object",
         "properties": {
@@ -58248,6 +58514,31 @@
         },
         "required": ["sourceID", "sourceTitle", "versionID", "segmentID", "ordinal", "excerpt", "deleted"],
         "additionalProperties": false
+      },
+      "Notebook.Flashcard": {
+        "type": "object",
+        "properties": {
+          "front": {
+            "type": "string",
+            "minLength": 1
+          },
+          "back": {
+            "type": "string",
+            "minLength": 1
+          },
+          "segmentID": {
+            "$ref": "#/components/schemas/Notebook.SegmentID"
+          }
+        },
+        "required": ["front", "back", "segmentID"],
+        "additionalProperties": false
+      },
+      "Notebook.Flashcards": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/Notebook.Flashcard"
+        },
+        "minItems": 1
       },
       "Notebook.ID": {
         "type": "string",
@@ -58338,6 +58629,14 @@
       "Notebook.PromotePreviewEncoded": {
         "type": "object",
         "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unavailableSourceCount": {
+            "type": "integer",
+            "minimum": 0
+          },
           "title": {
             "type": "string"
           },
@@ -58361,7 +58660,16 @@
             "$ref": "#/components/schemas/Notebook.PromoteProvenanceEncoded"
           }
         },
-        "required": ["title", "scope", "content", "wikilinks", "conflict", "provenance"],
+        "required": [
+          "revision",
+          "unavailableSourceCount",
+          "title",
+          "scope",
+          "content",
+          "wikilinks",
+          "conflict",
+          "provenance"
+        ],
         "additionalProperties": false
       },
       "Notebook.PromoteProvenanceEncoded": {
@@ -58462,6 +58770,15 @@
           "resultText": {
             "type": "string"
           },
+          "cards": {
+            "$ref": "#/components/schemas/Notebook.Flashcards"
+          },
+          "scriptLines": {
+            "$ref": "#/components/schemas/Notebook.AudioScript"
+          },
+          "artifactID": {
+            "$ref": "#/components/schemas/Notebook.ArtifactID"
+          },
           "citations": {
             "type": "array",
             "items": {
@@ -58514,6 +58831,43 @@
       "Notebook.RunID": {
         "type": "string",
         "pattern": "^nbr_"
+      },
+      "Notebook.RunSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Notebook.RunID"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Notebook.ResearchKind"
+          },
+          "studioFormat": {
+            "$ref": "#/components/schemas/Notebook.StudioFormat"
+          },
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "kind", "prompt"],
+        "additionalProperties": false
+      },
+      "Notebook.ScriptLine": {
+        "type": "object",
+        "properties": {
+          "speaker": {
+            "type": "string",
+            "enum": ["A", "B"]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "segmentID": {
+            "$ref": "#/components/schemas/Notebook.SegmentID"
+          }
+        },
+        "required": ["speaker", "text", "segmentID"],
+        "additionalProperties": false
       },
       "Notebook.SegmentEncoded": {
         "type": "object",
@@ -58696,6 +59050,12 @@
           },
           "content": {
             "type": "string"
+          },
+          "cards": {
+            "$ref": "#/components/schemas/Notebook.Flashcards"
+          },
+          "scriptLines": {
+            "$ref": "#/components/schemas/Notebook.AudioScript"
           },
           "citations": {
             "type": "array",
@@ -64670,6 +65030,63 @@
         },
         "required": ["_tag", "message"],
         "additionalProperties": false
+      },
+      "Session.AnswerSource.Kind": {
+        "type": "string",
+        "enum": ["kb", "notebook"]
+      },
+      "Session.AnswerSource.View": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["listed"]
+              },
+              "kinds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Session.AnswerSource.Kind"
+                }
+              }
+            },
+            "required": ["status", "kinds"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["available"]
+              },
+              "title": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "title", "line", "text"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unavailable", "deleted", "changed"]
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          }
+        ]
       },
       "Session.Controller": {
         "anyOf": [

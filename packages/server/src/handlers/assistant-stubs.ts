@@ -1,22 +1,15 @@
 import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
-import { WorkspaceRouteContext } from "@omnixa/protocol/middleware/workspace-routing"
-import { Environment } from "@omnixa/core/environment/index"
-import { FileMutation } from "@omnixa/core/file-mutation"
-import { LocationServiceMap } from "@omnixa/core/location-services"
-import { KBService } from "@omnixa/core/session/kb-service"
 import { PersonalMemory } from "@omnixa/core/session/personal-memory"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
-import { FSUtil } from "@omnixa/util/fs-util"
-import { Global } from "@omnixa/util/global"
 import { HttpApiBuilder } from "effect/http-api"
-import { Context, Effect, Layer } from "effect"
+import { Effect, Layer } from "effect"
 import { Api } from "../api"
-import { locationRefForRoute } from "../middleware/workspace-routing"
+import { KBLocation } from "./kb-location"
 
 /**
- * Personal memory and schedules use their domain services. KB and import
- * contracts keep their existing unavailable response.
+ * Personal memory, knowledge, and schedules use their domain services.
+ * Import operations retain their unavailable response.
  */
 const failClosed = (group: string, name: string) =>
   Effect.fail(
@@ -77,23 +70,8 @@ export const MemoryHandler = HttpApiBuilder.group(Api, "memory", (handlers) =>
 
 export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
   Effect.gen(function* () {
-    const locations = yield* LocationServiceMap.Service
+    const withKB = yield* KBLocation.make()
     const notFound = (message: string) => new ApiNotFoundError({ name: "NotFoundError", data: { message } })
-    const withKB = <A, E>(fn: (kb: KBService.Interface, baseDirFor: (scope: "global" | "project") => string) => Effect.Effect<A, E>) =>
-      Effect.gen(function* () {
-        const route = yield* WorkspaceRouteContext
-        const routeDir = locationRefForRoute(route).directory
-        const baseDirFor = (scope: "global" | "project") => (scope === "global" ? Global.Path.config : routeDir)
-        const context = yield* locations.contextEffect(locationRefForRoute(route)).pipe(Effect.orDie)
-        return yield* Effect.gen(function* () {
-          const kb = yield* KBService.Service
-          return yield* fn(kb, baseDirFor)
-        }).pipe(
-          Effect.provide(KBService.layer.pipe(Layer.provide(FileMutation.layer), Layer.provide(FSUtil.layer))),
-          Effect.provideService(Environment.Service, Context.get(context, Environment.Service)),
-        )
-      })
-
     return handlers
       .handle("kb.list", ({ query }) => withKB((kb) => kb.list({ scope: query.scope, limit: query.limit })))
       .handle("kb.get", ({ params, query }) =>
@@ -157,8 +135,7 @@ export const KBHandler = HttpApiBuilder.group(Api, "kb", (handlers) =>
             if (!current || (query.scope && current.scope !== query.scope)) {
               return yield* notFound(`KB note ${params.id} not found`)
             }
-            const links = yield* kb.backlinks(params.id)
-            return query.scope ? links.filter((n) => n.scope === query.scope) : links
+            return yield* kb.backlinks(params.id, query.scope)
           }),
         ),
       )

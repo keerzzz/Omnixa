@@ -1061,7 +1061,7 @@ const Group = HttpApiGroup.make("mock")
       query: WorkspaceRoutingQuery,
       payload: Schedule.Mutation,
       success: Json,
-      error: TaskErrors,
+      error: [...TaskErrors, ConflictError],
     }),
   )
   .add(
@@ -1070,7 +1070,7 @@ const Group = HttpApiGroup.make("mock")
       query: WorkspaceRoutingQuery,
       payload: Schedule.Mutation,
       success: Json,
-      error: TaskErrors,
+      error: [...TaskErrors, ConflictError],
     }),
   )
   .add(
@@ -1079,7 +1079,7 @@ const Group = HttpApiGroup.make("mock")
       query: WorkspaceRoutingQuery,
       payload: Schedule.Mutation,
       success: Json,
-      error: TaskErrors,
+      error: [...TaskErrors, ConflictError],
     }),
   )
   .add(
@@ -1088,7 +1088,7 @@ const Group = HttpApiGroup.make("mock")
       query: WorkspaceRoutingQuery,
       payload: Schedule.Mutation,
       success: Json,
-      error: TaskErrors,
+      error: [...TaskErrors, ConflictError],
     }),
   )
   .add(
@@ -1104,7 +1104,7 @@ const Group = HttpApiGroup.make("mock")
       params: { occurrenceID: Schedule.OccurrenceID },
       query: WorkspaceRoutingQuery,
       success: Json,
-      error: TaskErrors,
+      error: [...TaskErrors, ConflictError],
     }),
   )
   .add(

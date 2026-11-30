@@ -313,7 +313,8 @@ export interface MockServerConfig {
     | ScheduleRule
     | ScheduleOccurrence
     | InvalidRequestError
-    | Promise<ScheduleRule | ScheduleOccurrence | InvalidRequestError>
+    | ConflictError
+    | Promise<ScheduleRule | ScheduleOccurrence | InvalidRequestError | ConflictError>
   delegations?: Resolvable<DelegationLegacyState[]>
   onDelegationResult?: (
     input: DelegationResultInput,
@@ -869,7 +870,7 @@ export function createMockServerHandler(config: MockServerConfig, emit: (events:
   return { ...web, pty }
 }
 
-const corsHeaders = {
+export const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
@@ -1170,7 +1171,7 @@ function mockHandlers(
         ),
       )
 
-      if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
+      if (result instanceof InvalidRequestError) return yield* result
 
       return Schema.decodeUnknownSync(LegacyDelegationState)(result ?? value)
     })
@@ -1826,7 +1827,7 @@ function mockHandlers(
             Promise.resolve(config.onDelegationResult?.({ ...params, ...query })),
           )
 
-          if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
+          if (result instanceof InvalidRequestError) return yield* result
 
           return result
         }),
@@ -2692,7 +2693,7 @@ function mockHandlers(
               return yield* new InvalidRequestError({ message: "Task cancellation is not configured" })
             const result = yield* Effect.promise(() => Promise.resolve(config.onTaskCancelOperation?.(ctx.params)))
 
-            if (result instanceof InvalidRequestError || result instanceof ConflictError) return yield* result
+            if (result instanceof InvalidRequestError) return yield* result
 
             if (!result)
               return yield* new InvalidRequestError({ message: "Task cancellation returned no acknowledgement" })

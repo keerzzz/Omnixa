@@ -404,18 +404,8 @@ describe("KBService atomicity", () => {
       const fs = yield* FSUtil.Service
       const dir = base()
       yield* fs.writeWithDirs(`${dir}/knowledge-base/Boot.md`, "boot content").pipe(Effect.orDie)
-      // startupLayer reads Global.Path.config once at layer-build time (the
-      // forked sweep captures globalDir then), so swapping it just around the
-      // build is race-free. Same mutable-Path pattern as
-      // omnixa/test/config/config.test.ts.
-      const previous = Global.Path.config
-      ;(Global.Path as { config: string }).config = dir
       yield* Layer.build(KBService.startupLayer).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            ;(Global.Path as { config: string }).config = previous
-          }),
-        ),
+        Effect.provideService(Global.Service, Global.make({ config: dir })),
       )
       const found = yield* pollWithTimeout(
         kb.list({ scope: "global" }).pipe(

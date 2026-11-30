@@ -101,7 +101,7 @@ export const KBGroup = HttpApiGroup.make("kb")
         scope: Schema.optional(KBNote.NoteScope),
       }),
       error: [ApiNotFoundError, InvalidRequestError],
-      success: described(Schema.Array(KBNote.Note), "Notes that link to the given note"),
+      success: described(Schema.Array(KBNote.Backlink), "Notes that link to the given note, with their citing passages"),
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "kb.backlinks",

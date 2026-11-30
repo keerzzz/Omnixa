@@ -1,13 +1,13 @@
 export * as SessionContext from "./context.js"
 
-import { eq } from "drizzle-orm"
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { PermissionEffective } from "../permission/effective.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
 import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
-import { NotebookResearchRunTable } from "./notebook.sql.js"
+import { notebookBinding, requireOrdinarySession } from "./notebook-execution.js"
+import type { StepFailedError } from "./error.js"
 import { PersonalMemory } from "./personal-memory.js"
 import { Agent } from "../agent.js"
 import { MetaPrompt } from "../agent/meta/meta-prompt.js"
@@ -46,6 +46,7 @@ import { SessionComposition } from "./composition.js"
 import type { ModelGroup } from "../model-group.js"
 
 export type Error =
+  | StepFailedError
   | AgentNotFoundError
   | Agent.AgentNotAllowedError
   | ControllerConflictError
@@ -179,6 +180,7 @@ const layer = Layer.effect(
     })
 
     const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
+      if (session.mode === "assistant" && (yield* notebookBinding(db, session.id))) return
       const agent = yield* agents.get(Agent.ID.make("title"))
       if (!agent) return
       const primary = yield* resolveModel(session).pipe(Effect.orElseSucceed(() => undefined))
@@ -215,6 +217,7 @@ const layer = Layer.effect(
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+      if (session.mode === "assistant") yield* requireOrdinarySession(db, sessionID)
       yield* metas.assertOwner(session)
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
         return yield* Effect.interrupt
@@ -370,16 +373,7 @@ const layer = Layer.effect(
               : []),
           ]
         : []
-      const personalMemory = yield* loadPersonalMemoryInstructions(
-        session.mode === "assistant" &&
-          !(yield* db
-            .select({ id: NotebookResearchRunTable.id })
-            .from(NotebookResearchRunTable)
-            .where(eq(NotebookResearchRunTable.session_id, sessionID))
-            .get()
-            .pipe(Effect.orDie)),
-        personalMemories,
-      )
+      const personalMemory = yield* loadPersonalMemoryInstructions(session.mode === "assistant", personalMemories)
       return {
         session,
         groupBehavior: yield* groupBehaviorFor(session, frozen),

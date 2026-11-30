@@ -5,6 +5,21 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
   up(tx) {
     return Effect.gen(function* () {
       yield* tx.run(`
+        CREATE TABLE \`assistant_source_read\` (
+          \`session_id\` text NOT NULL,
+          \`message_id\` text NOT NULL,
+          \`call_id\` text NOT NULL,
+          \`note_id\` text NOT NULL,
+          \`line\` integer NOT NULL,
+          \`body_hash\` text NOT NULL,
+          \`line_hash\` text NOT NULL,
+          \`notebook\` text,
+          CONSTRAINT \`assistant_source_read_pk\` PRIMARY KEY(\`session_id\`, \`message_id\`, \`call_id\`),
+          CONSTRAINT \`fk_assistant_source_read_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_assistant_source_read_message_id_session_message_id_fk\` FOREIGN KEY (\`message_id\`) REFERENCES \`session_message\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`kb_link\` (
           \`id\` integer PRIMARY KEY AUTOINCREMENT,
           \`source_note_id\` text NOT NULL,
@@ -65,6 +80,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`prompt\` text NOT NULL,
           \`session_id\` text NOT NULL,
           \`input_id\` text NOT NULL,
+          \`ask_target\` text,
           \`selected_refs\` text NOT NULL,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL,

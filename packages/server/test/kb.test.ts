@@ -36,13 +36,18 @@ it.live("AC10 & AC11 serves all 8 /kb endpoints with personal-scope isolation an
     const pers1Res = yield* fixture.request("/kb", {
       body: {
         title: "Roadmap",
-        content: "alpha roadmap personal note linking [[Target]] and [[MissingPersonal]]",
+        content:
+          "alpha roadmap personal note linking [[Target]] and [[MissingPersonal]]\n`[[Target]]`\nAgain: [[Target|there]].",
         scope: "global",
         tags: ["personal"],
       },
     })
     expect(pers1Res.status).toBe(200)
     const pers1 = Schema.decodeUnknownSync(KBNote.Note)(yield* Effect.promise(() => pers1Res.json()))
+
+    const mirror = Bun.file(`${fixture.global.config}/knowledge-base/Roadmap.md`)
+    expect(yield* Effect.promise(() => mirror.exists())).toBe(true)
+    expect(yield* Effect.promise(() => mirror.text())).toBe(pers1.content)
 
     const targetRes = yield* fixture.request("/kb", {
       body: { title: "Target", content: "Personal target body", scope: "global" },
@@ -73,10 +78,18 @@ it.live("AC10 & AC11 serves all 8 /kb endpoints with personal-scope isolation an
     // Backlinks and dangling respect scope isolation.
     const backlinksRes = yield* fixture.request(`/kb/${target.id}/backlinks?scope=global`)
     expect(backlinksRes.status).toBe(200)
-    const backlinks = Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(
-      yield* Effect.promise(() => backlinksRes.json()),
-    )
+    const wire = yield* Effect.promise(() => backlinksRes.json())
+    const backlinks = Schema.decodeUnknownSync(Schema.Array(KBNote.Note))(wire)
     expect(backlinks.map((n) => n.id)).toEqual([pers1.id])
+    expect(wire).toMatchObject([
+      {
+        id: pers1.id,
+        occurrences: [
+          { line: 1, excerpt: "alpha roadmap personal note linking [[Target]] and [[MissingPersonal]]" },
+          { line: 3, excerpt: "Again: [[Target|there]]." },
+        ],
+      },
+    ])
 
     const danglingRes = yield* fixture.request("/kb/dangling?scope=global")
     expect(danglingRes.status).toBe(200)

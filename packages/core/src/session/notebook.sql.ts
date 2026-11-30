@@ -1,6 +1,8 @@
 export * as NotebookSQL from "./notebook.sql"
 
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import type { Location } from "@omnixa/schema/location"
+import type { Model } from "@omnixa/schema/model"
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
 import { SessionID } from "@omnixa/schema/session-id"
@@ -92,6 +94,14 @@ export const NotebookNoteTable = sqliteTable(
   (table) => [index("notebook_note_notebook_idx").on(table.notebook_id)],
 )
 
+/** A null target is a local reservation, not permission to execute. No credentials or source bodies live here. */
+export type NotebookExecutionTarget = {
+  readonly location: Location.Ref
+  readonly model: Model.Ref
+  readonly apiModelID: string
+  readonly baseURL: string
+}
+
 export const NotebookResearchRunTable = sqliteTable(
   "notebook_research_run",
   {
@@ -107,6 +117,8 @@ export const NotebookResearchRunTable = sqliteTable(
     prompt: text().notNull(),
     session_id: text().$type<SessionID>().notNull(),
     input_id: text().$type<SessionMessage.ID>().notNull(),
+    // Both asks and Studio runs pin their verified route here.
+    ask_target: text({ mode: "json" }).$type<NotebookExecutionTarget & { readonly cancelled?: true }>(),
     selected_refs: text({ mode: "json" }).$type<Array<typeof Notebook.SelectedSegmentRef.Type>>().notNull(),
     ...Timestamps,
   },
@@ -131,7 +143,7 @@ export const NotebookStudioArtifactTable = sqliteTable(
     format: text().$type<Notebook.StudioFormat>().notNull(),
     title: text().notNull(),
     content: text().notNull(),
-    citations: text({ mode: "json" }).$type<Array<typeof Notebook.Citation.Type>>().notNull(),
+    citations: text({ mode: "json" }).$type<Array<typeof Notebook.SelectedSegmentRef.Type>>().notNull(),
     time_created: integer().notNull(),
   },
   (table) => [

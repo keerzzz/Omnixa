@@ -5,6 +5,7 @@ import type { JSX } from "solid-js"
 export type SessionResponseActionInput = {
   readonly userMessageID: string
   readonly assistantMessageID: string
+  readonly contentIndex: number
   readonly contentID: string
   readonly text: string
   readonly completed: boolean

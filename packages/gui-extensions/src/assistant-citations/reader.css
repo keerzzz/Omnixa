@@ -1,0 +1,70 @@
+/* A verified source stays discoverable without hover. Other response bars keep their normal behavior. */
+[data-component="text-part"] [data-slot="text-part-copy-wrapper"]:has(> [data-answer-source-trigger]) {
+  flex-wrap: wrap;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-answer-source-reader] {
+  order: 1;
+  flex: 0 0 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--radius-md);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  line-height: var(--line-height-base);
+  overflow-wrap: anywhere;
+
+  &:focus-visible {
+    outline: 2px solid var(--v2-border-border-focus);
+    outline-offset: 2px;
+  }
+
+  header,
+  [data-source-options] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  header {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  [data-source-quotes] {
+    list-style: decimal;
+    margin: 0;
+    padding-inline-start: 2em;
+    width: 100%;
+    max-height: 12em;
+    overflow: auto;
+  }
+
+  [data-source-quotes] button {
+    max-width: 100%;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  [data-source-position] {
+    color: var(--v2-text-text-muted);
+  }
+
+  p {
+    margin: 0;
+    max-width: 70ch;
+    white-space: pre-wrap;
+  }
+}

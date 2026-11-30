@@ -60,7 +60,7 @@ export interface Boundary {
   start?: { readonly model: Model.Ref; readonly started: number; published: boolean; snapshot?: Snapshot.ID }
 }
 
-interface Input {
+export interface Input {
   readonly isLocationClosed: () => boolean
   readonly sessionID: SessionSchema.ID
   readonly assistantMessageID: SessionMessage.ID
@@ -82,6 +82,8 @@ interface Input {
     SessionRunnerRetry.DecisionResult,
     Effect.Error<ReturnType<SessionContext.Interface["resolveModel"]>> | StepFailedError
   >
+  /** A notebook answer may settle only after its verified HTTP exchange. */
+  readonly notebookReceived?: () => boolean
   readonly recoverContinuation: boolean
   /** The runner owns compaction policy; the attempt invokes it only before durable output. */
   readonly recoverOverflow: Effect.Effect<boolean>
@@ -190,7 +192,7 @@ export const make = Effect.gen(function* () {
     }, Effect.uninterruptible)
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
     // so it is captured while the provider request is in flight instead of delaying it.
-    const pendingStartSnapshot = yield* snapshots.capture().pipe(
+    const pendingStartSnapshot = yield* (input.notebookReceived ? Effect.undefined : snapshots.capture()).pipe(
       Effect.tap((snapshot) =>
         Effect.sync(() => {
           if (boundary.start && !boundary.start.published) boundary.start.snapshot = snapshot
@@ -261,6 +263,7 @@ export const make = Effect.gen(function* () {
         input.prepared.optionsForAttempt?.(observe, { attemptID }) ?? input.prepared.options,
       )
       .pipe(
+        (events) => (input.notebookReceived ? verifiedNotebookText(events, input.notebookReceived) : events),
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (
@@ -307,7 +310,12 @@ export const make = Effect.gen(function* () {
               return
             }
             yield* publisher.publish(event)
-            if (!consumersObserved && publisher.hasStarted() && !publisher.hasProviderError()) {
+            if (
+              !input.notebookReceived &&
+              !consumersObserved &&
+              publisher.hasStarted() &&
+              !publisher.hasProviderError()
+            ) {
               consumersObserved = true
               yield* SessionNotification.observeConsumption(database.db, tasks, fs, {
                 sessionID: input.sessionID,
@@ -360,7 +368,8 @@ export const make = Effect.gen(function* () {
         const streamInterrupted = Exit.isFailure(stream) && Cause.hasInterrupts(stream.cause)
         const recorded = publisher.record()
         const unknownFinish =
-          Exit.isSuccess(stream) && recorded.finish?.finish === "unknown"
+          Exit.isSuccess(stream) &&
+          (recorded.finish?.finish === "unknown" || (input.notebookReceived && recorded.finish?.finish !== "stop"))
             ? new AIError({
                 reason: new InvalidProviderOutputError({
                   message: "The provider response ended with an unknown finish reason.",
@@ -527,7 +536,7 @@ export const make = Effect.gen(function* () {
         {
           const startSnapshot = boundary.start?.snapshot
           const snapshot =
-            (record.finish || record.failure) && snapshotReady && !streamInterrupted
+            !input.notebookReceived && (record.finish || record.failure) && snapshotReady && !streamInterrupted
               ? yield* restore(snapshots.capture())
               : undefined
           const files =
@@ -589,6 +598,41 @@ export const make = Effect.gen(function* () {
 
   return { attempt }
 })
+
+/** Only complete text from the approved receiver can settle this input; provider diagnostics may echo the request. */
+function verifiedNotebookText(stream: Stream.Stream<LLMEvent, AIError>, received: () => boolean) {
+  let notebookText = false
+  return stream.pipe(
+    Stream.mapEffect((event): Effect.Effect<LLMEvent, AIError> => {
+      if (!received()) return Effect.fail(incompleteNotebookAnswer())
+      switch (event.type) {
+        case "step-start":
+          return Effect.succeed(event)
+        case "text-start":
+        case "text-end":
+        case "text-delta": {
+          if (event.type !== "text-start" && event.text?.trim()) notebookText = true
+          return Effect.succeed({ ...event, providerMetadata: undefined })
+        }
+        case "step-finish":
+        case "finish":
+          if (!notebookText || event.reason.normalized !== "stop") return Effect.fail(incompleteNotebookAnswer())
+          return Effect.succeed({ ...event, reason: { normalized: "stop" as const }, providerMetadata: undefined })
+        default:
+          return Effect.fail(incompleteNotebookAnswer())
+      }
+    }),
+    Stream.mapError(() => incompleteNotebookAnswer()),
+  )
+}
+
+function incompleteNotebookAnswer() {
+  return new AIError({
+    reason: new InvalidProviderOutputError({
+      message: "The local notebook model did not return a complete text answer.",
+    }),
+  })
+}
 
 /** Only typed provider facts enter durable failure details. */
 export function failureDetails(failure: AIError | ProviderErrorEvent | undefined): SessionAttempt.Failure | undefined {

@@ -1,5 +1,4 @@
 import { Suspense, type ParentProps } from "solid-js"
-import { createMediaQuery } from "@solid-primitives/media"
 import { Titlebar } from "@/shell/titlebar/titlebar"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ToastRegion } from "@/shell/notifications/toast"
@@ -19,8 +18,8 @@ export default function Layout(props: ParentProps) {
   const platform = usePlatform()
   const settings = useSettingsSurface()
   const preferences = useSettings()
-  const mobile = createMediaQuery("(max-width: 767px)")
   const layout = useLayout()
+  const mobile = layout.mobile
   const command = useCommand()
   const language = useLanguage()
 

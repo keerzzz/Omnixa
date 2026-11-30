@@ -20,6 +20,7 @@ import type {
 import { ExtensionSlot } from "@/runtime/extension/render"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
+import { ServerScope } from "@/runtime/server/scope"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { SessionProgressIndicatorV2 } from "@omnixa/session-ui/v2/session-progress-indicator-v2"
 import { Timeline } from "@omnixa/session-ui/timeline/projection"
@@ -335,6 +336,17 @@ function MessageTimelineView(
         },
         get assistantMessageID() {
           return facts.assistantMessageID
+        },
+        get canonicalLocal() {
+          return (
+            server.isLocal &&
+            server.ctx.sdk.scope === ServerScope.local &&
+            props.target?.server.id === server.key &&
+            props.source?.server.id === server.key
+          )
+        },
+        get contentIndex() {
+          return facts.contentIndex
         },
         get contentID() {
           return facts.contentID

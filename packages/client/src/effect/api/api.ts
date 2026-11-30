@@ -628,6 +628,23 @@ export type SessionBackgroundOperation<E = never> = (
   input: SessionBackgroundInput,
 ) => Effect.Effect<SessionBackgroundOutput, E>
 
+export type SessionAnswerSourceInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly userMessageID: SessionMessage.ID
+  readonly readMessageID: SessionMessage.ID
+  readonly callID: string
+  readonly contentIndex: number
+  readonly kind?: ("kb" | "notebook") | undefined
+}
+export type SessionAnswerSourceOutput =
+  | { readonly status: "listed"; readonly kinds: ReadonlyArray<"kb" | "notebook"> }
+  | { readonly status: "available"; readonly title: string; readonly line: number; readonly text: string }
+  | { readonly status: "unavailable" | "deleted" | "changed" }
+export type SessionAnswerSourceOperation<E = never> = (
+  input: SessionAnswerSourceInput,
+) => Effect.Effect<SessionAnswerSourceOutput, E>
+
 export type SessionMessageGetInput = { readonly sessionID: Session.ID; readonly messageID: SessionMessage.ID }
 export type SessionMessageGetOutput = SessionMessage.Info
 export type SessionMessageGetOperation<E = never> = (
@@ -736,6 +753,7 @@ export interface SessionApi<E = never> {
   readonly log: SessionLogOperation<E>
   readonly interrupt: SessionInterruptOperation<E>
   readonly background: SessionBackgroundOperation<E>
+  readonly answerSource: SessionAnswerSourceOperation<E>
   readonly message: { readonly get: SessionMessageGetOperation<E> }
   readonly form: {
     readonly list: SessionFormListOperation<E>
@@ -2683,7 +2701,7 @@ export type KbRemoveOutput = void
 export type KbRemoveOperation<E = never> = (input: KbRemoveInput) => Effect.Effect<KbRemoveOutput, E>
 
 export type KbBacklinksInput = { readonly id: KBNote.NoteID; readonly scope?: KBNote.NoteScope | undefined }
-export type KbBacklinksOutput = ReadonlyArray<KBNote.Note>
+export type KbBacklinksOutput = ReadonlyArray<KBNote.Backlink>
 export type KbBacklinksOperation<E = never> = (input: KbBacklinksInput) => Effect.Effect<KbBacklinksOutput, E>
 
 export type KbDanglingInput = { readonly scope?: KBNote.NoteScope | undefined }
@@ -2800,6 +2818,10 @@ export type NotebookGenerateStudioOperation<E = never> = (
   input: NotebookGenerateStudioInput,
 ) => Effect.Effect<NotebookGenerateStudioOutput, E>
 
+export type NotebookRunsInput = { readonly id: Notebook.ID }
+export type NotebookRunsOutput = ReadonlyArray<Notebook.RunSummary>
+export type NotebookRunsOperation<E = never> = (input: NotebookRunsInput) => Effect.Effect<NotebookRunsOutput, E>
+
 export type NotebookGetRunInput = { readonly id: Notebook.ID; readonly runID: Notebook.RunID }
 export type NotebookGetRunOutput = Notebook.ResearchRun
 export type NotebookGetRunOperation<E = never> = (input: NotebookGetRunInput) => Effect.Effect<NotebookGetRunOutput, E>
@@ -2834,6 +2856,7 @@ export type NotebookPreviewPromoteOperation<E = never> = (
 
 export type NotebookConfirmPromoteInput = {
   readonly id: Notebook.ID
+  readonly expectedRevision: string
   readonly intentID: string
   readonly sourceKind: "note" | "artifact"
   readonly sourceID: string
@@ -2860,6 +2883,7 @@ export interface NotebookApi<E = never> {
   readonly saveNote: NotebookSaveNoteOperation<E>
   readonly ask: NotebookAskOperation<E>
   readonly generateStudio: NotebookGenerateStudioOperation<E>
+  readonly runs: NotebookRunsOperation<E>
   readonly getRun: NotebookGetRunOperation<E>
   readonly saveArtifact: NotebookSaveArtifactOperation<E>
   readonly artifacts: NotebookArtifactsOperation<E>

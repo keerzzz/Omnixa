@@ -5,14 +5,13 @@ import { and, asc, desc, eq, like, or, sql } from "drizzle-orm"
 import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Database } from "../database/database"
+import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { FileMutation } from "../file-mutation"
 import { KeyedMutex } from "../effect/keyed-mutex"
 import { Bus } from "../bus"
 import { AbsolutePath } from "../schema"
-import { Location } from "../location"
-import { Environment } from "../environment/index"
 import { Global } from "@omnixa/util/global"
 import { KBLink } from "../kb/link"
 import { KBLinkTable, KBNoteTable } from "./kb.sql"
@@ -105,7 +104,7 @@ export interface Interface {
   /** Edges leaving a note (its outgoing [[links]]). */
   readonly linksFrom: (id: KBNote.NoteID) => Effect.Effect<ReadonlyArray<KBNote.Link>>
   /** Backlinks: notes that link TO the given note (single-sided + derived). */
-  readonly backlinks: (id: KBNote.NoteID) => Effect.Effect<ReadonlyArray<KBNote.Note>>
+  readonly backlinks: (id: KBNote.NoteID, scope?: KBNote.NoteScope) => Effect.Effect<ReadonlyArray<KBNote.Backlink>>
   readonly listDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<ReadonlyArray<KBNote.DanglingLink>>
   readonly countDangling: (options?: { readonly scope?: KBNote.NoteScope }) => Effect.Effect<number>
   /**
@@ -642,26 +641,23 @@ export const layer = Layer.effect(
       }),
     )
 
-    const backlinks = Effect.fn("KBService.backlinks")((id: KBNote.NoteID) =>
+    const backlinks = Effect.fn("KBService.backlinks")((id: KBNote.NoteID, scope?: KBNote.NoteScope) =>
       Effect.gen(function* () {
-        const rows = yield* db
-          .select()
+        const edges = yield* db
+          .select({ source: KBNoteTable, targetTitle: KBLinkTable.target_title })
           .from(KBLinkTable)
-          .where(eq(KBLinkTable.target_note_id, id))
-          .orderBy(asc(KBLinkTable.time_created))
+          .innerJoin(KBNoteTable, eq(KBLinkTable.source_note_id, KBNoteTable.id))
+          .where(and(eq(KBLinkTable.target_note_id, id), scope ? eq(KBNoteTable.scope, scope) : undefined))
+          .orderBy(asc(KBLinkTable.time_created), asc(KBNoteTable.id))
           .all()
           .pipe(Effect.orDie)
-        const notes: KBNote.Note[] = []
-        for (const row of rows) {
-          const note = yield* db
-            .select()
-            .from(KBNoteTable)
-            .where(eq(KBNoteTable.id, row.source_note_id))
-            .get()
-            .pipe(Effect.orDie)
-          if (note) notes.push(toNote(note))
-        }
-        return notes
+        // Multiple aliases may resolve to the same target; return one neighbour and every real occurrence.
+        return Array.from(Map.groupBy(edges, (edge) => edge.source.id).values(), (group) => {
+          const source = toNote(group[0]!.source)
+          const titles = new Set(group.map((edge) => edge.targetTitle))
+          const occurrences = KBLink.extractWikilinkOccurrences(source.content).filter((occ) => titles.has(occ.title))
+          return new KBNote.Backlink({ ...source, occurrences })
+        })
       }),
     )
 
@@ -810,10 +806,10 @@ export const layer = Layer.effect(
 )
 
 export const defaultLayer = layer
-export const node = LayerNode.make({
-  name: "KnowledgeBase",
-  layer: layer.pipe(Layer.provide(FileMutation.layer)),
-  deps: [Database.node, FSUtil.node, Bus.node, Global.node, Location.node, Environment.node],
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Database.node, FSUtil.node, Bus.node, FileMutation.node],
 })
 
 // 收敛兜底（不是正确性依赖）：把磁盘上的 .md 重新导入索引，弥补历史遗留的半状态。
@@ -827,7 +823,8 @@ export const startupLayer = Layer.effectDiscard(
     const kb = yield* Service
     const fs = yield* FSUtil.Service
     const scope = yield* Effect.scope
-    const globalDir = `${Global.Path.config}/knowledge-base`
+    const global = yield* Global.Service
+    const globalDir = `${global.config}/knowledge-base`
     yield* Effect.gen(function* () {
       const exists = yield* fs.exists(globalDir).pipe(Effect.orElseSucceed(() => false))
       if (!exists) return
@@ -841,5 +838,5 @@ export const startupLayer = Layer.effectDiscard(
 export const startupNode = LayerNode.make({
   name: "KnowledgeBaseStartup",
   layer: startupLayer,
-  deps: [node, FSUtil.node],
+  deps: [node, FSUtil.node, Global.node],
 })

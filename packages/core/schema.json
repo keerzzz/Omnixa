@@ -1,9 +1,13 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "8ee8fe25-5a8f-4956-9e6c-f7436d96360c",
-  "prevIds": ["4f4c9540-7143-4606-a10e-418e9cbd78bb"],
+  "id": "c2e3d4fa-1981-4a40-9389-f85d5534b789",
+  "prevIds": ["9ed29826-f684-4a07-82f8-945f4e2cf9f2"],
   "ddl": [
+    {
+      "name": "assistant_source_read",
+      "entityType": "tables"
+    },
     {
       "name": "kb_link",
       "entityType": "tables"
@@ -211,6 +215,86 @@
     {
       "name": "worktree",
       "entityType": "tables"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "message_id",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "call_id",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "note_id",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "line",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "body_hash",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "line_hash",
+      "entityType": "columns",
+      "table": "assistant_source_read"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "notebook",
+      "entityType": "columns",
+      "table": "assistant_source_read"
     },
     {
       "type": "integer",
@@ -609,6 +693,16 @@
       "default": null,
       "generated": null,
       "name": "input_id",
+      "entityType": "columns",
+      "table": "notebook_research_run"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "ask_target",
       "entityType": "columns",
       "table": "notebook_research_run"
     },
@@ -5283,6 +5377,28 @@
       "table": "worktree"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_assistant_source_read_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "assistant_source_read"
+    },
+    {
+      "columns": ["message_id"],
+      "tableTo": "session_message",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_assistant_source_read_message_id_session_message_id_fk",
+      "entityType": "fks",
+      "table": "assistant_source_read"
+    },
+    {
       "columns": ["source_note_id"],
       "tableTo": "kb_note",
       "columnsTo": ["id"],
@@ -5765,6 +5881,13 @@
       "name": "fk_worktree_project_id_project_id_fk",
       "entityType": "fks",
       "table": "worktree"
+    },
+    {
+      "columns": ["session_id", "message_id", "call_id"],
+      "nameExplicit": false,
+      "name": "assistant_source_read_pk",
+      "entityType": "pks",
+      "table": "assistant_source_read"
     },
     {
       "columns": ["email", "url"],

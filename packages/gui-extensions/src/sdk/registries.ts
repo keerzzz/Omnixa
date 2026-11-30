@@ -604,6 +604,10 @@ export interface SlotMap {
     /** The real assistant message containing the clicked plain-text block; it may precede the group's boundary. */
     readonly assistantMessageID: string
     /** The Timeline content entry for the clicked plain-text block. It does not define a persisted fork boundary. */
+    /** Ordinal in this Assistant's persisted content array, including non-text parts. */
+    readonly contentIndex: number
+    /** The actual target is on this computer's designated personal server, not merely a loopback URL. */
+    readonly canonicalLocal: boolean
     readonly contentID: string
     /** The clicked ordinary text block; reasoning and tool output are separate content. */
     readonly text: string

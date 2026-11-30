@@ -1366,16 +1366,14 @@ describe("DatabaseMigration", () => {
     )
   })
 
-  test("preserves KB, memory, schedule, and session rows across two-round PA1-PA6 migrations (AC14)", async () => {
+  test("preserves personal memory, KB and historical notebook bindings on migrated copies (AC14)", async () => {
     await using tmp = await tmpdir()
     const source = path.join(tmp.path, "source.db")
     const round1Copy = path.join(tmp.path, "round1.db")
     const round2Copy = path.join(tmp.path, "round2.db")
     const global = Global.make({ data: tmp.path })
-    const baseline = migrations.filter((item) => !item.id.startsWith("20261128"))
-    const round1 = migrations.filter(
-      (item) => item.id.startsWith("2026112812") || item.id.startsWith("2026112813"),
-    )
+    const baseline = migrations.filter((item) => item.id < "20261128122050_personal-memory-revision")
+    const round1 = migrations.filter((item) => item.id.startsWith("2026112812") || item.id.startsWith("2026112813"))
     const round2 = migrations.filter((item) => item.id.startsWith("2026112814"))
 
     const seeded = await run(
@@ -1421,12 +1419,38 @@ describe("DatabaseMigration", () => {
         const db = yield* makeDb
         yield* db.run(sql`PRAGMA foreign_keys = ON`)
         yield* DatabaseMigration.applyOnly(db, round2)
+        yield* db.run(sql`INSERT INTO notebook (id, title, time_created, time_updated) VALUES ('nb_saved','Saved',1,1)`)
+        yield* db.run(sql`INSERT INTO notebook_research_run (id, notebook_id, intent_id, kind, studio_format, digest, prompt, session_id, input_id, selected_refs, time_created, time_updated)
+          VALUES ('nbr_saved','nb_saved','saved','studio','briefing','digest','Earlier question','ses_saved','msg_saved','[]',1,1)`)
+        yield* db.run(sql`INSERT INTO notebook_studio_artifact (id, notebook_id, run_id, format, title, content, citations, time_created)
+          VALUES ('nba_saved','nb_saved','nbr_saved','briefing','Brief','Saved answer','[]',1)`)
         expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
         expect(yield* db.all(sql`SELECT id, content, status FROM personal_memory`)).toEqual(seeded.memories)
         expect(yield* db.all(sql`SELECT id, title, content, scope FROM kb_note`)).toEqual(seeded.notes)
       }),
       global,
       round2Copy,
+    )
+    const askCopy = path.join(tmp.path, "ask.db")
+    await Bun.write(askCopy, Bun.file(round2Copy))
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.apply(db)
+        expect(
+          yield* db.get(sql`SELECT session_id, input_id, ask_target FROM notebook_research_run WHERE id='nbr_saved'`),
+        ).toEqual({ session_id: "ses_saved", input_id: "msg_saved", ask_target: null })
+        expect(yield* db.all(sql`SELECT * FROM assistant_source_read`)).toEqual([])
+        expect(yield* db.get(sql`SELECT run_id, content FROM notebook_studio_artifact`)).toEqual({
+          run_id: "nbr_saved",
+          content: "Saved answer",
+        })
+        expect(yield* db.all(sql`SELECT id, title, content, scope FROM kb_note`)).toEqual(seeded.notes)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+      }),
+      global,
+      askCopy,
     )
   })
 })

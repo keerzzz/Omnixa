@@ -9,6 +9,9 @@ import { Location } from "../location.js"
 import { Permission } from "../permission.js"
 import { KBService } from "../session/kb-service.js"
 import { Tool } from "../tool.js"
+import { PositiveInt, optional } from "@omnixa/schema/schema"
+import { Database } from "../database/database"
+import { recordAnswerRead } from "../session/answer-source"
 
 /**
  * Knowledge base tools (Phase D): create/search/read/update/delete/
@@ -35,7 +38,9 @@ const NoteInput = Schema.Struct({
 export const Plugin = {
   id: "omnixa.tool.kb_tools",
   effect: Effect.fn("KBTools.Plugin")(function* (ctx: Context) {
+    const db = (yield* Database.Service).db
     const kb = yield* KBService.Service
+    const global = yield* Global.Service
     const location = yield* Location.Service
     const permission = yield* Permission.Service
 
@@ -87,7 +92,7 @@ Input:
                     tags: input.tags ?? [],
                     ...(input.aliases ? { aliases: input.aliases } : {}),
                     ...(input.format ? { format: input.format } : {}),
-                    baseDir: input.scope === "global" ? Global.Path.config : location.directory,
+                    baseDir: input.scope === "global" ? global.config : location.directory,
                   })
                   const links = yield* kb.linksFrom(created.id)
                   const danglingLinks = links.filter((l) => l.dangling).map((l) => l.targetTitle)
@@ -151,8 +156,8 @@ fallback for Chinese phrases.`,
         editor.add({
           name: kbReadName,
           options: { codemode: false },
-          description: `Read a knowledge base note by its id.`,
-          input: Schema.Struct({ id: KBNote.NoteID }),
+          description: `Read a knowledge base note by its id. Supply a one-based line to read just that line. For a sourced personal answer, put the returned line verbatim on its own line, in quotation marks, or in a Markdown block quote.`,
+          input: Schema.Struct({ id: KBNote.NoteID, line: optional(PositiveInt) }),
           output: Schema.Struct({
             title: Schema.String,
             content: Schema.String,
@@ -165,6 +170,16 @@ fallback for Chinese phrases.`,
                 Effect.gen(function* () {
                   const note = yield* kb.get(input.id)
                   if (!note) return yield* Effect.fail(new ToolFailure({ message: `Note ${input.id} not found` }))
+                  if (input.line !== undefined) {
+                    const passage = note.content.split("\n")[input.line - 1]
+                    if (!passage?.trim()) return yield* new ToolFailure({ message: "No passage at that line" })
+                    const recorded = yield* recordAnswerRead(db, note, input.line, passage, context)
+                    return {
+                      output: { title: note.title, content: passage, tags: note.tags, format: note.format },
+                      content: passage,
+                      ...(recorded ? { metadata: { answerSource: true } } : {}),
+                    }
+                  }
                   return {
                     output: { title: note.title, content: note.content, tags: note.tags, format: note.format },
                     content: `# ${note.title}\n\n${note.content}\n\nTags: ${note.tags.join(", ") || "-"}`,
@@ -191,7 +206,7 @@ fallback for Chinese phrases.`,
               Effect.andThen(
                 Effect.gen(function* () {
                   // The mirror directory follows the note's own scope (review fix):
-                  // unconditional Global.Path.config wrote project-note mirrors into
+                  // unconditional global.config wrote project-note mirrors into
                   // the config dir and left the real project file stale.
                   const prior = yield* kb.get(input.id)
                   if (!prior)
@@ -202,7 +217,7 @@ fallback for Chinese phrases.`,
                     ...(input.content !== undefined ? { content: input.content } : {}),
                     ...(input.tags !== undefined ? { tags: input.tags } : {}),
                     ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
-                    baseDir: prior.scope === "global" ? Global.Path.config : location.directory,
+                    baseDir: prior.scope === "global" ? global.config : location.directory,
                   })
                   const changed = updated !== undefined
                   return {
@@ -230,7 +245,7 @@ links pointing at it become dangling.`,
                     return { output: { id: input.id, deleted: false }, content: `Note ${input.id} not found.` }
                   yield* kb.remove({
                     id: prior.id,
-                    baseDir: prior.scope === "global" ? Global.Path.config : location.directory,
+                    baseDir: prior.scope === "global" ? global.config : location.directory,
                   })
                   return { output: { id: input.id, deleted: true }, content: `Note ${input.id} deleted.` }
                 }),

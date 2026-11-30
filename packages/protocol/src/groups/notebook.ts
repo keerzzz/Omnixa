@@ -200,9 +200,19 @@ export const NotebookGroup = HttpApiGroup.make("notebook")
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "notebook.generateStudio",
-        summary: "Generate a Studio script or briefing from selected notebook segments",
+        summary: "Generate a supported Studio format from selected notebook segments",
       }),
     ),
+  )
+  .add(
+    HttpApiEndpoint.get("notebook.runs", `${root}/:id/runs`, {
+      params: Schema.Struct({ id: Notebook.ID }),
+      error: ApiNotFoundError,
+      success: described(
+        Schema.Array(Notebook.RunSummary),
+        "Questions and Studio generations in this notebook, newest first",
+      ),
+    }).annotateMerge(OpenApi.annotations({ identifier: "notebook.runs", summary: "List notebook research history" })),
   )
   .add(
     HttpApiEndpoint.get("notebook.getRun", `${root}/:id/runs/:runID`, {
@@ -227,7 +237,7 @@ export const NotebookGroup = HttpApiGroup.make("notebook")
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "notebook.saveArtifact",
-        summary: "Save a completed Studio run as an artifact",
+        summary: "Save a completed Studio run; retrying the same title returns its artifact",
       }),
     ),
   )
@@ -265,6 +275,7 @@ export const NotebookGroup = HttpApiGroup.make("notebook")
     HttpApiEndpoint.post("notebook.confirmPromote", `${root}/:id/promote`, {
       params: Schema.Struct({ id: Notebook.ID }),
       payload: Schema.Struct({
+        expectedRevision: Notebook.PromotePreview.fields.revision,
         intentID: Schema.String.check(Schema.isMinLength(1)),
         sourceKind: Notebook.PromoteSourceKind,
         sourceID: Schema.String.check(Schema.isMinLength(1)),

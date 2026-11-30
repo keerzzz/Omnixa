@@ -99,6 +99,8 @@ import type {
   SessionInterruptOutput,
   SessionBackgroundInput,
   SessionBackgroundOutput,
+  SessionAnswerSourceInput,
+  SessionAnswerSourceOutput,
   SessionMessageGetInput,
   SessionMessageGetOutput,
   SessionFormListInput,
@@ -474,6 +476,8 @@ import type {
   NotebookAskOutput,
   NotebookGenerateStudioInput,
   NotebookGenerateStudioOutput,
+  NotebookRunsInput,
+  NotebookRunsOutput,
   NotebookGetRunInput,
   NotebookGetRunOutput,
   NotebookSaveArtifactInput,
@@ -28120,6 +28124,24 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      answerSource: (input: SessionAnswerSourceInput, requestOptions?: RequestOptions) =>
+        request<SessionAnswerSourceOutput>(
+          {
+            method: "GET",
+            path: `/api/session/${encodeURIComponent(input.sessionID)}/message/${encodeURIComponent(input.messageID)}/answer-source`,
+            query: {
+              userMessageID: input["userMessageID"],
+              readMessageID: input["readMessageID"],
+              callID: input["callID"],
+              contentIndex: input["contentIndex"],
+              kind: input["kind"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
       message: {
         get: (input: SessionMessageGetInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: SessionMessageGetOutput }>(
@@ -30721,6 +30743,17 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      runs: (input: NotebookRunsInput, requestOptions?: RequestOptions) =>
+        request<NotebookRunsOutput>(
+          {
+            method: "GET",
+            path: `/notebook/${encodeURIComponent(input.id)}/runs`,
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       getRun: (input: NotebookGetRunInput, requestOptions?: RequestOptions) =>
         request<NotebookGetRunOutput>(
           {
@@ -30778,6 +30811,7 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/notebook/${encodeURIComponent(input.id)}/promote`,
             body: {
+              expectedRevision: input["expectedRevision"],
               intentID: input["intentID"],
               sourceKind: input["sourceKind"],
               sourceID: input["sourceID"],

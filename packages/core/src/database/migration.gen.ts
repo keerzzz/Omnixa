@@ -67,6 +67,8 @@ import m64 from "./migration/20261128125159_notebook-core.js"
 import m65 from "./migration/20261128132106_notebook-research.js"
 import m66 from "./migration/20261128142847_personal-memory-approved-revision.js"
 import m67 from "./migration/20261128143207_notebook-kb-promotion.js"
+import m68 from "./migration/20261129020114_notebook-ask-target.js"
+import m69 from "./migration/20261129085456_assistant-source-read.js"
 
 export const migrations = [
   m00,
@@ -137,4 +139,6 @@ export const migrations = [
   m65,
   m66,
   m67,
+  m68,
+  m69,
 ] satisfies DatabaseMigration.Migration[]

@@ -6,6 +6,8 @@ import sessionManagement from "./session-management"
 import sessionManagementRenderer from "./session-management/renderer"
 import skillProposals from "./skill-proposals"
 import skillProposalsRenderer from "./skill-proposals/renderer"
+import assistantCitations from "./assistant-citations"
+import assistantCitationsRenderer from "./assistant-citations/renderer"
 import assistantKb from "./assistant-kb"
 import assistantKbRenderer from "./assistant-kb/renderer"
 import assistantMemory from "./assistant-memory"
@@ -52,6 +54,7 @@ export const builtins = Extension.compose(
   { ...sessionManagement, renderer: eager(sessionManagementRenderer) },
   { ...context, renderer: eager(contextRenderer) },
   { ...skillProposals, renderer: eager(skillProposalsRenderer) },
+  { ...assistantCitations, renderer: eager(assistantCitationsRenderer) },
   { ...assistantKb, renderer: eager(assistantKbRenderer) },
   { ...assistantMemory, renderer: eager(assistantMemoryRenderer) },
   { ...assistantReminder, renderer: eager(assistantReminderRenderer) },

@@ -1,3 +1,5 @@
+import { Database } from "@omnixa/core/database/database"
+import { answerSource } from "@omnixa/core/session/answer-source"
 import { Session } from "@omnixa/core/session"
 import { SessionStats } from "@omnixa/core/session/stats"
 import { SessionTitle } from "@omnixa/core/session/title"
@@ -5,6 +7,7 @@ import { SessionTransfer } from "@omnixa/core/session/transfer"
 import { InstructionEntry } from "@omnixa/core/session/instruction-entry"
 import { Form } from "@omnixa/core/form"
 import { DateTime, Effect, Stream } from "effect"
+import { HttpEffect, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
 import { SessionsCursor } from "@omnixa/protocol/groups/session"
@@ -44,6 +47,7 @@ function missingForm(id: Form.ID) {
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const db = (yield* Database.Service).db
     const transfer = yield* SessionTransfer.Service
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
       const form = yield* Form.Service
@@ -807,6 +811,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fn(function* (ctx) {
           yield* session.background(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
+        }),
+      )
+      .handle(
+        "session.answerSource",
+        Effect.fn(function* ({ params, query }) {
+          yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+            Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
+          )
+          return yield* answerSource(db, { ...params, ...query })
         }),
       )
       .handle(

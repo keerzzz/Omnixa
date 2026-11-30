@@ -97,7 +97,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly all: (input?: Provider.ConnectionInput) => Effect.Effect<readonly Info[]>
   readonly available: (input?: Provider.ConnectionInput) => Effect.Effect<readonly Info[]>
   readonly default: () => Effect.Effect<Info | undefined, ModelGroup.UnavailableError>
-  readonly selection: () => Effect.Effect<Selection | undefined>
+  readonly selection: (options?: { readonly fallback: false }) => Effect.Effect<Selection | undefined>
   readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
 }
 
@@ -351,11 +351,12 @@ const layer = Layer.effect(
           ),
         ),
       ),
-      selection: Effect.fn("Model.selection")(function* () {
+      selection: Effect.fn("Model.selection")(function* (options) {
         const value = yield* read()
         const requested = value.data.defaultModel
         if (requested && Selection.isGroup(requested)) return requested
         if (requested && value.byProvider.get(requested.providerID)?.get(requested.id)?.enabled) return requested
+        if (options?.fallback === false) return undefined
         const fallback = value.available.find(supportsText)
         return fallback ? Ref.make({ providerID: fallback.providerID, id: fallback.id }) : undefined
       }),

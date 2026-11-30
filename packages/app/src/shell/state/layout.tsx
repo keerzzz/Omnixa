@@ -3,6 +3,7 @@ import { Predicate, Schema, SchemaGetter } from "effect"
 import { batch, createEffect, createMemo, onCleanup, onMount, untrack, type Accessor } from "solid-js"
 import { useLocation } from "@solidjs/router"
 import { createSimpleContext } from "@omnixa/ui/context"
+import { createMediaQuery } from "@solid-primitives/media"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -224,8 +225,19 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       initialLayout(servers.list[0] ? ServerConnection.key(servers.list[0]) : undefined),
     )
 
-    const [ephemeral, setEphemeral] = createStore<{ sessionTabPreview: Record<string, string | undefined> }>({
-      sessionTabPreview: {},
+    const [ephemeral, setEphemeral] = createStore<{
+      sessionTabPreview: Record<string, string | undefined>
+      mobileNavigationOpened: boolean
+    }>({ sessionTabPreview: {}, mobileNavigationOpened: false })
+    const mobile = createMediaQuery("(width < 768px)")
+    const navigationOpened = () => (mobile() ? ephemeral.mobileNavigationOpened : (store.navigationOpened ?? true))
+    const setNavigationOpened = (opened: boolean) => {
+      if (mobile()) return setEphemeral("mobileNavigationOpened", opened)
+      setStore("navigationOpened", opened)
+    }
+    // A temporary phone reveal belongs to this narrow visit, not to the desktop preference.
+    createEffect(() => {
+      if (!mobile()) setEphemeral("mobileNavigationOpened", false)
     })
 
     // Opening Home with its shortcut focuses session search, so typing filters immediately.
@@ -366,6 +378,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
 
     return {
       route: useCurrentRoute(),
+      mobile,
       ready,
       home: {
         mode: createMemo(() => store.home.sessionMode),
@@ -410,13 +423,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
       },
       navigation: {
-        opened: createMemo(() => store.navigationOpened ?? true),
-        setOpened(opened: boolean) {
-          setStore("navigationOpened", opened)
-        },
-        toggle() {
-          setStore("navigationOpened", (opened) => !opened)
-        },
+        opened: navigationOpened,
+        setOpened: setNavigationOpened,
+        toggle: () => setNavigationOpened(!navigationOpened()),
       },
       fileTree: {
         opened: createMemo(() => store.fileTree?.opened ?? true),

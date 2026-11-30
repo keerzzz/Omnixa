@@ -163,6 +163,40 @@ export class Citation extends Schema.Class<Citation>("Notebook.Citation")({
   deleted: Schema.Boolean,
 }) {}
 
+export interface Flashcard extends Schema.Schema.Type<typeof Flashcard> {}
+export const Flashcard = Schema.Struct({
+  front: Schema.NonEmptyString,
+  back: Schema.NonEmptyString,
+  segmentID: SegmentID,
+}).annotate({ identifier: "Notebook.Flashcard" })
+
+export const Flashcards = Schema.Array(Flashcard)
+  .check(Schema.isMinLength(1))
+  .annotate({ identifier: "Notebook.Flashcards" })
+export type Flashcards = typeof Flashcards.Type
+
+export interface ScriptLine extends Schema.Schema.Type<typeof ScriptLine> {}
+export const ScriptLine = Schema.Struct({
+  speaker: Schema.Literals(["A", "B"]),
+  text: Schema.NonEmptyString,
+  segmentID: SegmentID,
+}).annotate({ identifier: "Notebook.ScriptLine" })
+
+export const AudioScript = Schema.Array(ScriptLine)
+  .check(Schema.isMinLength(1))
+  .annotate({ identifier: "Notebook.AudioScript" })
+export type AudioScript = typeof AudioScript.Type
+
+export const RunSummary = Schema.Struct({
+  id: RunID,
+  kind: ResearchKind,
+  studioFormat: optional(StudioFormat),
+  prompt: Schema.String,
+}).annotate({
+  identifier: "Notebook.RunSummary",
+})
+export type RunSummary = typeof RunSummary.Type
+
 export class ResearchRun extends Schema.Class<ResearchRun>("Notebook.ResearchRun")({
   id: RunID,
   notebookID: ID,
@@ -175,6 +209,9 @@ export class ResearchRun extends Schema.Class<ResearchRun>("Notebook.ResearchRun
   selectedRefs: Schema.Array(SelectedSegmentRef),
   status: ResearchStatus,
   resultText: optional(Schema.String),
+  cards: optional(Flashcards),
+  scriptLines: optional(AudioScript),
+  artifactID: optional(ArtifactID),
   citations: Schema.Array(Citation),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
@@ -187,6 +224,8 @@ export class StudioArtifact extends Schema.Class<StudioArtifact>("Notebook.Studi
   format: StudioFormat,
   title: Schema.String.check(Schema.isMinLength(1)),
   content: Schema.String,
+  cards: optional(Flashcards),
+  scriptLines: optional(AudioScript),
   citations: Schema.Array(Citation),
   createdAt: Schema.Number,
 }) {}
@@ -203,6 +242,8 @@ export class PromoteProvenance extends Schema.Class<PromoteProvenance>("Notebook
 }) {}
 
 export class PromotePreview extends Schema.Class<PromotePreview>("Notebook.PromotePreview")({
+  revision: Schema.String.check(Schema.isMinLength(1)),
+  unavailableSourceCount: NonNegativeInt,
   title: Schema.String,
   scope: Schema.Literals(["global", "project"]),
   content: Schema.String,

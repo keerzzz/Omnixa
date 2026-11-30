@@ -1,118 +1,175 @@
+import { isConflictError, isInvalidRequestError } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
-import { Dialog } from "@omnixa/ui/dialog"
-import { showToast } from "@omnixa/ui/toast"
-import { createSignal, onCleanup, Show } from "solid-js"
+import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
+import { errorMessage } from "@omnixa/util/error"
+import { DateTime, Option } from "effect"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { Slot, type Setup } from "../sdk"
 import type definition from "./index"
-
-const defaultDueAt = () => Date.now() + 60 * 60 * 1000
-const defaultTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
 const setup: Setup<typeof definition> = (ctx) => {
   ctx.add(Slot, {
     at: "session.response.actions",
     order: 22,
     render(input) {
-      const [savedForKey, setSavedForKey] = createSignal<string | undefined>(undefined)
-      const [submitting, setSubmitting] = createSignal(false)
-      let disposed = false
-      onCleanup(() => {
-        disposed = true
-      })
+      const [saved, setSaved] = createSignal<string>()
+      const response = () => `${input.assistantMessageID}:${input.contentID}`
+      const owner = () => `${input.session.key}:${response()}`
+      const lifetime = new AbortController()
+      onCleanup(() => lifetime.abort())
 
-      const visible = () => input.active && input.completed && input.text.trim().length > 0
-      const savedHere = () => savedForKey() === `${input.session.key}:${input.contentID}`
-
-      const openPreview = () => {
-        const targetSession = input.session
-        const targetKey = targetSession.key
-        const targetContentID = input.contentID
-        const targetMessageID = input.assistantMessageID
-        const attempt = targetSession.server.attempt
-        const clientIntentID = `gui_rem_${targetSession.id}_${targetMessageID}_${targetContentID}`
-        const [content, setContent] = createSignal(input.text.trim().slice(0, 200))
-        const [timezone, setTimezone] = createSignal(defaultTimezone())
-        const [dueAt] = createSignal(defaultDueAt())
-
+      const open = () => {
+        const session = input.session
+        const attempt = session.server.attempt
+        const key = owner()
+        const screen = input.source.key
+        const current = () =>
+          !lifetime.signal.aborted &&
+          input.active &&
+          input.source.key === screen &&
+          owner() === key &&
+          input.session.server.attempt === attempt
+        const stored = ctx.stores.confirmations(input.source)
         const handle = ctx.dialogs.open(() => (
           <Dialog size="normal">
-            <div data-assistant-action-dialog="reminder" style={{ display: "flex", "flex-direction": "column", gap: "12px", padding: "16px" }}>
-              <h3>Schedule Reminder</h3>
-              <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
-                <span>Reminder Content</span>
-                <textarea
-                  rows={3}
-                  value={content()}
-                  onInput={(e) => setContent(e.currentTarget.value)}
-                />
-              </label>
-              <label style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
-                <span>Timezone</span>
-                <input
-                  type="text"
-                  value={timezone()}
-                  onInput={(e) => setTimezone(e.currentTarget.value)}
-                />
-              </label>
-              <div style={{ display: "flex", "justify-content": "flex-end", gap: "8px" }}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  data-assistant-action-cancel="reminder"
-                  onClick={() => handle.close()}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  variant="submit"
-                  data-assistant-action-confirm="reminder"
-                  disabled={submitting() || content().trim().length === 0}
-                  onClick={() => {
-                    if (submitting()) return
-                    setSubmitting(true)
-                    void targetSession.server.client.schedule
-                      .create({
-                        payload: {
-                          sessionID: targetSession.id,
-                          clientIntentID,
-                          kind: "reminder",
-                          content: content().trim(),
-                          dueAt: dueAt(),
-                          timezone: timezone().trim() || "UTC",
-                        },
-                      })
-                      .then(() => {
-                        if (disposed) return
-                        if (input.session.key !== targetKey || targetSession.server.attempt !== attempt) return
-                        setSavedForKey(`${targetKey}:${targetContentID}`)
-                        handle.close()
-                      })
-                      .catch((error: unknown) => {
-                        if (disposed) return
-                        showToast({ variant: "error", title: "Schedule failed", description: String(error) })
-                      })
-                      .finally(() => {
-                        if (!disposed) setSubmitting(false)
-                      })
-                  }}
-                >
-                  Confirm Reminder
-                </Button>
-              </div>
-            </div>
+            <DialogHeader>
+              <DialogTitleGroup title={ctx.t("title")} description={ctx.t("delivery")} />
+            </DialogHeader>
+            <Show when={stored.value} fallback={<p role="status">{ctx.t("common.loading")}</p>}>
+              {(loaded) => {
+                const initial = loaded().pending[key]
+                const [content, setContent] = createSignal(initial?.content ?? input.text.trim().slice(0, 200))
+                const [zone, setZone] = createSignal(
+                  initial?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+                )
+                const [date, setDate] = createSignal(
+                  DateTime.toDate(
+                    DateTime.makeZonedUnsafe(initial?.dueAt ?? Date.now() + 3_600_000, { timeZone: zone() }),
+                  )
+                    .toISOString()
+                    .slice(0, 16),
+                )
+                const [waiting, setWaiting] = createSignal(false)
+                const [error, setError] = createSignal("")
+                const pending = () => loaded().pending[key]
+                const time = createMemo(() =>
+                  Option.getOrUndefined(
+                    DateTime.makeZoned(`${date()}Z`, {
+                      timeZone: zone().trim(),
+                      adjustForTimeZone: true,
+                      disambiguation: "reject",
+                    }),
+                  ),
+                )
+                const confirm = async () => {
+                  if (!current() || waiting()) return
+                  const at = time()
+                  if (!at || !content().trim()) return
+                  const request = pending() ?? {
+                    clientIntentID: crypto.randomUUID(),
+                    content: content().trim(),
+                    dueAt: DateTime.toEpochMillis(at),
+                    timezone: zone().trim(),
+                  }
+                  setWaiting(true)
+                  setError("")
+                  // Keep the exact confirmed fields only until the server's receipt is known.
+                  stored.update((draft) => {
+                    draft.pending[key] = request
+                  })
+                  const forget = () =>
+                    stored.update((draft) => {
+                      if (draft.pending[key]?.clientIntentID === request.clientIntentID) delete draft.pending[key]
+                    })
+                  try {
+                    await session.server.client.schedule.create({
+                      payload: { ...request, sessionID: session.id, kind: "reminder" },
+                    })
+                    forget()
+                    if (!current()) return
+                    setSaved(key)
+                    handle.close()
+                  } catch (cause) {
+                    if (isConflictError(cause) || isInvalidRequestError(cause)) {
+                      forget()
+                      if (current()) setError(errorMessage(cause, ctx.t("invalid")))
+                    }
+                  } finally {
+                    if (current()) setWaiting(false)
+                  }
+                }
+                return (
+                  <div data-assistant-action-dialog="reminder" class="flex min-w-0 flex-col gap-3 px-4 pb-3">
+                    <label class="flex flex-col gap-1">
+                      {ctx.t("content")}
+                      <textarea
+                        rows={3}
+                        value={content()}
+                        disabled={Boolean(pending())}
+                        onInput={(e) => setContent(e.currentTarget.value)}
+                      />
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      {ctx.t("date")}
+                      <input
+                        type="datetime-local"
+                        value={date()}
+                        disabled={Boolean(pending())}
+                        onInput={(e) => setDate(e.currentTarget.value)}
+                      />
+                    </label>
+                    <label class="flex flex-col gap-1">
+                      {ctx.t("timezone")}
+                      <input
+                        type="text"
+                        value={zone()}
+                        disabled={Boolean(pending())}
+                        onInput={(e) => setZone(e.currentTarget.value)}
+                      />
+                    </label>
+                    <Show when={!time()}>
+                      <p role="alert">{ctx.t("invalid")}</p>
+                    </Show>
+                    <Show when={pending() && !waiting()}>
+                      <p role="status">{ctx.t("unknown")}</p>
+                    </Show>
+                    <Show when={error()}>
+                      <p role="alert">{error()}</p>
+                    </Show>
+                    <DialogFooter>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        data-assistant-action-cancel="reminder"
+                        onClick={() => handle.close()}
+                      >
+                        {ctx.t("common.cancel")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="submit"
+                        data-assistant-action-confirm="reminder"
+                        disabled={waiting() || !current() || !content().trim() || !time()}
+                        onClick={() => void confirm()}
+                      >
+                        {ctx.t(pending() ? "retry" : "confirm")}
+                      </Button>
+                    </DialogFooter>
+                  </div>
+                )
+              }}
+            </Show>
           </Dialog>
         ))
       }
-
       return (
-        <Show when={visible()}>
-          <div style={{ display: "inline-flex", "align-items": "center", gap: "6px" }}>
-            <Button type="button" size="small" variant="ghost" onClick={openPreview}>
-              Set Reminder
+        <Show when={input.active && input.completed && input.text.trim()}>
+          <div class="inline-flex items-center gap-1.5">
+            <Button type="button" size="small" variant="ghost" onClick={open}>
+              {ctx.t("action")}
             </Button>
-            <Show when={savedHere()}>
-              <span data-assistant-action-saved="reminder">Reminder Scheduled</span>
+            <Show when={saved() === owner()}>
+              <span data-assistant-action-saved="reminder">{ctx.t("saved")}</span>
             </Show>
           </div>
         </Show>
@@ -120,5 +177,4 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
   })
 }
-
 export default setup

@@ -95,6 +95,11 @@ export function ShellFooter() {
           : "shell.footer.newLocation",
     )
   const status = () => controller()?.sdk.connection.status() ?? "disconnected"
+  const connectionLabel = () => language.t(`shell.footer.${status()}`)
+  const serverLabel = () => {
+    const conn = connection()
+    return conn ? serverName(conn) : language.t("shell.footer.noServer")
+  }
   const branch = () => {
     const ref = location()
 
@@ -114,26 +119,14 @@ export function ShellFooter() {
           aria-controls="global-mode-navigation"
           onClick={() => layout.navigation.toggle()}
         >
-          <Icon name={layout.navigation.opened() ? "chevron-left" : "chevron-right"} />
+          <Icon name={layout.mobile() ? "sidebar" : layout.navigation.opened() ? "chevron-left" : "chevron-right"} />
         </Button>
       </Tooltip>
       <div class="shell-footer-environment">
-        <span class="shell-footer-connection" title={connection() ? serverName(connection()) : undefined}>
+        <span class="shell-footer-connection" title={serverLabel()}>
           <span class="shell-footer-status" data-state={status()} aria-hidden="true" />
-          <span class="shell-footer-server">
-            {connection() ? serverName(connection()) : language.t("shell.footer.noServer")}
-          </span>
-          <span class="shell-footer-state">
-            {language.t(
-              status() === "connected"
-                ? "shell.footer.connected"
-                : status() === "reconnecting"
-                  ? "shell.footer.reconnecting"
-                  : status() === "connecting"
-                    ? "shell.footer.connecting"
-                    : "shell.footer.disconnected",
-            )}
-          </span>
+          <span class="shell-footer-server">{serverLabel()}</span>
+          <span class="shell-footer-state">{connectionLabel()}</span>
         </span>
         <Popover
           placement="top-start"
@@ -146,10 +139,27 @@ export function ShellFooter() {
             variant: "ghost-muted",
             size: "small",
             class: "shell-footer-location",
-            disabled: !location(),
+            "aria-label": layout.mobile() ? positionLabel() : undefined,
+            "aria-description": layout.mobile() ? connectionLabel() : undefined,
+            title: layout.mobile() ? positionLabel() : undefined,
+            disabled: !layout.mobile() && !location(),
           }}
           trigger={
             <>
+              <span class="shell-footer-location-icon" aria-hidden="true">
+                <Icon
+                  name={
+                    status() === "disconnected"
+                      ? "circle-exclamation"
+                      : status() !== "connected"
+                        ? "refresh"
+                        : location()
+                          ? "folder"
+                          : "server"
+                  }
+                />
+                <span class="shell-footer-status" data-state={status()} />
+              </span>
               <span class="shell-footer-position">{positionLabel()}</span>
               <span class="shell-footer-project">
                 {location() ? getFilename(location()!.directory) : language.t("shell.footer.noLocation")}
@@ -166,11 +176,25 @@ export function ShellFooter() {
           }
         >
           <div class="shell-footer-location-detail">
-            <code>{location()?.directory}</code>
+            <span>
+              {serverLabel()} · {connectionLabel()}
+            </span>
+            <Show when={location()} fallback={<span>{language.t("shell.footer.noLocation")}</span>}>
+              {(ref) => <code>{ref().directory}</code>}
+            </Show>
+            <Show when={branch()}>
+              {(name) => (
+                <span class="shell-footer-detail-branch">
+                  <Icon name="branch" size="small" />
+                  {name()}
+                </span>
+              )}
+            </Show>
             <Button
               type="button"
               variant="outline"
               size="small"
+              disabled={!location()}
               onClick={() => {
                 const directory = location()?.directory
 

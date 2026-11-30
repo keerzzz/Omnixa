@@ -2,7 +2,7 @@ export * as KBNote from "./kb-note.js"
 
 import { Schema } from "effect"
 import { descending } from "./identifier.js"
-import { statics } from "./schema.js"
+import { NonNegativeInt, PositiveInt, statics } from "./schema.js"
 
 /**
  * Knowledge base contracts (Assistant PRD §7.4, M2): Obsidian-compatible notes
@@ -82,6 +82,14 @@ export class Note extends Schema.Class<Note>("KBNote.Note")({
   format: NoteFormat,
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
+}) {}
+
+/** Legacy servers return the note alone; only the index owner can attest a backlink location. */
+export class Backlink extends Schema.Class<Backlink>("KBNote.Backlink")({
+  ...Note.fields,
+  occurrences: Schema.optional(
+    Schema.Array(Schema.Struct({ line: PositiveInt, offset: NonNegativeInt, excerpt: Schema.String })),
+  ),
 }) {}
 
 export class Link extends Schema.Class<Link>("KBNote.Link")({

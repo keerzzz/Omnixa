@@ -19,6 +19,7 @@ import {
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
+import { cancelNotebookInput } from "./notebook-execution.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
@@ -401,8 +402,10 @@ export const projectCancelled = Effect.fn("SessionInbox.projectCancelled")(funct
   input: PendingRef,
 ) {
   const pending = yield* find(db, input.id)
-  if (pending?.sessionID === input.sessionID && pending.type === "user")
+  if (pending?.sessionID === input.sessionID && pending.type === "user") {
     yield* Consultation.projectCancelled(db, pending).pipe(Effect.orDie)
+    yield* cancelNotebookInput(db, input.sessionID, input.id)
+  }
   const deleted = yield* db
     .delete(SessionInboxTable)
     .where(
@@ -591,6 +594,32 @@ const publish = <E = never, R = never>(
     )
     return rows.length
   })()
+
+/** Notebook intents have one bound user input; a pending ordinary steer cannot join its result. */
+export const promoteBoundUser = (
+  db: DatabaseService,
+  bus: Bus.Interface,
+  sessionID: SessionSchema.ID,
+  id: SessionMessage.ID,
+) =>
+  serialized(
+    sessionID,
+    Effect.gen(function* () {
+      const row = yield* db
+        .select()
+        .from(SessionInboxTable)
+        .where(
+          and(
+            eq(SessionInboxTable.id, id),
+            eq(SessionInboxTable.session_id, sessionID),
+            eq(SessionInboxTable.type, "user"),
+          ),
+        )
+        .get()
+        .pipe(Effect.orDie)
+      if (row) yield* publish(db, bus, sessionID, [row], undefined, { anchorInputID: id })
+    }),
+  )
 
 /**
  * Promotes pending input into visible messages and returns the promoted count,
