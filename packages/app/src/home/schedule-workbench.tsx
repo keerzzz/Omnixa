@@ -5,7 +5,15 @@ import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ServerCtx } from "@/runtime/server/runtime"
 
-export function ScheduleWorkbench(props: { context: ServerCtx }) {
+export function ScheduleWorkbench(props: { context: ServerCtx; active?: boolean }) {
+  return (
+    <Show when={props.active !== false}>
+      <ActiveSchedule context={props.context} />
+    </Show>
+  )
+}
+
+function ActiveSchedule(props: { context: ServerCtx }) {
   const language = useLanguage()
   const lifetime = new AbortController()
   const options = { signal: lifetime.signal }
