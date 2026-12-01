@@ -496,6 +496,17 @@ export const dict = {
   "provider.connect.toast.connected.title": "{{provider}} connected",
   "provider.connect.toast.connected.description": "{{provider}} models are now available to use.",
 
+  "provider.custom.showModels": "Show other models",
+  "provider.custom.focusModel": "Show selected model only",
+  "provider.custom.connectionSettings": "Provider connection",
+  "provider.delegated.title": "Default model for delegated CLIs",
+  "provider.delegated.description":
+    "For new Meta tasks using the Claude Code SDK. Choose a global Messages model and its API key account. Other CLI transports cannot use this default.",
+  "provider.delegated.assign": "Use for CLI delegation…",
+  "provider.delegated.choose": "Choose a model and account…",
+  "provider.delegated.clear": "Use CLI defaults",
+  "provider.delegated.readback": "The saved selection could not be confirmed. Refresh provider definitions.",
+  "provider.delegated.unavailable": "Saved model {{model}} or its account is unavailable.",
   "provider.custom.title": "Custom provider",
   "provider.custom.description.native": "Save a provider connection and add models by their API IDs.",
   "provider.custom.scope.label": "Save to",

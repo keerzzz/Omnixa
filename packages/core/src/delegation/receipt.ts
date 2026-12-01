@@ -1,5 +1,6 @@
 export * as DelegationReceipt from "./receipt"
 
+import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { Schema } from "effect"
 import { createHash } from "node:crypto"
 import { DelegationID, ParticipantID, TurnID } from "@omnixa/schema/delegation-id"
@@ -41,11 +42,14 @@ export class SdkMessage extends Schema.Class<SdkMessage>("DelegationReceipt.SdkM
   messageID: Schema.String,
 }) {}
 
+const RequestedRoute = Schema.Struct({ providerID: Schema.String, modelID: Schema.String })
+
 export class Sdk extends Schema.Class<Sdk>("DelegationReceipt.Sdk")({
   ...reference,
   target: Schema.Literal("claude-code"),
   transport: Schema.Literal("sdk"),
   sdkMessage: SdkMessage,
+  requestedRoute: Schema.optionalKey(RequestedRoute),
   externalTurnID: Schema.optionalKey(Schema.Never),
 }) {}
 
@@ -204,6 +208,7 @@ export class Binding extends Schema.Class<Binding>("DelegationReceipt.Binding")(
   acpPrompt: Schema.optionalKey(AcpPrompt),
   model: Schema.optionalKey(Schema.String),
   modelProvider: Schema.optionalKey(Schema.String),
+  delegatedModel: Schema.optionalKey(ConfigProvider.DelegatedModel),
   cliVersion: Schema.optionalKey(Schema.String),
   review: Schema.optionalKey(RevisionReference),
   reviewText: Schema.optionalKey(Schema.String),
@@ -257,6 +262,7 @@ export class SdkOutput extends Schema.Class<SdkOutput>("Task.SdkExternalOutput")
   target: Schema.Literal("claude-code"),
   transport: Schema.Literal("sdk"),
   sdkMessage: SdkMessage,
+  requestedRoute: Schema.optionalKey(RequestedRoute),
   externalTurnID: Schema.optionalKey(Schema.Never),
   status: Schema.Literals(["completed", "failed", "cancelled", "recovery_required"]),
   governance: Schema.optionalKey(Governance),
@@ -351,6 +357,9 @@ export const fromBinding = (binding: Binding): Outcome | undefined => {
           target: "claude-code",
           transport: "sdk",
           sdkMessage: binding.sdkMessage,
+          ...(binding.delegatedModel && binding.model
+            ? { requestedRoute: { providerID: binding.delegatedModel.providerID, modelID: binding.model } }
+            : {}),
         })
       : binding.background === true && binding.execution && binding.externalTurnID === undefined
         ? pending(binding, binding.execution)
@@ -381,7 +390,12 @@ export const response = (
     ...(receipt instanceof Jsonl
       ? { target: receipt.target, transport: receipt.transport, jsonlMessage: receipt.jsonlMessage }
       : receipt instanceof Sdk
-        ? { target: receipt.target, transport: receipt.transport, sdkMessage: receipt.sdkMessage }
+        ? {
+            target: receipt.target,
+            transport: receipt.transport,
+            sdkMessage: receipt.sdkMessage,
+            ...(receipt.requestedRoute ? { requestedRoute: receipt.requestedRoute } : {}),
+          }
         : receipt instanceof Acp
           ? { target: receipt.target, transport: receipt.transport, acpPrompt: receipt.acpPrompt }
           : {
@@ -451,6 +465,7 @@ export const matches = (binding: Binding, receipt: Outcome) => {
     return (
       binding.target === "claude-code" &&
       binding.transport === "sdk" &&
+      matchesRequestedRoute(binding, receipt.requestedRoute) &&
       binding.externalThreadID === receipt.sdkMessage.sessionID &&
       binding.externalTurnID === undefined &&
       binding.sdkMessage?.sessionID === receipt.sdkMessage.sessionID &&
@@ -506,6 +521,7 @@ export const matchesOutput = (binding: Binding, output: Output) => {
     return (
       binding.target === "claude-code" &&
       binding.transport === "sdk" &&
+      matchesRequestedRoute(binding, output.requestedRoute) &&
       binding.externalThreadID === output.sdkMessage.sessionID &&
       binding.externalTurnID === undefined &&
       binding.sdkMessage?.sessionID === output.sdkMessage.sessionID &&
@@ -561,3 +577,9 @@ export const notificationID = (inputID: string, parentTaskID: string) =>
 
 /** Keep the persisted UTF-8 prefix and its receipt comparisons identical. */
 export const outputDigest = (text: string) => text.slice(0, 4096).replace(/[\uD800-\uDBFF]$/, "")
+
+function matchesRequestedRoute(binding: Binding, route: typeof RequestedRoute.Type | undefined) {
+  return binding.delegatedModel
+    ? binding.delegatedModel.providerID === route?.providerID && binding.model === route?.modelID
+    : route === undefined
+}

@@ -36,6 +36,7 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   model: ConfigModel.Selection.pipe(optional).annotate({
     description: "Default model to use when no session or agent model is selected",
   }),
+  delegated_cli_model: Schema.NullOr(ConfigProvider.DelegatedModel).pipe(optional),
   modelGroups: Schema.Record(Model.GroupID, ModelGroup.Definition).pipe(optional).annotate({
     description: "Named logical model selections with ordered physical members",
   }),
@@ -127,8 +128,11 @@ export class Info extends Schema.Class<Info>("Config.Info")({
 }) {}
 
 export const Patch = Schema.Struct({
-  shell: Schema.NullOr(Schema.String),
-}).annotate({ identifier: "Config.Patch" })
+  shell: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  delegated_cli_model: Schema.optionalKey(Schema.NullOr(ConfigProvider.DelegatedModel)),
+})
+  .check(Schema.isMinProperties(1))
+  .annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
 export class Document extends Schema.Class<Document>("Config.Document")({

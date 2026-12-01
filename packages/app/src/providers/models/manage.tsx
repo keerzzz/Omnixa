@@ -76,7 +76,7 @@ export const DialogManageModels: Component = () => {
     void dialog.show(() => (
       <Dialog size="large" preventBackdropDismiss>
         <DialogHeader>
-          <DialogTitle>{language.t("provider.custom.title")}</DialogTitle>
+          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <CustomProviderForm

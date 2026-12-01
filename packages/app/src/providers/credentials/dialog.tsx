@@ -25,7 +25,6 @@ import { useServerSDK } from "@/runtime/server/client"
 import { useGlobal } from "@/runtime/server/runtime"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
-import { CustomManagedProviderIcon } from "@/providers/models/provider-group"
 import {
   type FormState,
   type ModelOverrides,
@@ -34,6 +33,7 @@ import {
   modelRow,
   providerPackages,
   providerProtocols,
+  suggestProviderID,
   validateCustomProvider,
 } from "./form"
 
@@ -102,6 +102,8 @@ export function CustomProviderForm(
   const [state, setState] = createStore<{
     loading: boolean
     saving: boolean
+    manualID: boolean
+    allModels: boolean
     initialized: boolean
     targetPath?: string
     source?: ProviderDefinitionInfo
@@ -121,6 +123,8 @@ export function CustomProviderForm(
     loading: true,
     saving: false,
     initialized: false,
+    manualID: false,
+    allModels: false,
     confirmed: false,
     targetPath: props.targetPath,
     discoveryAuth: "active",
@@ -511,6 +515,7 @@ export function CustomProviderForm(
     )
 
     if (!selected.length) return
+    if (props.modelID) setState("allModels", true)
     setForm(
       "models",
       produce((rows) => {
@@ -726,7 +731,14 @@ export function CustomProviderForm(
 
   const setField = (key: "providerID" | "name" | "baseURL" | "apiKey" | "credentialLabel", value: string) => {
     setForm(key, value)
-
+    if (key === "providerID") setState("manualID", true)
+    if (!props.providerID && !state.manualID && (key === "name" || key === "baseURL")) {
+      setForm(
+        "providerID",
+        suggestProviderID(form.name, form.baseURL, new Set(snapshot()?.definitions.map((entry) => entry.providerID))),
+      )
+      setForm("err", "providerID", undefined)
+    }
     if (key === "apiKey" || key === "credentialLabel") return
     setForm("err", key, undefined)
   }
@@ -823,7 +835,10 @@ export function CustomProviderForm(
       output.headers.forEach((error, index) => setForm("headers", index, "err", error))
     })
 
-    if (!output.result) return
+    if (!output.result) {
+      if (props.modelID && output.models.some((row) => Object.values(row).some(Boolean))) setState("allModels", true)
+      return
+    }
     discardPreview()
     const result = output.result
     const prior = pending() ? adoption() : undefined
@@ -920,13 +935,10 @@ export function CustomProviderForm(
 
   return (
     <div class="flex flex-col gap-6 px-2.5 pb-3 overflow-y-auto max-h-[60vh]">
-      <div class="px-2.5 flex gap-4 items-center">
-        <CustomManagedProviderIcon class="size-5 shrink-0" />
-        <div class="text-16-medium text-text-strong">{language.t("provider.custom.title")}</div>
-      </div>
-
       <form onSubmit={(event) => void save(event)} class="px-2.5 pb-6 flex flex-col gap-6">
-        <p class="text-14-regular text-text-base">{language.t("provider.custom.description.native")}</p>
+        <Show when={!props.modelID}>
+          <p class="text-14-regular text-text-base">{language.t("provider.custom.description.native")}</p>
+        </Show>
         <Show when={state.error}>
           <div role="alert" class="flex flex-col gap-2 text-13-regular text-text-base">
             <span>{state.error}</span>
@@ -976,367 +988,408 @@ export function CustomProviderForm(
           </p>
         </Show>
 
-        <div class="flex flex-col gap-2">
-          <span class="text-13-medium text-text-base">{language.t("provider.custom.scope.label")}</span>
-          <Select
-            options={snapshot()?.targets.filter((item) => item.writable) ?? []}
-            current={target()}
-            value={(item) => item.path}
-            label={targetLabel}
-            onSelect={selectTarget}
-            disabled={locked() || state.loading}
-            placeholder={language.t(state.loading ? "common.loading" : "provider.custom.scope.unavailable")}
-            aria-label={language.t("provider.custom.scope.label")}
-          />
-          <Show when={state.source?.inherited.length}>
-            <p class="text-12-regular text-text-weak">
-              {language.t("provider.custom.inherited", {
-                sources:
-                  state.source?.inherited
-                    .map((source) => source.path ?? language.t(`provider.custom.scope.${source.scope}`))
-                    .join(", ") ?? "",
-              })}
-            </p>
-          </Show>
-        </div>
-
-        <div class="flex flex-col gap-4">
-          <TextField
-            autofocus={props.autofocus ?? true}
-            label={language.t("provider.custom.field.providerID.label")}
-            placeholder={language.t("provider.custom.field.providerID.placeholder")}
-            description={language.t("provider.custom.field.providerID.description")}
-            value={form.providerID}
-            onChange={(v) => setField("providerID", v)}
-            validationState={form.err.providerID ? "invalid" : undefined}
-            error={form.err.providerID}
-            disabled={props.providerID !== undefined || locked() || state.loading}
-          />
-          <TextField
-            label={language.t("provider.custom.field.name.label")}
-            placeholder={language.t("provider.custom.field.name.placeholder")}
-            value={form.name}
-            onChange={(v) => setField("name", v)}
-            validationState={form.err.name ? "invalid" : undefined}
-            error={form.err.name}
-            disabled={locked() || state.loading}
-          />
-          <div class="flex flex-col gap-2">
-            <span class="text-13-medium text-text-base">{language.t("provider.custom.protocol.label")}</span>
-            <Select
-              options={[...providerProtocols]}
-              current={form.protocol}
-              label={(protocol) => language.t("provider.custom.protocol." + protocol)}
-              onSelect={(protocol) => {
-                if (protocol) setForm("protocol", protocol)
-              }}
-              placeholder={language.t("provider.custom.protocol.existing", {
-                package: state.source?.definition.package ?? "",
-              })}
-              disabled={locked() || state.loading}
-              aria-label={language.t("provider.custom.protocol.label")}
-            />
-          </div>
-          <TextField
-            label={language.t("provider.custom.field.baseURL.label")}
-            placeholder={language.t("provider.custom.field.baseURL.placeholder")}
-            value={form.baseURL}
-            onChange={(v) => setField("baseURL", v)}
-            validationState={form.err.baseURL ? "invalid" : undefined}
-            error={form.err.baseURL}
-            disabled={locked() || state.loading}
-          />
-          <div class="flex flex-col gap-2">
-            <span class="text-13-medium text-text-base">{language.t("provider.custom.credential.label")}</span>
-            <div
-              role="radiogroup"
-              aria-label={language.t("provider.custom.credential.label")}
-              class="grid grid-cols-1 gap-2 sm:grid-cols-3"
-            >
-              <For each={["keep", "use", "create"] as const}>
-                {(action) => {
-                  const selected = () => form.credentialAction === action
-                  return (
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selected()}
-                      disabled={locked() || state.loading}
-                      onClick={() => selectCredentialAction(action)}
-                      class="flex min-w-0 flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none focus-visible:[box-shadow:inset_0_0_0_1px_var(--v2-border-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
-                      classList={{
-                        "border-v2-border-border-focus bg-v2-background-bg-layer-02": selected(),
-                        "border-v2-border-border-base bg-transparent hover:bg-v2-overlay-simple-overlay-hover":
-                          !selected(),
-                      }}
-                    >
-                      <div class="flex w-full items-center justify-between gap-2">
-                        <span class="text-13-medium text-text-strong">
-                          {language.t(`provider.custom.credential.${action}`)}
-                        </span>
-                        <Show when={selected()}>
-                          <Icon name="check" size="small" class="shrink-0 text-v2-icon-icon-base" />
-                        </Show>
-                      </div>
-                      <span class="text-12-regular text-text-weak">
-                        {language.t(`provider.custom.credential.${action}.description`)}
-                      </span>
-                    </button>
-                  )
-                }}
-              </For>
-            </div>
-          </div>
-          <TextField
-            label={language.t("provider.custom.env.label")}
-            description={language.t("provider.custom.env.description")}
-            value={form.envNames}
-            onChange={(value) => setForm("envNames", value)}
-            disabled={locked() || state.loading}
-          />
-          <Show when={form.credentialAction === "use"}>
+        <details
+          open={
+            !props.modelID ||
+            !!form.err.providerID ||
+            !!form.err.baseURL ||
+            !!form.err.name ||
+            !!form.err.credentialID ||
+            needsKey()
+          }
+        >
+          <summary class="text-14-medium text-text-strong">{language.t("provider.custom.connectionSettings")}</summary>
+          <div class="mt-3 flex flex-col gap-4">
             <div class="flex flex-col gap-2">
+              <span class="text-13-medium text-text-base">{language.t("provider.custom.scope.label")}</span>
               <Select
-                options={connections()}
-                current={connections().find((item) => item.id === form.credentialID)}
-                value={(item) => item.id}
-                label={(item) => item.label}
-                onSelect={(item) => {
-                  if (item) setForm("credentialID", item.id)
-                }}
+                options={snapshot()?.targets.filter((item) => item.writable) ?? []}
+                current={target()}
+                value={(item) => item.path}
+                label={targetLabel}
+                onSelect={selectTarget}
                 disabled={locked() || state.loading}
-                invalid={Boolean(form.err.credentialID)}
-                placeholder={language.t("provider.custom.credential.choose")}
-                aria-label={language.t("provider.custom.credential.choose")}
+                placeholder={language.t(state.loading ? "common.loading" : "provider.custom.scope.unavailable")}
+                aria-label={language.t("provider.custom.scope.label")}
               />
-              <Show when={form.err.credentialID}>
-                <span class="text-12-regular text-text-error">{form.err.credentialID}</span>
+              <Show when={state.source?.inherited.length}>
+                <p class="text-12-regular text-text-weak">
+                  {language.t("provider.custom.inherited", {
+                    sources:
+                      state.source?.inherited
+                        .map((source) => source.path ?? language.t(`provider.custom.scope.${source.scope}`))
+                        .join(", ") ?? "",
+                  })}
+                </p>
               </Show>
             </div>
-          </Show>
-          <Show when={form.credentialAction === "create"}>
-            <TextField
-              label={language.t("provider.custom.field.apiKey.label")}
-              placeholder={language.t("provider.custom.field.apiKey.placeholder")}
-              description={language.t("provider.custom.field.apiKey.description")}
-              value={form.apiKey}
-              onChange={(v) => setField("apiKey", v)}
-              type="password"
-              autocomplete="new-password"
-              disabled={state.saving || state.loading || (locked() && !needsKey() && !state.error)}
-            />
-            <TextField
-              label={language.t("provider.custom.credential.accountLabel")}
-              value={form.credentialLabel}
-              onChange={(value) => setField("credentialLabel", value)}
-              disabled={locked() || state.loading}
-            />
-          </Show>
-        </div>
 
-        <section
-          class="flex min-w-0 flex-col gap-4 border-t border-border-weak-base pt-4"
-          aria-label={language.t("provider.discovery.title")}
-        >
-          <div class="flex flex-col gap-1">
-            <h3 class="text-14-medium text-text-strong">{language.t("provider.discovery.title")}</h3>
-            <p class="text-12-regular text-text-weak">{language.t("provider.discovery.description")}</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-            <Switch
-              checked={form.discovery?.enabled ?? true}
-              onChange={(value) => setForm("discovery", "enabled", value)}
-              disabled={locked() || state.loading}
-            >
-              {language.t("provider.discovery.source")}
-            </Switch>
-            <Switch
-              checked={form.discovery?.autoSync ?? false}
-              onChange={(value) => setForm("discovery", "autoSync", value)}
-              disabled={locked() || state.loading}
-            >
-              {language.t("provider.discovery.autoSync")}
-            </Switch>
-          </div>
-          <Collapsible variant="ghost" forceMount>
-            <Collapsible.Trigger>
-              <span>{language.t("provider.discovery.options")}</span>
-              <Collapsible.Arrow />
-            </Collapsible.Trigger>
-            <Collapsible.Content class="data-[closed]:hidden">
-              <div class="flex min-w-0 flex-col gap-4 pt-2">
-                <div class="flex flex-col gap-2">
-                  <span class="text-13-medium text-text-base">{language.t("provider.discovery.connection")}</span>
-                  <Select
-                    options={connectionOptions()}
-                    current={connectionOptions().find((item) => item.key === connectionKey())}
-                    value={(item) => item.key}
-                    label={(item) => item.label}
-                    onSelect={(item) => {
-                      if (!item) return
-                      setState({ connection: item.connection, discoveryAuth: item.key === "none" ? "none" : "active" })
-                    }}
-                    disabled={locked() || state.loading}
-                    aria-label={language.t("provider.discovery.connection")}
-                  />
-                </div>
-                <div class="flex flex-col gap-2">
-                  <span class="text-13-medium text-text-base">{language.t("provider.discovery.protocol")}</span>
-                  <Select
-                    options={["auto", "openai", "anthropic"] as const}
-                    current={form.discovery?.listProtocol ?? "auto"}
-                    label={(value) => language.t("provider.discovery.protocol." + value)}
-                    onSelect={(value) => {
-                      if (value) setForm("discovery", "listProtocol", value)
-                    }}
-                    disabled={locked() || state.loading}
-                    aria-label={language.t("provider.discovery.protocol")}
-                  />
-                </div>
-                <TextField
-                  label={language.t("provider.discovery.listURL")}
-                  value={form.discovery?.listURL ?? ""}
-                  onChange={(value) => {
-                    setForm("discovery", "listURL", value)
-                    setForm("err", "discoveryURL", undefined)
+            <div class="flex flex-col gap-4">
+              <TextField
+                autofocus={!props.modelID && (props.autofocus ?? true)}
+                label={language.t("provider.custom.field.name.label")}
+                placeholder={language.t("provider.custom.field.name.placeholder")}
+                value={form.name}
+                onChange={(v) => setField("name", v)}
+                validationState={form.err.name ? "invalid" : undefined}
+                error={form.err.name}
+                disabled={locked() || state.loading}
+              />
+              <div class="flex flex-col gap-2">
+                <span class="text-13-medium text-text-base">{language.t("provider.custom.protocol.label")}</span>
+                <Select
+                  options={[...providerProtocols]}
+                  current={form.protocol}
+                  label={(protocol) => language.t("provider.custom.protocol." + protocol)}
+                  onSelect={(protocol) => {
+                    if (protocol) setForm("protocol", protocol)
                   }}
-                  validationState={form.err.discoveryURL ? "invalid" : undefined}
-                  error={form.err.discoveryURL}
+                  placeholder={language.t("provider.custom.protocol.existing", {
+                    package: state.source?.definition.package ?? "",
+                  })}
                   disabled={locked() || state.loading}
+                  aria-label={language.t("provider.custom.protocol.label")}
                 />
               </div>
-            </Collapsible.Content>
-          </Collapsible>
-          <div class="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="small"
-              variant="neutral"
-              onClick={() => void fetchModels()}
-              disabled={locked() || state.loading || state.fetching || form.discovery?.enabled === false}
-            >
-              {language.t(modelList()?.inventory ? "provider.discovery.refresh" : "provider.discovery.fetch")}
-            </Button>
-            <Show when={state.fetching}>
-              <Button type="button" size="small" variant="ghost" onClick={discardPreview}>
-                {language.t("provider.discovery.cancel")}
-              </Button>
-            </Show>
-          </div>
-          <p role="status" class="text-12-regular text-text-weak">
-            {language.t(
-              "provider.discovery.phase." +
-                (state.fetching
-                  ? "fetching"
-                  : form.discovery?.enabled === false
-                    ? "disabled"
-                    : (modelList()?.status.phase ?? "idle")),
-            )}
-          </p>
-          <Show when={state.previewError}>
-            <p role="alert" class="text-13-regular text-text-base">
-              {state.previewError}
-            </p>
-          </Show>
-          <Show when={modelList()}>
-            {(list) => (
-              <>
-                <Show when={list().status.error}>
-                  {(error) => (
-                    <p role="alert" class="text-13-regular text-text-base">
-                      {error().message}
-                    </p>
-                  )}
-                </Show>
-                <Show
-                  when={
-                    list().inventory?.complete &&
-                    (list().status.phase === "failed" || list().status.phase === "partial")
-                  }
+              <TextField
+                label={language.t("provider.custom.field.baseURL.label")}
+                placeholder={language.t("provider.custom.field.baseURL.placeholder")}
+                value={form.baseURL}
+                onChange={(v) => setField("baseURL", v)}
+                validationState={form.err.baseURL ? "invalid" : undefined}
+                error={form.err.baseURL}
+                disabled={locked() || state.loading}
+              />
+              <details open={!!form.err.providerID}>
+                <summary class="text-13-regular text-text-base">
+                  {language.t("provider.custom.field.providerID.label")}
+                  {form.providerID ? ` · ${form.providerID}` : ""}
+                </summary>
+                <TextField
+                  label={language.t("provider.custom.field.providerID.label")}
+                  placeholder={language.t("provider.custom.field.providerID.placeholder")}
+                  description={language.t("provider.custom.field.providerID.description")}
+                  value={form.providerID}
+                  onChange={(v) => setField("providerID", v)}
+                  validationState={form.err.providerID ? "invalid" : undefined}
+                  error={form.err.providerID}
+                  disabled={props.providerID !== undefined || locked() || state.loading}
+                />
+              </details>
+              <div class="flex flex-col gap-2">
+                <span class="text-13-medium text-text-base">{language.t("provider.custom.credential.label")}</span>
+                <div
+                  role="radiogroup"
+                  aria-label={language.t("provider.custom.credential.label")}
+                  class="grid grid-cols-1 gap-2 sm:grid-cols-3"
                 >
-                  <p class="text-12-regular text-text-weak">
-                    {language.t("provider.discovery.previousSuccess", {
-                      time: new Date(list().inventory!.observedAt).toLocaleString(language.intl()),
-                    })}
-                  </p>
-                </Show>
-                <Show when={storedSource() && list().inventory && !list().status.cachePersisted}>
-                  <p class="text-12-regular text-text-weak">{language.t("provider.discovery.cacheNotSaved")}</p>
-                </Show>
-                <Show when={list().inventory}>
-                  <TextField
-                    label={language.t("provider.discovery.search")}
-                    type="search"
-                    value={state.query}
-                    onChange={(value) => setState("query", value)}
-                    disabled={locked()}
-                  />
-                  <div class="flex max-h-52 flex-col gap-3 overflow-y-auto pr-1">
-                    <Show
-                      when={candidates().length}
-                      fallback={
-                        <p class="text-12-regular text-text-weak">
-                          {language.t(
-                            list().candidates.length ? "provider.discovery.noMatches" : "provider.discovery.empty",
-                          )}
-                        </p>
-                      }
-                    >
-                      <For each={candidates()}>
-                        {(candidate) => (
-                          <div class="flex min-w-0 items-start justify-between gap-3">
-                            <Checkbox
-                              checked={state.selected.includes(candidate.id)}
-                              disabled={locked() || candidateAdded(candidate.id, candidate.managedRefs)}
-                              onChange={(checked) =>
-                                setState("selected", (selected) =>
-                                  checked ? [...selected, candidate.id] : selected.filter((id) => id !== candidate.id),
-                                )
-                              }
-                            >
-                              <span class="flex min-w-0 flex-col gap-1">
-                                <span class="text-13-medium text-text-base break-all">
-                                  {candidate.metadata.name ?? candidate.id}
-                                </span>
-                                <span class="text-12-regular text-text-weak break-all">{candidate.id}</span>
-                              </span>
-                            </Checkbox>
-                            <span class="shrink-0 text-12-regular text-text-weak">
-                              {language.t(
-                                candidateAdded(candidate.id, candidate.managedRefs)
-                                  ? "provider.discovery.alreadyAdded"
-                                  : "provider.model.quote." + (candidate.metadata.quote?.status ?? "unknown"),
-                              )}
+                  <For each={["keep", "use", "create"] as const}>
+                    {(action) => {
+                      const selected = () => form.credentialAction === action
+                      return (
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected()}
+                          disabled={locked() || state.loading}
+                          onClick={() => selectCredentialAction(action)}
+                          class="flex min-w-0 flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none focus-visible:[box-shadow:inset_0_0_0_1px_var(--v2-border-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                          classList={{
+                            "border-v2-border-border-focus bg-v2-background-bg-layer-02": selected(),
+                            "border-v2-border-border-base bg-transparent hover:bg-v2-overlay-simple-overlay-hover":
+                              !selected(),
+                          }}
+                        >
+                          <div class="flex w-full items-center justify-between gap-2">
+                            <span class="text-13-medium text-text-strong">
+                              {language.t(`provider.custom.credential.${action}`)}
                             </span>
+                            <Show when={selected()}>
+                              <Icon name="check" size="small" class="shrink-0 text-v2-icon-icon-base" />
+                            </Show>
                           </div>
-                        )}
-                      </For>
-                    </Show>
+                          <span class="text-12-regular text-text-weak">
+                            {language.t(`provider.custom.credential.${action}.description`)}
+                          </span>
+                        </button>
+                      )
+                    }}
+                  </For>
+                </div>
+              </div>
+              <TextField
+                label={language.t("provider.custom.env.label")}
+                description={language.t("provider.custom.env.description")}
+                value={form.envNames}
+                onChange={(value) => setForm("envNames", value)}
+                disabled={locked() || state.loading}
+              />
+              <Show when={form.credentialAction === "use"}>
+                <div class="flex flex-col gap-2">
+                  <Select
+                    options={connections()}
+                    current={connections().find((item) => item.id === form.credentialID)}
+                    value={(item) => item.id}
+                    label={(item) => item.label}
+                    onSelect={(item) => {
+                      if (item) setForm("credentialID", item.id)
+                    }}
+                    disabled={locked() || state.loading}
+                    invalid={Boolean(form.err.credentialID)}
+                    placeholder={language.t("provider.custom.credential.choose")}
+                    aria-label={language.t("provider.custom.credential.choose")}
+                  />
+                  <Show when={form.err.credentialID}>
+                    <span class="text-12-regular text-text-error">{form.err.credentialID}</span>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={form.credentialAction === "create"}>
+                <TextField
+                  label={language.t("provider.custom.field.apiKey.label")}
+                  placeholder={language.t("provider.custom.field.apiKey.placeholder")}
+                  description={language.t("provider.custom.field.apiKey.description")}
+                  value={form.apiKey}
+                  onChange={(v) => setField("apiKey", v)}
+                  type="password"
+                  autocomplete="new-password"
+                  disabled={state.saving || state.loading || (locked() && !needsKey() && !state.error)}
+                />
+                <TextField
+                  label={language.t("provider.custom.credential.accountLabel")}
+                  value={form.credentialLabel}
+                  onChange={(value) => setField("credentialLabel", value)}
+                  disabled={locked() || state.loading}
+                />
+              </Show>
+            </div>
+          </div>
+        </details>
+        <details open={!props.modelID || !!form.err.discoveryURL}>
+          <summary class="text-14-medium text-text-strong">{language.t("provider.discovery.title")}</summary>
+          <section
+            class="flex min-w-0 flex-col gap-4 border-t border-border-weak-base pt-4"
+            aria-label={language.t("provider.discovery.title")}
+          >
+            <div class="flex flex-col gap-1">
+              <p class="text-12-regular text-text-weak">{language.t("provider.discovery.description")}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <Switch
+                checked={form.discovery?.enabled ?? true}
+                onChange={(value) => setForm("discovery", "enabled", value)}
+                disabled={locked() || state.loading}
+              >
+                {language.t("provider.discovery.source")}
+              </Switch>
+              <Switch
+                checked={form.discovery?.autoSync ?? false}
+                onChange={(value) => setForm("discovery", "autoSync", value)}
+                disabled={locked() || state.loading}
+              >
+                {language.t("provider.discovery.autoSync")}
+              </Switch>
+            </div>
+            <Collapsible variant="ghost" forceMount>
+              <Collapsible.Trigger>
+                <span>{language.t("provider.discovery.options")}</span>
+                <Collapsible.Arrow />
+              </Collapsible.Trigger>
+              <Collapsible.Content class="data-[closed]:hidden">
+                <div class="flex min-w-0 flex-col gap-4 pt-2">
+                  <div class="flex flex-col gap-2">
+                    <span class="text-13-medium text-text-base">{language.t("provider.discovery.connection")}</span>
+                    <Select
+                      options={connectionOptions()}
+                      current={connectionOptions().find((item) => item.key === connectionKey())}
+                      value={(item) => item.key}
+                      label={(item) => item.label}
+                      onSelect={(item) => {
+                        if (!item) return
+                        setState({
+                          connection: item.connection,
+                          discoveryAuth: item.key === "none" ? "none" : "active",
+                        })
+                      }}
+                      disabled={locked() || state.loading}
+                      aria-label={language.t("provider.discovery.connection")}
+                    />
                   </div>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="neutral"
-                    class="self-start"
-                    onClick={importModels}
-                    disabled={locked() || !state.selected.length}
+                  <div class="flex flex-col gap-2">
+                    <span class="text-13-medium text-text-base">{language.t("provider.discovery.protocol")}</span>
+                    <Select
+                      options={["auto", "openai", "anthropic"] as const}
+                      current={form.discovery?.listProtocol ?? "auto"}
+                      label={(value) => language.t("provider.discovery.protocol." + value)}
+                      onSelect={(value) => {
+                        if (value) setForm("discovery", "listProtocol", value)
+                      }}
+                      disabled={locked() || state.loading}
+                      aria-label={language.t("provider.discovery.protocol")}
+                    />
+                  </div>
+                  <TextField
+                    label={language.t("provider.discovery.listURL")}
+                    value={form.discovery?.listURL ?? ""}
+                    onChange={(value) => {
+                      setForm("discovery", "listURL", value)
+                      setForm("err", "discoveryURL", undefined)
+                    }}
+                    validationState={form.err.discoveryURL ? "invalid" : undefined}
+                    error={form.err.discoveryURL}
+                    disabled={locked() || state.loading}
+                  />
+                </div>
+              </Collapsible.Content>
+            </Collapsible>
+            <div class="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="small"
+                variant="neutral"
+                onClick={() => void fetchModels()}
+                disabled={locked() || state.loading || state.fetching || form.discovery?.enabled === false}
+              >
+                {language.t(modelList()?.inventory ? "provider.discovery.refresh" : "provider.discovery.fetch")}
+              </Button>
+              <Show when={state.fetching}>
+                <Button type="button" size="small" variant="ghost" onClick={discardPreview}>
+                  {language.t("provider.discovery.cancel")}
+                </Button>
+              </Show>
+            </div>
+            <p role="status" class="text-12-regular text-text-weak">
+              {language.t(
+                "provider.discovery.phase." +
+                  (state.fetching
+                    ? "fetching"
+                    : form.discovery?.enabled === false
+                      ? "disabled"
+                      : (modelList()?.status.phase ?? "idle")),
+              )}
+            </p>
+            <Show when={state.previewError}>
+              <p role="alert" class="text-13-regular text-text-base">
+                {state.previewError}
+              </p>
+            </Show>
+            <Show when={modelList()}>
+              {(list) => (
+                <>
+                  <Show when={list().status.error}>
+                    {(error) => (
+                      <p role="alert" class="text-13-regular text-text-base">
+                        {error().message}
+                      </p>
+                    )}
+                  </Show>
+                  <Show
+                    when={
+                      list().inventory?.complete &&
+                      (list().status.phase === "failed" || list().status.phase === "partial")
+                    }
                   >
-                    {language.t("provider.discovery.import")}
-                  </Button>
-                </Show>
-              </>
-            )}
-          </Show>
-        </section>
+                    <p class="text-12-regular text-text-weak">
+                      {language.t("provider.discovery.previousSuccess", {
+                        time: new Date(list().inventory!.observedAt).toLocaleString(language.intl()),
+                      })}
+                    </p>
+                  </Show>
+                  <Show when={storedSource() && list().inventory && !list().status.cachePersisted}>
+                    <p class="text-12-regular text-text-weak">{language.t("provider.discovery.cacheNotSaved")}</p>
+                  </Show>
+                  <Show when={list().inventory}>
+                    <TextField
+                      label={language.t("provider.discovery.search")}
+                      type="search"
+                      value={state.query}
+                      onChange={(value) => setState("query", value)}
+                      disabled={locked()}
+                    />
+                    <div class="flex max-h-52 flex-col gap-3 overflow-y-auto pr-1">
+                      <Show
+                        when={candidates().length}
+                        fallback={
+                          <p class="text-12-regular text-text-weak">
+                            {language.t(
+                              list().candidates.length ? "provider.discovery.noMatches" : "provider.discovery.empty",
+                            )}
+                          </p>
+                        }
+                      >
+                        <For each={candidates()}>
+                          {(candidate) => (
+                            <div class="flex min-w-0 items-start justify-between gap-3">
+                              <Checkbox
+                                checked={state.selected.includes(candidate.id)}
+                                disabled={locked() || candidateAdded(candidate.id, candidate.managedRefs)}
+                                onChange={(checked) =>
+                                  setState("selected", (selected) =>
+                                    checked
+                                      ? [...selected, candidate.id]
+                                      : selected.filter((id) => id !== candidate.id),
+                                  )
+                                }
+                              >
+                                <span class="flex min-w-0 flex-col gap-1">
+                                  <span class="text-13-medium text-text-base break-all">
+                                    {candidate.metadata.name ?? candidate.id}
+                                  </span>
+                                  <span class="text-12-regular text-text-weak break-all">{candidate.id}</span>
+                                </span>
+                              </Checkbox>
+                              <span class="shrink-0 text-12-regular text-text-weak">
+                                {language.t(
+                                  candidateAdded(candidate.id, candidate.managedRefs)
+                                    ? "provider.discovery.alreadyAdded"
+                                    : "provider.model.quote." + (candidate.metadata.quote?.status ?? "unknown"),
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        </For>
+                      </Show>
+                    </div>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="neutral"
+                      class="self-start"
+                      onClick={importModels}
+                      disabled={locked() || !state.selected.length}
+                    >
+                      {language.t("provider.discovery.import")}
+                    </Button>
+                  </Show>
+                </>
+              )}
+            </Show>
+          </section>
+        </details>
 
         <section
           class="flex min-w-0 flex-col gap-4 border-t border-border-weak-base pt-4"
           aria-label={language.t("provider.custom.models.label")}
         >
           <h3 class="text-14-medium text-text-strong">{language.t("provider.custom.models.label")}</h3>
+          <Show when={props.modelID && form.models.length > 1}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="small"
+              aria-expanded={state.allModels}
+              onClick={() => setState("allModels", !state.allModels)}
+            >
+              {language.t(state.allModels ? "provider.custom.focusModel" : "provider.custom.showModels")}
+            </Button>
+          </Show>
           <For each={form.models}>
             {(m, i) => (
-              <div class="flex min-w-0 flex-col gap-3" data-row={m.row}>
+              <div
+                class="flex min-w-0 flex-col gap-3"
+                classList={{ hidden: !!props.modelID && !state.allModels && m.configID !== props.modelID }}
+                data-row={m.row}
+              >
                 <div class="flex flex-wrap items-start gap-3">
                   <div class="min-w-0 flex-1">
                     <TextField
@@ -1519,108 +1572,116 @@ export function CustomProviderForm(
               </div>
             )}
           </For>
-          <Button
-            type="button"
-            size="small"
-            variant="ghost"
-            icon="plus-small"
-            onClick={addModel}
-            class="self-start"
-            disabled={locked() || state.loading}
-          >
-            {language.t("provider.custom.models.add")}
-          </Button>
+          <Show when={!props.modelID}>
+            <Button
+              type="button"
+              size="small"
+              variant="ghost"
+              icon="plus-small"
+              onClick={addModel}
+              class="self-start"
+              disabled={locked() || state.loading}
+            >
+              {language.t("provider.custom.models.add")}
+            </Button>
+          </Show>
         </section>
 
-        <section
-          class="flex min-w-0 flex-col gap-4 border-t border-border-weak-base pt-4"
-          aria-label={language.t("provider.custom.headers.label")}
-        >
-          <h3 class="text-14-medium text-text-strong">{language.t("provider.custom.headers.label")}</h3>
-          <div class="flex flex-col gap-2">
-            <span class="text-12-regular text-text-weak">{language.t("provider.custom.headers.presets")}</span>
-            <div class="flex flex-wrap gap-1.5" role="group" aria-label={language.t("provider.custom.headers.presets")}>
-              <For each={commonHeaderPresets}>
-                {(preset) => {
-                  const added = () => hasHeaderKey(preset.key)
-                  return (
-                    <button
-                      type="button"
-                      disabled={locked() || state.loading}
-                      aria-pressed={added()}
-                      onClick={() => applyHeaderPreset(preset)}
-                      class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-12-regular transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none focus-visible:[box-shadow:inset_0_0_0_1px_var(--v2-border-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
-                      classList={{
-                        "border-v2-border-border-focus bg-v2-background-bg-layer-02 text-text-strong": added(),
-                        "border-v2-border-border-base bg-transparent text-text-base hover:bg-v2-overlay-simple-overlay-hover":
-                          !added(),
-                      }}
-                    >
-                      <Icon name={added() ? "check" : "plus-small"} size="small" class="shrink-0" />
-                      <span>{preset.key}</span>
-                      <Show when={preset.value}>
-                        <span class="text-text-weak">{preset.value}</span>
-                      </Show>
-                    </button>
-                  )
-                }}
-              </For>
-            </div>
-          </div>
-          <For each={form.headers}>
-            {(h, i) => (
-              <div class="flex gap-2 items-start" data-row={h.row}>
-                <div class="flex-1">
-                  <TextField
-                    label={language.t("provider.custom.headers.key.label")}
-                    hideLabel
-                    placeholder={language.t("provider.custom.headers.key.placeholder")}
-                    value={h.key}
-                    onChange={(v) => setHeader(i(), "key", v)}
-                    validationState={h.err.key ? "invalid" : undefined}
-                    error={h.err.key}
-                    disabled={locked() || state.loading}
-                  />
-                </div>
-                <div class="flex-1">
-                  <TextField
-                    label={language.t("provider.custom.headers.value.label")}
-                    hideLabel
-                    placeholder={language.t(
-                      h.redacted ? "provider.custom.headers.redacted" : "provider.custom.headers.value.placeholder",
-                    )}
-                    value={h.value}
-                    onChange={(v) => setHeader(i(), "value", v)}
-                    validationState={h.err.value ? "invalid" : undefined}
-                    error={h.err.value}
-                    type={h.redacted ? "password" : "text"}
-                    disabled={locked() || state.loading}
-                  />
-                </div>
-                <IconButton
-                  type="button"
-                  icon={<Icon name="trash" />}
-                  variant="ghost"
-                  class="mt-1.5"
-                  onClick={() => removeHeader(i())}
-                  disabled={form.headers.length <= 1 || locked() || state.loading}
-                  aria-label={language.t("provider.custom.headers.remove")}
-                />
-              </div>
-            )}
-          </For>
-          <Button
-            type="button"
-            size="small"
-            variant="ghost"
-            icon="plus-small"
-            onClick={addHeader}
-            class="self-start"
-            disabled={locked() || state.loading}
+        <details open={form.headers.some((row) => !!row.err.key || !!row.err.value)}>
+          <summary class="text-14-medium text-text-strong">{language.t("provider.custom.headers.label")}</summary>
+          <section
+            class="flex min-w-0 flex-col gap-4 border-t border-border-weak-base pt-4"
+            aria-label={language.t("provider.custom.headers.label")}
           >
-            {language.t("provider.custom.headers.add")}
-          </Button>
-        </section>
+            <div class="flex flex-col gap-2">
+              <span class="text-12-regular text-text-weak">{language.t("provider.custom.headers.presets")}</span>
+              <div
+                class="flex flex-wrap gap-1.5"
+                role="group"
+                aria-label={language.t("provider.custom.headers.presets")}
+              >
+                <For each={commonHeaderPresets}>
+                  {(preset) => {
+                    const added = () => hasHeaderKey(preset.key)
+                    return (
+                      <button
+                        type="button"
+                        disabled={locked() || state.loading}
+                        aria-pressed={added()}
+                        onClick={() => applyHeaderPreset(preset)}
+                        class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-12-regular transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none focus-visible:[box-shadow:inset_0_0_0_1px_var(--v2-border-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                        classList={{
+                          "border-v2-border-border-focus bg-v2-background-bg-layer-02 text-text-strong": added(),
+                          "border-v2-border-border-base bg-transparent text-text-base hover:bg-v2-overlay-simple-overlay-hover":
+                            !added(),
+                        }}
+                      >
+                        <Icon name={added() ? "check" : "plus-small"} size="small" class="shrink-0" />
+                        <span>{preset.key}</span>
+                        <Show when={preset.value}>
+                          <span class="text-text-weak">{preset.value}</span>
+                        </Show>
+                      </button>
+                    )
+                  }}
+                </For>
+              </div>
+            </div>
+            <For each={form.headers}>
+              {(h, i) => (
+                <div class="flex gap-2 items-start" data-row={h.row}>
+                  <div class="flex-1">
+                    <TextField
+                      label={language.t("provider.custom.headers.key.label")}
+                      hideLabel
+                      placeholder={language.t("provider.custom.headers.key.placeholder")}
+                      value={h.key}
+                      onChange={(v) => setHeader(i(), "key", v)}
+                      validationState={h.err.key ? "invalid" : undefined}
+                      error={h.err.key}
+                      disabled={locked() || state.loading}
+                    />
+                  </div>
+                  <div class="flex-1">
+                    <TextField
+                      label={language.t("provider.custom.headers.value.label")}
+                      hideLabel
+                      placeholder={language.t(
+                        h.redacted ? "provider.custom.headers.redacted" : "provider.custom.headers.value.placeholder",
+                      )}
+                      value={h.value}
+                      onChange={(v) => setHeader(i(), "value", v)}
+                      validationState={h.err.value ? "invalid" : undefined}
+                      error={h.err.value}
+                      type={h.redacted ? "password" : "text"}
+                      disabled={locked() || state.loading}
+                    />
+                  </div>
+                  <IconButton
+                    type="button"
+                    icon={<Icon name="trash" />}
+                    variant="ghost"
+                    class="mt-1.5"
+                    onClick={() => removeHeader(i())}
+                    disabled={form.headers.length <= 1 || locked() || state.loading}
+                    aria-label={language.t("provider.custom.headers.remove")}
+                  />
+                </div>
+              )}
+            </For>
+            <Button
+              type="button"
+              size="small"
+              variant="ghost"
+              icon="plus-small"
+              onClick={addHeader}
+              class="self-start"
+              disabled={locked() || state.loading}
+            >
+              {language.t("provider.custom.headers.add")}
+            </Button>
+          </section>
+        </details>
 
         <div class="flex flex-wrap gap-2 border-t border-border-weak-base pt-4">
           <Show when={!completed()}>

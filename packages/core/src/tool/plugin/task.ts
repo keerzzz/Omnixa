@@ -17,6 +17,8 @@ import { DelegationService } from "../../delegation/service.js"
 import { DelegationReview } from "../../delegation/review.js"
 import { DelegationReceipt } from "../../delegation/receipt.js"
 import { Database } from "../../database/database.js"
+import { Credential } from "../../credential.js"
+import { resolveDelegatedRoute } from "../delegated-model.js"
 import { CliAdapter } from "../cli-adapter.js"
 import { CodexAppServer } from "../codex-app-server.js"
 import { ClaudeCodeSdkAdapter } from "../claude-code-sdk.js"
@@ -287,6 +289,7 @@ export const description = [
   "Configured claude-code/jsonl supports foreground read-only new/append Tasks through stream-json. Each invocation uses its own parent Read/Grep/Glob approval scope and retains the same-frame session/result identity and complete result after stdout EOF and process exit. Background, active steer and review require their supporting transport.",
   "Configured claude-code/acp supports new foreground Tasks and append continuations. Set cli_target and subagent_type to claude-code; use delegation_id + participant_id to continue its ACP session. File reads use the parent permission interface, and the complete protocol identity and response are retained. ACP execution does not support background Tasks, revision reviews or active steer.",
   "Use interrupt with delegation_id, participant_id and turn_id to cancel one external queued input that has not started. Its original acknowledgement and history stay intact. Continue an available participant with a new Task after cancellation.",
+  "When a delegated CLI model is configured, new Meta external Tasks use a fresh foreground read-only claude-code SDK invocation. Do not append to its isolated CLI session or substitute another target on failure.",
   "Foreground external command=steer adds input to the same active background Codex turn or already started background SDK Query. SDK steer retains an independent Task and result for its new input. Both inherit the original Job's approval scope/source; supply explicit delegation_id and participant_id and omit attended, which cannot be changed for steer. attended forwards supported command/file approvals for new external work to the parent user's permission interface.",
 ].join("\n")
 
@@ -315,6 +318,7 @@ export const Plugin = {
     const plugins = yield* Service
     const compositions = yield* SessionComposition.Service
     const config = yield* Config.Service
+    const credentials = yield* Effect.serviceOption(Credential.Service)
     const permission = yield* Permission.Service
     const delegations = yield* DelegationService.Service
     const execution = yield* DelegationExecution.Service
@@ -1791,6 +1795,34 @@ export const Plugin = {
                                 })
                               }).pipe(Effect.mapError(toToolFailure)),
                             }
+                        // Steer targets an existing invocation. A new global default cannot reroute it.
+                        const global =
+                          parent.agent === "meta" &&
+                          context.agent === "meta" &&
+                          parent.controller?.kind === "root" &&
+                          external.operation === "execute" &&
+                          config.globalDocuments
+                            ? yield* config.globalDocuments().pipe(Effect.mapError(toToolFailure))
+                            : []
+                        const binding = Config.latest(global, "delegated_cli_model")
+                        if (binding && (input.background || locators.participant_id || input.command === "append"))
+                          return yield* new ToolFailure({
+                            message: "Isolated CLI models support fresh foreground Tasks only; start a new delegation",
+                          })
+                        if (binding && Option.isNone(credentials))
+                          return yield* new ToolFailure({
+                            message: "The delegated model credential store is unavailable",
+                          })
+                        const delegatedRoute =
+                          binding && external.operation === "execute" && Option.isSome(credentials)
+                            ? yield* resolveDelegatedRoute(
+                                binding,
+                                global,
+                                external.adapter,
+                                models,
+                                credentials.value,
+                              ).pipe(Effect.mapError(toToolFailure))
+                            : undefined
                         const sdk = external.operation === "execute" && external.adapter.transport === "sdk"
                         const acp = external.operation === "execute" && external.adapter.transport === "acp"
                         const jsonl = external.operation === "execute" && external.adapter.transport === "jsonl"
@@ -1830,7 +1862,7 @@ export const Plugin = {
                                 delegationID: locators.delegation_id,
                               })
                               .pipe(Effect.mapError(toToolFailure))
-                          : input.new_delegation
+                          : input.new_delegation || delegatedRoute
                             ? undefined
                             : yield* delegations
                                 .resolveActive(parent.id, context.agent)
@@ -1873,6 +1905,11 @@ export const Plugin = {
                         )
                           return yield* new ToolFailure({
                             message: "The selected external participant cannot accept new work",
+                          })
+                        if (routed && delegatedRoute)
+                          return yield* new ToolFailure({
+                            message:
+                              "An isolated CLI model cannot resume an existing participant; start a new delegation",
                           })
                         const busy =
                           routed !== undefined &&
@@ -1931,7 +1968,7 @@ export const Plugin = {
                               parentSessionID: parent.id,
                               agent: context.agent,
                               title: input.description,
-                              newDelegation: input.new_delegation,
+                              newDelegation: input.new_delegation || !!delegatedRoute,
                             })
                             .pipe(Effect.mapError(toToolFailure)))
                         const participant =
@@ -2032,6 +2069,7 @@ export const Plugin = {
                                 ? external
                                 : {
                                     ...external,
+                                    delegatedRoute,
                                     ...(sdk || jsonl
                                       ? {
                                           readOnly: true,
