@@ -44,7 +44,7 @@ const credentials = { get: () => Effect.succeed(account) }
 test("binds the exact account and API id and refuses unsupported CLI, missing model or foreign accounts", async () => {
   const route = await Effect.runPromise(resolveDelegatedRoute(selection, [doc], adapter, catalog, credentials))
   expect(route.baseURL).toBe("https://fixture.invalid/api")
-  expect(route.apiModelID).toBe("exact-model")
+  expect(route.apiModelID).toBe(Model.ID.make("exact-model"))
   expect(JSON.stringify(route)).not.toContain("fixture-only")
   for (const run of [
     resolveDelegatedRoute(selection, [], adapter, catalog, credentials),
