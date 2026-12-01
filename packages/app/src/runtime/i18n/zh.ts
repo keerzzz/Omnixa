@@ -125,6 +125,8 @@ export const dict = {
   "home.notebook.history": "历史问题",
   "home.notebook.historyUnavailable": "当前服务不支持列出历史问题。",
   "home.assistant.localOnly": "个人资料保存在这台电脑上。切回本机服务即可查看。",
+  "home.assistant.view.sessions": "会话优先",
+  "home.assistant.view.schedule": "日程优先",
   "home.notebook.title": "研究笔记本",
   "home.notebook.newTitle": "新笔记本标题",
   "home.notebook.create": "创建笔记本",

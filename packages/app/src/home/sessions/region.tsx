@@ -8,6 +8,7 @@ export function HomeSessions(props: {
   sessions: HomeSessionsController
   search: HomeSessionSearchController
   scroll: HomeScrollController
+  embedded?: boolean
 }) {
   return (
     <Show when={props.sessions.session.server()}>
@@ -23,7 +24,8 @@ export function HomeSessions(props: {
           onRevealLocations={props.sessions.location.sync}
           showProjectName={props.sessions.session.showProjectName()}
           server={server()}
-          canCreateSession={props.sessions.session.canCreate()}
+          canCreateSession={!props.embedded && props.sessions.session.canCreate()}
+          embedded={props.embedded}
           searchValue={props.search.query.value()}
           searchPlaceholder={props.search.query.placeholder()}
           searchOpen={props.search.query.open()}
