@@ -148,7 +148,9 @@ test("cancelling one live invocation cleans only its own profile", async () => {
   const cli = ClaudeCodeSdkAdapter.makeClaudeCodeSdkAdapter({
     query(input) {
       const i = input.options?.model === "a" ? 0 : 1
-      started[i].resolve(input.options!.env!.HOME!)
+      const home = input.options?.env?.HOME
+      if (!home) throw new Error("Expected an isolated SDK home")
+      started[i].resolve(home)
       return {
         close: () => finish[i].resolve(),
         async *[Symbol.asyncIterator]() {

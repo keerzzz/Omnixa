@@ -144,7 +144,7 @@ export function delegatedMessagesEndpoint(provider: Info, modelID: string) {
       (value) => Object.keys(value ?? {}).length > 0,
     )
   )
-    return
+    return undefined
   const url = new URL(base)
   if (
     url.username ||
@@ -156,8 +156,8 @@ export function delegatedMessagesEndpoint(provider: Info, modelID: string) {
       (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
     )
   )
-    return
+    return undefined
   const path = url.pathname.replace(/\/+$/, "")
-  if (!path.endsWith("/v1")) return
+  if (!path.endsWith("/v1")) return undefined
   return url.origin + path.slice(0, -3)
 }

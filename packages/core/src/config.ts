@@ -214,7 +214,7 @@ export const layer = (options?: Options) =>
               .readFileString(filepath)
               .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined))
           : yield* fs.readFileStringSafe(filepath)
-        if (text === undefined) return
+        if (text === undefined) return undefined
         const substituted = yield* ConfigVariable.substitute({ type: "path", path: filepath, text })
         const info = yield* parseInfo(substituted, filepath, requireRoute)
         if (!info && requireRoute)
@@ -222,7 +222,7 @@ export const layer = (options?: Options) =>
             method: "globalDocuments",
             cause: new Error("Cannot determine the delegated model from " + filepath),
           })
-        if (!info) return
+        if (!info) return undefined
         return new Document({ type: "document", path: AbsolutePath.make(filepath), info })
       })
 
