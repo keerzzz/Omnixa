@@ -93,9 +93,7 @@ export const get = Effect.fn("ProviderDefinition.get")(function* (providerID?: P
   return {
     targets: authored.targets,
     definitions,
-    ...(global && config.update
-      ? { delegatedModel: Config.latest(global, "delegated_cli_model") ?? null }
-      : {}),
+    ...(global && config.update ? { delegatedModel: Config.latest(global, "delegated_cli_model") ?? null } : {}),
   } satisfies ProviderDefinition.List
 })
 
