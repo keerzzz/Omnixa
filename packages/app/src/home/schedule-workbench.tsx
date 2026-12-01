@@ -1,68 +1,84 @@
 import type { ScheduleDelivery, ScheduleInfo } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, For, onCleanup, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ServerCtx } from "@/runtime/server/runtime"
 
-type WorkbenchProps = {
-  context: ServerCtx
-  active: boolean
+export function ScheduleWorkbench(props: { context: ServerCtx; active?: boolean }) {
+  return (
+    <Show when={props.active !== false}>
+      <ActiveSchedule context={props.context} />
+    </Show>
+  )
 }
 
-export function ScheduleWorkbench(props: WorkbenchProps) {
+function ActiveSchedule(props: { context: ServerCtx }) {
   const language = useLanguage()
-  let disposed = false
+  const lifetime = new AbortController()
+  const options = { signal: lifetime.signal }
   let requestSeq = 0
-  onCleanup(() => {
-    disposed = true
-  })
+  onCleanup(() => lifetime.abort())
 
-  const [pending, setPending] = createSignal<readonly ScheduleInfo[]>([])
-  const [deliveries, setDeliveries] = createSignal<readonly ScheduleDelivery[]>([])
-  const [error, setError] = createSignal<string | undefined>(undefined)
+  const [state, set] = createStore<{
+    pending: readonly ScheduleInfo[]
+    deliveries: readonly ScheduleDelivery[]
+    status: "loading" | "ready" | "failed"
+    actionFailed?: boolean
+  }>({ pending: [], deliveries: [], status: "loading" })
 
   const refresh = async () => {
     const seq = ++requestSeq
     const attempt = props.context.sdk.connection.attempt()
+    set({ status: "loading", actionFailed: false })
     try {
       const [pendingRows, recentRows] = await Promise.all([
-        props.context.sdk.api.schedule.pending(),
-        props.context.sdk.api.schedule.delivery.recent({ limit: 20 }),
+        props.context.sdk.api.schedule.pending(undefined, options),
+        props.context.sdk.api.schedule.delivery.recent({ limit: 20 }, options),
       ])
-      if (disposed || seq !== requestSeq || props.context.sdk.connection.attempt() !== attempt) return
-      setPending(pendingRows)
-      setDeliveries(recentRows)
-    } catch (err) {
-      if (!disposed) setError(String(err))
+      if (lifetime.signal.aborted || seq !== requestSeq || props.context.sdk.connection.attempt() !== attempt) return
+      set({ pending: pendingRows, deliveries: recentRows, status: "ready" })
+    } catch {
+      if (lifetime.signal.aborted || seq !== requestSeq || props.context.sdk.connection.attempt() !== attempt) return
+      set("status", "failed")
     }
   }
 
   const markRead = async (deliveryKey: string) => {
+    const attempt = props.context.sdk.connection.attempt()
     try {
-      await props.context.sdk.api.schedule.delivery.read({ deliveryKey })
-      if (!disposed) void refresh()
-    } catch (err) {
-      if (!disposed) setError(String(err))
+      await props.context.sdk.api.schedule.delivery.read({ deliveryKey }, options)
+      if (!lifetime.signal.aborted && props.context.sdk.connection.attempt() === attempt) void refresh()
+    } catch {
+      if (!lifetime.signal.aborted && props.context.sdk.connection.attempt() === attempt) set("actionFailed", true)
     }
   }
 
-  createEffect(() => {
-    if (!props.active) return
-    void refresh()
-  })
+  createEffect(() => void refresh())
 
   return (
-    <Show when={props.active}>
-      <section data-component="schedule-workbench" aria-label={language.t("home.schedule.title")}>
-        <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between", gap: "8px" }}>
-          <h3>{language.t("home.schedule.title")}</h3>
-          <Button type="button" size="small" variant="ghost" onClick={() => void refresh()}>
-            {language.t("home.memory.refresh")}
-          </Button>
-        </div>
-        <Show when={error()}>{(msg) => <p role="alert">{msg()}</p>}</Show>
+    <section data-component="schedule-workbench" aria-label={language.t("home.schedule.title")}>
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-medium">{language.t("home.schedule.title")}</h3>
+        <Button type="button" size="small" variant="ghost" disabled={state.status === "loading"} onClick={refresh}>
+          {language.t("home.memory.refresh")}
+        </Button>
+      </header>
+      <Show when={state.status === "loading"}>
+        <p role="status">{language.t("common.loading")}</p>
+      </Show>
+      <Show when={state.status === "failed"}>
+        <p role="alert">{language.t("home.schedule.error")}</p>
+      </Show>
+      <Show when={state.actionFailed}>
+        <p role="alert">{language.t("home.schedule.markFailed")}</p>
+      </Show>
+      <Show when={state.status === "ready" && !state.pending.length && !state.deliveries.length}>
+        <p role="status">{language.t("home.schedule.empty")}</p>
+      </Show>
+      <Show when={state.pending.length}>
         <ul>
-          <For each={pending()}>
+          <For each={state.pending}>
             {(item) => (
               <li>
                 <span>{item.content}</span> ({item.status})
@@ -70,10 +86,12 @@ export function ScheduleWorkbench(props: WorkbenchProps) {
             )}
           </For>
         </ul>
+      </Show>
+      <Show when={state.deliveries.length}>
         <ul>
-          <For each={deliveries()}>
+          <For each={state.deliveries}>
             {(del) => (
-              <li>
+              <li class="flex flex-wrap items-center gap-2">
                 <span>{del.content}</span>
                 <Show
                   when={del.isRead === false}
@@ -89,7 +107,7 @@ export function ScheduleWorkbench(props: WorkbenchProps) {
             )}
           </For>
         </ul>
-      </section>
-    </Show>
+      </Show>
+    </section>
   )
 }
