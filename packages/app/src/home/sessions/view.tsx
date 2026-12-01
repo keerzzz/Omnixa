@@ -63,6 +63,7 @@ export type HomeSessionsViewProps = {
   showProjectName: boolean
   server: ServerConnection.Key
   canCreateSession: boolean
+  embedded?: boolean
   searchValue: string
   searchPlaceholder: string
   searchOpen: boolean
@@ -117,8 +118,9 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
       aria-label={props.language.t("sidebar.project.recentSessions")}
     >
       <div
-        class="sticky top-0 z-30 shrink-0 bg-v2-background-bg-base pb-1 pt-6 md:pb-3 lg:pt-12"
-        onWheel={props.onWheel}
+        class="top-0 z-30 shrink-0 bg-v2-background-bg-base pb-1"
+        classList={{ "relative pt-2": props.embedded, "sticky pt-6 md:pb-3 lg:pt-12": !props.embedded }}
+        onWheel={props.embedded ? undefined : props.onWheel}
       >
         <div class="flex min-w-0 items-center gap-2">
           <div class="min-w-0 flex-1">
@@ -168,14 +170,22 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
           )}
         </Show>
       </div>
-      <div class="pointer-events-none sticky top-[68px] z-40 h-0 -mr-3 md:top-[84px] lg:top-[108px]">
-        <div
-          ref={props.onSetThumbTrack}
-          data-component="home-session-scroll-track"
-          class="relative ml-auto h-[calc(100cqh-68px)] w-3 md:h-[calc(100cqh-84px)] lg:h-[calc(100cqh-108px)]"
-        />
-      </div>
-      <div class="-mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-72px)] lg:min-h-[calc(100cqh-96px)]">
+      <Show when={!props.embedded}>
+        <div class="pointer-events-none sticky top-[68px] z-40 h-0 -mr-3 md:top-[84px] lg:top-[108px]">
+          <div
+            ref={props.onSetThumbTrack}
+            data-component="home-session-scroll-track"
+            class="relative ml-auto h-[calc(100cqh-68px)] w-3 md:h-[calc(100cqh-84px)] lg:h-[calc(100cqh-108px)]"
+          />
+        </div>
+      </Show>
+      <div
+        data-scrollable={props.embedded ? "" : undefined}
+        classList={{
+          "max-h-[min(18rem,44dvh)] overflow-y-auto": props.embedded,
+          "-mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-72px)] lg:min-h-[calc(100cqh-96px)]": !props.embedded,
+        }}
+      >
         <Show
           when={!props.loading}
           fallback={
@@ -191,10 +201,15 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                 onNewSession={props.canCreateSession ? props.onCreateSession : undefined}
                 language={props.language}
                 mode={props.mode}
+                embedded={props.embedded}
               />
             }
           >
-            <div ref={props.onSetContent} class="flex flex-col pt-1 pr-3 pb-16 md:pt-3">
+            <div
+              ref={props.onSetContent}
+              class="flex flex-col pt-1 pr-3 md:pt-3"
+              classList={{ "pb-2": props.embedded, "pb-16": !props.embedded }}
+            >
               {/* Index keeps group subtrees mounted when the group arrays are
                   rebuilt, so store updates cannot recreate rows mid-gesture. */}
               <Index each={props.groups}>
@@ -202,9 +217,10 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                   <>
                     <HomeSessionGroupHeader
                       title={group().title}
-                      titleOpacity={props.titleOpacity(group().id)}
+                      titleOpacity={props.embedded ? 1 : props.titleOpacity(group().id)}
                       onSetRef={(element) => props.onSetHeader(group().id, element)}
                       elevated={index === 0}
+                      embedded={props.embedded}
                     />
                     <div
                       class={`flex min-w-0 flex-col gap-px pt-2 md:pt-4 ${index === props.groups.length - 1 ? "" : "mb-6"}`}
@@ -552,15 +568,20 @@ function HomeSessionGroupHeader(props: {
   titleOpacity: number
   onSetRef: (element: HTMLDivElement) => void
   elevated?: boolean
+  embedded?: boolean
 }) {
   return (
     <div
       ref={props.onSetRef}
       class={`
-        pointer-events-none sticky top-[68px] flex h-7 min-w-0 items-center justify-between
-        bg-v2-background-bg-base ps-1.5 md:ps-3 md:top-[84px] lg:top-[108px]
+        pointer-events-none sticky flex h-7 min-w-0 items-center justify-between bg-v2-background-bg-base ps-1.5 md:ps-3
       `}
-      classList={{ "home-session-group-header z-[5]": !!props.elevated, "z-10": !props.elevated }}
+      classList={{
+        "top-0": props.embedded,
+        "top-[68px] md:top-[84px] lg:top-[108px]": !props.embedded,
+        "home-session-group-header z-[5]": !!props.elevated,
+        "z-10": !props.elevated,
+      }}
     >
       <div class={HOME_SECTION_LABEL} style={{ opacity: props.titleOpacity }}>
         {props.title}
@@ -1042,9 +1063,13 @@ function HomeSessionsEmpty(props: {
   onNewSession?: () => void
   language: ReturnType<typeof useLanguage>
   mode?: ProductMode.ID
+  embedded?: boolean
 }) {
   return (
-    <div class="flex min-h-full flex-col items-center gap-4 px-6 pt-[52px] text-center">
+    <div
+      class="flex min-h-full flex-col items-center gap-4 px-6 text-center"
+      classList={{ "py-4": props.embedded, "pt-[52px]": !props.embedded }}
+    >
       <div
         class={`
           shrink-0 text-[13px] leading-text-compact tracking-[-0.04px]
