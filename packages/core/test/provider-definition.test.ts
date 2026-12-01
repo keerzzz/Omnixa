@@ -298,6 +298,7 @@ describe("ProviderDefinition", () => {
             }),
           )
           expect(malformed.definition.status).toBe("failed")
+          expect((yield* ProviderDefinition.get()).delegatedModel).toBeUndefined()
           expect(yield* fs.readFileString(selected.path)).toBe('{"providers":')
           const unrelated = yield* ProviderDefinition.save(
             decode({
