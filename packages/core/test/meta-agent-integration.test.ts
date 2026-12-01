@@ -1,3 +1,5 @@
+import { Credential } from "@omnixa/core/credential"
+import { Integration } from "@omnixa/schema/integration"
 import { describe, expect, it, spyOn } from "bun:test"
 import { $ } from "bun"
 import { createHash, randomUUID } from "node:crypto"
@@ -168,6 +170,7 @@ const metaLayer = (persist: boolean, databasePath?: string) =>
       SessionComposition.node,
       DelegationExecution.node,
       DelegationService.node,
+      Credential.node,
       Global.node,
       Session.node,
       SessionTask.node,
@@ -9761,6 +9764,109 @@ const sdkTask = Effect.fnUntraced(function* (
     return yield* Effect.die(new Error(`${id} has no terminal external Task facts`))
   return { ...result, tool: { ...result.tool, state: result.tool.state } }
 })
+
+effectTest.live("Meta sends a new external Task with the pinned account/model while the root keeps its own model", () =>
+  Effect.gen(function* () {
+    const global = yield* Global.Service
+    const ref = { providerID: "keeper-gateway", modelID: "small", credentialID: "pinned-account" }
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(global.config, "omnixa.jsonc"),
+        JSON.stringify({
+          delegated_cli_model: ref,
+          providers: {
+            "keeper-gateway": {
+              package: "@omnixa/ai/providers/anthropic-compatible",
+              settings: { baseURL: "http://127.0.0.1:12345/v1" },
+              models: { small: { modelID: "wire-small" } },
+            },
+          },
+        }),
+      ),
+    )
+    const f = yield* metaSetup(
+      Agent.ID.make("build"),
+      true,
+      Agent.ID.make("meta"),
+      "sdk",
+      undefined,
+      "",
+      "work",
+      undefined,
+      "claude-code",
+      undefined,
+      "claude",
+    )
+    const local = (yield* LocationServiceMap.Service).get(f.root.location)
+    yield* Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      yield* credentials.create({
+        id: Credential.ID.make(ref.credentialID),
+        integrationID: Integration.ID.make(ref.providerID),
+        value: { type: "key", key: "task-fixture-only" },
+      })
+      const providers = yield* Provider.Service
+      const id = Provider.ID.make(ref.providerID)
+      yield* providers.transform((edit) =>
+        edit.add({
+          info: Provider.Info.make({
+            ...Provider.Info.empty(id),
+            activation: "enabled",
+            package: "@omnixa/ai/providers/anthropic-compatible",
+          }),
+          models: [
+            Model.Info.make({
+              ...Model.Info.default(id, Model.ID.make(ref.modelID)),
+              modelID: Model.ID.make("wire-small"),
+            }),
+          ],
+        }),
+      )
+    }).pipe(Effect.provide(local))
+    const before = CliAdapter.getCliAdapter("claude-code")
+    const received: string[] = []
+    CliAdapter.registerCliAdapter(
+      "claude-code",
+      ClaudeCodeSdkAdapter.makeClaudeCodeSdkAdapter({
+        query(input) {
+          received.push(`${input.options?.model}@${input.options?.env?.ANTHROPIC_BASE_URL}`)
+          expect(input.options?.env?.ANTHROPIC_API_KEY).toBe("task-fixture-only")
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield {
+                type: "result",
+                result: "Delegated fixture completed",
+                uuid: "native-message",
+                session_id: "native-session",
+              }
+            },
+          }
+        },
+      }),
+    )
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => CliAdapter.registerCliAdapter("claude-code", before ?? ClaudeCodeSdkAdapter.adapter)),
+    )
+    yield* f.sessions.setPermissions({
+      sessionID: f.root.id,
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    })
+    const result = yield* sdkTask(f, "pinned-cli-model", {
+      description: "Read with delegated model",
+      prompt: "Return the result",
+      execution_type: "external-cli",
+      cli_target: "claude-code",
+      subagent_type: "claude-code",
+      attended: false,
+    })
+    expect(result.tool.state.status).toBe("completed")
+    expect(result.tool.state.metadata?.externalReceipt).toMatchObject({
+      requestedRoute: { providerID: ref.providerID, modelID: "wire-small" },
+    })
+    expect(received).toEqual(["wire-small@http://127.0.0.1:12345"])
+    expect((yield* f.sessions.get(f.root.id)).model).toEqual(f.metaModel)
+  }),
+)
 
 for (const completedFirst of [false, true])
   effectTest.live(

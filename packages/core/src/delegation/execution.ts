@@ -54,6 +54,7 @@ import { DelegationFold } from "./fold.js"
 import { DelegationProjector } from "./projector.js"
 import { DelegationEvent } from "./event.js"
 import { DelegationService } from "./service.js"
+import type { DelegatedRoute } from "../tool/delegated-model.js"
 import { DelegationReceipt } from "./receipt.js"
 import { CliAdapter } from "../tool/cli-adapter.js"
 import { CodexAppServer } from "../tool/codex-app-server.js"
@@ -221,6 +222,7 @@ type DispatchError =
 export type ExternalDispatchInput = DispatchInput & {
   readonly external:
     | {
+        readonly delegatedRoute?: DelegatedRoute
         readonly operation?: "execute"
         readonly adapter: CliAdapter.CliAdapterValue<Error>
         readonly agent: Agent.ID
@@ -2600,6 +2602,11 @@ const make: Effect.Effect<
           ),
         )
       : undefined
+    if (
+      saved?.delegatedModel ||
+      (external.delegatedRoute && (!sdk || input.task.background || previous || participant.externalThreadID))
+    )
+      return yield* invalid(state, "dispatch", "Isolated CLI models require a fresh foreground SDK invocation")
     const continuationReceipt = !queued && !sdk && saved ? DelegationReceipt.fromBinding(saved) : undefined
     if (participant.externalThreadID || queued) {
       if (
@@ -2690,6 +2697,9 @@ const make: Effect.Effect<
       target: sdk || acp || jsonl ? "claude-code" : "codex",
       transport: sdk ? "sdk" : acp ? "acp" : jsonl ? "jsonl" : "app-server",
       command: external.adapter.command,
+      ...(external.delegatedRoute
+        ? { delegatedModel: external.delegatedRoute.selection, model: external.delegatedRoute.apiModelID }
+        : {}),
       parentTaskID: input.task.parentTaskID,
       parentTaskRevision: input.task.parentTaskRevision,
       ...(input.task.background ? { background: true } : {}),
@@ -2972,6 +2982,7 @@ const make: Effect.Effect<
                   ? `${input.prompt}\n\nBound artifact review:\n${JSON.stringify({ reference: review, text: reviewText })}`
                   : input.prompt,
                 cwd: parent.location.directory,
+                delegatedRoute: external.delegatedRoute,
                 resumeId: entry.binding.externalThreadID,
                 ...(sdk || acp || jsonl
                   ? {

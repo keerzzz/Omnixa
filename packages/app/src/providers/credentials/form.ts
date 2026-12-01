@@ -118,6 +118,21 @@ type FormModel = {
   >[string][Key]
 }
 
+/** New definitions only. A user-authored ID and all saved references stay stable. */
+export function suggestProviderID(name: string, url: string, used: ReadonlySet<string>) {
+  const slug = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+  const base = slug(name) || (URL.canParse(url) ? slug(new URL(url).hostname) : "")
+  if (!base || !used.has(base)) return base
+  let n = 2
+  while (used.has(`${base}-${n}`)) n++
+  return `${base}-${n}`
+}
+
 export function validateCustomProvider(input: ValidateArgs) {
   const providerID = input.form.providerID.trim()
   const name = input.form.name.trim()

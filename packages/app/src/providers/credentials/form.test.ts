@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { validateCustomProvider } from "./form"
+import { suggestProviderID, validateCustomProvider } from "./form"
 
 const t = (key: string) => key
 
@@ -564,4 +564,10 @@ describe("validateCustomProvider", () => {
     expect(result.result?.unset).toEqual(unset)
     expect(result.result?.credentialAction).toBe("keep")
   })
+})
+
+test("new provider IDs use the display name or host and do not collide with an existing source", () => {
+  expect(suggestProviderID("Team gateway", "", new Set(["team-gateway", "team-gateway-2"]))).toBe("team-gateway-3")
+  expect(suggestProviderID("网关", "https://example.test/v1", new Set())).toBe("example-test")
+  expect(suggestProviderID("网关", "not an address", new Set())).toBe("")
 })

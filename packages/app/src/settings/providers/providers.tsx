@@ -1,3 +1,4 @@
+import { DelegatedModelSetting } from "./delegated-model"
 import { Button } from "@omnixa/ui/button"
 import { Badge } from "@omnixa/ui/badge"
 import { useDialog } from "@omnixa/ui/context/dialog"
@@ -775,6 +776,9 @@ export const SettingsProviders: Component<{
       </div>
 
       <div class="settings-tab-body settings-tab-body--sectioned settings-providers">
+        <Show when={definition.list(location())}>
+          {(list) => <DelegatedModelSetting list={list()} location={location()} />}
+        </Show>
         <div class="settings-section">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="settings-section-title">{language.t("settings.providers.section.definitions")}</h3>

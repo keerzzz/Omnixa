@@ -1,7 +1,11 @@
 export * as ClaudeCodeSdkAdapter from "./claude-code-sdk.js"
 
-import { Duration, Effect, Option, Schema } from "effect"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { Duration, Effect, Option, Redacted, Schema } from "effect"
 import type { CanUseTool, HookCallback, Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { DelegatedRoute } from "./delegated-model.js"
 import { CliExecutable } from "./cli-executable.js"
 import { which } from "../util/which"
 import type { CliAdapterValue, DelegationResult, SdkPermissionRequest } from "./cli-adapter.js"
@@ -31,6 +35,9 @@ export interface ClaudeSdk {
       Options,
       | "cwd"
       | "resume"
+      | "model"
+      | "env"
+      | "extraArgs"
       | "persistSession"
       | "abortController"
       | "canUseTool"
@@ -57,17 +64,32 @@ export const makeClaudeCodeSdkAdapter = (
   command,
   description: "Claude Code — Anthropic's official AI coding assistant (SDK transport)",
   transport: "sdk",
+  ...(name === "claude-code" && command === "claude" ? { delegatedProtocol: "anthropic-messages" as const } : {}),
   detect: () => Effect.sync(() => which(command) !== null),
   forCommand: (configuredCommand) => makeClaudeCodeSdkAdapter(sdk, name, configuredCommand),
   // Unused for the SDK transport; kept to satisfy the jsonl-shaped interface.
   buildArgs: () => Effect.succeed([]),
   parseOutput: (stdout) => Effect.succeed({ status: "success" as const, summary: stdout }),
-  execute: ({ prompt, cwd, resumeId, readOnly, canUseTool, timeoutMs, sdkInput, onSdkObservation }) =>
+  execute: ({ prompt, cwd, resumeId, readOnly, canUseTool, timeoutMs, sdkInput, onSdkObservation, delegatedRoute }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        if (delegatedRoute && (!readOnly || resumeId || sdkInput))
+          return emptyResult(name, undefined, "isolated model routing requires a fresh foreground read-only invocation")
+        const privateHome = delegatedRoute
+          ? yield* Effect.acquireRelease(
+              Effect.tryPromise({
+                try: () => mkdtemp(path.join(tmpdir(), "omnixa-delegated-")),
+                catch: () => new Error("Cannot create isolated CLI home"),
+              }),
+              (home) => Effect.promise(() => rm(home, { recursive: true, force: true })),
+            )
+          : undefined
         const client =
           typeof sdk === "function"
-            ? yield* Effect.tryPromise({ try: () => sdk(command), catch: (error) => new Error(errorMessage(error)) })
+            ? yield* Effect.tryPromise({
+                try: () => sdk(command),
+                catch: (error) => new Error(errorMessage(error, delegatedRoute)),
+              })
             : sdk
         const abortController = yield* Effect.acquireRelease(
           Effect.sync(() => new AbortController()),
@@ -112,7 +134,32 @@ export const makeClaudeCodeSdkAdapter = (
                 options: {
                   cwd,
                   resume: resumeId,
-                  persistSession: true,
+                  persistSession: !delegatedRoute,
+                  ...(delegatedRoute && privateHome
+                    ? {
+                        model: delegatedRoute.apiModelID,
+                        extraArgs: { bare: null },
+                        env: {
+                          PATH: process.env.PATH,
+                          SystemRoot: process.env.SystemRoot,
+                          HOME: privateHome,
+                          USERPROFILE: privateHome,
+                          CLAUDE_CONFIG_DIR: privateHome,
+                          XDG_CONFIG_HOME: privateHome,
+                          XDG_CACHE_HOME: privateHome,
+                          XDG_DATA_HOME: privateHome,
+                          APPDATA: privateHome,
+                          LOCALAPPDATA: privateHome,
+                          ANTHROPIC_BASE_URL: delegatedRoute.baseURL,
+                          ANTHROPIC_API_KEY: Redacted.value(delegatedRoute.apiKey),
+                          ANTHROPIC_MODEL: delegatedRoute.apiModelID,
+                          ANTHROPIC_DEFAULT_SONNET_MODEL: delegatedRoute.apiModelID,
+                          ANTHROPIC_DEFAULT_HAIKU_MODEL: delegatedRoute.apiModelID,
+                          ANTHROPIC_DEFAULT_OPUS_MODEL: delegatedRoute.apiModelID,
+                          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+                        },
+                      }
+                    : {}),
                   abortController,
                   ...(readOnly
                     ? {
@@ -127,10 +174,10 @@ export const makeClaudeCodeSdkAdapter = (
               })
               return { active, iterator: active[Symbol.asyncIterator]() }
             },
-            catch: (error) => new Error(errorMessage(error)),
+            catch: (error) => new Error(errorMessage(error, delegatedRoute)),
           }),
           (query) =>
-            sdkInput
+            sdkInput || delegatedRoute
               ? Effect.tryPromise({
                   try: async () => {
                     // Release a pending next/hook before awaiting the original iterator's cleanup.
@@ -138,7 +185,7 @@ export const makeClaudeCodeSdkAdapter = (
                     query.active.close?.()
                     await query.iterator.return?.()
                   },
-                  catch: (error) => new Error(errorMessage(error)),
+                  catch: (error) => new Error(errorMessage(error, delegatedRoute)),
                 }).pipe(Effect.orDie)
               : Effect.sync(() => query.active.close?.()),
         )
@@ -156,14 +203,26 @@ export const makeClaudeCodeSdkAdapter = (
               if (message.session_id) {
                 observedSessionId = message.session_id
               }
-              const observation = Schema.decodeUnknownOption(DelegationReceipt.SdkObservation)(message)
+              const observation = Option.map(
+                Schema.decodeUnknownOption(DelegationReceipt.SdkObservation)(message),
+                (value) => {
+                  if (!delegatedRoute || !(value instanceof DelegationReceipt.SdkResultObservation)) return value
+                  return new DelegationReceipt.SdkResultObservation({
+                    ...value,
+                    ...(value.result !== undefined ? { result: errorMessage(value.result, delegatedRoute) } : {}),
+                    ...(value.errors
+                      ? { errors: value.errors.map((detail) => errorMessage(detail, delegatedRoute)) }
+                      : {}),
+                  })
+                },
+              )
               if (onSdkObservation && Option.isSome(observation))
                 await observe(onSdkObservation(observation.value), { signal: abortController.signal })
               if (message.type !== "result") continue
               sawResult = true
               isError = message.is_error === true
               summary =
-                message.result ||
+                (message.result && errorMessage(message.result, delegatedRoute)) ||
                 (isError &&
                 Option.isSome(observation) &&
                 observation.value instanceof DelegationReceipt.SdkResultObservation
@@ -174,7 +233,7 @@ export const makeClaudeCodeSdkAdapter = (
             }
             return { summary, isError, sawResult, sessionId, messageId, timedOut: false as const }
           },
-          catch: (error) => new Error(errorMessage(error)),
+          catch: (error) => new Error(errorMessage(error, delegatedRoute)),
         }).pipe(
           Effect.timeoutOrElse({
             duration: Duration.millis(timeoutMs ?? 300_000),
@@ -190,7 +249,7 @@ export const makeClaudeCodeSdkAdapter = (
           }),
           Effect.catch((error) =>
             Effect.succeed({
-              summary: errorMessage(error),
+              summary: errorMessage(error, delegatedRoute),
               isError: true,
               sawResult: false,
               sessionId: observedSessionId ?? resumeId,
@@ -241,11 +300,11 @@ export const makeClaudeCodeSdkAdapter = (
         Effect.catch((error) =>
           Effect.succeed<DelegationResult>({
             status: "failed",
-            summary: `CLI "${name}" SDK execution failed: ${errorMessage(error)}`,
+            summary: `CLI "${name}" SDK execution failed: ${errorMessage(error, delegatedRoute)}`,
             ...(resumeId ? { sessionId: resumeId } : {}),
             errorCode: "provider_error",
             recoveryRequired: true,
-            errors: [errorMessage(error)],
+            errors: [errorMessage(error, delegatedRoute)],
           }),
         ),
       ),
@@ -265,7 +324,10 @@ const emptyResult = (
   errors: [reason],
 })
 
-const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+function errorMessage(error: unknown, route?: DelegatedRoute) {
+  const detail = error instanceof Error ? error.message : String(error)
+  return route ? detail.replaceAll(Redacted.value(route.apiKey), "[redacted]") : detail
+}
 
 // Explicitly use the user's installation instead of the CLI shipped with the SDK.
 export const adapter: CliAdapterValue = makeClaudeCodeSdkAdapter(async (command) => {

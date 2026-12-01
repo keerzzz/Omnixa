@@ -41,10 +41,13 @@ export const Info = Schema.Struct({
   inherited: Schema.Array(Source),
   connections: Schema.Array(Connection.Info),
   activeConnection: Connection.Info.pipe(optional),
+  delegatedModelIDs: Schema.optionalKey(Schema.Array(Model.ID)),
 }).annotate({ identifier: "ProviderDefinition.Info" })
 
 export interface List extends Schema.Schema.Type<typeof List> {}
 export const List = Schema.Struct({
+  /** null means this server supports isolated delegation but no default is selected. */
+  delegatedModel: Schema.optionalKey(Schema.NullOr(ConfigProvider.DelegatedModel)),
   targets: Schema.Array(TargetRevision),
   definitions: Schema.Array(Info),
 }).annotate({ identifier: "ProviderDefinition.List" })

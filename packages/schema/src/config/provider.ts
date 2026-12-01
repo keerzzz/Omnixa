@@ -107,6 +107,14 @@ export const Adoption = Schema.Struct({
   addedModelIDs: Schema.Array(ID),
 }).annotate({ identifier: "Config.Provider.Adoption" })
 
+/** A user-selected catalog model and the exact stored account, never its secret. */
+export const DelegatedModel = Schema.Struct({
+  providerID: Provider.ID,
+  modelID: ID,
+  credentialID: Credential.ID,
+}).annotate({ identifier: "Config.DelegatedModel" })
+export type DelegatedModel = typeof DelegatedModel.Type
+
 export class Info extends Schema.Class<Info>("Config.Provider")({
   canonical: Provider.ID.pipe(optional),
   name: Schema.String.pipe(optional),
@@ -118,3 +126,38 @@ export class Info extends Schema.Class<Info>("Config.Provider")({
   ...Overlays,
   models: Schema.Record(Schema.String, Model).pipe(optional),
 }) {}
+
+/** Claude appends /v1/messages; Omnixa appends /messages to the authored base URL. */
+export function delegatedMessagesEndpoint(provider: Info, modelID: string) {
+  const model = provider.models?.[modelID]
+  const base = provider.settings?.baseURL
+  if (
+    !model ||
+    model.disabled ||
+    provider.disabled ||
+    (provider.adoption && provider.adoption.phase !== "ready") ||
+    (model.package ?? provider.package) !== "@omnixa/ai/providers/anthropic-compatible" ||
+    typeof base !== "string" ||
+    !URL.canParse(base) ||
+    Object.keys(provider.settings ?? {}).some((key) => key !== "baseURL") ||
+    [provider.headers, provider.body, model.headers, model.settings, model.body].some(
+      (value) => Object.keys(value ?? {}).length > 0,
+    )
+  )
+    return
+  const url = new URL(base)
+  if (
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !(
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    )
+  )
+    return
+  const path = url.pathname.replace(/\/+$/, "")
+  if (!path.endsWith("/v1")) return
+  return url.origin + path.slice(0, -3)
+}

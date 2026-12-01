@@ -37,6 +37,8 @@ export function latest<K extends keyof Info>(entries: readonly Entry[], key: K):
 export interface Interface {
   /** Returns location config documents and discovery sources from lowest to highest priority. */
   readonly entries: () => Effect.Effect<Entry[]>
+  /** Only the user-global documents may bind a credential to an external CLI endpoint. */
+  readonly globalDocuments?: () => Effect.Effect<readonly Document[], FSUtil.FileSystemError>
   /** Current loaded entries for synchronous catalog transforms. */
   readonly current?: () => readonly Entry[]
   /** Compatibility roots consumed by internal compatibility plugins. */
@@ -165,7 +167,7 @@ export const layer = (options?: Options) =>
       const locationContext = yield* Effect.context<FSUtil.Service | Global.Service | Location.Service>()
       const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
       const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
-      const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string) {
+      const parseInfo = Effect.fn("Config.parseInfo")(function* (text: string, source: string, requireRoute = false) {
         const errors: ParseError[] = []
         const input: unknown = parse(text, errors, { allowTrailingComma: true })
         if (errors.length) {
@@ -188,6 +190,15 @@ export const layer = (options?: Options) =>
         )
         if (result.type === "rejected") return
         const info = Option.getOrUndefined(decodeInfo(result.encoded))
+        if (
+          requireRoute &&
+          info &&
+          typeof input === "object" &&
+          input !== null &&
+          Object.hasOwn(input, "delegated_cli_model") &&
+          info.delegated_cli_model === undefined
+        )
+          return
         if (info) return info
         yield* Effect.logWarning("configuration normalization diagnostic", {
           source,
@@ -197,11 +208,20 @@ export const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (filepath: string) {
-        const text = yield* fs.readFileStringSafe(filepath)
+      const loadFile = Effect.fnUntraced(function* (filepath: string, requireRoute = false) {
+        const text = requireRoute
+          ? yield* fs
+              .readFileString(filepath)
+              .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined))
+          : yield* fs.readFileStringSafe(filepath)
         if (text === undefined) return
         const substituted = yield* ConfigVariable.substitute({ type: "path", path: filepath, text })
-        const info = yield* parseInfo(substituted, filepath)
+        const info = yield* parseInfo(substituted, filepath, requireRoute)
+        if (!info && requireRoute)
+          return yield* new FSUtil.FileSystemError({
+            method: "globalDocuments",
+            cause: new Error("Cannot determine the delegated model from " + filepath),
+          })
         if (!info) return
         return new Document({ type: "document", path: AbsolutePath.make(filepath), info })
       })
@@ -246,11 +266,11 @@ export const layer = (options?: Options) =>
         return yield* Effect.forEach(entries, loadWellknownEntry).pipe(Effect.map((documents) => documents.flat()))
       })
 
-      const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath) {
+      const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, requireRoute = false) {
         return [
-          ...(yield* Effect.forEach(ConfigDiscovery.names, (file) => loadFile(path.join(directory, file))).pipe(
-            Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)),
-          )),
+          ...(yield* Effect.forEach(ConfigDiscovery.names, (file) =>
+            loadFile(path.join(directory, file), requireRoute),
+          ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
           new Directory({ type: "directory", path: directory }),
         ]
       })
@@ -410,12 +430,15 @@ export const layer = (options?: Options) =>
               })
             const updated = yield* Effect.try({
               try: () =>
-                applyEdits(
-                  text,
-                  modify(text, ["shell"], patch.shell ?? undefined, {
-                    formattingOptions: { tabSize: 2, insertSpaces: true },
-                  }),
-                ),
+                (["shell", "delegated_cli_model"] as const).reduce((updated, key) => {
+                  if (patch[key] === undefined) return updated
+                  return applyEdits(
+                    updated,
+                    modify(updated, [key], key === "shell" ? (patch.shell ?? undefined) : patch[key], {
+                      formattingOptions: { tabSize: 2, insertSpaces: true },
+                    }),
+                  )
+                }, text),
               catch: (cause) => new FSUtil.FileSystemError({ method: "config.update", cause }),
             })
             yield* fileMutation
@@ -638,6 +661,20 @@ export const layer = (options?: Options) =>
       }
 
       return Service.of({
+        globalDocuments: () =>
+          sources.global
+            ? loadDirectory(sources.global, true).pipe(
+                Effect.provideContext(locationContext),
+                Effect.mapError(
+                  () =>
+                    new FSUtil.FileSystemError({
+                      method: "globalDocuments",
+                      cause: new Error("Cannot read global provider configuration; check omnixa.json and omnixa.jsonc"),
+                    }),
+                ),
+                Effect.map((entries) => entries.filter((entry): entry is Document => entry.type === "document")),
+              )
+            : Effect.succeed([]),
         current: () => configs,
         entries: Effect.fnUntraced(function* () {
           return configs

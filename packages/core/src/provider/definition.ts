@@ -47,6 +47,9 @@ export const get = Effect.fn("ProviderDefinition.get")(function* (providerID?: P
   const connections = new Map(
     (yield* integrations.list()).map((integration) => [integration.id, integration.connections]),
   )
+  const global = config.globalDocuments
+    ? yield* config.globalDocuments().pipe(Effect.mapError((error) => new UnavailableError({ message: error.message })))
+    : []
   const definitions = yield* Effect.forEach(
     authored.definitions.filter((item) => providerID === undefined || item.providerID === providerID),
     (item) =>
@@ -73,10 +76,26 @@ export const get = Effect.fn("ProviderDefinition.get")(function* (providerID?: P
             .map((prior) => prior.source),
           connections: available,
           activeConnection: available[0],
+          ...(item.source.scope === "global" &&
+          global.findLast((doc) => doc.info.providers?.[item.providerID])?.path === item.source.path &&
+          provider &&
+          integrationID === String(item.providerID)
+            ? {
+                delegatedModelIDs: Object.keys(item.definition.models ?? {})
+                  .filter((id) => ConfigProvider.delegatedMessagesEndpoint(item.definition, id))
+                  .map((id) => Model.ID.make(id)),
+              }
+            : {}),
         } satisfies ProviderDefinition.Info
       }),
   )
-  return { targets: authored.targets, definitions } satisfies ProviderDefinition.List
+  return {
+    targets: authored.targets,
+    definitions,
+    ...(config.globalDocuments && config.update
+      ? { delegatedModel: Config.latest(global, "delegated_cli_model") ?? null }
+      : {}),
+  } satisfies ProviderDefinition.List
 })
 
 export const save = Effect.fn("ProviderDefinition.save")(function* (input: ProviderDefinition.SaveInput) {
