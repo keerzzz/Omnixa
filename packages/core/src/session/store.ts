@@ -7,6 +7,7 @@ import {
   eq,
   getTableColumns,
   gt,
+  inArray,
   isNotNull,
   isNull,
   like,
@@ -27,8 +28,11 @@ import { SessionHistory } from "./history.js"
 import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import { Session } from "@omnixa/schema/session"
-import { SessionMessageTable, SessionTable } from "./sql.js"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { SessionMessageTable, SessionTable, WorkArtifactTable } from "./sql.js"
 import { fromRow } from "./info.js"
+import { WorkReviewMachine } from "./work-review.js"
 
 const ListInputBase = {
   workspaceID: Workspace.ID.pipe(Schema.optional),
@@ -121,6 +125,87 @@ const layer = Layer.effect(
       ), ${SessionTable.time_created})`,
     }
 
+    const decodeWorkContract = Schema.decodeUnknownSync(WorkContract.Snapshot)
+
+    const attachWorkSummaries = Effect.fnUntraced(function* (
+      rows: ReadonlyArray<typeof SessionTable.$inferSelect & { last_message?: number | null }>,
+    ) {
+      const workIDs = rows.filter((row) => row.mode === "work").map((row) => row.id)
+      if (workIDs.length === 0) return rows.map((row) => fromRow(row))
+
+      const [artifactRows, candidateRows] = yield* Effect.all(
+        [
+          db
+            .select()
+            .from(WorkArtifactTable)
+            .where(inArray(WorkArtifactTable.session_id, workIDs))
+            .all()
+            .pipe(Effect.orDie),
+          db
+            .select()
+            .from(SessionMessageTable)
+            .where(
+              and(
+                inArray(SessionMessageTable.session_id, workIDs),
+                eq(SessionMessageTable.type, "assistant"),
+                sql`json_extract(${SessionMessageTable.data}, '$.time.completed') is not null`,
+                sql`json_extract(${SessionMessageTable.data}, '$.error') is null`,
+                sql`${SessionMessageTable.seq} = (
+                  select max(m2.seq) from session_message m2
+                  where m2.session_id = ${SessionMessageTable.session_id}
+                    and m2.type = 'assistant'
+                    and json_extract(m2.data, '$.time.completed') is not null
+                    and json_extract(m2.data, '$.error') is null
+                    and exists (
+                      select 1 from json_each(json_extract(m2.data, '$.content'))
+                      where json_extract(value, '$.type') = 'text'
+                        and length(json_extract(value, '$.text')) > 0
+                    )
+                )`,
+              ),
+            )
+            .all()
+            .pipe(Effect.orDie),
+        ],
+        { concurrency: "unbounded" },
+      )
+
+      const artifactBySession = new Map(artifactRows.map((row) => [row.session_id, row]))
+      const candidateBySession = new Map<
+        string,
+        { readonly id: SessionMessage.ID; readonly digest: WorkflowAsset.Revision }
+      >()
+      for (const candidateRow of candidateRows) {
+        const decoded = yield* SessionHistory.decodeMessageRow(candidateRow).pipe(Effect.option)
+        if (decoded._tag === "None") continue
+        const extracted = WorkReviewMachine.extractCandidate(decoded.value)
+        if (!extracted) continue
+        candidateBySession.set(candidateRow.session_id, { id: decoded.value.id, digest: extracted.digest })
+      }
+
+      return rows.map((row) => {
+        if (row.mode !== "work") return fromRow(row)
+        const artifact = artifactBySession.get(row.id)
+        const candidate = candidateBySession.get(row.id)
+        const contract = row.work_contract ? decodeWorkContract(row.work_contract) : undefined
+        const deliveryState =
+          artifact?.status === "available" && (candidate === undefined || artifact.content_digest === candidate.digest)
+            ? ("applied" as const)
+            : candidate !== undefined
+              ? ("review_pending" as const)
+              : artifact !== undefined
+                ? ("applied" as const)
+                : ("none" as const)
+        const summary: Session.WorkSummary = {
+          deliveryState,
+          ...(candidate ? { candidateMessageID: candidate.id, candidateDigest: candidate.digest } : {}),
+          ...(artifact ? { artifactPath: artifact.relative_path, artifactStatus: artifact.status } : {}),
+          ...(contract?.requireReview !== undefined ? { requireReview: contract.requireReview } : {}),
+        }
+        return fromRow({ ...row, work_summary: summary })
+      })
+    })
+
     return Service.of({
       get: Effect.fnUntraced(function* (sessionID) {
         const row = yield* db
@@ -129,7 +214,9 @@ const layer = Layer.effect(
           .where(eq(SessionTable.id, sessionID))
           .get()
           .pipe(Effect.orDie)
-        return row ? fromRow(row) : undefined
+        if (!row) return undefined
+        const [session] = yield* attachWorkSummaries([row])
+        return session
       }),
       list: Effect.fn("SessionStore.list")(function* (input = {}) {
         const direction = input.anchor?.direction ?? "next"
@@ -173,7 +260,7 @@ const layer = Layer.effect(
         const rows = yield* (input.limit === undefined ? query.all() : query.limit(input.limit).all()).pipe(
           Effect.orDie,
         )
-        return (direction === "previous" ? rows.toReversed() : rows).map((row) => fromRow(row))
+        return yield* attachWorkSummaries(direction === "previous" ? rows.toReversed() : rows)
       }),
       messages: Effect.fn("SessionStore.messages")(function* (input) {
         const direction = input.cursor?.direction ?? "next"

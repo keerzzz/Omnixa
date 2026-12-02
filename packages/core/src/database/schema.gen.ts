@@ -644,6 +644,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`fork_session_id\` text,
           \`fork_boundary\` text,
           \`mode\` text DEFAULT 'coding' NOT NULL,
+          \`preset_category_id\` text,
+          \`work_contract\` text,
+          \`work_review\` text,
           \`slug\` text NOT NULL,
           \`directory\` text NOT NULL,
           \`path\` text,
@@ -684,6 +687,15 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_work_snapshot\` (
+          \`session_id\` text PRIMARY KEY,
+          \`digest\` text NOT NULL,
+          \`data\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_session_work_snapshot_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`task_operation\` (
           \`source_session_id\` text NOT NULL,
           \`operation_id\` text NOT NULL,
@@ -719,6 +731,35 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL,
           CONSTRAINT \`fk_task_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`work_artifact_intent\` (
+          \`session_id\` text NOT NULL,
+          \`client_intent_id\` text NOT NULL,
+          \`request_digest\` text NOT NULL,
+          \`artifact_id\` text NOT NULL,
+          \`record\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`work_artifact_intent_pk\` PRIMARY KEY(\`session_id\`, \`client_intent_id\`),
+          CONSTRAINT \`fk_work_artifact_intent_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
+        CREATE TABLE \`work_artifact\` (
+          \`session_id\` text PRIMARY KEY,
+          \`id\` text NOT NULL,
+          \`message_id\` text NOT NULL,
+          \`content_digest\` text NOT NULL,
+          \`file_digest\` text NOT NULL,
+          \`kind\` text NOT NULL,
+          \`title\` text NOT NULL,
+          \`media_type\` text NOT NULL,
+          \`relative_path\` text NOT NULL,
+          \`status\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          \`time_updated\` integer NOT NULL,
+          CONSTRAINT \`fk_work_artifact_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
         );
       `)
       yield* tx.run(`

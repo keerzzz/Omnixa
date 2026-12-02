@@ -32,6 +32,8 @@ import { MetaAgent } from "./meta-agent.js"
 import { SessionConsultation } from "./session-consultation.js"
 import { OperationReadonlyRef } from "./session-task-operation-id.js"
 import { SessionCommunication } from "./session-communication.js"
+import { WorkContract } from "./work-contract.js"
+import { WorkPreset } from "./work-preset.js"
 
 export const Source = Schema.Struct({
   start: NonNegativeInt,
@@ -70,6 +72,8 @@ export const Created = Event.durable({
     parentID: SessionID.pipe(optional),
     /** Root creation records its mode; children inherit the parent's mode. */
     mode: ProductMode.ID.pipe(optional),
+    presetCategoryId: WorkPreset.Category.pipe(optional),
+    workContract: WorkContract.Snapshot.pipe(optional),
     slug: Schema.String,
     title: Schema.String.pipe(optional),
     agent: Agent.ID.pipe(optional),
@@ -242,6 +246,8 @@ export const Forked = Event.durable({
     groupBehavior: ModelGroup.BehaviorSnapshot.pipe(optional),
     executorPreference: MetaAgent.ExecutorPreference.pipe(optional),
     instructionEntries: InstructionEntry.Snapshot.pipe(optional),
+    presetCategoryId: WorkPreset.Category.pipe(optional),
+    workContract: WorkContract.Snapshot.pipe(optional),
   },
 })
 export type Forked = typeof Forked.Type

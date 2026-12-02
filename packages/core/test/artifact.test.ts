@@ -1,62 +1,64 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer, Stream } from "effect"
-import { FileMutation } from "@omnixa/core/file-mutation"
-import { LocationMutation } from "@omnixa/core/location-mutation"
-import { FSUtil } from "@omnixa/util/fs-util"
-import { Location } from "@omnixa/core/location"
+import { DateTime, Effect, Layer, Schema } from "effect"
+import { NodeFileSystem } from "@effect/platform-node"
 import { Bus } from "@omnixa/core/bus"
-import { Session } from "@omnixa/core/session"
+import { Database } from "@omnixa/core/database/database"
+import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { FileMutation } from "@omnixa/core/file-mutation"
+import { Location } from "@omnixa/core/location"
+import { LocationMutation } from "@omnixa/core/location-mutation"
+import { ProjectTable } from "@omnixa/core/project/sql"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { Session } from "@omnixa/core/session"
+import { SessionMessage } from "@omnixa/core/session/message"
+import { SessionMessageTable, SessionTable } from "@omnixa/core/session/sql"
+import { Agent } from "@omnixa/schema/agent"
+import { Model } from "@omnixa/schema/model"
+import { PermissionTier } from "@omnixa/schema/permission-tier"
+import { Project } from "@omnixa/schema/project"
+import { Provider } from "@omnixa/schema/provider"
+import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { FSUtil } from "@omnixa/util/fs-util"
+import { Global } from "@omnixa/util/global"
+import { Hash } from "@omnixa/util/hash"
 import { WorkArtifact } from "../src/session/artifact"
+import { hostEnvironmentLayer } from "./fixture/environment"
 import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
-import { NodeFileSystem } from "@effect/platform-node"
-import { Event } from "@omnixa/schema/event"
-import { hostEnvironmentLayer } from "./fixture/environment"
 import { it } from "./lib/effect"
 
 const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
 
 const sessionID = Session.ID.make("ses_artifact_apply")
-
+const projectID = Project.ID.make("proj_artifact_apply")
 const published: Array<{ type: string; data: unknown }> = []
-const events = Layer.succeed(
-  Bus.Service,
-  Bus.Service.of({
-    retainsEvents: false,
-    publish: ((definition: any, data: any) =>
-      Effect.sync(() => {
-        const event = { id: Event.ID.create(), created: 0, type: definition.type, data } as Event.Payload
-        published.push({ type: definition.type, data })
-        return event
-      })) as unknown as Bus.Interface["publish"],
-    publishAll: (() => Effect.succeed([])) as unknown as Bus.Interface["publishAll"],
-    subscribe: () => Stream.empty,
-    log: () => Stream.empty,
-    listen: () => Effect.succeed(Effect.void),
-    project: () => Effect.void,
-    replay: () => Effect.void,
-    remove: () => Effect.void,
-    claim: () => Effect.void,
-  }),
-)
 
 function provide(directory: string) {
   const activeLocation = Layer.succeed(
     Location.Service,
     Location.Service.of(location({ directory: AbsolutePath.make(directory) })),
   )
+  const globalLayer = Layer.succeed(Global.Service, Global.make({ data: directory }))
+  const databaseLayer = Database.layer().pipe(Layer.provide(globalLayer))
+  const busLayer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [
+    Database.node.replace(databaseLayer),
+  ])
   const resolution = LocationMutation.layer.pipe(Layer.provide(fsLayer), Layer.provide(activeLocation))
   const mutation = FileMutation.layer.pipe(Layer.provide(fsLayer), Layer.provide(hostEnvironmentLayer))
   const artifact = WorkArtifact.layer.pipe(
     Layer.provide(resolution),
     Layer.provide(mutation),
-    Layer.provide(events),
+    Layer.provide(busLayer),
     Layer.provide(fsLayer),
+    Layer.provide(databaseLayer),
+    Layer.provide(activeLocation),
   )
-  return Effect.provide(Layer.mergeAll(activeLocation, resolution, mutation, events, artifact))
+  return Effect.provide(
+    Layer.mergeAll(activeLocation, globalLayer, databaseLayer, busLayer, resolution, mutation, artifact),
+  )
 }
 
 function withTmp<A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) {
@@ -66,17 +68,89 @@ function withTmp<A, E, R>(f: (directory: string) => Effect.Effect<A, E, R>) {
   ).pipe(Effect.flatMap((tmp) => f(tmp.path)))
 }
 
+const seedCandidate = Effect.fnUntraced(function* (
+  directory: string,
+  text: string,
+  messageID = SessionMessage.ID.create(),
+) {
+  const { db } = yield* Database.Service
+  const existingProject = yield* db.select().from(ProjectTable).all().pipe(Effect.orDie)
+  if (existingProject.length === 0) {
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: projectID, worktree: AbsolutePath.make(directory), sandboxes: [] })
+      .run()
+      .pipe(Effect.orDie)
+  }
+  const existingSession = yield* db.select().from(SessionTable).all().pipe(Effect.orDie)
+  if (existingSession.length === 0) {
+    yield* db
+      .insert(SessionTable)
+      .values({
+        id: sessionID,
+        project_id: projectID,
+        mode: "work",
+        slug: sessionID,
+        directory: AbsolutePath.make(directory),
+        version: "test",
+        permission_tier: PermissionTier.Default,
+        time_created: 1,
+        time_updated: 1,
+      })
+      .run()
+      .pipe(Effect.orDie)
+  }
+  const seqRows = yield* db.select().from(SessionMessageTable).all().pipe(Effect.orDie)
+  const encoded = Schema.encodeSync(SessionMessage.Info)({
+    id: messageID,
+    type: "assistant",
+    agent: Agent.ID.make("work-orchestrator"),
+    model: { id: Model.ID.make("test"), providerID: Provider.ID.make("test") },
+    content: [{ type: "text", text }],
+    time: { created: DateTime.makeUnsafe(2), completed: DateTime.makeUnsafe(3) },
+  })
+  const { id, type, ...data } = encoded
+  yield* db
+    .insert(SessionMessageTable)
+    .values({
+      id: SessionMessage.ID.make(id),
+      session_id: sessionID,
+      seq: seqRows.length + 1,
+      type,
+      time_created: 2,
+      time_updated: 2,
+      data,
+    })
+    .run()
+    .pipe(Effect.orDie)
+  return {
+    messageID,
+    digest: WorkflowAsset.Revision.make(Hash.sha256(Buffer.from(text))),
+  }
+})
+
 describe("WorkArtifact.apply", () => {
   it.live("writes the candidate to the current location atomically and publishes the event", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
         published.length = 0
+        const bus = yield* Bus.Service
+        const unsub = yield* bus.listen((event) =>
+          Effect.sync(() => {
+            published.push({ type: event.type, data: event.data })
+          }),
+        )
+        yield* Effect.addFinalizer(() => unsub)
         const service = yield* WorkArtifact.Service
+        const candidate = yield* seedCandidate(directory, "# 分镜脚本\n\n镜头一")
         const result = yield* service.apply({
           sessionID,
+          messageID: candidate.messageID,
+          expectedContentDigest: candidate.digest,
           title: "视频分镜脚本",
           relativePath: "分镜脚本.md",
-          content: "# 分镜脚本\n\n镜头一",
+          overwrite: false,
+          clientIntentID: "intent-1",
         })
         expect(result.artifact.status).toBe("available")
         expect(result.artifact.mediaType).toBe("text/markdown")
@@ -94,8 +168,17 @@ describe("WorkArtifact.apply", () => {
     withTmp((directory) =>
       Effect.gen(function* () {
         const service = yield* WorkArtifact.Service
+        const candidate = yield* seedCandidate(directory, "x")
         const failure = yield* service
-          .apply({ sessionID, title: "x", relativePath: "../escape.md", content: "x" })
+          .apply({
+            sessionID,
+            messageID: candidate.messageID,
+            expectedContentDigest: candidate.digest,
+            title: "x",
+            relativePath: "../escape.md",
+            overwrite: false,
+            clientIntentID: "intent-escape",
+          })
           .pipe(Effect.flip)
         expect(failure._tag).toBe("WorkArtifact.PathValidation")
       }).pipe(provide(directory)),
@@ -106,8 +189,17 @@ describe("WorkArtifact.apply", () => {
     withTmp((directory) =>
       Effect.gen(function* () {
         const service = yield* WorkArtifact.Service
+        const candidate = yield* seedCandidate(directory, "x")
         const failure = yield* service
-          .apply({ sessionID, title: "x", relativePath: "/etc/escape.md", content: "x" })
+          .apply({
+            sessionID,
+            messageID: candidate.messageID,
+            expectedContentDigest: candidate.digest,
+            title: "x",
+            relativePath: "/etc/escape.md",
+            overwrite: false,
+            clientIntentID: "intent-abs",
+          })
           .pipe(Effect.flip)
         expect(failure._tag).toBe("WorkArtifact.PathValidation")
       }).pipe(provide(directory)),
@@ -119,25 +211,38 @@ describe("WorkArtifact.apply", () => {
       Effect.gen(function* () {
         yield* Effect.promise(() => fs.writeFile(path.join(directory, "分镜脚本.md"), "existing"))
         const service = yield* WorkArtifact.Service
+        const candidate = yield* seedCandidate(directory, "new")
         const failure = yield* service
-          .apply({ sessionID, title: "x", relativePath: "分镜脚本.md", content: "new" })
+          .apply({
+            sessionID,
+            messageID: candidate.messageID,
+            expectedContentDigest: candidate.digest,
+            title: "x",
+            relativePath: "分镜脚本.md",
+            overwrite: false,
+            clientIntentID: "intent-no-overwrite",
+          })
           .pipe(Effect.flip)
         expect(failure._tag).toBe("WorkArtifact.Conflict")
       }).pipe(provide(directory)),
     ),
   )
 
-  it.live("overwrites an existing target when overwrite is confirmed", () =>
+  it.live("overwrites an existing target when overwrite and expectedFileDigest match", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
         yield* Effect.promise(() => fs.writeFile(path.join(directory, "分镜脚本.md"), "existing"))
         const service = yield* WorkArtifact.Service
+        const candidate = yield* seedCandidate(directory, "new")
         const result = yield* service.apply({
           sessionID,
+          messageID: candidate.messageID,
+          expectedContentDigest: candidate.digest,
           title: "x",
           relativePath: "分镜脚本.md",
-          content: "new",
           overwrite: true,
+          expectedFileDigest: WorkflowAsset.Revision.make(Hash.sha256("existing")),
+          clientIntentID: "intent-overwrite",
         })
         expect(result.existed).toBe(true)
         expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "分镜脚本.md"), "utf8"))).toBe("new")
@@ -149,8 +254,26 @@ describe("WorkArtifact.apply", () => {
     withTmp((directory) =>
       Effect.gen(function* () {
         const service = yield* WorkArtifact.Service
-        const input = { sessionID, title: "x", relativePath: "concurrent.md", content: "first" }
-        const input2 = { sessionID, title: "x", relativePath: "concurrent.md", content: "second" }
+        const first = yield* seedCandidate(directory, "first")
+        const second = yield* seedCandidate(directory, "second")
+        const input = {
+          sessionID,
+          messageID: first.messageID,
+          expectedContentDigest: first.digest,
+          title: "x",
+          relativePath: "concurrent.md",
+          overwrite: false,
+          clientIntentID: "intent-c1",
+        }
+        const input2 = {
+          sessionID,
+          messageID: second.messageID,
+          expectedContentDigest: second.digest,
+          title: "x",
+          relativePath: "concurrent.md",
+          overwrite: false,
+          clientIntentID: "intent-c2",
+        }
         const results = yield* Effect.all(
           [service.apply(input).pipe(Effect.exit), service.apply(input2).pipe(Effect.exit)],
           { concurrency: 2 },
@@ -159,9 +282,7 @@ describe("WorkArtifact.apply", () => {
         const failures = results.filter((r) => r._tag === "Failure")
         expect(successes).toHaveLength(1)
         expect(failures).toHaveLength(1)
-        // The failure must be a Conflict, not a silent overwrite.
         const failureCause = (failures[0] as { cause: unknown }).cause
-        // Check that the cause contains Conflict
         const pretty = String(failureCause)
         expect(pretty).toContain("WorkArtifact.Conflict")
         const content = yield* Effect.promise(() => fs.readFile(path.join(directory, "concurrent.md"), "utf8"))

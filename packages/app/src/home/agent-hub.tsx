@@ -157,7 +157,9 @@ function AgentHubContent(props: {
             {language.t("home.hub.refresh")}
           </Button>
         </div>
-        <p class="break-all text-12-regular text-v2-text-weak">{props.directory}</p>
+        <p class="break-all text-12-regular text-v2-text-weak">
+          <bdi dir="ltr">{props.directory}</bdi>
+        </p>
         <Show when={state.error}>{(error) => <p role="alert">{error()}</p>}</Show>
         <Show when={state.loading}>
           <p role="status">{language.t("home.hub.loading")}</p>
@@ -182,12 +184,20 @@ function AgentHubContent(props: {
                         <div class="min-w-0 flex-1 break-words">
                           <p>{task.content}</p>
                           <p class="text-12-regular text-v2-text-weak">
-                            {language.t(`session.tasks.status.${task.status}`)} · {task.sessionID}
+                            {language.t(`session.tasks.status.${task.status}`)}
                           </p>
-                          <code class="break-all text-11-regular">{task.id}</code>
                           <Show when={task.outputDigest}>
                             {(text) => <pre class="mt-2 whitespace-pre-wrap break-words">{text()}</pre>}
                           </Show>
+                          <details class="mt-1 text-11-regular text-v2-text-weak">
+                            <summary class="cursor-pointer select-none">
+                              {language.t("home.hub.technicalDetails")}
+                            </summary>
+                            <div class="mt-1 flex flex-col gap-0.5 break-all font-mono">
+                              <bdi dir="ltr">{task.id}</bdi>
+                              <bdi dir="ltr">{task.sessionID}</bdi>
+                            </div>
+                          </details>
                         </div>
                         <Button
                           type="button"

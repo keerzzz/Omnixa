@@ -100,6 +100,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
     "disabled",
     "transition",
     "ref",
+    "role",
   ])
 
   const [internal, setInternal] = createSignal<string | null>(local.defaultValue ?? null)
@@ -241,7 +242,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
       <div
         {...rest}
         ref={assignRef}
-        role="group"
+        role={local.role ?? "group"}
         data-component="segmented-control-v2"
         data-slot="segmented-control-v2"
         data-ready={ready() ? "" : undefined}
@@ -382,7 +383,7 @@ export function SegmentedControlItem(props: SegmentedControlItemProps) {
       type="button"
       data-slot="segmented-control-v2-item"
       data-pressed={pressed() ? "" : undefined}
-      aria-pressed={pressed()}
+      aria-pressed={rest.role === "tab" ? undefined : pressed()}
       disabled={disabled()}
       classList={{
         ...local.classList,

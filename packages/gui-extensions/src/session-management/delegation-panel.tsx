@@ -74,10 +74,12 @@ type Props = {
 
 export function DelegationPanel(props: Props) {
   const ctx = useExtension<typeof definition>()
+  const work = () => props.session.server.data.session.get(props.session.id)?.mode === "work"
 
   const server = () => {
     const source = ctx.stores.collaboration(props.session).value?.source
-    const id = source && (source.source.kind === "subagent") === !!props.childrenOnly ? source.serverID : undefined
+    const id =
+      source && (work() || (source.source.kind === "subagent") === !!props.childrenOnly) ? source.serverID : undefined
 
     return id ? ctx.servers.get(id) : props.session.server
   }
@@ -94,7 +96,7 @@ export function DelegationPanel(props: Props) {
 
   return (
     <Show
-      when={props.childrenOnly ? selected() : undefined}
+      when={props.childrenOnly || work() ? selected() : undefined}
       keyed
       fallback={
         <Show
@@ -116,6 +118,7 @@ export function DelegationPanel(props: Props) {
           active={props.active}
           ready={ctx.stores.views(props.session).ready()}
           binding={binding}
+          workInspector={work()}
           onBack={() =>
             void ctx.stores.views(props.session).update((draft) => {
               draft.selected = undefined
@@ -147,10 +150,11 @@ export function DelegationPanel(props: Props) {
 function DelegationContent(props: Props & { server: ServerRef }) {
   const ctx = useExtension<typeof definition>()
   const stored = () => ctx.stores.collaboration(props.session)
+  const work = () => props.session.server.data.session.get(props.session.id)?.mode === "work"
   const source = () => {
     const value = stored().value?.source
 
-    return value && (value.source.kind === "subagent") === !!props.childrenOnly ? value : undefined
+    return value && (work() || (value.source.kind === "subagent") === !!props.childrenOnly) ? value : undefined
   }
   const targetID = () => source()?.sessionID ?? props.session.id
   const target = () => ctx.sessions.target({ server: props.server, sessionID: targetID() })
@@ -270,8 +274,32 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     return Array.from(groups, ([key, items]) => ({ key, childID: items[0]?.childID, calls: items }))
   })
 
-  const related = createMemo(() => {
+  const family = createMemo(() => {
     if (!props.active || source()) return []
+
+    return props.server.data.session.family(targetID()).flatMap((id) => {
+      const info = props.server.data.session.get(id)
+
+      return info?.parentID ? [info] : []
+    })
+  })
+
+  // Rows keep the plain item identity so <For> reuses DOM (focus, expansion) across recomputes.
+  const relatedDepth = createMemo(() => {
+    if (!work()) return new Map<string, number>()
+
+    return new Map(
+      stageRows(
+        family(),
+        (item) => item.id,
+        (item) => item.parentID,
+        targetID(),
+      ).map((row) => [row.item.id, row.depth]),
+    )
+  })
+
+  const related = createMemo(() => {
+    if (work()) return [...relatedDepth().keys()].flatMap((id) => family().find((item) => item.id === id) ?? [])
 
     const represented = new Set([
       ...calls().flatMap((call) => (call.childID ? [call.childID] : [])),
@@ -279,12 +307,6 @@ function DelegationContent(props: Props & { server: ServerRef }) {
         value.participants.flatMap((participant) => (participant.childSessionID ? [participant.childSessionID] : [])),
       ),
     ])
-
-    const family = props.server.data.session.family(targetID()).flatMap((id) => {
-      const info = props.server.data.session.get(id)
-
-      return info?.parentID ? [info] : []
-    })
 
     const descendants = new Set([targetID()])
 
@@ -294,12 +316,12 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     // Grow only the branch rooted at this panel's actual session.
     while (previousSize !== descendants.size) {
       previousSize = descendants.size
-      family.forEach((child) => {
+      family().forEach((child) => {
         if (child.parentID && descendants.has(child.parentID)) descendants.add(child.id)
       })
     }
 
-    return family.filter((child) => descendants.has(child.id) && !represented.has(child.id))
+    return family().filter((item) => descendants.has(item.id) && !represented.has(item.id))
   })
 
   const sourceFound = () => {
@@ -319,7 +341,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
 
     const represented = new Set([
       ...calls().flatMap((call) => (call.childID ? [`${props.server.id}\n${call.childID}`] : [])),
-      ...related().map((child) => `${props.server.id}\n${child.id}`),
+      ...related().map((item) => `${props.server.id}\n${item.id}`),
       ...(delegations() ?? []).flatMap((value) =>
         value.participants.flatMap((participant) =>
           participant.childSessionID ? [`${props.server.id}\n${participant.childSessionID}`] : [],
@@ -490,6 +512,46 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   }
 
   const visibleNodes = createMemo(() => nodes().filter((node) => matches(node, filter())))
+  const nodeDepth = createMemo(() => {
+    if (!work()) return new Map<string, number>()
+
+    return new Map(
+      stageRows(
+        nodes(),
+        (node) => (node.kind === "task" ? node.task.id : node.key),
+        (node) => (node.kind === "task" ? node.task.parentID : undefined),
+      ).map((row) => [row.item.key, row.depth]),
+    )
+  })
+  // Ordered by the persisted parent links; the list still iterates the original node objects.
+  const taskStages = createMemo(() => {
+    const visible = visibleNodes()
+
+    if (!work()) return visible
+
+    return [...nodeDepth().keys()].flatMap((key) => visible.find((node) => node.key === key) ?? [])
+  })
+  const requestOwners = createMemo(() => {
+    if (!work() || !props.active) return []
+
+    const ids = new Set([
+      targetID(),
+      ...related().map((item) => item.id),
+      ...operations().flatMap((item) => (item.targetSessionID ? [item.targetSessionID] : [])),
+      ...(delegations() ?? []).flatMap((item) =>
+        item.participants.flatMap((participant) => (participant.childSessionID ? [participant.childSessionID] : [])),
+      ),
+    ])
+    const data = props.server.data.session
+
+    return [...ids].flatMap((id) => {
+      const permissions = data.permission.list(id)?.length ?? 0
+      const forms = data.form.list(id)?.length ?? 0
+      const info = data.get(id)
+
+      return info && (permissions || forms) ? [{ id, title: info.title, permissions, forms }] : []
+    })
+  })
   const selectedNode = () =>
     state().monitor?.scope === target().key ? nodes().find((node) => node.key === state().monitor?.selected) : undefined
 
@@ -664,6 +726,28 @@ function DelegationContent(props: Props & { server: ServerRef }) {
       ])
 
       if (signal.aborted) return
+      if (work() && !source()) {
+        const data = server.data.session
+        const seen = new Set([sessionID])
+        // A cold readback returns immediate children. Follow persisted edges in the shared family cache.
+        const queue = related().map((item) => item.id)
+        for (const id of queue) {
+          if (signal.aborted || server.client !== client || server.attempt !== attempt || targetID() !== sessionID)
+            return
+          if (seen.has(id)) continue
+          seen.add(id)
+          await data.readback(id, { children: true })
+          for (const child of data.family(id)) if (data.get(child)?.parentID === id) queue.push(child)
+        }
+        if (signal.aborted) return
+        // The Work tree reports pending input, so it reads each stage's requests instead of assuming the open Session
+        // already synced them.
+        await Promise.all(
+          [...seen]
+            .flatMap((id) => [data.permission.sync(id), data.form.sync(id)])
+            .map((read) => read.catch(() => undefined)),
+        )
+      }
     } catch (error) {
       if (signal.aborted) return
 
@@ -829,6 +913,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   return (
     <section
       data-component="session-delegation-panel"
+      data-work={work() || undefined}
       data-slot="delegation-list"
       data-live={props.active && connected() ? "true" : "false"}
       aria-label={ctx.t(props.childrenOnly ? "tab.subagents" : "session.collaboration.title")}
@@ -853,6 +938,31 @@ function DelegationContent(props: Props & { server: ServerRef }) {
           </Show>
         </div>
       </div>
+      <Show when={requestOwners().length > 0}>
+        <section data-slot="work-collaboration-requests" aria-label={ctx.t("session.collaboration.requests")}>
+          <h3>{ctx.t("session.collaboration.requests")}</h3>
+          <For each={requestOwners()}>
+            {(owner) => (
+              <Button
+                type="button"
+                size="small"
+                variant="ghost"
+                onClick={() => ctx.sessions.open({ source: props.session, server: props.server, sessionID: owner.id })}
+              >
+                <Icon name="circle-exclamation" size="small" />
+                {owner.title}:{" "}
+                {ctx.t(
+                  owner.permissions && owner.forms
+                    ? "session.collaboration.request.both"
+                    : owner.permissions
+                      ? "session.collaboration.request.permission"
+                      : "session.collaboration.request.form",
+                )}
+              </Button>
+            )}
+          </For>
+        </section>
+      </Show>
       <Show when={!props.childrenOnly}>
         <section data-slot="dispatch-monitor" aria-label={ctx.t("session.dispatchMonitor.title")}>
           <div data-slot="monitor-heading">
@@ -890,109 +1000,113 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               )}
             </For>
           </div>
-          <section
-            data-slot="monitor-diagram"
-            data-layout={diagram().length > 2 ? "orbit" : "pair"}
-            data-live={props.active && connected() && runningExecutions() > 0 ? "true" : "false"}
-            aria-label={ctx.t("session.dispatchMonitor.relationships")}
-          >
-            <svg data-slot="monitor-network" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              <circle cx="50" cy="50" r="17" />
-              <circle cx="50" cy="50" r="28" />
-              <circle cx="50" cy="50" r="39" data-slot="monitor-outer-ring" />
-              <For each={diagram()}>
-                {(point) => {
-                  const parent = () => {
-                    const node = point.node
+          <Show when={!work()}>
+            <section
+              data-slot="monitor-diagram"
+              data-layout={diagram().length > 2 ? "orbit" : "pair"}
+              data-live={props.active && connected() && runningExecutions() > 0 ? "true" : "false"}
+              aria-label={ctx.t("session.dispatchMonitor.relationships")}
+            >
+              <svg data-slot="monitor-network" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <circle cx="50" cy="50" r="17" />
+                <circle cx="50" cy="50" r="28" />
+                <circle cx="50" cy="50" r="39" data-slot="monitor-outer-ring" />
+                <For each={diagram()}>
+                  {(point) => {
+                    const parent = () => {
+                      const node = point.node
 
-                    return node.kind === "task" && node.task.parentID
-                      ? diagram().find(
-                          (candidate) =>
-                            candidate.node.kind === "task" && candidate.node.task.id === node.task.parentID,
-                        )
-                      : undefined
-                  }
+                      return node.kind === "task" && node.task.parentID
+                        ? diagram().find(
+                            (candidate) =>
+                              candidate.node.kind === "task" && candidate.node.task.id === node.task.parentID,
+                          )
+                        : undefined
+                    }
 
-                  return (
-                    <line
-                      x1={parent()?.x ?? 50}
-                      y1={parent()?.y ?? 50}
-                      x2={point.x}
-                      y2={point.y}
-                      data-state={nodeTone(point.node)}
-                      data-running={monitorRunning(point.node) ? "true" : "false"}
-                      vector-effect="non-scaling-stroke"
-                    />
-                  )
-                }}
-              </For>
+                    return (
+                      <line
+                        x1={parent()?.x ?? 50}
+                        y1={parent()?.y ?? 50}
+                        x2={point.x}
+                        y2={point.y}
+                        data-state={nodeTone(point.node)}
+                        data-running={monitorRunning(point.node) ? "true" : "false"}
+                        vector-effect="non-scaling-stroke"
+                      />
+                    )
+                  }}
+                </For>
+                <For each={diagram()}>
+                  {(point) => (
+                    <Show when={point.node.kind === "task" ? point.node.task.dependsOn : undefined}>
+                      {(dependencies) => (
+                        <For each={dependencies()}>
+                          {(id) => (
+                            <Show
+                              when={diagram().find(
+                                (source) => source.node.kind === "task" && source.node.task.id === id,
+                              )}
+                            >
+                              {(source) => (
+                                <line
+                                  x1={source().x}
+                                  y1={source().y}
+                                  x2={point.x}
+                                  y2={point.y}
+                                  data-slot="monitor-dependency"
+                                  vector-effect="non-scaling-stroke"
+                                />
+                              )}
+                            </Show>
+                          )}
+                        </For>
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </svg>
+              <div data-slot="monitor-coordinator">
+                <span data-slot="monitor-coordinator-disc">
+                  <Icon name="brain" size="normal" />
+                </span>
+                <strong>{ctx.t("session.dispatchMonitor.coordinator")}</strong>
+                <span title={sourceTitle()}>{sourceTitle()}</span>
+              </div>
               <For each={diagram()}>
                 {(point) => (
-                  <Show when={point.node.kind === "task" ? point.node.task.dependsOn : undefined}>
-                    {(dependencies) => (
-                      <For each={dependencies()}>
-                        {(id) => (
-                          <Show
-                            when={diagram().find((source) => source.node.kind === "task" && source.node.task.id === id)}
-                          >
-                            {(source) => (
-                              <line
-                                x1={source().x}
-                                y1={source().y}
-                                x2={point.x}
-                                y2={point.y}
-                                data-slot="monitor-dependency"
-                                vector-effect="non-scaling-stroke"
-                              />
-                            )}
-                          </Show>
-                        )}
-                      </For>
-                    )}
-                  </Show>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    data-slot="monitor-node"
+                    data-state={nodeTone(point.node)}
+                    data-running={monitorRunning(point.node) ? "true" : "false"}
+                    aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(point.node) })}
+                    aria-pressed={selectedNode()?.key === point.node.key}
+                    title={`${nodeTitle(point.node)} · ${nodeStatus(point.node)}`}
+                    style={{ left: `${point.x}%`, top: `${point.y}%` }}
+                    onClick={() => selectNode(point.node.key)}
+                  >
+                    <span data-slot="monitor-node-disc">
+                      <Icon name={nodeIcon(point.node)} size="normal" />
+                    </span>
+                    <span data-slot="monitor-node-name">{nodeTitle(point.node)}</span>
+                    <span data-slot="monitor-node-state">{nodeStatus(point.node)}</span>
+                    <Show when={needsAttention(point.node)}>
+                      <Icon name="circle-exclamation" size="small" data-slot="monitor-attention-mark" />
+                    </Show>
+                  </Button>
                 )}
               </For>
-            </svg>
-            <div data-slot="monitor-coordinator">
-              <span data-slot="monitor-coordinator-disc">
-                <Icon name="brain" size="normal" />
+            </section>
+            <div data-slot="monitor-map-caption">
+              <span>{ctx.plural("session.dispatchMonitor.executions", runningExecutions())}</span>
+              <span>
+                {ctx.plural("session.dispatchMonitor.shown", visibleNodes().length, { shown: diagram().length })}
               </span>
-              <strong>{ctx.t("session.dispatchMonitor.coordinator")}</strong>
-              <span title={sourceTitle()}>{sourceTitle()}</span>
             </div>
-            <For each={diagram()}>
-              {(point) => (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  data-slot="monitor-node"
-                  data-state={nodeTone(point.node)}
-                  data-running={monitorRunning(point.node) ? "true" : "false"}
-                  aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(point.node) })}
-                  aria-pressed={selectedNode()?.key === point.node.key}
-                  title={`${nodeTitle(point.node)} · ${nodeStatus(point.node)}`}
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                  onClick={() => selectNode(point.node.key)}
-                >
-                  <span data-slot="monitor-node-disc">
-                    <Icon name={nodeIcon(point.node)} size="normal" />
-                  </span>
-                  <span data-slot="monitor-node-name">{nodeTitle(point.node)}</span>
-                  <span data-slot="monitor-node-state">{nodeStatus(point.node)}</span>
-                  <Show when={needsAttention(point.node)}>
-                    <Icon name="circle-exclamation" size="small" data-slot="monitor-attention-mark" />
-                  </Show>
-                </Button>
-              )}
-            </For>
-          </section>
-          <div data-slot="monitor-map-caption">
-            <span>{ctx.plural("session.dispatchMonitor.executions", runningExecutions())}</span>
-            <span>
-              {ctx.plural("session.dispatchMonitor.shown", visibleNodes().length, { shown: diagram().length })}
-            </span>
-          </div>
-          <p data-slot="monitor-map-hint">{ctx.t("session.dispatchMonitor.relationshipsHint")}</p>
+            <p data-slot="monitor-map-hint">{ctx.t("session.dispatchMonitor.relationshipsHint")}</p>
+          </Show>
           <section data-slot="monitor-task-list" aria-label={ctx.t("session.tasks.title")}>
             <Collapsible variant="ghost" open={listOpen()} onOpenChange={setListOpen}>
               <Collapsible.Trigger
@@ -1020,322 +1134,330 @@ function DelegationContent(props: Props & { server: ServerRef }) {
                   }
                 >
                   <ul>
-                    <For each={visibleNodes()}>
-                      {(item) => (
-                        <li data-state={nodeTone(item)}>
-                          <Collapsible
-                            variant="ghost"
-                            open={selectedNode()?.key === item.key}
-                            onOpenChange={(open) => setMonitor(filter(), open ? item.key : undefined)}
+                    <For each={taskStages()}>
+                      {(item) => {
+                        const depth = () => nodeDepth().get(item.key) ?? 0
+
+                        return (
+                          <li
+                            data-state={nodeTone(item)}
+                            style={depth() ? { "--work-stage-depth": depth() } : undefined}
                           >
-                            <div data-slot="monitor-task-heading">
-                              <Show
-                                when={item.kind === "task" ? item.task : undefined}
-                                fallback={
-                                  <span data-slot="monitor-row-icon">
-                                    <Icon name={nodeIcon(item)} size="small" />
-                                  </span>
-                                }
-                              >
-                                {(task) => (
-                                  <Checkbox
-                                    readOnly
-                                    hideLabel
-                                    checked={task().status === "completed"}
-                                    indeterminate={task().status === "in_progress"}
-                                    icon={
-                                      task().status === "in_progress" ? (
-                                        <span data-slot="monitor-progress-mark" />
-                                      ) : undefined
-                                    }
-                                  >
-                                    {task().content}
-                                  </Checkbox>
-                                )}
-                              </Show>
-                              <Collapsible.Trigger
-                                type="button"
-                                data-slot="monitor-task-row"
-                                aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(item) })}
-                              >
-                                <span data-slot="monitor-row-copy">
-                                  <span data-slot="monitor-row-title">
-                                    <strong title={nodeTitle(item)}>{nodeTitle(item)}</strong>
-                                    <span>{nodeStatus(item)}</span>
-                                  </span>
-                                  <Show when={item.kind === "task" ? item.operation : undefined}>
-                                    {(operation) => (
-                                      <span data-slot="monitor-row-phase">
-                                        {ctx.t("session.dispatchMonitor.executionStatus", {
-                                          status: operationStatus(operation()),
-                                        })}
-                                      </span>
-                                    )}
-                                  </Show>
-                                  <Show when={item.kind !== "task" && waitingForInput(item)}>
-                                    <span data-slot="monitor-evidence">
-                                      {ctx.t("session.dispatchMonitor.waitingForInput")}
+                            <Collapsible
+                              variant="ghost"
+                              open={selectedNode()?.key === item.key}
+                              onOpenChange={(open) => setMonitor(filter(), open ? item.key : undefined)}
+                            >
+                              <div data-slot="monitor-task-heading">
+                                <Show
+                                  when={item.kind === "task" ? item.task : undefined}
+                                  fallback={
+                                    <span data-slot="monitor-row-icon">
+                                      <Icon name={nodeIcon(item)} size="small" />
                                     </span>
-                                  </Show>
-                                </span>
-                                <Icon name="chevron-down" size="small" data-slot="monitor-disclosure-chevron" />
-                              </Collapsible.Trigger>
-                            </div>
-                            <Collapsible.Content>
-                              <Show when={selectedNode()?.key === item.key ? selectedNode() : undefined}>
-                                {(node) => {
-                                  const task = () => {
-                                    const selected = node()
-
-                                    return selected.kind === "task" ? selected.task : undefined
                                   }
-                                  const operation = () => monitorOperation(node())
-                                  const delegation = () => {
-                                    const selected = node()
-
-                                    return selected.kind === "delegation" ? selected.delegation : undefined
-                                  }
-                                  const targetSession = () => operation()?.targetSessionID
-
-                                  return (
-                                    <section
-                                      data-slot="monitor-overview"
-                                      aria-label={ctx.t("session.dispatchMonitor.overview")}
-                                      ref={overview}
-                                      tabIndex={-1}
+                                >
+                                  {(task) => (
+                                    <Checkbox
+                                      readOnly
+                                      hideLabel
+                                      checked={task().status === "completed"}
+                                      indeterminate={task().status === "in_progress"}
+                                      icon={
+                                        task().status === "in_progress" ? (
+                                          <span data-slot="monitor-progress-mark" />
+                                        ) : undefined
+                                      }
                                     >
-                                      <p data-slot="monitor-detail-owner">{nodeOwner(node())}</p>
-                                      <p data-slot="monitor-description">{nodeTitle(node())}</p>
-                                      <Show when={node().kind === "delegation" && waitingForInput(node())}>
-                                        <p data-slot="monitor-evidence">
-                                          {ctx.t("session.dispatchMonitor.waitingForInput")}
-                                        </p>
-                                      </Show>
-                                      <Show when={operation()}>
-                                        {(value) => (
-                                          <>
-                                            <Show
-                                              when={
-                                                value().request.description &&
-                                                value().request.description !== nodeTitle(node())
-                                              }
-                                            >
-                                              <p data-slot="monitor-description">{value().request.description}</p>
-                                            </Show>
-                                            <div data-slot="monitor-execution-state">
-                                              <span>{ctx.t("session.operation.title")}</span>
-                                              <Badge>{operationStatus(value())}</Badge>
-                                            </div>
-                                            <Show when={value().error}>
-                                              {(error) => (
-                                                <p data-slot="task-error" role="alert">
-                                                  {error().message}
-                                                </p>
-                                              )}
-                                            </Show>
-                                            <Show when={value().result?.text !== undefined}>
-                                              <div data-slot="monitor-result">
-                                                <h4>{ctx.t("session.operation.result")}</h4>
-                                                <Markdown text={value().result?.text ?? ""} />
-                                              </div>
-                                            </Show>
-                                            <Show when={value().sourceSettlement}>
-                                              {(settlement) => (
-                                                <p data-slot="monitor-evidence">
-                                                  {ctx.t(`session.operation.taskUpdate.${settlement()}`)}
-                                                </p>
-                                              )}
-                                            </Show>
-                                            <Show when={value().result}>
-                                              <p data-slot="monitor-evidence">
-                                                {ctx.plural(
-                                                  "session.dispatchMonitor.consumers",
-                                                  value().consumers?.length ?? 0,
-                                                )}
-                                              </p>
-                                            </Show>
-                                          </>
-                                        )}
-                                      </Show>
-                                      <Show
-                                        when={
-                                          task()?.outputDigest !== undefined &&
-                                          task()?.outputDigest !== operation()?.result?.text
-                                        }
+                                      {task().content}
+                                    </Checkbox>
+                                  )}
+                                </Show>
+                                <Collapsible.Trigger
+                                  type="button"
+                                  data-slot="monitor-task-row"
+                                  aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(item) })}
+                                >
+                                  <span data-slot="monitor-row-copy">
+                                    <span data-slot="monitor-row-title">
+                                      <strong title={nodeTitle(item)}>{nodeTitle(item)}</strong>
+                                      <span>{nodeStatus(item)}</span>
+                                    </span>
+                                    <Show when={item.kind === "task" ? item.operation : undefined}>
+                                      {(operation) => (
+                                        <span data-slot="monitor-row-phase">
+                                          {ctx.t("session.dispatchMonitor.executionStatus", {
+                                            status: operationStatus(operation()),
+                                          })}
+                                        </span>
+                                      )}
+                                    </Show>
+                                    <Show when={item.kind !== "task" && waitingForInput(item)}>
+                                      <span data-slot="monitor-evidence">
+                                        {ctx.t("session.dispatchMonitor.waitingForInput")}
+                                      </span>
+                                    </Show>
+                                  </span>
+                                  <Icon name="chevron-down" size="small" data-slot="monitor-disclosure-chevron" />
+                                </Collapsible.Trigger>
+                              </div>
+                              <Collapsible.Content>
+                                <Show when={selectedNode()?.key === item.key ? selectedNode() : undefined}>
+                                  {(node) => {
+                                    const task = () => {
+                                      const selected = node()
+
+                                      return selected.kind === "task" ? selected.task : undefined
+                                    }
+                                    const operation = () => monitorOperation(node())
+                                    const delegation = () => {
+                                      const selected = node()
+
+                                      return selected.kind === "delegation" ? selected.delegation : undefined
+                                    }
+                                    const targetSession = () => operation()?.targetSessionID
+
+                                    return (
+                                      <section
+                                        data-slot="monitor-overview"
+                                        aria-label={ctx.t("session.dispatchMonitor.overview")}
+                                        ref={overview}
+                                        tabIndex={-1}
                                       >
-                                        <div data-slot="monitor-result">
-                                          <h4>{ctx.t("session.tasks.savedOutput")}</h4>
-                                          <Markdown text={task()?.outputDigest ?? ""} />
-                                        </div>
-                                      </Show>
-                                      <Show when={task()?.dependsOn?.length}>
-                                        <div data-slot="monitor-dependencies">
-                                          <h4>{ctx.t("session.taskDetails.dependencies")}</h4>
-                                          <ul>
-                                            <For each={task()?.dependsOn}>
-                                              {(id) => (
-                                                <li>
-                                                  {tasks().find((dependency) => dependency.id === id)?.content ??
-                                                    ctx.t("session.dispatchMonitor.unloadedDependency")}
-                                                </li>
-                                              )}
-                                            </For>
-                                          </ul>
-                                        </div>
-                                      </Show>
-                                      <Show when={delegation()}>
-                                        {(value) => (
-                                          <div data-slot="monitor-participants">
-                                            <Show when={value().delegation.rejectionBlocked}>
-                                              <p data-slot="task-error" role="alert">
-                                                {value().delegation.rejectionReason ??
-                                                  ctx.t("session.collaboration.rejectionBlocked")}
-                                              </p>
-                                            </Show>
-                                            <For each={value().participants}>
-                                              {(participant) => (
-                                                <div data-slot="monitor-participant">
-                                                  <div data-slot="monitor-section-heading">
-                                                    <strong>{participant.target}</strong>
-                                                    <Badge>
-                                                      {ctx.t(`session.collaboration.role.${participant.role}`)}
-                                                    </Badge>
-                                                  </div>
-                                                  <Show when={participant.childSessionID}>
-                                                    {(id) => (
-                                                      <Button
-                                                        type="button"
-                                                        size="small"
-                                                        variant="ghost"
-                                                        onClick={() =>
-                                                          props.openSession({
-                                                            source: props.session,
-                                                            target: ctx.sessions.target({
-                                                              server: props.server,
-                                                              sessionID: id(),
-                                                            }),
-                                                            interaction: "readonly",
-                                                          })
-                                                        }
-                                                      >
-                                                        {ctx.t("session.collaboration.viewSession")}
-                                                      </Button>
-                                                    )}
-                                                  </Show>
-                                                  <For
-                                                    each={value().deliveries?.filter(
-                                                      (record) =>
-                                                        record.participantID === participant.id && record.current,
-                                                    )}
-                                                  >
-                                                    {(record) => (
-                                                      <div data-slot="monitor-result">
-                                                        <Badge>
-                                                          {ctx.t(`session.collaboration.status.${record.status}`)}
-                                                        </Badge>
-                                                        <Show when={record.summary}>
-                                                          {(summary) => <p>{summary()}</p>}
-                                                        </Show>
+                                        <p data-slot="monitor-detail-owner">{nodeOwner(node())}</p>
+                                        <p data-slot="monitor-description">{nodeTitle(node())}</p>
+                                        <Show when={node().kind === "delegation" && waitingForInput(node())}>
+                                          <p data-slot="monitor-evidence">
+                                            {ctx.t("session.dispatchMonitor.waitingForInput")}
+                                          </p>
+                                        </Show>
+                                        <Show when={operation()}>
+                                          {(value) => (
+                                            <>
+                                              <Show
+                                                when={
+                                                  value().request.description &&
+                                                  value().request.description !== nodeTitle(node())
+                                                }
+                                              >
+                                                <p data-slot="monitor-description">{value().request.description}</p>
+                                              </Show>
+                                              <div data-slot="monitor-execution-state">
+                                                <span>{ctx.t("session.operation.title")}</span>
+                                                <Badge>{operationStatus(value())}</Badge>
+                                              </div>
+                                              <Show when={value().error}>
+                                                {(error) => (
+                                                  <p data-slot="task-error" role="alert">
+                                                    {error().message}
+                                                  </p>
+                                                )}
+                                              </Show>
+                                              <Show when={value().result?.text !== undefined}>
+                                                <div data-slot="monitor-result">
+                                                  <h4>{ctx.t("session.operation.result")}</h4>
+                                                  <Markdown text={value().result?.text ?? ""} />
+                                                </div>
+                                              </Show>
+                                              <Show when={value().sourceSettlement}>
+                                                {(settlement) => (
+                                                  <p data-slot="monitor-evidence">
+                                                    {ctx.t(`session.operation.taskUpdate.${settlement()}`)}
+                                                  </p>
+                                                )}
+                                              </Show>
+                                              <Show when={value().result}>
+                                                <p data-slot="monitor-evidence">
+                                                  {ctx.plural(
+                                                    "session.dispatchMonitor.consumers",
+                                                    value().consumers?.length ?? 0,
+                                                  )}
+                                                </p>
+                                              </Show>
+                                            </>
+                                          )}
+                                        </Show>
+                                        <Show
+                                          when={
+                                            !work() &&
+                                            task()?.outputDigest !== undefined &&
+                                            task()?.outputDigest !== operation()?.result?.text
+                                          }
+                                        >
+                                          <div data-slot="monitor-result">
+                                            <h4>{ctx.t("session.tasks.savedOutput")}</h4>
+                                            <Markdown text={task()?.outputDigest ?? ""} />
+                                          </div>
+                                        </Show>
+                                        <Show when={task()?.dependsOn?.length}>
+                                          <div data-slot="monitor-dependencies">
+                                            <h4>{ctx.t("session.taskDetails.dependencies")}</h4>
+                                            <ul>
+                                              <For each={task()?.dependsOn}>
+                                                {(id) => (
+                                                  <li>
+                                                    {tasks().find((dependency) => dependency.id === id)?.content ??
+                                                      ctx.t("session.dispatchMonitor.unloadedDependency")}
+                                                  </li>
+                                                )}
+                                              </For>
+                                            </ul>
+                                          </div>
+                                        </Show>
+                                        <Show when={delegation()}>
+                                          {(value) => (
+                                            <div data-slot="monitor-participants">
+                                              <Show when={value().delegation.rejectionBlocked}>
+                                                <p data-slot="task-error" role="alert">
+                                                  {value().delegation.rejectionReason ??
+                                                    ctx.t("session.collaboration.rejectionBlocked")}
+                                                </p>
+                                              </Show>
+                                              <For each={value().participants}>
+                                                {(participant) => (
+                                                  <div data-slot="monitor-participant">
+                                                    <div data-slot="monitor-section-heading">
+                                                      <strong>{participant.target}</strong>
+                                                      <Badge>
+                                                        {ctx.t(`session.collaboration.role.${participant.role}`)}
+                                                      </Badge>
+                                                    </div>
+                                                    <Show when={participant.childSessionID}>
+                                                      {(id) => (
                                                         <Button
                                                           type="button"
                                                           size="small"
                                                           variant="ghost"
-                                                          disabled={!connected() || resultState(record)?.pending}
-                                                          onClick={() => void readResult(record)}
+                                                          onClick={() =>
+                                                            props.openSession({
+                                                              source: props.session,
+                                                              target: ctx.sessions.target({
+                                                                server: props.server,
+                                                                sessionID: id(),
+                                                              }),
+                                                              interaction: "readonly",
+                                                            })
+                                                          }
                                                         >
-                                                          {ctx.t("session.collaboration.openResult")}
+                                                          {ctx.t("session.collaboration.viewSession")}
                                                         </Button>
-                                                        <Show when={resultState(record)?.text !== undefined}>
-                                                          <Markdown text={resultState(record)?.text ?? ""} />
-                                                        </Show>
-                                                        <Show when={resultState(record)?.error}>
-                                                          {(error) => (
-                                                            <p data-slot="task-error" role="alert">
-                                                              {error()}
-                                                            </p>
-                                                          )}
-                                                        </Show>
-                                                      </div>
-                                                    )}
-                                                  </For>
-                                                </div>
-                                              )}
-                                            </For>
-                                          </div>
-                                        )}
-                                      </Show>
-                                      <Show
-                                        when={
-                                          node().kind !== "delegation" &&
-                                          task()?.outputDigest === undefined &&
-                                          operation()?.result?.text === undefined
-                                        }
-                                      >
-                                        <p data-slot="task-progress">
-                                          {ctx.t(
-                                            operation()?.result
-                                              ? "session.dispatchMonitor.referencedResult"
-                                              : "session.dispatchMonitor.noResult",
+                                                      )}
+                                                    </Show>
+                                                    <For
+                                                      each={value().deliveries?.filter(
+                                                        (record) =>
+                                                          record.participantID === participant.id && record.current,
+                                                      )}
+                                                    >
+                                                      {(record) => (
+                                                        <div data-slot="monitor-result">
+                                                          <Badge>
+                                                            {ctx.t(`session.collaboration.status.${record.status}`)}
+                                                          </Badge>
+                                                          <Show when={record.summary}>
+                                                            {(summary) => <p>{summary()}</p>}
+                                                          </Show>
+                                                          <Button
+                                                            type="button"
+                                                            size="small"
+                                                            variant="ghost"
+                                                            disabled={!connected() || resultState(record)?.pending}
+                                                            onClick={() => void readResult(record)}
+                                                          >
+                                                            {ctx.t("session.collaboration.openResult")}
+                                                          </Button>
+                                                          <Show when={resultState(record)?.text !== undefined}>
+                                                            <Markdown text={resultState(record)?.text ?? ""} />
+                                                          </Show>
+                                                          <Show when={resultState(record)?.error}>
+                                                            {(error) => (
+                                                              <p data-slot="task-error" role="alert">
+                                                                {error()}
+                                                              </p>
+                                                            )}
+                                                          </Show>
+                                                        </div>
+                                                      )}
+                                                    </For>
+                                                  </div>
+                                                )}
+                                              </For>
+                                            </div>
                                           )}
-                                        </p>
-                                      </Show>
-                                      <div data-slot="task-form-actions">
-                                        <Show when={targetSession()}>
-                                          {(id) => (
+                                        </Show>
+                                        <Show
+                                          when={
+                                            node().kind !== "delegation" &&
+                                            task()?.outputDigest === undefined &&
+                                            operation()?.result?.text === undefined
+                                          }
+                                        >
+                                          <p data-slot="task-progress">
+                                            {ctx.t(
+                                              operation()?.result
+                                                ? "session.dispatchMonitor.referencedResult"
+                                                : "session.dispatchMonitor.noResult",
+                                            )}
+                                          </p>
+                                        </Show>
+                                        <div data-slot="task-form-actions">
+                                          <Show when={targetSession()}>
+                                            {(id) => (
+                                              <Button
+                                                type="button"
+                                                size="small"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                  props.openSession({
+                                                    source: props.session,
+                                                    target: ctx.sessions.target({
+                                                      server: props.server,
+                                                      sessionID: id(),
+                                                    }),
+                                                    interaction: props.server.data.session.get(id())?.parentID
+                                                      ? "readonly"
+                                                      : "interactive",
+                                                  })
+                                                }
+                                              >
+                                                {ctx.t("session.collaboration.viewSession")}
+                                              </Button>
+                                            )}
+                                          </Show>
+                                          <Show when={operation()?.source.type === "model_tool"}>
                                             <Button
                                               type="button"
                                               size="small"
                                               variant="ghost"
-                                              onClick={() =>
-                                                props.openSession({
-                                                  source: props.session,
-                                                  target: ctx.sessions.target({
-                                                    server: props.server,
-                                                    sessionID: id(),
-                                                  }),
-                                                  interaction: props.server.data.session.get(id())?.parentID
-                                                    ? "readonly"
-                                                    : "interactive",
-                                                })
-                                              }
-                                            >
-                                              {ctx.t("session.collaboration.viewSession")}
-                                            </Button>
-                                          )}
-                                        </Show>
-                                        <Show when={operation()?.source.type === "model_tool"}>
-                                          <Button
-                                            type="button"
-                                            size="small"
-                                            variant="ghost"
-                                            onClick={() => {
-                                              const source = operation()?.source
+                                              onClick={() => {
+                                                const source = operation()?.source
 
-                                              if (source?.type === "model_tool") openResult(source.id)
-                                            }}
-                                          >
-                                            {ctx.t("session.collaboration.openTool")}
-                                          </Button>
-                                        </Show>
-                                        <Show when={node().kind !== "delegation"}>
-                                          <Button
-                                            type="button"
-                                            size="small"
-                                            variant="ghost"
-                                            onClick={() => openTaskDetails(node())}
-                                          >
-                                            {ctx.t("session.taskDetails.title")}
-                                          </Button>
-                                        </Show>
-                                      </div>
-                                    </section>
-                                  )
-                                }}
-                              </Show>
-                            </Collapsible.Content>
-                          </Collapsible>
-                        </li>
-                      )}
+                                                if (source?.type === "model_tool") openResult(source.id)
+                                              }}
+                                            >
+                                              {ctx.t("session.collaboration.openTool")}
+                                            </Button>
+                                          </Show>
+                                          <Show when={node().kind !== "delegation"}>
+                                            <Button
+                                              type="button"
+                                              size="small"
+                                              variant="ghost"
+                                              onClick={() => openTaskDetails(node())}
+                                            >
+                                              {ctx.t("session.taskDetails.title")}
+                                            </Button>
+                                          </Show>
+                                        </div>
+                                      </section>
+                                    )
+                                  }}
+                                </Show>
+                              </Collapsible.Content>
+                            </Collapsible>
+                          </li>
+                        )
+                      }}
                     </For>
                   </ul>
                 </Show>
@@ -1411,7 +1533,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
           </p>
         )}
       </Show>
-      <Show when={props.childrenOnly && subagents().length > 0}>
+      <Show when={(props.childrenOnly || (work() && !!subagentSource())) && subagents().length > 0}>
         <section data-slot="subagent-group" aria-label={ctx.t("session.collaboration.subagents")}>
           <For each={subagents().map((group) => group.key)}>
             {(key) => {
@@ -1621,11 +1743,15 @@ function DelegationContent(props: Props & { server: ServerRef }) {
           </For>
         </section>
       </Show>
-      <Show when={props.childrenOnly && related().length > 0}>
-        <section data-slot="collaboration-related-group" aria-label={ctx.t("session.collaboration.related")}>
-          <h3>{ctx.t("session.collaboration.related")}</h3>
+      <Show when={(props.childrenOnly || work()) && related().length > 0}>
+        <section
+          data-slot="collaboration-related-group"
+          aria-label={ctx.t(work() ? "session.collaboration.stages" : "session.collaboration.related")}
+        >
+          <h3>{ctx.t(work() ? "session.collaboration.stages" : "session.collaboration.related")}</h3>
           <For each={related()}>
             {(child) => {
+              const depth = () => relatedDepth().get(child.id) ?? 0
               const source = createMemo(() =>
                 props.active && connected()
                   ? {
@@ -1661,7 +1787,12 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               }
 
               return (
-                <article data-slot="collaboration-related-session" data-state={status()}>
+                <article
+                  data-slot="collaboration-related-session"
+                  data-state={status()}
+                  data-depth={work() ? depth() : undefined}
+                  style={depth() ? { "--work-stage-depth": depth() } : undefined}
+                >
                   <Button
                     type="button"
                     size="small"
@@ -1708,7 +1839,14 @@ function DelegationContent(props: Props & { server: ServerRef }) {
                           )}
                         </Show>
                       </span>
-                      <Show when={response(child.id)}>
+                      <Show
+                        when={
+                          (!work() ||
+                            child.controller?.kind !== "child" ||
+                            child.controller.source.kind !== "workflow") &&
+                          response(child.id)
+                        }
+                      >
                         {(text) => <span data-slot="subagent-row-preview">{text()}</span>}
                       </Show>
                     </span>
@@ -2183,6 +2321,38 @@ function DelegationContent(props: Props & { server: ServerRef }) {
       </Show>
     </section>
   )
+}
+
+function stageRows<T>(
+  items: readonly T[],
+  id: (item: T) => string,
+  parent: (item: T) => string | undefined,
+  root?: string,
+) {
+  const byParent = new Map<string | undefined, T[]>()
+  const known = new Set(items.map(id))
+  if (root) known.add(root)
+  for (const item of items) {
+    const owner = parent(item)
+    const key = owner && known.has(owner) ? owner : undefined
+    const siblings = byParent.get(key)
+    if (siblings) siblings.push(item)
+    if (!siblings) byParent.set(key, [item])
+  }
+  const rows: { item: T; depth: number }[] = []
+  const visited = new Set(root ? [root] : [])
+  const visit = (item: T, depth: number) => {
+    const key = id(item)
+    if (visited.has(key)) return
+    visited.add(key)
+    rows.push({ item, depth })
+    for (const child of byParent.get(key) ?? []) visit(child, depth + 1)
+  }
+  for (const item of byParent.get(root) ?? []) visit(item, 0)
+  // Retained tasks with missing or invalid parent links stay visible without a fabricated edge.
+  if (root === undefined) for (const item of items) visit(item, 0)
+
+  return rows
 }
 
 function monitorOperation(node: MonitorNode) {

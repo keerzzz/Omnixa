@@ -1,4 +1,4 @@
-import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { Session } from "@omnixa/core/session"
 import { SessionTask } from "@omnixa/core/session/task"
 import { WorkArtifact } from "@omnixa/core/session/artifact"
@@ -48,23 +48,68 @@ export const AgentTaskHandler = HttpApiBuilder.group(Api, "agent-task", (handler
 export const WorkArtifactHandler = HttpApiBuilder.group(Api, "work-artifact", (handlers) =>
   Effect.gen(function* () {
     const scope = yield* AssetLocation.make("Work artifact")
-    return handlers.handle("work-artifact.apply", ({ params, payload }) =>
-      scope.atSessionLocation(
-        params.sessionID,
-        Effect.gen(function* () {
-          const artifacts = yield* WorkArtifact.Service
-          const artifact = (yield* artifacts.apply({ ...params, ...payload })).artifact
-          yield* (yield* SessionGoal.Service).observeArtifact(params.sessionID)
-          return artifact
-        }).pipe(
-          Effect.mapError((error) =>
-            error instanceof WorkArtifact.ConflictError
-              ? new ConflictError({ resource: error.relativePath, message: "A file already exists at this path" })
-              : new InvalidRequestError({ message: error.message }),
+    return handlers
+      .handle("work-artifact.status", ({ params }) =>
+        scope.atSessionLocation(
+          params.sessionID,
+          WorkArtifact.Service.use((artifacts) =>
+            artifacts
+              .status(params.sessionID)
+              .pipe(
+                Effect.mapError((error) =>
+                  error.message.includes("not found")
+                    ? new ApiNotFoundError({ name: "NotFoundError", data: { message: error.message } })
+                    : new InvalidRequestError({ message: error.message }),
+                ),
+              ),
           ),
         ),
-      ),
-    )
+      )
+      .handle("work-artifact.apply", ({ params, payload }) =>
+        scope.atSessionLocation(
+          params.sessionID,
+          Effect.gen(function* () {
+            const artifacts = yield* WorkArtifact.Service
+            const goals = yield* SessionGoal.Service
+            const artifact = (yield* artifacts.apply({ ...params, ...payload })).artifact
+            yield* goals.observeArtifact(params.sessionID)
+            return artifact
+          }).pipe(
+            Effect.mapError((error) => {
+              if (error instanceof WorkArtifact.ConflictError) {
+                return new ConflictError({ resource: error.relativePath, message: error.message })
+              }
+              if (error instanceof WorkArtifact.ReviewBlockedError) {
+                return new ConflictError({ resource: params.sessionID, message: error.message })
+              }
+              return new InvalidRequestError({
+                message: error.message,
+                ...(error instanceof WorkArtifact.PathValidationError ? { field: "relativePath" } : {}),
+                ...(error instanceof WorkArtifact.CandidateError ? { field: "messageID" } : {}),
+              })
+            }),
+          ),
+        ),
+      )
+      .handle("work-artifact.review", ({ params, payload }) =>
+        scope.atSessionLocation(
+          params.sessionID,
+          WorkArtifact.Service.use((artifacts) =>
+            artifacts
+              .review({
+                sessionID: params.sessionID,
+                transition: payload,
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  error instanceof WorkArtifact.ReviewTransitionError
+                    ? new ConflictError({ resource: params.sessionID, message: error.message })
+                    : new InvalidRequestError({ message: error.message, field: "messageID" }),
+                ),
+              ),
+          ),
+        ),
+      )
   }),
 )
 

@@ -8,6 +8,7 @@ import { PluginAsset } from "./plugin-asset.js"
 import { PluginAssetService } from "./plugin-asset-service.js"
 import { WorkflowAsset } from "./workflow-asset.js"
 import { WorkflowAssetService } from "./workflow-asset-service.js"
+import { WorkPresetService } from "./work-preset-service.js"
 import { AISDK } from "./aisdk.js"
 import { Model } from "./model.js"
 import { ModelGroup } from "./model-group.js"
@@ -100,6 +101,7 @@ const nodes = [
   PluginAssetService.node,
   WorkflowAsset.node,
   WorkflowAssetService.node,
+  WorkPresetService.node,
   Command.node,
   CommandAsset.node,
   CommandAssetService.node,

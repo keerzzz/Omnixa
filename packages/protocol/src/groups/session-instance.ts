@@ -1043,7 +1043,8 @@ export const SessionInstanceGroup = HttpApiGroup.make("session-instance")
       OpenApi.annotations({
         identifier: "session.instance.session.workflow.get",
         summary: "Get session workflow status",
-        description: "Retrieve the requested workflow run and its steps, or the latest run when runID is omitted.",
+        description:
+          "Retrieve the requested run and its steps, or the latest status when runID is omitted. Latest status for a bound Work root also includes its adopted workflow definition.",
       }),
     ),
     HttpApiEndpoint.post("workflowRun", SessionPaths.workflowRun, {

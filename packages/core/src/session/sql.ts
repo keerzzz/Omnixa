@@ -26,6 +26,11 @@ import type { Event } from "@omnixa/schema/event"
 import type { SessionError } from "@omnixa/schema/session-error"
 import type { SessionGoal } from "@omnixa/schema/session-goal"
 import type { Model } from "@omnixa/schema/model"
+import type { WorkArtifact } from "@omnixa/schema/work-artifact"
+import type { WorkContract } from "@omnixa/schema/work-contract"
+import type { WorkPreset } from "@omnixa/schema/work-preset"
+import type { WorkReview } from "@omnixa/schema/work-review"
+import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 type SessionMessageData = DistributiveOmit<(typeof SessionMessage.Info)["Encoded"], "type" | "id">
@@ -65,6 +70,9 @@ export const SessionTable = sqliteTable(
     fork_session_id: text().$type<SessionSchema.ID>(),
     fork_boundary: text({ mode: "json" }).$type<Session.ForkBoundary>(),
     mode: text().$type<ProductMode.ID>().notNull().default(ProductMode.Default),
+    preset_category_id: text().$type<WorkPreset.Category>(),
+    work_contract: text({ mode: "json" }).$type<typeof WorkContract.Snapshot.Encoded>(),
+    work_review: text({ mode: "json" }).$type<typeof WorkReview.Review.Encoded>(),
     slug: text().notNull(),
     directory: directoryColumn().notNull(),
     path: pathColumn(),
@@ -339,3 +347,58 @@ export const SessionCompositionSnapshotTable = sqliteTable("session_composition_
     .notNull()
     .$default(() => Date.now()),
 })
+
+export const SessionWorkSnapshotTable = sqliteTable("session_work_snapshot", {
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  digest: text().notNull(),
+  data: text({ mode: "json" }).notNull().$type<typeof WorkContract.FrozenSnapshot.Encoded>(),
+  time_created: integer()
+    .notNull()
+    .$default(() => Date.now()),
+})
+
+export const WorkArtifactTable = sqliteTable("work_artifact", {
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  id: text().notNull(),
+  message_id: text().$type<SessionMessage.ID>().notNull(),
+  content_digest: text().$type<WorkflowAsset.Revision>().notNull(),
+  file_digest: text().$type<WorkflowAsset.Revision>().notNull(),
+  kind: text().$type<"document">().notNull(),
+  title: text().notNull(),
+  media_type: text().$type<"text/markdown">().notNull(),
+  relative_path: text().notNull(),
+  status: text().$type<"available" | "missing">().notNull(),
+  ...Timestamps,
+})
+
+export type WorkArtifactIntentPayload =
+  | (typeof WorkArtifact.ArtifactRecord)["Encoded"]
+  | {
+      readonly phase: "pending"
+      readonly existed: boolean
+      readonly artifact: (typeof WorkArtifact.ArtifactRecord)["Encoded"]
+    }
+
+export const WorkArtifactIntentTable = sqliteTable(
+  "work_artifact_intent",
+  {
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    client_intent_id: text().notNull(),
+    request_digest: text().notNull(),
+    artifact_id: text().notNull(),
+    record: text({ mode: "json" }).notNull().$type<WorkArtifactIntentPayload>(),
+    time_created: integer()
+      .notNull()
+      .$default(() => Date.now()),
+  },
+  (table) => [primaryKey({ columns: [table.session_id, table.client_intent_id] })],
+)

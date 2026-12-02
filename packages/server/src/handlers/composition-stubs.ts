@@ -49,6 +49,8 @@ const lifecycleErrorHandlers = {
   "SessionComposition.SnapshotDecodeError": failedSnapshot,
   "SessionComposition.DependencyMissingError": failedSnapshot,
   "SessionComposition.AgentDelegationForbiddenError": failedSnapshot,
+  "SessionWork.AdoptionError": (error: Session.WorkAdoptionError) =>
+    new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
 }
 
 export const CustomCompositionHandler = HttpApiBuilder.group(Api, "custom-composition", (handlers) =>

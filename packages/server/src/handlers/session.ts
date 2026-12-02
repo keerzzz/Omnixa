@@ -144,6 +144,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 id: ctx.payload.id,
                 title: ctx.payload.title,
                 mode: ctx.payload.mode,
+                presetCategoryId: ctx.payload.presetCategoryId,
+                workContract: ctx.payload.workContract,
+                workAdoption: ctx.payload.workAdoption,
+                linkedAssets: ctx.payload.linkedAssets,
                 agent: ctx.payload.agent,
                 model: ctx.payload.model,
                 metadata: ctx.payload.metadata,
@@ -157,6 +161,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("Session.ControllerConflictError", invalidController),
+                Effect.catchTag(
+                  "SessionWork.AdoptionError",
+                  (error) =>
+                    new InvalidRequestError({
+                      message: error.message,
+                      field: error.field,
+                      kind: error.code,
+                    }),
+                ),
                 locationErrors,
                 Effect.catchTag("Session.CompositionConflictError", invalidComposition),
                 Effect.catchTag("SessionComposition.SnapshotNotFoundError", invalidComposition),
@@ -232,6 +245,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   "AgentNotAllowedError",
                   (error) =>
                     new InvalidRequestError({ message: error.message, field: "agent", kind: "agent_mode_unavailable" }),
+                ),
+                Effect.catchTag(
+                  "SessionWork.AdoptionError",
+                  (error) => new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                ),
+                Effect.catchTag(
+                  "Session.WorkWorkflowError",
+                  (error) =>
+                    new InvalidRequestError({ message: error.message, field: error.field, kind: "work_workflow" }),
                 ),
                 Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
                 locationErrors,
@@ -343,6 +365,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 "AgentNotAllowedError",
                 (error) =>
                   new InvalidRequestError({ message: error.message, field: "agent", kind: "agent_mode_unavailable" }),
+              ),
+              Effect.catchTag(
+                "SessionWork.AdoptionError",
+                (error) => new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
               ),
               Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
               Effect.catchTag(
@@ -476,6 +502,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 files: ctx.payload.files,
                 agents: ctx.payload.agents,
                 skills: ctx.payload.skills,
+                workWorkflow: ctx.payload.workWorkflow,
                 metadata: ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,
@@ -483,6 +510,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
                 Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
+                Effect.catchTag("Session.WorkWorkflowError", (error) =>
+                  Effect.fail(
+                    new InvalidRequestError({
+                      message: error.message,
+                      field: error.field,
+                      kind: "work_workflow",
+                    }),
+                  ),
+                ),
                 Effect.catchTag("Session.PromptConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({

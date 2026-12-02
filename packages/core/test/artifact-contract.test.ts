@@ -5,6 +5,9 @@ import { WorkArtifact } from "../src/session/artifact"
 const validRecord = {
   id: "art_1",
   sessionID: "ses_123",
+  messageID: "msg_123",
+  contentDigest: "a".repeat(64),
+  fileDigest: "b".repeat(64),
   kind: "document",
   title: "视频分镜脚本",
   mediaType: "text/markdown",
@@ -39,6 +42,13 @@ describe("WorkArtifact.ArtifactRecord", () => {
   test("rejects missing sessionID", () => {
     const { sessionID: _sessionID, ...rest } = validRecord
     expect(() => Schema.decodeUnknownSync(WorkArtifact.ArtifactRecord)(rest)).toThrow()
+  })
+
+  test("rejects a record that does not bind its candidate message and digests", () => {
+    for (const field of ["messageID", "contentDigest", "fileDigest"] as const) {
+      const { [field]: _omitted, ...rest } = validRecord
+      expect(() => Schema.decodeUnknownSync(WorkArtifact.ArtifactRecord)(rest)).toThrow()
+    }
   })
 
   test("work.artifact_applied event is defined with sessionID + artifactID data", () => {

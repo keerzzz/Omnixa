@@ -1592,6 +1592,68 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "presetCategoryId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WorkPreset.Category"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "workContract": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WorkContract.Snapshot_1"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "workAdoption": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WorkContract.AdoptionInput"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "linkedAssets": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                            },
+                            {
+                              "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                            },
+                            {
+                              "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                            },
+                            {
+                              "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                            },
+                            {
+                              "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                            },
+                            {
+                              "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -3025,6 +3087,9 @@
                       "$ref": "#/components/schemas/PromptInput.SkillAttachment"
                     }
                   },
+                  "workWorkflow": {
+                    "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
+                  },
                   "metadata": {
                     "type": "object"
                   },
@@ -3166,6 +3231,9 @@
                     "items": {
                       "$ref": "#/components/schemas/PromptInput.SkillAttachment"
                     }
+                  },
+                  "workWorkflow": {
+                    "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
                   },
                   "delivery": {
                     "anyOf": [
@@ -26591,6 +26659,107 @@
         "summary": "Aggregate all tasks across sessions"
       }
     },
+    "/session/{sessionID}/work-artifact": {
+      "get": {
+        "tags": ["work-artifact"],
+        "operationId": "work-artifact.status",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Current work artifact and review status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkArtifact.StatusResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read the persisted work artifact record, current S9A review state, and requireReview gate.",
+        "summary": "Get work artifact status"
+      }
+    },
     "/session/{sessionID}/work-artifact/apply": {
       "post": {
         "tags": ["work-artifact"],
@@ -26642,7 +26811,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorkArtifact.ArtifactRecord"
+                  "$ref": "#/components/schemas/WorkArtifact.ArtifactRecord_1"
                 }
               }
             }
@@ -26688,13 +26857,643 @@
             }
           }
         },
-        "description": "Persist a drafted work artifact (candidate message) to the current Location atomically.",
+        "description": "Persist a settled assistant candidate message from the Session to the current Location atomically.",
         "summary": "Apply work artifact",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorkArtifact.ApplyPayload"
+                "$ref": "#/components/schemas/WorkArtifact.ApplyInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/session/{sessionID}/work-artifact/review": {
+      "post": {
+        "tags": ["work-artifact"],
+        "operationId": "work-artifact.review",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Updated work review state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkReview.Review_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Advance or reopen the S9A work review state for a Session candidate.",
+        "summary": "Transition work review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkReview.TransitionInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/work-preset": {
+      "get": {
+        "tags": ["work-preset"],
+        "operationId": "work-preset.list",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/WorkPreset.Category"
+            },
+            "required": false
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Work presets and invalid entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPreset.ListResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List built-in and 3-scope custom work presets with invalid entries for the current Location.",
+        "summary": "List work presets"
+      }
+    },
+    "/work-preset/content": {
+      "get": {
+        "tags": ["work-preset"],
+        "operationId": "work-preset.content",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AssetPlacement.Scope"
+            },
+            "required": false
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Work preset content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPreset.Preset_1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get a work preset including its raw markdown guidance body.",
+        "summary": "Get work preset content"
+      }
+    },
+    "/work-preset/apply": {
+      "post": {
+        "tags": ["work-preset"],
+        "operationId": "work-preset.apply",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Saved work preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPreset.Preset_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create or update a work preset in the selected scope with baseRevision CAS.",
+        "summary": "Save work preset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkPreset.ApplyPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/work-preset/delete": {
+      "post": {
+        "tags": ["work-preset"],
+        "operationId": "work-preset.remove",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete a work preset in the selected scope with baseRevision CAS.",
+        "summary": "Delete work preset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkPreset.RemovePayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/work-preset/preferences": {
+      "post": {
+        "tags": ["work-preset"],
+        "operationId": "work-preset.preferences",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Updated work preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkPreset.Preset_3"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Pin, unpin, enable, or disable a work preset.",
+        "summary": "Update work preset preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkPreset.PreferencePayload"
               }
             }
           },
@@ -41553,7 +42352,7 @@
             }
           }
         },
-        "description": "Retrieve the requested workflow run and its steps, or the latest run when runID is omitted.",
+        "description": "Retrieve the requested run and its steps, or the latest status when runID is omitted. Latest status for a bound Work root also includes its adopted workflow definition.",
         "summary": "Get session workflow status"
       }
     },
@@ -61398,6 +62197,61 @@
         "required": ["id"],
         "additionalProperties": false
       },
+      "PromptInput.WorkWorkflowRequest": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/PromptInput.WorkWorkflowRunRequest"
+          },
+          {
+            "$ref": "#/components/schemas/PromptInput.WorkWorkflowRetryRequest"
+          }
+        ]
+      },
+      "PromptInput.WorkWorkflowRetryRequest": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["retry"]
+          },
+          "runID": {
+            "$ref": "#/components/schemas/WorkflowAsset.RunID"
+          },
+          "stepRunID": {
+            "$ref": "#/components/schemas/WorkflowAsset.StepRunID"
+          },
+          "expectedRunRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "expectedStepRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": ["kind", "runID", "stepRunID", "expectedRunRevision", "expectedStepRevision"],
+        "additionalProperties": false
+      },
+      "PromptInput.WorkWorkflowRunRequest": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["run"]
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": ["kind", "workflow"],
+        "additionalProperties": false
+      },
       "Provider.Compaction": {
         "anyOf": [
           {
@@ -65594,6 +66448,12 @@
           "workContract": {
             "$ref": "#/components/schemas/WorkContract.Snapshot"
           },
+          "workReview": {
+            "$ref": "#/components/schemas/WorkReview.Review"
+          },
+          "workSummary": {
+            "$ref": "#/components/schemas/Session.WorkSummary"
+          },
           "agent": {
             "$ref": "#/components/schemas/Agent.ID"
           },
@@ -65710,6 +66570,12 @@
           },
           "workContract": {
             "$ref": "#/components/schemas/WorkContract.Snapshot"
+          },
+          "workReview": {
+            "$ref": "#/components/schemas/WorkReview.Review"
+          },
+          "workSummary": {
+            "$ref": "#/components/schemas/Session.WorkSummary"
           },
           "agent": {
             "$ref": "#/components/schemas/Agent.ID"
@@ -66897,6 +67763,36 @@
         "required": ["type", "message"],
         "additionalProperties": false
       },
+      "Session.WorkDeliveryState": {
+        "type": "string",
+        "enum": ["none", "review_pending", "applied"]
+      },
+      "Session.WorkSummary": {
+        "type": "object",
+        "properties": {
+          "deliveryState": {
+            "$ref": "#/components/schemas/Session.WorkDeliveryState"
+          },
+          "candidateMessageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "candidateDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "artifactPath": {
+            "type": "string"
+          },
+          "artifactStatus": {
+            "type": "string",
+            "enum": ["available", "missing"]
+          },
+          "requireReview": {
+            "type": "boolean"
+          }
+        },
+        "required": ["deliveryState"],
+        "additionalProperties": false
+      },
       "SessionActive": {
         "type": "object",
         "properties": {
@@ -67874,6 +68770,9 @@
             "items": {
               "$ref": "#/components/schemas/PromptInput.SkillAttachment"
             }
+          },
+          "workWorkflow": {
+            "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
           },
           "metadata": {
             "type": "object"
@@ -75186,23 +76085,36 @@
         "required": ["type", "key", "token"],
         "additionalProperties": false
       },
-      "WorkArtifact.ApplyPayload": {
+      "WorkArtifact.ApplyInput": {
         "type": "object",
         "properties": {
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "expectedContentDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
           "title": {
             "type": "string"
           },
           "relativePath": {
             "type": "string"
           },
-          "content": {
-            "type": "string"
-          },
           "overwrite": {
             "type": "boolean"
+          },
+          "expectedFileDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "expectedReviewRevision": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "clientIntentID": {
+            "type": "string",
+            "minLength": 1
           }
         },
-        "required": ["title", "relativePath", "content", "overwrite"],
+        "required": ["messageID", "expectedContentDigest", "title", "relativePath", "overwrite", "clientIntentID"],
         "additionalProperties": false
       },
       "WorkArtifact.ArtifactRecord": {
@@ -75210,15 +76122,23 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "稳定 Artifact ID"
+            "description": "Stable Artifact ID"
           },
           "sessionID": {
             "$ref": "#/components/schemas/Session.ID"
           },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "contentDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "fileDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
           "kind": {
             "type": "string",
-            "enum": ["document"],
-            "description": "M1 固定"
+            "enum": ["document"]
           },
           "title": {
             "type": "string"
@@ -75228,8 +76148,7 @@
             "enum": ["text/markdown"]
           },
           "relativePath": {
-            "type": "string",
-            "description": "相对 Session Location，规范化后不得越界"
+            "type": "string"
           },
           "status": {
             "type": "string",
@@ -75261,6 +76180,85 @@
         "required": [
           "id",
           "sessionID",
+          "messageID",
+          "contentDigest",
+          "fileDigest",
+          "kind",
+          "title",
+          "mediaType",
+          "relativePath",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "WorkArtifact.ArtifactRecord_1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable Artifact ID"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "contentDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "fileDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["document"]
+          },
+          "title": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string",
+            "enum": ["text/markdown"]
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["available", "missing"]
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sessionID",
+          "messageID",
+          "contentDigest",
+          "fileDigest",
           "kind",
           "title",
           "mediaType",
@@ -75271,6 +76269,23 @@
         ],
         "additionalProperties": false,
         "description": "Applied work artifact"
+      },
+      "WorkArtifact.StatusResult": {
+        "type": "object",
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/WorkArtifact.ArtifactRecord"
+          },
+          "review": {
+            "$ref": "#/components/schemas/WorkReview.Review_1"
+          },
+          "requireReview": {
+            "type": "boolean"
+          }
+        },
+        "required": ["requireReview"],
+        "additionalProperties": false,
+        "description": "Current work artifact and review status"
       },
       "WorkContract.AdHoc": {
         "type": "object",
@@ -75291,12 +76306,221 @@
                 "type": "null"
               }
             ]
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
           }
         },
         "required": ["source", "contractVersion"],
         "additionalProperties": false
       },
+      "WorkContract.AdoptionAdHocInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["ad-hoc"]
+          },
+          "output": {
+            "$ref": "#/components/schemas/WorkContract.Output_3"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "WorkContract.AdoptionInput": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/WorkContract.AdoptionPresetInput"
+          },
+          {
+            "$ref": "#/components/schemas/WorkContract.AdoptionWorkflowInput"
+          },
+          {
+            "$ref": "#/components/schemas/WorkContract.AdoptionAdHocInput"
+          }
+        ]
+      },
+      "WorkContract.AdoptionPresetInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["preset"]
+          },
+          "presetID": {
+            "type": "string"
+          },
+          "presetRevision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "output": {
+            "$ref": "#/components/schemas/WorkContract.Output_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
+          }
+        },
+        "required": ["source", "presetID"],
+        "additionalProperties": false
+      },
+      "WorkContract.AdoptionWorkflowInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["workflow"]
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+          },
+          "output": {
+            "$ref": "#/components/schemas/WorkContract.Output_2"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
+          }
+        },
+        "required": ["source", "workflow"],
+        "additionalProperties": false
+      },
       "WorkContract.Output": {
+        "type": "object",
+        "properties": {
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          }
+        },
+        "required": ["outputType", "artifact"],
+        "additionalProperties": false
+      },
+      "WorkContract.Output_1": {
+        "type": "object",
+        "properties": {
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          }
+        },
+        "required": ["outputType", "artifact"],
+        "additionalProperties": false
+      },
+      "WorkContract.Output_2": {
+        "type": "object",
+        "properties": {
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          }
+        },
+        "required": ["outputType", "artifact"],
+        "additionalProperties": false
+      },
+      "WorkContract.Output_3": {
         "type": "object",
         "properties": {
           "outputType": {
@@ -75327,12 +76551,56 @@
           },
           "output": {
             "$ref": "#/components/schemas/WorkContract.Output"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
           }
         },
         "required": ["source", "contractVersion", "presetID", "revision", "output"],
         "additionalProperties": false
       },
       "WorkContract.Snapshot": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/WorkContract.Preset"
+          },
+          {
+            "$ref": "#/components/schemas/WorkContract.Workflow"
+          },
+          {
+            "$ref": "#/components/schemas/WorkContract.AdHoc"
+          }
+        ]
+      },
+      "WorkContract.Snapshot_1": {
         "anyOf": [
           {
             "$ref": "#/components/schemas/WorkContract.Preset"
@@ -75374,9 +76642,62 @@
                 "type": "null"
               }
             ]
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.WorkflowRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.CommandRefEncoded"
+                },
+                {
+                  "$ref": "#/components/schemas/Composition.McpRefEncoded"
+                }
+              ]
+            }
           }
         },
         "required": ["source", "contractVersion", "workflowID", "revision"],
+        "additionalProperties": false
+      },
+      "WorkPreset.ApplyPayload": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/WorkPreset.Candidate"
+          },
+          "baseRevision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
+        },
+        "required": ["scope", "candidate", "overwrite"],
         "additionalProperties": false
       },
       "WorkPreset.ArtifactSpec": {
@@ -75402,18 +76723,1349 @@
         "required": ["title", "filename"],
         "additionalProperties": false
       },
+      "WorkPreset.Candidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "category": {
+            "$ref": "#/components/schemas/WorkPreset.Category"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guided": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string",
+            "minLength": 1
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Question"
+            }
+          },
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "description",
+          "guided",
+          "guidance",
+          "questions",
+          "outputType",
+          "artifact"
+        ],
+        "additionalProperties": false
+      },
       "WorkPreset.Category": {
         "type": "string",
         "enum": ["it-development", "video-creation", "academic", "general-office"]
+      },
+      "WorkPreset.ErrorTag": {
+        "type": "string",
+        "enum": ["parse_error", "bad_frontmatter", "bad_body", "id_conflict"]
+      },
+      "WorkPreset.InvalidEntry": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "errorTag": {
+            "$ref": "#/components/schemas/WorkPreset.ErrorTag"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["scope", "relativePath", "errorTag", "message"],
+        "additionalProperties": false
+      },
+      "WorkPreset.ListResult": {
+        "type": "object",
+        "properties": {
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Preset"
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.InvalidEntry"
+            }
+          }
+        },
+        "required": ["presets", "invalid"],
+        "additionalProperties": false,
+        "description": "Work presets and invalid entries"
+      },
+      "WorkPreset.Origin": {
+        "type": "string",
+        "enum": ["builtin", "global", "project", "location"]
       },
       "WorkPreset.OutputType": {
         "type": "string",
         "enum": ["markdown", "table", "mixed"]
       },
+      "WorkPreset.PreferencePayload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "location"]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "WorkPreset.Preset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/WorkPreset.Category"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guided": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Question"
+            }
+          },
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/WorkPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "category",
+          "description",
+          "guided",
+          "guidance",
+          "questions",
+          "outputType",
+          "artifact"
+        ],
+        "additionalProperties": false
+      },
+      "WorkPreset.Preset_1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/WorkPreset.Category"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guided": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Question"
+            }
+          },
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/WorkPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "category",
+          "description",
+          "guided",
+          "guidance",
+          "questions",
+          "outputType",
+          "artifact"
+        ],
+        "additionalProperties": false,
+        "description": "Work preset content"
+      },
+      "WorkPreset.Preset_2": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/WorkPreset.Category"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guided": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Question"
+            }
+          },
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/WorkPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "category",
+          "description",
+          "guided",
+          "guidance",
+          "questions",
+          "outputType",
+          "artifact"
+        ],
+        "additionalProperties": false,
+        "description": "Saved work preset"
+      },
+      "WorkPreset.Preset_3": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/WorkPreset.Category"
+          },
+          "description": {
+            "type": "string"
+          },
+          "guided": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkPreset.Question"
+            }
+          },
+          "outputType": {
+            "$ref": "#/components/schemas/WorkPreset.OutputType"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/WorkPreset.ArtifactSpec"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "requireReview": {
+            "type": "boolean"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "$ref": "#/components/schemas/AssetPlacement.Target"
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 32,
+                      "maxLength": 64
+                    },
+                    "target": {
+                      "not": {}
+                    }
+                  },
+                  "required": ["kind", "relativePath", "revision"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/WorkPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "category",
+          "description",
+          "guided",
+          "guidance",
+          "questions",
+          "outputType",
+          "artifact"
+        ],
+        "additionalProperties": false,
+        "description": "Updated work preset"
+      },
+      "WorkPreset.Question": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["key", "prompt", "required"],
+        "additionalProperties": false
+      },
+      "WorkPreset.RecommendedAgent": {
+        "type": "string",
+        "enum": ["work-orchestrator", "meta"]
+      },
+      "WorkPreset.RemovePayload": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "baseRevision": {
+            "$ref": "#/components/schemas/WorkPreset.Revision"
+          }
+        },
+        "required": ["scope", "relativePath"],
+        "additionalProperties": false
+      },
       "WorkPreset.Revision": {
         "type": "string",
         "minLength": 32,
         "maxLength": 64
+      },
+      "WorkReview.Action": {
+        "type": "string",
+        "enum": ["submit", "request_changes", "respond", "re_review", "approve", "reopen"]
+      },
+      "WorkReview.Review": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "$ref": "#/components/schemas/WorkContract.Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkReview.State"
+          },
+          "artifactRevision": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "reopenedFrom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkReview.State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["contractVersion", "state", "artifactRevision", "updatedAt"],
+        "additionalProperties": false
+      },
+      "WorkReview.Review_1": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "$ref": "#/components/schemas/WorkContract.Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkReview.State"
+          },
+          "artifactRevision": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "reopenedFrom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkReview.State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["contractVersion", "state", "artifactRevision", "updatedAt"],
+        "additionalProperties": false
+      },
+      "WorkReview.Review_2": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "$ref": "#/components/schemas/WorkContract.Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkReview.State"
+          },
+          "artifactRevision": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "reopenedFrom": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkReview.State"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["contractVersion", "state", "artifactRevision", "updatedAt"],
+        "additionalProperties": false,
+        "description": "Updated work review state"
+      },
+      "WorkReview.State": {
+        "type": "string",
+        "enum": ["open", "fix_requested", "responded", "resolved"]
+      },
+      "WorkReview.TransitionInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/WorkReview.Action"
+          },
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "expectedCandidateDigest": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "WorkflowAsset.AdoptedWorkflow": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/WorkflowAsset.Revision"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name", "agent"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["name", "relativePath", "revision", "steps"],
+        "additionalProperties": false
       },
       "WorkflowAsset.ApplyPayload": {
         "type": "object",
@@ -75942,6 +78594,9 @@
             "items": {
               "$ref": "#/components/schemas/WorkflowAsset.StepRunInfo"
             }
+          },
+          "adoptedWorkflow": {
+            "$ref": "#/components/schemas/WorkflowAsset.AdoptedWorkflow"
           }
         },
         "required": ["steps"],
@@ -76571,7 +79226,11 @@
     },
     {
       "name": "work-artifact",
-      "description": "Work artifact apply surface (Work mode)."
+      "description": "Work artifact status, apply, and S9A review surface (Work mode)."
+    },
+    {
+      "name": "work-preset",
+      "description": "Work preset 3-scope catalog and CRUD surface."
     },
     {
       "name": "controlPlane",

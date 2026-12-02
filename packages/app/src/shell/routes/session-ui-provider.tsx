@@ -3,7 +3,7 @@ import { SessionCommunication } from "@omnixa/schema/session-communication"
 import { createLatest } from "@omnixa/gui-extensions/sdk"
 import { MarkdownProvider, type ReadMarkdownImage } from "@omnixa/session-ui/context/markdown"
 import { useNavigate } from "@solidjs/router"
-import { createMemo, type ParentProps } from "solid-js"
+import { createMemo, type Accessor, type ParentProps } from "solid-js"
 import { Option, Schema } from "effect"
 import { useProviders } from "@/providers/catalog/providers"
 import { LocalProvider } from "@/providers/models/selection"
@@ -11,7 +11,7 @@ import type { ServerConnection } from "@/runtime/server/registry"
 import { sessionHref } from "@/shell/routes/session"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
-import { useTabs } from "@/shell/tabs/tabs"
+import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
 import { readLocalImage } from "@/runtime/server/image"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
@@ -31,6 +31,7 @@ export function SessionUIProvider(
   props: ParentProps<{
     directory: string
     server: ServerConnection.Key
+    draft?: Accessor<DraftTab | undefined>
   }>,
 ) {
   const navigate = useNavigate()
@@ -217,7 +218,7 @@ export function SessionUIProvider(
         openSession={openReferencedSession}
         sessionTitle={(id) => data.session.get(id)?.title}
       >
-        <LocalProvider>{props.children}</LocalProvider>
+        <LocalProvider draft={props.draft}>{props.children}</LocalProvider>
       </MarkdownProvider>
     </DataProvider>
   )

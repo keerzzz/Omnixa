@@ -2,7 +2,7 @@ import type { SessionExecutorPreference, SessionInfo } from "@omnixa/client/prom
 import { createSimpleContext } from "@omnixa/ui/context"
 import { base64Encode } from "@omnixa/util/encode"
 import { useSessionParams } from "@/session/content-context"
-import { batch, createEffect, createMemo, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, onCleanup, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Schema, SchemaGetter } from "effect"
 import { useModels } from "@/providers/models/models"
@@ -23,6 +23,9 @@ import type { Agent } from "@/runtime/server/types"
 import { useLanguage } from "@/runtime/i18n/language"
 import { errorMessage } from "@/shell/layout/helpers"
 import { ModelKey, fromSelection, isGroup, sameKey, toSelection } from "./key"
+import type { ProductMode } from "@omnixa/schema/product-mode"
+import { isWorkDraftWorkflowBound, TabStorage } from "@/shell/tabs/schema"
+import type { DraftTab } from "@/shell/tabs/tabs"
 
 type CompositionSnapshot = Awaited<
   ReturnType<ServerApi["session-instance"]["session"]["instance"]["session"]["composition"]>
@@ -112,7 +115,7 @@ const clone = (value: State | undefined) => {
 
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
-  init: () => {
+  init: (props: { draft?: Accessor<DraftTab | undefined>; mode?: Accessor<ProductMode.ID | undefined> }) => {
     const params = useSessionParams()
     const sdk = useWorkspaceLocation()
     const data = useData()
@@ -129,7 +132,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
     const id = createMemo(() => params.id || undefined)
     const durable = () => (id() ? data.session.get(id()!) : undefined)
-    const mode = () => durable()?.mode ?? "coding"
+    const draft = () => (!id() ? props.draft?.() : undefined)
+    const mode = () =>
+      durable()?.mode ?? (draft() ? TabStorage.genericMode(draft()) : undefined) ?? props.mode?.() ?? "coding"
+    const workDraft = () => (mode() === "work" ? draft()?.work : undefined)
+    const workWorkflowLocked = () => isWorkDraftWorkflowBound(workDraft())
+    const preferredWorkAgent = () => (workWorkflowLocked() ? "meta" : workDraft()?.recommendedAgent)
     const metaSelected = () => !locked() && agent.current()?.name === "meta"
     const locked = () => durable()?.controller?.kind === "child"
 
@@ -248,7 +256,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     })
 
     const list = createMemo(() =>
-      allAgents().filter((item) => (locked() || frozen() ? item.name === durable()?.agent : item.mode !== "subagent")),
+      allAgents().filter((item) => {
+        if (locked() || frozen()) return item.name === durable()?.agent
+
+        if (workWorkflowLocked()) return item.name === "meta"
+
+        return item.mode !== "subagent"
+      }),
     )
 
     const executorList = createMemo(() =>
@@ -411,7 +425,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       current() {
         if (locked()) return list().find((item) => item.name === durable()?.agent)
 
-        const selected = scope()?.agent ?? durable()?.agent ?? store.current
+        if (workWorkflowLocked()) return pickAgent("meta")
+
+        const selected = scope()?.agent ?? durable()?.agent ?? preferredWorkAgent() ?? store.current
 
         const unavailable =
           !frozen() && selected === durable()?.agent
@@ -422,6 +438,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       },
       set(name: string | undefined) {
         if (locked()) return
+
+        if (workWorkflowLocked() && name !== "meta") return
         const item = pickAgent(name)
 
         if (!item) {
@@ -1082,6 +1100,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       composition,
       metaSelected,
       locked,
+      workLocked: workWorkflowLocked,
       executor: {
         model: executorModel,
         preference: executorPreference,

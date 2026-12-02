@@ -16,6 +16,7 @@ export function createComposerControls(input: { model?: ModelSelection } = {}) {
       options: local.agent.list().map((agent) => agent.name),
       current: local.agent.current()?.name ?? "",
       visible: local.agent.visible(),
+      locked: local.workLocked?.() ?? false,
       select: local.agent.set,
     },
     model: {

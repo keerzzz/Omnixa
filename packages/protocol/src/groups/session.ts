@@ -49,6 +49,9 @@ import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
 import { EventLog } from "@omnixa/schema/event-log"
 import { FileDiff } from "@omnixa/schema/file-diff"
 import { Form } from "@omnixa/schema/form"
+import { Composition } from "@omnixa/schema/composition"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { PublicSessionMessage } from "./message.js"
 
 export const SessionLogItem = Schema.Union([SessionEvent.Durable, SessionTaskEvent.Durable, EventLog.Synced]).annotate({
@@ -247,6 +250,10 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           permissions: Permission.Ruleset.pipe(Schema.optional),
           control: Schema.Literal("meta").pipe(Schema.optional),
           executorPreference: Session.ExecutorPreference.pipe(Schema.optional),
+          presetCategoryId: WorkPreset.Category.pipe(Schema.optional),
+          workContract: WorkContract.Snapshot.pipe(Schema.optional),
+          workAdoption: WorkContract.AdoptionInput.pipe(Schema.optional),
+          linkedAssets: Schema.Array(Composition.AssetRef).pipe(Schema.optional),
         }),
         success: Schema.Struct({ data: PublicSessionInfo }),
         error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError, LocationNotFoundError],

@@ -12,6 +12,8 @@ import { DatabaseMigration } from "@omnixa/core/database/migration"
 import { migrations } from "@omnixa/core/database/migration.gen"
 import workspaceNameMigration from "@omnixa/core/database/migration/20260410174513_workspace-name"
 import { Database } from "@omnixa/core/database/database"
+import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { tmpdir } from "./fixture/tmpdir"
 import legacyCredentialsMigration from "@omnixa/core/database/migration/20260805200742_import_legacy_credentials"
 import worktreeMigration from "@omnixa/core/database/migration/20260812213948_worktree"
@@ -27,6 +29,8 @@ import goalScheduleMigration from "@omnixa/core/database/migration/2026111312153
 import { Global } from "@omnixa/util/global"
 import { V1Migration } from "@omnixa/core/database/v1-migration"
 import { SessionMessage } from "@omnixa/schema/session-message"
+import { Session } from "@omnixa/schema/session"
+import { SessionStore } from "@omnixa/core/session/store"
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient | Global.Service>,
@@ -1452,5 +1456,75 @@ describe("DatabaseMigration", () => {
       global,
       askCopy,
     )
+  })
+
+  test("preserves existing mode='work' sessions across work-workspace-closure migration and cold reopen (AC03)", async () => {
+    await using tmp = await tmpdir()
+    const baselinePath = path.join(tmp.path, "work-baseline.db")
+    const migratedCopy = path.join(tmp.path, "work-migrated.db")
+    const global = Global.make({ data: tmp.path })
+    const baseline = migrations.filter((item) => item.id < "20261201045623_work-workspace-closure")
+
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.applyOnly(db, baseline)
+        yield* db.run(sql`
+          INSERT INTO project (id, worktree, sandboxes, time_created, time_updated, time_active)
+          VALUES ('proj_work_legacy', '/tmp/work-legacy', '[]', 100, 100, 100)
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_v2 (
+            id, project_id, mode, slug, directory, title, version, cost,
+            tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write,
+            permission_tier, time_created, time_updated, resume_attempts
+          )
+          VALUES (
+            'ses_work_legacy', 'proj_work_legacy', 'work', 'ses_work_legacy', '/tmp/work-legacy',
+            'Legacy Work Session', 'test', 0, 0, 0, 0, 0, 0, 'propose', 100, 100, 0
+          )
+        `)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+      }),
+      global,
+      baselinePath,
+    )
+
+    await Bun.write(migratedCopy, Bun.file(baselinePath))
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`PRAGMA foreign_keys = ON`)
+        yield* DatabaseMigration.apply(db)
+        expect(yield* db.all(sql`PRAGMA foreign_key_check`)).toEqual([])
+      }),
+      global,
+      migratedCopy,
+    )
+
+    const reopened = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* SessionStore.Service
+        return yield* store.get(Session.ID.make("ses_work_legacy"))
+      }).pipe(
+        Effect.provide(
+          AppNodeBuilder.build(LayerNode.group([Database.node, SessionStore.node]), [
+            Database.node.replace(
+              Database.layer({ path: migratedCopy }).pipe(Layer.provide(Layer.succeed(Global.Service, global))),
+            ),
+            Global.node.replace(Layer.succeed(Global.Service, global)),
+          ]),
+        ),
+        Effect.scoped,
+      ),
+    )
+
+    expect(reopened).toBeDefined()
+    expect(reopened?.mode).toBe("work")
+    expect(reopened?.title).toBe("Legacy Work Session")
+    expect(reopened?.workContract).toBeUndefined()
+    expect(reopened?.workReview).toBeUndefined()
+    expect(reopened?.workSummary).toEqual({ deliveryState: "none" })
   })
 })

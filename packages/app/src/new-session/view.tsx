@@ -1,11 +1,12 @@
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { Icon } from "@omnixa/ui/icon"
+import { Badge } from "@omnixa/ui/badge"
 import { Button } from "@omnixa/ui/button"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Select } from "@omnixa/ui/select"
 import { ProductMode } from "@omnixa/schema/product-mode"
-import { Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createMemo, createSignal } from "solid-js"
 import { Schema } from "effect"
 import createPresence from "solid-presence"
 import { Composer } from "@/composer/composer"
@@ -17,6 +18,7 @@ import {
   PromptProjectSelector,
   type PromptProjectController,
 } from "@/new-session/project/selector"
+import { isWorkDraftWorkflowBound, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { useProviders } from "@/providers/catalog/providers"
@@ -46,6 +48,11 @@ export function NewSessionView(props: {
     current: () => ProductMode.GenericSessionMode | undefined
     select: (mode: ProductMode.GenericSessionMode) => void
   }
+  work?: {
+    draft: () => WorkDraft | undefined
+    removeMount: (asset: WorkDraftLinkedAsset) => void
+    clearMounts: () => void
+  }
 }) {
   const language = useLanguage()
   const modes = ProductMode.ID.literals.filter(ProductMode.isGenericSessionMode)
@@ -66,7 +73,7 @@ export function NewSessionView(props: {
     <div class="@container relative flex flex-col min-h-0 h-full flex-1">
       <div
         data-component="new-session"
-        class="relative flex-1 min-h-0 overflow-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
+        class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
       >
         <ComposerDropzone
           active={props.composer.state.drag === "active"}
@@ -76,6 +83,15 @@ export function NewSessionView(props: {
           <div class={NEW_SESSION_CONTENT_WIDTH}>
             <NewSessionWordmark />
             <div class="mt-8 flex flex-col gap-8">
+              <Show when={props.mode.current() === "work" && props.work?.draft()}>
+                {(draft) => (
+                  <WorkDraftContractPreview
+                    draft={draft()}
+                    onRemoveMount={(asset) => props.work?.removeMount(asset)}
+                    onClearMounts={() => props.work?.clearMounts()}
+                  />
+                )}
+              </Show>
               <Composer model={props.composer} />
               <Show when={props.project.empty()}>
                 <PromptProjectAddButton controller={props.project} />
@@ -98,28 +114,35 @@ export function NewSessionView(props: {
                   <Show when={props.project.selected()}>
                     <PromptProjectSelector controller={props.project} placement="bottom" />
                     <Show
-                      when={props.workspace.bar.visible()}
-                      fallback={
-                        <PromptGitStatus
-                          branch={props.workspace.bar.branch()}
-                          noGit={!props.workspace.project.git()}
-                          class="ms-1"
-                        />
+                      when={
+                        props.mode.current() !== "work" ||
+                        (props.workspace.bar.visible() && props.workspace.selection.value() !== "main")
                       }
                     >
-                      <PromptWorkspaceSelector
-                        value={props.workspace.selection.value()}
-                        projectRoot={props.workspace.project.root()}
-                        workspaces={props.workspace.project.workspaces()}
-                        branches={props.workspace.project.branches()}
-                        branch={props.workspace.bar.branch()}
-                        onboarding={onboardingReady() && !onboarding.used}
-                        onChange={select}
-                        onCreate={props.workspace.selection.create}
-                        onSearch={props.workspace.project.searchBranches}
-                        onDone={props.composer.restoreFocus}
-                        onViewAll={props.workspace.project.openAll}
-                      />
+                      <Show
+                        when={props.workspace.bar.visible()}
+                        fallback={
+                          <PromptGitStatus
+                            branch={props.workspace.bar.branch()}
+                            noGit={!props.workspace.project.git()}
+                            class="ms-1"
+                          />
+                        }
+                      >
+                        <PromptWorkspaceSelector
+                          value={props.workspace.selection.value()}
+                          projectRoot={props.workspace.project.root()}
+                          workspaces={props.workspace.project.workspaces()}
+                          branches={props.workspace.project.branches()}
+                          branch={props.workspace.bar.branch()}
+                          onboarding={onboardingReady() && !onboarding.used}
+                          onChange={select}
+                          onCreate={props.workspace.selection.create}
+                          onSearch={props.workspace.project.searchBranches}
+                          onDone={props.composer.restoreFocus}
+                          onViewAll={props.workspace.project.openAll}
+                        />
+                      </Show>
                     </Show>
                   </Show>
                 </div>
@@ -136,6 +159,7 @@ export function NewSessionView(props: {
           selection={props.composer.model.selection}
           onDone={props.composer.restoreFocus}
           workspaceEligible={
+            props.mode.current() !== "work" &&
             !!props.project.selected() &&
             props.workspace.bar.visible() &&
             props.workspace.selection.value() !== "create" &&
@@ -145,6 +169,112 @@ export function NewSessionView(props: {
         />
       </div>
     </div>
+  )
+}
+
+function WorkDraftContractPreview(props: {
+  draft: WorkDraft
+  onRemoveMount: (asset: WorkDraftLinkedAsset) => void
+  onClearMounts: () => void
+}) {
+  const language = useLanguage()
+  const workflowBound = createMemo(() => isWorkDraftWorkflowBound(props.draft))
+
+  const sourceTitle = () => {
+    if (props.draft.source === "preset") {
+      return language.t("newSession.work.source.preset", {
+        title: props.draft.presetTitle ?? props.draft.presetID ?? "",
+      })
+    }
+
+    if (props.draft.source === "workflow") {
+      return language.t("newSession.work.source.workflow", {
+        title: props.draft.workflowID ?? props.draft.workflowRelativePath ?? "",
+      })
+    }
+
+    return language.t("newSession.work.source.adHoc")
+  }
+
+  const outputPath = () => {
+    const artifact = props.draft.output?.artifact
+
+    if (!artifact) return undefined
+
+    return artifact.relativeDir ? `${artifact.relativeDir}/${artifact.filename}` : artifact.filename
+  }
+
+  const isPrimaryWorkflow = (asset: WorkDraftLinkedAsset) =>
+    props.draft.source === "workflow" &&
+    asset.kind === "workflow" &&
+    asset.relativePath === props.draft.workflowRelativePath
+
+  const removableCount = () => (props.draft.linkedAssets ?? []).filter((item) => !isPrimaryWorkflow(item)).length
+
+  return (
+    <section
+      data-component="work-draft-contract-preview"
+      aria-label={language.t("newSession.work.previewLabel")}
+      class="flex flex-col gap-2 rounded-lg border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3 text-start text-[12px] leading-4"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <strong class="text-[13px] font-medium text-v2-text-text-base">{sourceTitle()}</strong>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <Badge>{language.t("newSession.work.previewOnly")}</Badge>
+          <Badge>
+            {language.t(
+              props.draft.requireReview ? "newSession.work.reviewRequired" : "newSession.work.reviewOptional",
+            )}
+          </Badge>
+          <Show
+            when={workflowBound()}
+            fallback={
+              <Badge>
+                {language.t("newSession.work.agentRecommended", {
+                  agent: props.draft.recommendedAgent ?? "work-orchestrator",
+                })}
+              </Badge>
+            }
+          >
+            <Badge>{language.t("newSession.work.agentLocked")}</Badge>
+          </Show>
+        </div>
+      </div>
+      <Show when={outputPath()}>
+        {(path) => (
+          <p class="text-v2-text-text-muted">
+            {language.t("newSession.work.outputPath", { path: "" })}
+            <bdi dir="ltr">{path()}</bdi>
+          </p>
+        )}
+      </Show>
+      <Show when={(props.draft.linkedAssets?.length ?? 0) > 0}>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <For each={props.draft.linkedAssets ?? []}>
+            {(asset) => (
+              <span class="inline-flex max-w-full items-center gap-1.5 rounded border border-v2-border-border-base bg-v2-background-bg-base px-2 py-0.5 text-[12px]">
+                <span>{language.t(`home.work.kinds.${asset.kind}`)}</span>
+                <bdi dir="ltr">{asset.relativePath}</bdi>
+                <Show when={!isPrimaryWorkflow(asset)}>
+                  <button
+                    type="button"
+                    aria-label={language.t("newSession.work.removeMount", { path: asset.relativePath })}
+                    onClick={() => props.onRemoveMount(asset)}
+                  >
+                    ×
+                  </button>
+                </Show>
+              </span>
+            )}
+          </For>
+          <Show when={removableCount() > 0}>
+            <Button type="button" size="small" variant="ghost" onClick={() => props.onClearMounts()}>
+              {language.t("newSession.work.clearMounts")}
+            </Button>
+          </Show>
+        </div>
+      </Show>
+    </section>
   )
 }
 

@@ -1,7 +1,7 @@
 import { createPromptProjectController } from "@/new-session/project/selector"
 import { useSettingsSurface } from "@/settings/surface"
 import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
-import { TabStorage } from "@/shell/tabs/schema"
+import { TabStorage, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useSettingsServers } from "@/settings/servers/inventory"
 import { useSearchParams } from "@solidjs/router"
 import { createEffect, createMemo, createResource, on, untrack } from "solid-js"
@@ -12,6 +12,14 @@ import { NewSessionView } from "./view"
 import { createNewSessionWorkspaceController } from "./workspace/controller"
 import { useNewSessionCommands } from "./commands"
 import { createDraftMcpControls } from "./mcp"
+
+function assetTargetScope(item: WorkDraftLinkedAsset) {
+  if (item.kind === "prompt" || item.kind === "skill" || item.kind === "command") {
+    return item.target?.scope ?? "location"
+  }
+
+  return "location"
+}
 
 /** The draft-only Session page. Submitting promotes the draft into a real Session. */
 export default function NewSessionPage(props: { draftId: string }) {
@@ -117,6 +125,36 @@ export default function NewSessionPage(props: { draftId: string }) {
             current: mode,
             select: (value) => {
               if (search.draftId) tabs.updateDraft(search.draftId, { mode: value })
+            },
+          }}
+          work={{
+            draft: () => draftTab()?.work,
+            removeMount: (target: WorkDraftLinkedAsset) => {
+              const current = draftTab()?.work
+
+              if (!search.draftId || !current) return
+              const nextAssets = (current.linkedAssets ?? []).filter(
+                (item) =>
+                  !(
+                    item.kind === target.kind &&
+                    item.relativePath === target.relativePath &&
+                    assetTargetScope(item) === assetTargetScope(target)
+                  ),
+              )
+              const nextWork: WorkDraft = { ...current, linkedAssets: nextAssets }
+              tabs.updateDraft(search.draftId, { work: nextWork })
+            },
+            clearMounts: () => {
+              const current = draftTab()?.work
+
+              if (!search.draftId || !current) return
+              const nextAssets =
+                current.source === "workflow" && current.workflowRelativePath
+                  ? (current.linkedAssets ?? []).filter(
+                      (item) => item.kind === "workflow" && item.relativePath === current.workflowRelativePath,
+                    )
+                  : []
+              tabs.updateDraft(search.draftId, { work: { ...current, linkedAssets: nextAssets } })
             },
           }}
         />

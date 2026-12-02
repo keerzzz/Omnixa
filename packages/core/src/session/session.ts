@@ -1,6 +1,6 @@
 export * as Session from "./session.js"
 
-import { DateTime, Effect, Fiber, Scope } from "effect"
+import { DateTime, Effect, Fiber, Option, Scope } from "effect"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
 import type { Agent } from "@omnixa/schema/agent"
 import type { Model } from "@omnixa/schema/model"
@@ -37,6 +37,8 @@ import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionComposition } from "./composition.js"
+import { SessionWorkSnapshot } from "./work-snapshot.js"
+import { WorkflowRun } from "../workflow/workflow-run.js"
 
 type PromptRequest = SessionPrompt.Input & {
   id?: SessionMessage.ID
@@ -61,6 +63,7 @@ export const make = Effect.fn("Session.make")(function* () {
   const execution = yield* SessionExecution.Service
   const admission = yield* SessionInbox.Service
   const compositions = yield* SessionComposition.Service
+  const runsOpt = yield* Effect.serviceOption(WorkflowRun.Service)
   const fs = yield* FSUtil.Service
   const scope = yield* Scope.Scope
 
@@ -111,6 +114,18 @@ export const make = Effect.fn("Session.make")(function* () {
         Effect.gen(function* () {
           const session = yield* get(sessionID)
           yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+          if (
+            session.mode === "work" &&
+            SessionWorkSnapshot.isWorkflowBound(session.workContract) &&
+            input.agent !== "meta"
+          ) {
+            return yield* new ControllerConflictError({
+              sessionID,
+              field: "agent",
+              kind: "work_workflow_agent_locked",
+              message: "Work sessions bound to a formal workflow must use agent 'meta'",
+            })
+          }
           if (session.controller?.kind === "child") {
             if (
               !bindingMatches(session) ||
@@ -227,12 +242,15 @@ export const make = Effect.fn("Session.make")(function* () {
             delivery: input.delivery ?? "steer",
           })
           if (existing) return existing
+          const preparedPrompt = SessionPrompt.prepare({ session, messageID, input }).pipe(
+            Effect.provideService(Instance.Service, instances),
+            Effect.provideService(FSUtil.Service, fs),
+            Effect.provideService(SessionComposition.Service, compositions),
+          )
           const item = yield* restore(
-            SessionPrompt.prepare({ session, messageID, input }).pipe(
-              Effect.provideService(Instance.Service, instances),
-              Effect.provideService(FSUtil.Service, fs),
-              Effect.provideService(SessionComposition.Service, compositions),
-            ),
+            Option.isSome(runsOpt)
+              ? preparedPrompt.pipe(Effect.provideService(WorkflowRun.Service, runsOpt.value))
+              : preparedPrompt,
           )
           // Commit a staged revert only after preparation succeeds, before admitting new work.
           if (session.revert) yield* SessionRevert.commit(bus, session, database.db)

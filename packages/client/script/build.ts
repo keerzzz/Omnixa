@@ -33,6 +33,10 @@ import { CommandAsset } from "@omnixa/schema/command-asset"
 import { AgentAsset } from "@omnixa/schema/agent-asset"
 import { PluginAsset } from "@omnixa/schema/plugin-asset"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { WorkArtifact } from "@omnixa/schema/work-artifact"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkPreset } from "@omnixa/schema/work-preset"
+import { WorkReview } from "@omnixa/schema/work-review"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { PersonalMemory } from "@omnixa/schema/personal-memory"
@@ -111,6 +115,10 @@ const effectTypeReferences = [
   ...namespaceTypes("AgentAsset", "@omnixa/schema/agent-asset", AgentAsset),
   ...namespaceTypes("PluginAsset", "@omnixa/schema/plugin-asset", PluginAsset),
   ...namespaceTypes("WorkflowAsset", "@omnixa/schema/workflow-asset", WorkflowAsset),
+  ...namespaceTypes("WorkArtifact", "@omnixa/schema/work-artifact", WorkArtifact),
+  ...namespaceTypes("WorkContract", "@omnixa/schema/work-contract", WorkContract),
+  ...namespaceTypes("WorkPreset", "@omnixa/schema/work-preset", WorkPreset),
+  ...namespaceTypes("WorkReview", "@omnixa/schema/work-review", WorkReview),
   ...namespaceTypes("Composition", "@omnixa/schema/composition", Composition),
   ...namespaceTypes("CustomProfile", "@omnixa/schema/custom-profile", CustomProfile),
   ...namespaceTypes("PersonalMemory", "@omnixa/schema/personal-memory", PersonalMemory),

@@ -204,8 +204,75 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
   })
 
+  ctx.add(Slot, {
+    at: "session.response.actions",
+    order: 15,
+    render(input) {
+      const stored = () => ctx.stores.artifact(input.source)
+      const ready = () => stored().value !== undefined
+
+      const visible = () => {
+        const session = input.session.server.data.session.get(input.session.id)
+        const saved = stored().value
+
+        if (
+          !input.active ||
+          !input.completed ||
+          input.source.key !== input.session.key ||
+          !session ||
+          input.text.trim().length === 0
+        )
+          return false
+
+        return (
+          session.mode === "work" ||
+          !!session.workContract?.output?.artifact ||
+          !!saved?.messageID ||
+          !!saved?.lockedMessageID
+        )
+      }
+
+      const locked = () => stored().value?.lockedMessageID === input.assistantMessageID
+
+      const toggle = () => {
+        const session = input.session
+        const source = input.source
+        const sourceKey = source.key
+        const messageID = input.assistantMessageID
+        const wasLocked = locked()
+        const saved = stored()
+
+        if (ctx.signal.aborted || !ready() || !visible()) return
+
+        saved.update((draft) => {
+          draft.lockedMessageID = wasLocked ? undefined : messageID
+          draft.messageID = wasLocked ? undefined : messageID
+        })
+
+        if (!wasLocked && sourceKey === session.key)
+          ctx.layout.open(`${ctx.id}:artifacts`, source, { tab: "select", background: true })
+      }
+
+      return (
+        <Show when={ready() && visible()}>
+          <Tooltip value={ctx.t(locked() ? "session.artifact.unpinCandidate" : "session.artifact.pinCandidate")}>
+            <IconButton
+              icon={<Icon name={locked() ? "circle-check" : "lock"} size="small" />}
+              variant={locked() ? "neutral" : "ghost-muted"}
+              size="small"
+              aria-label={ctx.t(locked() ? "session.artifact.lockedCandidate" : "session.artifact.pinCandidate")}
+              aria-pressed={locked()}
+              onClick={toggle}
+            />
+          </Tooltip>
+        </Show>
+      )
+    },
+  })
+
   const sessionTabID = (target: { serverID: string; sessionID: string }) =>
     `session-${encodeURIComponent(`${target.serverID}\n${target.sessionID}`)}`
+  const isWork = (session: SessionRef) => session.server.data.session.get(session.id)?.mode === "work"
 
   const openSession = async (input: {
     source: MountedSession
@@ -252,7 +319,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       if (ctx.signal.aborted) return
       ctx.layout.open(
         child
-          ? `${ctx.id}:subagents`
+          ? `${ctx.id}:${isWork(input.source) ? "collaborations" : "subagents"}`
           : `${ctx.id}:${sessionTabID({ serverID: input.target.server.id, sessionID: input.target.id })}`,
         input.source,
         { tab: ctx.layout.narrow() ? "open" : "select" },
@@ -636,6 +703,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       const info = session.server.data.session.get(session.id)
 
       if (module.id === "composition") return info?.mode === "custom"
+      if (module.id === "subagents") return info?.mode !== "work"
 
       if (module.id === "workflow")
         return (
@@ -650,7 +718,8 @@ const setup: Setup<typeof definition> = (ctx) => {
         return (
           info?.mode === "work" ||
           !!info?.workContract?.output?.artifact ||
-          !!ctx.stores.artifact(session).value?.messageID
+          !!ctx.stores.artifact(session).value?.messageID ||
+          !!ctx.stores.artifact(session).value?.lockedMessageID
         )
 
       return true
@@ -672,14 +741,16 @@ const setup: Setup<typeof definition> = (ctx) => {
               module.id === "collaborations" || module.id === "subagents"
                 ? (input) => {
                     if (module.id === "collaborations" && input.id === "advanced") {
-                      ctx.stores.collaboration(input.session).update((draft) => {
-                        draft.view = "advanced"
-                      })
+                      if (!isWork(input.session) || !ctx.stores.views(input.session).value?.selected)
+                        ctx.stores.collaboration(input.session).update((draft) => {
+                          draft.view = "advanced"
+                        })
 
                       return "collaborations"
                     }
 
                     if (module.id === "collaborations" && input.id === "meta") return "collaborations"
+                    if (input.id === "subagents" && isWork(input.session)) return "collaborations"
 
                     if (!input.id.startsWith("session-")) return input.id
 
@@ -691,7 +762,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                       ? ctx.servers.get(binding.serverID)?.data.session.get(binding.sessionID)
                       : undefined
 
-                    return isChildSession(info) ? "subagents" : input.id
+                    return isChildSession(info) ? (isWork(input.session) ? "collaborations" : "subagents") : input.id
                   }
                 : undefined,
             get mobile() {
@@ -733,9 +804,12 @@ const setup: Setup<typeof definition> = (ctx) => {
                 const session = props.session
                 const source = input.source
 
-                const panel = ({ workflow: "workflow", subagent: "subagents", task: "collaborations" } as const)[
-                  source.kind
-                ]
+                const panel =
+                  source.kind === "workflow"
+                    ? "workflow"
+                    : source.kind === "subagent" && !isWork(session)
+                      ? "subagents"
+                      : "collaborations"
 
                 if (source.kind === "workflow")
                   ctx.stores.workflow(session).update((draft) => {

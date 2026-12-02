@@ -204,9 +204,10 @@ export const layer = Layer.effect(
             detail: {
               source: "work" as const,
               contract,
-              artifact: artifact
-                ? { status: "ready" as const, value: artifact.revision }
-                : { status: "missing" as const },
+              artifact:
+                artifact && artifact.artifact.status === "available"
+                  ? { status: "ready" as const, value: artifact.revision }
+                  : { status: "missing" as const },
             },
           },
         }

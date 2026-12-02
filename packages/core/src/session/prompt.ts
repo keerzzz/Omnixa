@@ -1,28 +1,39 @@
 export * as SessionPrompt from "./prompt.js"
 
 import { Base64, FileAttachment, Prompt } from "@omnixa/schema/prompt"
+import { Composition } from "@omnixa/schema/composition"
 import { PromptInput } from "@omnixa/schema/prompt-input"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import type { Session } from "@omnixa/schema/session"
 import type { SessionMessage } from "@omnixa/schema/session-message"
+import { validateGraph } from "@omnixa/schema/workflow-asset"
 import { FSUtil } from "@omnixa/util/fs-util"
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import path from "path"
 import { fileURLToPath } from "url"
+import { AgentAsset } from "../agent-asset.js"
+import { Database } from "../database/database.js"
 import { Image } from "../image.js"
 import { Instance } from "../instance/service.js"
 import { Mime } from "../mime.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
-import { AttachmentError } from "./error.js"
+import { WorkflowAsset } from "../workflow-asset.js"
+import { WorkflowRun } from "../workflow/workflow-run.js"
+import { AttachmentError, WorkWorkflowError } from "./error.js"
 import { SessionSkill } from "./skill.js"
+import { SessionWorkSnapshot } from "./work-snapshot.js"
+import { decodeWorkWorkflow, encodeWorkWorkflow, workWorkflowComposition } from "./work-workflow-selection.js"
+
+export { decodeWorkWorkflow, workWorkflowComposition }
 
 export type Input = {
   text: string
   files?: PromptInput.Prompt["files"]
   agents?: PromptInput.Prompt["agents"]
   skills?: PromptInput.Prompt["skills"]
+  workWorkflow?: PromptInput.Prompt["workWorkflow"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
 }
@@ -34,9 +45,19 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
 }) {
   const fs = yield* FSUtil.Service
   const instances = yield* Instance.Service
+  const runsOpt = yield* Effect.serviceOption(WorkflowRun.Service)
+  const dbOpt = yield* Effect.serviceOption(Database.Service)
 
   return yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
+    const workWorkflowSelection = request.input.workWorkflow
+      ? yield* validateWorkWorkflow(request.session, request.input.workWorkflow, runsOpt, dbOpt)
+      : undefined
+    // Encode schema classes to plain protocol JSON before storing in inbox metadata.
+    const workWorkflowMetadata =
+      workWorkflowSelection === undefined ? undefined : encodeWorkWorkflow(workWorkflowSelection)
+    const metadata = structuredClone(request.input.metadata ?? {})
+    delete metadata.workWorkflow
     const hooks = yield* PluginHooks.Service
     const event = yield* hooks.trigger("session", "prompt", {
       sessionID: request.session.id,
@@ -47,9 +68,16 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
         agents: request.input.agents?.slice(),
         skills: request.input.skills?.slice(),
       }),
-      metadata: structuredClone(request.input.metadata),
+      metadata: structuredClone({
+        ...metadata,
+        ...(workWorkflowMetadata === undefined ? {} : { workWorkflow: workWorkflowMetadata }),
+      }),
       delivery: request.input.delivery ?? "steer",
     })
+    // Generic metadata and prompt hooks do not authorize a Workflow selection.
+    const persistedMetadata = { ...event.metadata }
+    delete persistedMetadata.workWorkflow
+    if (workWorkflowMetadata !== undefined) persistedMetadata.workWorkflow = workWorkflowMetadata
     const input = event.prompt
     const files = input.files
       ? yield* Effect.forEach(input.files, materializeAttachment, { concurrency: 8 })
@@ -82,7 +110,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
           files,
           skills: selected?.length ? selected : undefined,
         }),
-        metadata: event.metadata,
+        metadata: persistedMetadata,
       }),
       delivery: SessionInbox.Delivery.make(event.delivery),
     } satisfies SessionInbox.Item
@@ -228,3 +256,194 @@ function positiveInt(value: string | null) {
   const parsed = Number(value)
   return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
 }
+
+const validateWorkWorkflow = Effect.fn("SessionPrompt.validateWorkWorkflow")(function* (
+  session: Session.Info,
+  request: PromptInput.WorkWorkflowRequest,
+  runsOpt: Option.Option<WorkflowRun.Interface>,
+  dbOpt: Option.Option<Database.Interface>,
+) {
+  if (session.mode !== "work" || session.agent !== "meta" || session.controller?.kind !== "root") {
+    return yield* new WorkWorkflowError({
+      field: "workWorkflow",
+      reason: "workWorkflow requires a root Work session running on agent 'meta'",
+    })
+  }
+  if (request.kind === "run") {
+    if (SessionWorkSnapshot.isWorkflowBound(session.workContract)) {
+      if (Option.isNone(dbOpt)) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow",
+          reason: "Session database service is unavailable for bound Work workflow",
+        })
+      }
+      const snapshot = yield* SessionWorkSnapshot.read(dbOpt.value.db, session.id)
+      if (!snapshot?.workflow || !snapshot.workflowInfo) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow.workflow",
+          reason: "Adopted workflow snapshot is missing for this bound Work session",
+        })
+      }
+      if (snapshot.workflow.relativePath !== request.workflow.relativePath) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow.workflow.relativePath",
+          reason: `Bound Work session adopts "${snapshot.workflow.relativePath}", cannot run "${request.workflow.relativePath}"`,
+        })
+      }
+      if (snapshot.workflow.revision !== request.workflow.revision) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow.workflow.revision",
+          reason: `Bound workflow "${snapshot.workflow.relativePath}" revision mismatch: expected ${snapshot.workflow.revision}, got ${request.workflow.revision}`,
+        })
+      }
+      const wf = snapshot.workflowInfo
+      const graph = validateGraph(wf.steps)
+      if (!graph.valid) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow.workflow",
+          reason: `Invalid workflow graph: ${graph.errors.map((err) => err.message).join("; ")}`,
+        })
+      }
+      const frozenComposition = snapshot.workflowSnapshot
+        ? Schema.decodeUnknownOption(Composition.SnapshotV2)(snapshot.workflowSnapshot)
+        : Option.none<Composition.SnapshotV2>()
+      const agents: Composition.AgentRef[] = Option.isSome(frozenComposition)
+        ? frozenComposition.value.data.agents.map(
+            (agent) =>
+              new Composition.AgentRef({
+                kind: "agent",
+                relativePath: agent.relativePath,
+                revision: agent.revision,
+              }),
+          )
+        : []
+      if (Option.isNone(frozenComposition)) {
+        const frozenAgents = snapshot.agents ?? []
+        for (const name of new Set(wf.steps.map((step) => step.agent))) {
+          const candidates = frozenAgents.filter((agent) => agent.name === name)
+          if (candidates.length !== 1 || !candidates[0]) {
+            return yield* new WorkWorkflowError({
+              field: "workWorkflow.workflow",
+              reason: `Adopted workflow agent "${name}" is missing or ambiguous in frozen snapshot`,
+            })
+          }
+          agents.push(
+            new Composition.AgentRef({
+              kind: "agent",
+              relativePath: candidates[0].relativePath,
+              revision: Composition.Revision.make(candidates[0].revision),
+            }),
+          )
+        }
+      }
+      return {
+        kind: "run" as const,
+        workflow: snapshot.workflow,
+        workflowName: wf.name,
+        description: request.description ?? `Run workflow ${wf.name}`,
+        agents,
+      }
+    }
+
+    const workflows = yield* WorkflowAsset.Service
+    const agentAssets = yield* AgentAsset.Service
+    yield* Effect.all([workflows.reload(), agentAssets.reload()], { concurrency: "unbounded" }).pipe(
+      Effect.mapError((error) => new WorkWorkflowError({ field: "workWorkflow.workflow", reason: String(error) })),
+    )
+    const wf = yield* workflows.getByPath(request.workflow.relativePath).pipe(
+      Effect.mapError(
+        () =>
+          new WorkWorkflowError({
+            field: "workWorkflow.workflow.relativePath",
+            reason: `Published workflow not found: ${request.workflow.relativePath}`,
+          }),
+      ),
+    )
+    if (wf.revision !== request.workflow.revision) {
+      return yield* new WorkWorkflowError({
+        field: "workWorkflow.workflow.revision",
+        reason: `Workflow "${wf.relativePath}" revision mismatch: expected ${request.workflow.revision}, got ${wf.revision}`,
+      })
+    }
+    const graph = validateGraph(wf.steps)
+    if (!graph.valid) {
+      return yield* new WorkWorkflowError({
+        field: "workWorkflow.workflow",
+        reason: `Invalid workflow graph: ${graph.errors.map((err) => err.message).join("; ")}`,
+      })
+    }
+    const publishedAgents = yield* agentAssets.list()
+    const agents = []
+    for (const name of new Set(wf.steps.map((step) => step.agent))) {
+      const candidates = publishedAgents.filter((agent) => agent.name === name)
+      if (candidates.length !== 1 || !candidates[0]) {
+        return yield* new WorkWorkflowError({
+          field: "workWorkflow.workflow",
+          reason: `Workflow agent "${name}" is missing or ambiguous`,
+        })
+      }
+      agents.push(
+        new Composition.AgentRef({
+          kind: "agent",
+          relativePath: candidates[0].relativePath,
+          revision: Composition.Revision.make(candidates[0].revision),
+        }),
+      )
+    }
+    return {
+      kind: "run" as const,
+      workflow: new Composition.WorkflowRef({
+        kind: "workflow",
+        relativePath: wf.relativePath,
+        revision: Composition.Revision.make(wf.revision),
+      }),
+      workflowName: wf.name,
+      description: request.description ?? `Run workflow ${wf.name}`,
+      agents,
+    }
+  }
+
+  if (Option.isNone(runsOpt)) {
+    return yield* new WorkWorkflowError({
+      field: "workWorkflow",
+      reason: "Workflow run service is unavailable",
+    })
+  }
+  const admission = yield* runsOpt.value.admission(session.id, request.runID).pipe(
+    Effect.mapError(
+      (error) =>
+        new WorkWorkflowError({
+          field: "workWorkflow.runID",
+          reason: error instanceof Error ? error.message : String(error),
+        }),
+    ),
+  )
+  if (admission.run.revision !== request.expectedRunRevision) {
+    return yield* new WorkWorkflowError({
+      field: "workWorkflow.expectedRunRevision",
+      reason: `Workflow run revision mismatch: expected ${request.expectedRunRevision}, got ${admission.run.revision}`,
+    })
+  }
+  const steps = yield* runsOpt.value.getSteps(request.runID)
+  const step = steps.find((item) => item.id === request.stepRunID)
+  if (!step) {
+    return yield* new WorkWorkflowError({
+      field: "workWorkflow.stepRunID",
+      reason: `Workflow step run not found: ${request.stepRunID}`,
+    })
+  }
+  if (step.revision !== request.expectedStepRevision) {
+    return yield* new WorkWorkflowError({
+      field: "workWorkflow.expectedStepRevision",
+      reason: `Workflow step revision mismatch: expected ${request.expectedStepRevision}, got ${step.revision}`,
+    })
+  }
+  return {
+    kind: "retry" as const,
+    runID: request.runID,
+    stepRunID: request.stepRunID,
+    expectedRunRevision: request.expectedRunRevision,
+    expectedStepRevision: request.expectedStepRevision,
+    description: request.description ?? `Retry workflow step ${step.stepId}`,
+  }
+})

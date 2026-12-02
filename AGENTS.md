@@ -178,7 +178,8 @@ const table = sqliteTable("session", {
 
 ## Checks
 
-- Run `bun run check` from the repository root as the canonical full lint and type-check verification.
+- Follow the [local agent verification protocol](docs/testing.md#本机智能体验证) before running tests, lint, type checks, or builds locally.
+- `bun run check` from the repository root is the canonical full lint and type-check command.
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
 
 ## V2 Session Core

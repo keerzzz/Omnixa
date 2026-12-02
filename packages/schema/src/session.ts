@@ -8,10 +8,13 @@ import { PermissionTier } from "./permission-tier.js"
 import { ProductMode } from "./product-mode.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkPreset } from "./work-preset.js"
+import { WorkReview } from "./work-review.js"
+import { WorkflowAsset } from "./workflow-asset.js"
 import { Project } from "./project.js"
 import { DateTimeUtcFromMillis, optional, RelativePath } from "./schema.js"
 import { SessionEvent } from "./session-event.js"
 import { SessionID } from "./session-id.js"
+import { ID as SessionMessageID } from "./session-message-id.js"
 import { SessionMetadata } from "./session-metadata.js"
 import { Money } from "./money.js"
 import { Permission } from "./permission.js"
@@ -56,6 +59,21 @@ export class ForkExpectedSource extends Schema.Class<ForkExpectedSource>("Sessio
   }).annotate({ identifier: "Session.ForkExpectedSource" }),
 ) {}
 
+export const WorkDeliveryState = Schema.Literals(["none", "review_pending", "applied"]).annotate({
+  identifier: "Session.WorkDeliveryState",
+})
+export type WorkDeliveryState = typeof WorkDeliveryState.Type
+
+export const WorkSummary = Schema.Struct({
+  deliveryState: WorkDeliveryState,
+  candidateMessageID: SessionMessageID.pipe(optional),
+  candidateDigest: WorkflowAsset.Revision.pipe(optional),
+  artifactPath: Schema.String.pipe(optional),
+  artifactStatus: Schema.Literals(["available", "missing"]).pipe(optional),
+  requireReview: Schema.Boolean.pipe(optional),
+}).annotate({ identifier: "Session.WorkSummary" })
+export type WorkSummary = typeof WorkSummary.Type
+
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   id: ID,
@@ -76,6 +94,8 @@ export const Info = Schema.Struct({
   ),
   presetCategoryId: WorkPreset.Category.pipe(optional),
   workContract: WorkContract.Snapshot.pipe(optional),
+  workReview: WorkReview.Review.pipe(optional),
+  workSummary: WorkSummary.pipe(optional),
   agent: Agent.ID.pipe(optional),
   model: Model.Selection.pipe(optional),
   controller: MetaAgent.Controller.pipe(optional),

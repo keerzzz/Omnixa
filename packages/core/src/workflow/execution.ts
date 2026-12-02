@@ -17,12 +17,15 @@ import { ProductModePolicy } from "../product-mode-policy.js"
 import { Session } from "../session.js"
 import { SessionSchema } from "../session/schema.js"
 import { SessionComposition } from "../session/composition.js"
+import { SessionHistory } from "../session/history.js"
+import { SessionPrompt } from "../session/prompt.js"
 import { SessionInputResult } from "../session/input-result.js"
 import { SessionExecution } from "../session/execution.js"
 import { SessionMessage } from "../session/message.js"
 import { SessionTask } from "../session/task.js"
 import { SessionStore } from "../session/store.js"
 import { SessionNotification } from "../session/notification.js"
+import { SessionWorkSnapshot } from "../session/work-snapshot.js"
 import { WorkflowRun } from "./workflow-run.js"
 import { MetaAgentService } from "../meta-agent/service.js"
 import { LocationServiceMap } from "../location-service-map.js"
@@ -1074,9 +1077,6 @@ export const make = Effect.gen(function* () {
   })
 
   const task: Interface["task"] = Effect.fn("WorkflowExecution.task")(function* (input) {
-    const requestKey = CompositionDigest.computeDigest({
-      workflowTask: { sessionID: input.sessionID, source: input.source },
-    })
     if ((input.composition === undefined) === (input.retry === undefined))
       return yield* new InvalidError({
         sessionID: input.sessionID,
@@ -1104,6 +1104,33 @@ export const make = Effect.gen(function* () {
               () => new InvalidError({ sessionID: parent.id, reason: "workflow_task_meta_owner_invalid" }),
             ),
           )
+        const selection = yield* SessionHistory.workWorkflowBefore(
+          database.db,
+          parent.id,
+          SessionMessage.ID.make(input.source.messageID),
+        )
+        if (selection) {
+          const request = selection.request
+          const matches =
+            request.kind === "run"
+              ? input.composition?.source === "temporary" &&
+                CompositionDigest.computeCompositionDigest(input.composition) ===
+                  CompositionDigest.computeCompositionDigest(SessionPrompt.workWorkflowComposition(request))
+              : input.retry?.runID === request.runID &&
+                input.retry.stepRunID === request.stepRunID &&
+                input.retry.expectedRunRevision === request.expectedRunRevision &&
+                input.retry.expectedStepRevision === request.expectedStepRevision
+          if (!matches)
+            return yield* new ConflictError({
+              sessionID: parent.id,
+              reason: "workflow_task_does_not_match_selected_request",
+            })
+        }
+        const requestKey = CompositionDigest.computeDigest({
+          workflowTask: selection
+            ? { sessionID: parent.id, inputID: selection.id }
+            : { sessionID: parent.id, source: input.source },
+        })
         const previous = yield* runs.byRequest(parent.id, requestKey)
         if (previous) {
           if (
@@ -1152,6 +1179,21 @@ export const make = Effect.gen(function* () {
               const composition = input.composition
               if (!composition)
                 return yield* new InvalidError({ sessionID: parent.id, reason: "workflow_definition_required" })
+              if (parent.mode === "work" && SessionWorkSnapshot.isWorkflowBound(parent.workContract)) {
+                const workSnapshot = yield* SessionWorkSnapshot.read(database.db, parent.id)
+                const decoded = workSnapshot?.workflowSnapshot
+                  ? Schema.decodeUnknownOption(Composition.SnapshotV2)(workSnapshot.workflowSnapshot)
+                  : Option.none()
+                if (Option.isNone(decoded))
+                  return yield* new InvalidError({ sessionID: parent.id, reason: "workflow_definition_required" })
+                const snapshot = decoded.value
+                const workflow = snapshot.data.workflow
+                if (!workflow)
+                  return yield* new InvalidError({ sessionID: parent.id, reason: "workflow_definition_required" })
+                if (snapshot.digest !== CompositionDigest.computeCompositionDigest(composition))
+                  return yield* new ConflictError({ sessionID: parent.id, reason: "workflow_snapshot_conflict" })
+                return { session: parent, snapshot, workflow }
+              }
               const snapshot = yield* CompositionResolver.Service.use((resolver) =>
                 resolver.freeze(new Composition.FreezeInput({ input: composition })),
               ).pipe(Effect.provide(locations.get(parent.location)))

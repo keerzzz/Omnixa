@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { Schema } from "effect"
 import type { SessionGoalInfo, SessionMessageInfo, SessionTaskOperationInfo } from "@omnixa/client/promise"
-import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import { ConflictError, FileNotFoundError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { SessionID } from "@omnixa/schema/session-id"
 import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
@@ -1947,3 +1948,216 @@ test("Goal dock keeps a late edit acknowledgement in its original server and Ses
 function mockServer(page: Page, requests: Pick<WorkspaceInput, "sessionPermissions" | "onPermissionReply" | "forms">) {
   return mockWorkspace(page, { name: "RequestDocks", directory, sessions: [{ id: sessionID, title }], ...requests })
 }
+
+test("WK10 SessionTodoDock offers Continue drafting when idle without clearing composer draft and WorkArtifact apply refreshes SessionGoal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const wkDirectory = "C:/Omnixa/TodoContinueAndGoal"
+  const wkSessionID = "ses_wk10_work"
+  const transport = await installSseTransport(page, { server: SERVER, retry: 20 })
+  const candidate = "# Deliverable\n\nComplete work draft.\n"
+
+  type PromptCapture = { sessionID: string; body: unknown }
+
+  type DiskState = { disk: string | undefined }
+
+  const prompts: PromptCapture[] = []
+
+  const count = {
+    steps: 0,
+    attempts: 0,
+    recordedTokens: 0,
+    sharedTokens: 0,
+    unknownAttempts: 0,
+    pendingAttempts: 0,
+  }
+
+  const goal: SessionGoalInfo = {
+    id: "gol_wk10_artifact",
+    sessionID: wkSessionID,
+    metaAgentID: "mag_wk10",
+    agent: "meta",
+    selection: { agent: "meta", event: { id: "evt_wk10_agent", seq: 1 } },
+    objective: "Deliver final markdown artifact",
+    conditions: [
+      {
+        id: "cond_wk10_artifact",
+        kind: "artifact",
+        sessionID: wkSessionID,
+        artifactID: "art_wk10",
+        revision: "a".repeat(64),
+        relativePath: "docs/out.md",
+      },
+    ],
+    taskRefs: [],
+    revision: 1,
+    status: "active",
+    revisionCreatedAt: 1,
+    pauseVersion: 0,
+    budget: {},
+    rounds: [],
+    attempts: [],
+    evidence: [],
+    currentEvidenceIDs: [],
+    evidenceSetDigest: "a".repeat(64),
+    satisfiedConditionIDs: [],
+    activeMilliseconds: 0,
+    accounting: {
+      rounds: 0,
+      activeMilliseconds: 0,
+      coordinator: { ...count },
+      worker: { ...count },
+      compaction: { ...count },
+      auxiliary: { ...count },
+    },
+    createdAt: 1,
+    updatedAt: 1,
+  }
+
+  const tasks: SessionTask.Info[] = [
+    new SessionTask.Info({
+      id: "tsk_wk10_done",
+      sessionID: wkSessionID,
+      content: "Clarify scope",
+      status: "completed",
+      priority: "medium",
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+    new SessionTask.Info({
+      id: "tsk_wk10_pending",
+      sessionID: wkSessionID,
+      content: "Draft final section",
+      status: "pending",
+      priority: "high",
+      revision: 1,
+      createdAt: 2,
+      updatedAt: 2,
+    }),
+  ]
+
+  const state: DiskState = { disk: undefined }
+
+  await mockWorkspace(page, {
+    name: "WK10 Todo And Goal",
+    directory: wkDirectory,
+    sessions: [
+      {
+        id: wkSessionID,
+        title: "WK10 Work Session",
+        mode: "work",
+        agent: "meta",
+        controller: { kind: "root", metaAgentID: "mag_wk10", rootSessionID: wkSessionID },
+        workContract: {
+          source: "ad-hoc",
+          contractVersion: 1,
+          output: {
+            outputType: "markdown",
+            artifact: { title: "Deliverable", filename: "out.md", relativeDir: "docs" },
+          },
+        },
+      },
+    ],
+    tasks,
+    goals: [goal],
+    pageMessages: () => ({
+      items: [
+        { id: "msg_wk10_u1", type: "user", text: "Draft the deliverable", time: { created: 1 } },
+        {
+          id: "msg_wk10_a1",
+          type: "assistant",
+          agent: "meta",
+          model: { providerID: "fixture", id: "fixture" },
+          time: { created: 2, completed: 3 },
+          content: [{ id: "part_wk10_a1", type: "text", text: candidate, time: { created: 2, completed: 3 } }],
+        },
+      ],
+    }),
+    fileContent: () => state.disk,
+    fileReadAnswer: (path) =>
+      state.disk === undefined
+        ? {
+            status: 404,
+            body: Schema.encodeSync(FileNotFoundError)(new FileNotFoundError({ path, message: "Missing" })),
+          }
+        : undefined,
+    onPrompt: (input) => prompts.push(input),
+    onArtifactApply(input) {
+      state.disk = candidate
+      goal.satisfiedConditionIDs = ["cond_wk10_artifact"]
+      goal.updatedAt = 2
+
+      return {
+        id: "art_wk10",
+        sessionID: input.sessionID,
+        messageID: input.messageID,
+        contentDigest: input.expectedContentDigest,
+        fileDigest: input.expectedContentDigest,
+        kind: "document",
+        title: input.title,
+        mediaType: "text/markdown",
+        relativePath: input.relativePath,
+        status: "available",
+        createdAt: 1,
+        updatedAt: 2,
+      }
+    },
+  })
+
+  await page.goto(sessionHref(wkSessionID))
+  await transport.waitForConnection()
+  await expectSessionTitle(page, "WK10 Work Session")
+
+  const composer = page.locator('[data-component="composer-editor"][contenteditable="true"]')
+  const unsentDraft = "Keep this unsent user note."
+  await composer.fill(unsentDraft)
+
+  const todoDock = page.locator('[data-component="session-todo-dock"]')
+  const continueButton = todoDock.getByRole("button", { name: "Continue drafting", exact: true })
+  await expect(continueButton).toBeVisible()
+
+  // Hides while session is busy, restores when idle.
+  await transport.send({
+    id: "evt_wk10_busy",
+    created: 5,
+    type: "session.execution.started",
+    location: { directory: wkDirectory },
+    durable: { aggregateID: wkSessionID, seq: 1, version: 1 },
+    data: { sessionID: wkSessionID },
+  })
+  await expect(continueButton).toHaveCount(0)
+  await transport.send({
+    id: "evt_wk10_idle",
+    created: 6,
+    type: "session.execution.succeeded",
+    location: { directory: wkDirectory },
+    durable: { aggregateID: wkSessionID, seq: 2, version: 1 },
+    data: { sessionID: wkSessionID },
+  })
+  await expect(continueButton).toBeVisible()
+
+  const promptRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${wkSessionID}/prompt`,
+  )
+
+  await continueButton.click()
+  const req = await promptRequest
+  expect(req.postDataJSON()).toMatchObject({
+    text: "Continue drafting from the next incomplete step: Draft final section",
+  })
+  await expect.poll(() => prompts.length).toBe(1)
+  await expect(composer).toHaveText(unsentDraft)
+
+  const goalDock = page.locator('[data-component="session-goal-dock"]')
+  await expect(goalDock.getByRole("progressbar", { name: "Acceptance progress", exact: true })).toHaveText("0 / 1")
+
+  await openSidePanel(page, "Artifacts")
+  const artifact = page.getByRole("region", { name: "Work artifact", exact: true })
+  await artifact.getByRole("button", { name: "Apply", exact: true }).click()
+
+  await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
+  await expect(goalDock.getByRole("progressbar", { name: "Acceptance progress", exact: true })).toHaveText("1 / 1")
+})

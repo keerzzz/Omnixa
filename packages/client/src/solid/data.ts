@@ -53,6 +53,9 @@ import type {
   WorkflowAssetWorkflowStatusResponse,
   SessionInstanceCacheDiagnostics,
   WorkArtifactApplyInput,
+  WorkArtifactReviewInput,
+  WorkContractSnapshot,
+  WorkPresetCategory,
   MetaAgentRead,
   MetaAgentMemoryRecord,
   MetaAgentFactCategory,
@@ -3175,8 +3178,25 @@ export function createData(config: CreateDataInput) {
         },
       },
       artifact: {
-        apply(input: WorkArtifactApplyInput) {
-          return api()["work-artifact"].apply(taskInput(input))
+        status(sessionID: string) {
+          return api()["work-artifact"].status(taskInput({ sessionID }))
+        },
+        async apply(input: WorkArtifactApplyInput) {
+          const applied = await api()["work-artifact"].apply(taskInput(input))
+          result.session.identity.invalidate(input.sessionID)
+          result.session.goal.invalidate(input.sessionID)
+          await Promise.all([
+            result.session.sync(input.sessionID).catch(() => undefined),
+            goalOwners.has(input.sessionID)
+              ? result.session.goal.sync(input.sessionID).catch(() => undefined)
+              : undefined,
+          ])
+          return applied
+        },
+        async review(input: WorkArtifactReviewInput) {
+          const reviewed = await api()["work-artifact"].review(taskInput(input))
+          await result.session.sync(input.sessionID).catch(() => undefined)
+          return reviewed
         },
       },
       identity: {
@@ -3438,6 +3458,10 @@ export function createData(config: CreateDataInput) {
         id?: string
         title?: string
         mode?: ProductMode.GenericSessionMode
+        presetCategoryId?: WorkPresetCategory
+        workContract?: WorkContractSnapshot
+        workAdoption?: NonNullable<Parameters<OmnixaClient["session"]["create"]>[0]>["workAdoption"]
+        linkedAssets?: NonNullable<Parameters<OmnixaClient["session"]["create"]>[0]>["linkedAssets"]
         agent?: string
         control?: "meta"
         executorPreference?: SessionExecutorPreference
@@ -3456,6 +3480,8 @@ export function createData(config: CreateDataInput) {
             id,
             projectID: projectID ?? store.location[locationKey(location)]?.info?.project.id ?? "",
             mode: payload.mode ?? ProductMode.Default,
+            ...(payload.presetCategoryId === undefined ? {} : { presetCategoryId: payload.presetCategoryId }),
+            ...(payload.workContract === undefined ? {} : { workContract: payload.workContract }),
             agent: payload.agent,
             model: payload.model,
             executorPreference: payload.executorPreference,

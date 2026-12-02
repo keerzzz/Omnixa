@@ -13,9 +13,20 @@ import {
 import { assistantJourney } from "../utils/assistant-journey"
 import { mockOmnixaServer } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
-import type { NotebookStudioArtifact, PersonalMemoryInfo } from "@omnixa/client/promise"
+import type {
+  AgentAssetInfo,
+  AgentAssetInvalidEntry,
+  AgentAssetSummary,
+  NotebookStudioArtifact,
+  PersonalMemoryInfo,
+  PromptAssetInfo,
+  WorkflowAssetInfo,
+  WorkPresetInvalidEntry,
+  WorkPresetPreset,
+} from "@omnixa/client/promise"
+import { CustomProfileFixture } from "../utils/custom-profile"
 import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
-import type { Schema } from "effect"
+import { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomCompositionFixture } from "../utils/custom-composition"
@@ -2409,3 +2420,613 @@ for (const state of ["cached", "pending"] as const) {
     }
   })
 }
+
+const WK_REV_A = "a".repeat(64)
+const WK_REV_B = "b".repeat(64)
+const WK_REV_C = "c".repeat(64)
+
+function workTestAgents() {
+  return [
+    {
+      id: "work-orchestrator",
+      name: "work-orchestrator",
+      mode: "primary" as const,
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      handoffs: [],
+      ordinaryModes: ["work"] as ("coding" | "chat" | "assistant" | "custom" | "work")[],
+    },
+    {
+      id: "meta",
+      name: "meta",
+      mode: "primary" as const,
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      handoffs: [],
+      ordinaryModes: ["coding", "chat", "assistant", "custom", "work"] as (
+        | "coding"
+        | "chat"
+        | "assistant"
+        | "custom"
+        | "work"
+      )[],
+    },
+    {
+      id: "build",
+      name: "build",
+      mode: "all" as const,
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      handoffs: [],
+      ordinaryModes: ["coding"] as ("coding" | "chat" | "assistant" | "custom" | "work")[],
+    },
+  ]
+}
+
+function workPresetSample(overrides: Partial<WorkPresetPreset> & { id: string; title: string }): WorkPresetPreset {
+  return {
+    category: "general-office",
+    description: `${overrides.title} description`,
+    guided: true,
+    guidance: `Guidance for ${overrides.title}`,
+    questions: [],
+    outputType: "markdown",
+    artifact: { title: overrides.title, filename: `${overrides.id}.md` },
+    recommendedAgent: "work-orchestrator",
+    requireReview: false,
+    linkedAssets: [],
+    origin: "builtin",
+    pinned: false,
+    enabled: true,
+    revision: WK_REV_A,
+    ...overrides,
+  }
+}
+
+async function ensureWorkProjectSelected(page: Page, name: string) {
+  const projectRow = page.locator('[data-component="home-project-row"]').filter({ hasText: name })
+
+  if ((await projectRow.getAttribute("data-selected")) === null) {
+    await projectRow.click()
+  }
+
+  await expect(projectRow).toHaveAttribute("data-selected", "")
+
+  return projectRow
+}
+
+test("WK01 Work Home hides git branch, requires explicit directory, renders fail-closed invalid banner, and creates preview-only Drafts (AC02, AC05)", async ({
+  page,
+}) => {
+  const directory = "C:/Omnixa/WorkHomeLaunchpad"
+  const presets: WorkPresetPreset[] = [
+    workPresetSample({
+      id: "code-review-handoff",
+      title: "Code Review Handoff",
+      category: "it-development",
+      recommendedAgent: "meta",
+      requireReview: true,
+      pinned: false,
+    }),
+    workPresetSample({
+      id: "storyboard-video",
+      title: "Storyboard Video",
+      category: "video-creation",
+      recommendedAgent: "work-orchestrator",
+      pinned: true,
+      outputType: "mixed",
+      artifact: { title: "Storyboard", filename: "storyboard.md" },
+    }),
+    workPresetSample({
+      id: "weekly-report",
+      title: "Weekly Report",
+      category: "general-office",
+      origin: "location",
+      relativePath: "weekly-report.md",
+      requireReview: true,
+      artifact: { title: "Weekly Report", filename: "weekly.md" },
+    }),
+  ]
+  const invalidPresets: WorkPresetInvalidEntry[] = [
+    {
+      scope: "location",
+      relativePath: "broken-override.md",
+      errorTag: "parse_error",
+      message: "Invalid YAML frontmatter",
+    },
+  ]
+  const workflowAssets: WorkflowAssetInfo[] = [
+    {
+      kind: "workflow",
+      name: "release-sop",
+      description: "Healthy SOP",
+      relativePath: "workflows/healthy.md",
+      revision: WK_REV_A,
+      content: "steps:\n  - id: step_1\n    agent: work-orchestrator\n",
+      version: "1",
+      triggers: [],
+      steps: [{ id: "step_1", name: "Run", agent: "work-orchestrator" }],
+    },
+    {
+      kind: "workflow",
+      name: "broken-sop",
+      description: "Broken child agent SOP",
+      relativePath: "workflows/broken.md",
+      revision: WK_REV_B,
+      content: "steps:\n  - id: step_1\n    agent: agents/missing-reviewer.md\n",
+      version: "1",
+      triggers: [],
+      steps: [{ id: "step_1", name: "Review", agent: "agents/missing-reviewer.md" }],
+    },
+  ]
+  const agentAssets: (AgentAssetSummary & AgentAssetInfo)[] = [
+    {
+      kind: "agent",
+      name: "work-orchestrator",
+      description: "Built-in orchestrator",
+      relativePath: "agents/work-orchestrator.md",
+      revision: WK_REV_A,
+      mode: "primary",
+      hidden: false,
+      disabled: false,
+      config: "{}",
+      source: "Orchestrator",
+    },
+  ]
+  const agentAssetInvalid: AgentAssetInvalidEntry[] = [
+    {
+      relativePath: "agents/missing-reviewer.md",
+      errorTag: "bad_frontmatter",
+    },
+  ]
+  const profiles = [
+    CustomProfileFixture.info("build", {
+      name: "Daily Analyst",
+      description: "Custom composition bridge",
+      relativePath: "profiles/analyst.yaml",
+      revision: WK_REV_C,
+    }),
+  ]
+  const promptAssets: PromptAssetInfo[] = [
+    {
+      kind: "prompt",
+      name: "style-guide",
+      description: "Tone guide",
+      relativePath: "prompts/style.md",
+      revision: WK_REV_B,
+      template: "Keep paragraphs concise.",
+    },
+  ]
+
+  const mutations: string[] = []
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.startsWith("/api/") && !["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+      mutations.push(`${request.method()} ${pathname}`)
+    }
+  })
+
+  await mockOmnixaServer(page, {
+    directory,
+    project: project({ id: "proj_work_wk01", directory, name: "WorkHomeLaunchpad" }),
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    provider: provider(),
+    agents: workTestAgents(),
+    workPresets: presets,
+    workPresetInvalid: invalidPresets,
+    workflowAssets,
+    agentAssets,
+    agentAssetInvalid,
+    profiles,
+    promptAssets,
+  })
+  await seed(page, {
+    projects: { local: [{ worktree: directory, expanded: true }] },
+  })
+
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+
+  // Git branch indicator must remain hidden in Work mode.
+  await expect(page.locator('[data-slot="workspace-branch"]')).toHaveCount(0)
+
+  const workbench = page.locator('[data-component="work-workbench"]')
+  await expect(workbench).toBeVisible()
+  await expect(workbench).toContainText("Select or add a save directory")
+  await expect(workbench.getByRole("button", { name: "Free-form Draft", exact: true })).toBeDisabled()
+
+  // Select explicit save directory on the left.
+  const projectRow = page.locator('[data-component="home-project-row"]').filter({ hasText: "WorkHomeLaunchpad" })
+  await projectRow.click()
+  await expect(projectRow).toHaveAttribute("data-selected", "")
+
+  // Clear initial project-selection inventory refreshes so launch assertions strictly track Draft creation.
+  mutations.length = 0
+
+  // Fail-closed invalid Playbook override banner.
+  const alerts = workbench.locator('[role="alert"]')
+  await expect(alerts.first()).toContainText("broken-override.md")
+  await expect(alerts.first()).toContainText("Invalid YAML frontmatter")
+
+  // Pinned Playbooks sort first.
+  const playbookCards = workbench.locator('[data-component="work-playbook-card"]')
+  await expect(playbookCards).toHaveCount(3)
+  await expect(playbookCards.first()).toHaveAttribute("data-preset-id", "storyboard-video")
+
+  // Workflow SOP cards inspect step agent health inline.
+  const brokenWorkflow = workbench.locator('[data-component="work-workflow-card"]').filter({ hasText: "broken-sop" })
+  await expect(brokenWorkflow).toContainText("agents/missing-reviewer.md")
+  await expect(brokenWorkflow.getByRole("button", { name: "Start in Meta", exact: true })).toBeDisabled()
+
+  const healthyWorkflow = workbench.locator('[data-component="work-workflow-card"]').filter({ hasText: "release-sop" })
+  await expect(healthyWorkflow.getByRole("button", { name: "Start in Meta", exact: true })).toBeEnabled()
+
+  // Ad-hoc temporary mount bar strictly exposes the 6 Composition.AssetRef kinds (no plugin or custom-profile).
+  const mountSelects = workbench.locator('[data-component="work-adhoc-mounts"] select[data-slot="work-select"]')
+  const mountKindValues = await mountSelects
+    .nth(0)
+    .locator("option")
+    .evaluateAll((opts) => opts.flatMap((opt) => (opt instanceof HTMLOptionElement ? [opt.value] : [])))
+  expect(mountKindValues).toEqual(["prompt", "skill", "command", "workflow", "agent", "mcp"])
+
+  await mountSelects.nth(0).selectOption("prompt")
+  await mountSelects.nth(1).selectOption("prompts/style.md")
+  await workbench.getByRole("button", { name: "Mount asset", exact: true }).click()
+  await expect(workbench.locator('[data-component="work-adhoc-mounts"]')).toContainText("prompts/style.md")
+
+  // Launching a Playbook opens a Draft preview only (zero mutations).
+  await playbookCards.first().getByRole("button", { name: "Start Draft", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  const preview = page.locator('[data-component="work-draft-contract-preview"]')
+  await expect(preview).toBeVisible()
+  await expect(preview).toContainText("Storyboard Video")
+  await expect(preview).toContainText("prompts/style.md")
+  expect(mutations.filter((entry) => entry !== "POST /api/worktree/refresh")).toEqual([])
+
+  // Return to Work Home and launch a healthy Workflow SOP into Meta.
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+  await ensureWorkProjectSelected(page, "WorkHomeLaunchpad")
+  mutations.length = 0
+  await healthyWorkflow.getByRole("button", { name: "Start in Meta", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(page.locator('[data-component="work-draft-contract-preview"]')).toContainText(
+    "Workflow SOP: release-sop",
+  )
+  await expect(page.locator('[data-component="work-draft-contract-preview"]')).toContainText(
+    "Agent locked to meta (workflow bound)",
+  )
+  expect(mutations.filter((entry) => entry !== "POST /api/worktree/refresh")).toEqual([])
+
+  // Return to Work Home and click Open in Custom on Saved Custom Preset card.
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+  await ensureWorkProjectSelected(page, "WorkHomeLaunchpad")
+  const profileCard = workbench
+    .locator('[data-component="work-custom-profile-card"]')
+    .filter({ hasText: "Daily Analyst" })
+  await profileCard.getByRole("button", { name: "Open in Custom", exact: true }).click()
+  await expect(page.locator('[data-component="home-workspace-grid"][data-mode="custom"]')).toBeVisible()
+})
+
+test("WK02 Work Home cancels stale inventory replies when switching servers (AC06)", async ({ page }) => {
+  const dirA = "C:/Omnixa/WorkScopeA"
+  const dirB = "/remote/WorkScopeB"
+
+  await mockOmnixaServer(page, {
+    directory: dirA,
+    project: project({ id: "proj_work_a", directory: dirA, name: "WorkScopeA" }),
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    provider: provider(),
+    agents: workTestAgents(),
+    workPresets: [workPresetSample({ id: "stale-server-a-preset", title: "Stale Local Preset" })],
+  })
+  await mockRemoteServer(page, {
+    name: "Work Server B",
+    directory: dirB,
+    project: project({ id: "proj_work_b", directory: dirB, name: "WorkScopeB" }),
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    provider: provider(),
+    agents: workTestAgents(),
+    workPresets: [workPresetSample({ id: "fresh-server-b-preset", title: "Fresh Remote Preset" })],
+  })
+  await seed(page, {
+    servers: [
+      { url: SERVER, name: "Work Server A" },
+      { url: REMOTE_SERVER, name: "Work Server B" },
+    ],
+    projects: {
+      local: [{ worktree: dirA, expanded: true }],
+      [REMOTE_SERVER]: [{ worktree: dirB, expanded: true }],
+    },
+    lastProject: {
+      local: dirA,
+      [REMOTE_SERVER]: dirB,
+    },
+  })
+
+  // Register holdRoute after mockOmnixaServer so Playwright invokes it first.
+  const gate = await holdRoute(page, (url) => url.origin === SERVER && url.pathname === "/work-preset", {
+    method: "GET",
+  })
+
+  try {
+    await page.goto("/")
+    await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+    await selectGlobalMode(page, "Work")
+
+    // Trigger load on Work Server A and hold its GET /work-preset response.
+    await ensureWorkProjectSelected(page, "WorkScopeA")
+    await gate.arrived
+
+    // Switch focused server + project to Work Server B before SERVER responds.
+    await ensureWorkProjectSelected(page, "WorkScopeB")
+
+    const workbench = page.locator('[data-component="work-workbench"]')
+    await expect(workbench).toContainText("Fresh Remote Preset")
+
+    gate.release()
+    await expect(workbench).toContainText("Fresh Remote Preset")
+    await expect(workbench.locator('[data-preset-id="stale-server-a-preset"]')).toHaveCount(0)
+  } finally {
+    gate.release()
+  }
+})
+
+test("WK03 Work Home Manage Playbooks supports pin, disable, create, edit CAS, delete, and 6-kind picker across reloads (AC07)", async ({
+  page,
+}) => {
+  const directory = "C:/Omnixa/WorkManage"
+  const promptAssets: PromptAssetInfo[] = [
+    {
+      kind: "prompt",
+      name: "legal-style",
+      description: "Legal formatting prompt",
+      relativePath: "prompts/legal.md",
+      revision: WK_REV_B,
+      template: "Use numbered headings.",
+    },
+  ]
+
+  await mockOmnixaServer(page, {
+    directory,
+    project: project({ id: "proj_work_manage", directory, name: "WorkManage" }),
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    provider: provider(),
+    agents: workTestAgents(),
+    workPresets: [
+      workPresetSample({
+        id: "builtin-playbook",
+        title: "Builtin Playbook",
+        origin: "builtin",
+        pinned: false,
+        enabled: true,
+      }),
+    ],
+    promptAssets,
+  })
+  await seed(page, {
+    projects: { local: [{ worktree: directory, expanded: true }] },
+    lastProject: { local: directory },
+  })
+
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+  await ensureWorkProjectSelected(page, "WorkManage")
+
+  const workbench = page.locator('[data-component="work-workbench"]')
+  const launchTab = workbench.getByRole("tab", { name: "Launch", exact: true })
+  const manageTab = workbench.getByRole("tab", { name: "Manage Playbooks", exact: true })
+  await launchTab.focus()
+  await launchTab.press("ArrowRight")
+  await expect(manageTab).toHaveAttribute("aria-selected", "true")
+
+  // Pin & Disable built-in preset.
+  const builtinRow = workbench.locator('[data-manage-preset-id="builtin-playbook"]')
+  await builtinRow.getByRole("button", { name: "Pin", exact: true }).click()
+  await expect(builtinRow.getByRole("button", { name: "Unpin", exact: true })).toBeVisible()
+  await builtinRow.getByRole("button", { name: "Disable", exact: true }).click()
+  await expect(builtinRow.getByRole("button", { name: "Enable", exact: true })).toBeVisible()
+
+  // Verify 6-kind linked asset picker inside Manage form omits plugin and custom-profile.
+  const form = workbench.locator('[data-component="work-manage-form"]')
+  const formKindValues = await form
+    .getByRole("combobox", { name: "Linked assets (6 supported kinds)", exact: true })
+    .locator("option")
+    .evaluateAll((opts) => opts.flatMap((opt) => (opt instanceof HTMLOptionElement ? [opt.value] : [])))
+  expect(formKindValues).toEqual(["prompt", "skill", "command", "workflow", "agent", "mcp"])
+
+  // Create custom Playbook + clarification question + linked prompt asset.
+  await form.getByLabel("Playbook ID").fill("quarterly-ops")
+  await form.getByLabel("Relative file path").fill("quarterly-ops.md")
+  await form.getByLabel("Title", { exact: true }).fill("Quarterly Ops")
+  await form.getByLabel("Description").fill("Quarterly operational metrics review.")
+  await form.getByLabel("Artifact title").fill("Ops Brief")
+  await form.getByLabel("Artifact filename").fill("ops.md")
+  await form.getByLabel("Require S9A review before writing to disk").check()
+  await form.getByRole("button", { name: "Add question", exact: true }).click()
+  await form.getByPlaceholder("Key").fill("kpi_shift")
+  await form.getByPlaceholder("Prompt").fill("What KPI shifted?")
+  await form.getByLabel("Guidance prompt (Markdown)").fill("Summarize KPI shifts concisely.")
+  await form.getByRole("button", { name: "Mount asset", exact: true }).click()
+  await expect(form).toContainText("prompts/legal.md")
+  await form.getByRole("button", { name: "Save Playbook", exact: true }).click()
+
+  const customRow = workbench.locator('[data-manage-preset-id="quarterly-ops"]')
+  await expect(customRow).toBeVisible()
+  await expect(customRow).toContainText("Quarterly Ops")
+
+  // Reload page and confirm stateful mock retains created Playbook and pin state across reloads.
+  await page.reload()
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+  await ensureWorkProjectSelected(page, "WorkManage")
+  await workbench.getByRole("tab", { name: "Manage Playbooks", exact: true }).click()
+  await expect(workbench.locator('[data-manage-preset-id="quarterly-ops"]')).toContainText("Quarterly Ops")
+  await expect(
+    workbench.locator('[data-manage-preset-id="builtin-playbook"]').getByRole("button", { name: "Unpin", exact: true }),
+  ).toBeVisible()
+
+  // Edit with baseRevision CAS then delete.
+  await workbench
+    .locator('[data-manage-preset-id="quarterly-ops"]')
+    .getByRole("button", { name: "Edit", exact: true })
+    .click()
+  await form.getByLabel("Title", { exact: true }).fill("Quarterly Ops v2")
+  const applyCall = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === "/work-preset/apply",
+  )
+  await form.getByRole("button", { name: "Save Playbook", exact: true }).click()
+  const applyRequest = await applyCall
+  expect(
+    Schema.decodeUnknownSync(Schema.Struct({ baseRevision: Schema.String }))(applyRequest.postDataJSON()).baseRevision,
+  ).toBeTruthy()
+  await expect(workbench.locator('[data-manage-preset-id="quarterly-ops"]')).toContainText("Quarterly Ops v2")
+
+  await workbench
+    .locator('[data-manage-preset-id="quarterly-ops"]')
+    .getByRole("button", { name: "Delete", exact: true })
+    .click()
+  await expect(workbench.locator('[data-manage-preset-id="quarterly-ops"]')).toHaveCount(0)
+})
+
+test("WK04 HomeWorkSummary groups Work sessions strictly by deliveryState, fetches zero message lists, and supports narrow + RTL layouts (AC08)", async ({
+  page,
+}) => {
+  const directory = "C:/Omnixa/WorkSummary"
+  const messageFetches: string[] = []
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (/^\/api\/session\/[^/]+\/message$/.test(pathname)) {
+      messageFetches.push(pathname)
+    }
+  })
+
+  await mockWorkspace(page, {
+    name: "WorkSummary",
+    directory,
+    project: { id: "proj_work_summary", name: "WorkSummary" },
+    provider: provider(),
+    agents: workTestAgents(),
+    sessionStatus: {
+      ses_wk_run: { type: "running" },
+    },
+    sessions: [
+      {
+        id: "ses_wk_wait",
+        title: "Work Waiting Permission",
+        mode: "work",
+        directory,
+        projectID: "proj_work_summary",
+      },
+      {
+        id: "ses_wk_run",
+        title: "Work Active Run",
+        mode: "work",
+        directory,
+        projectID: "proj_work_summary",
+      },
+      {
+        id: "ses_wk_succeeded_no_delivery",
+        title: "Work Succeeded Without Delivery",
+        mode: "work",
+        directory,
+        projectID: "proj_work_summary",
+        outcome: "succeeded",
+        workSummary: {
+          outputMode: "document",
+          deliveryState: "none",
+          reviewRequired: false,
+        },
+      },
+      {
+        id: "ses_wk_review",
+        title: "Work Review Pending",
+        mode: "work",
+        directory,
+        projectID: "proj_work_summary",
+        outcome: "succeeded",
+        workSummary: {
+          outputMode: "document",
+          deliveryState: "review_pending",
+          reviewRequired: true,
+          artifactPath: "docs/draft.md",
+        },
+      },
+      {
+        id: "ses_wk_applied",
+        title: "Work Applied Delivery",
+        mode: "work",
+        directory,
+        projectID: "proj_work_summary",
+        outcome: "succeeded",
+        workSummary: {
+          outputMode: "document",
+          deliveryState: "applied",
+          reviewRequired: false,
+          artifactPath: "docs/final.md",
+        },
+      },
+    ],
+    sessionPermissions: {
+      ses_wk_wait: [
+        {
+          id: "perm_wk_wait",
+          sessionID: "ses_wk_wait",
+          action: "bash",
+          resources: ["ls"],
+          metadata: {},
+          save: [],
+        },
+      ],
+    },
+  })
+
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await selectGlobalMode(page, "Work")
+  await ensureWorkProjectSelected(page, "WorkSummary")
+
+  const summary = page.locator('[data-component="home-work-summary"]')
+  await expect(summary).toBeVisible()
+
+  const attentionSection = summary.locator("section").filter({ hasText: "Needs your attention" })
+  const runningSection = summary.locator("section").filter({ hasText: "In progress" })
+  const reviewSection = summary.locator("section").filter({ hasText: "Pending review" })
+  const appliedSection = summary.locator("section").filter({ hasText: "Delivered files" })
+
+  await expect(attentionSection).toContainText("Work Waiting Permission")
+  await expect(runningSection).toContainText("Work Active Run")
+  await expect(reviewSection).toContainText("Work Review Pending")
+  await expect(reviewSection).toContainText("docs/draft.md")
+  await expect(appliedSection).toContainText("Work Applied Delivery")
+  await expect(appliedSection).toContainText("docs/final.md")
+
+  // Critical AC08: session.outcome === "succeeded" WITHOUT deliveryState === "applied" must NEVER appear as delivered!
+  await expect(appliedSection).not.toContainText("Work Succeeded Without Delivery")
+  expect(messageFetches).toEqual([])
+
+  // Narrow viewport (<768px) layout check
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('[data-component="work-workbench"]')).toBeVisible()
+  const narrowOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  expect(narrowOverflow).toBe(false)
+
+  // RTL layout & keyboard navigation check
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl"
+  })
+  const rtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+  expect(rtlOverflow).toBe(false)
+})

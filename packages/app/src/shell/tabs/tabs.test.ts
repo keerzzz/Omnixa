@@ -56,6 +56,79 @@ describe("tab migration", () => {
     expect(decodeTabs(Schema.encodeSync(TabStorage.Tabs)(restored))).toEqual([legacy, draft])
   })
 
+  test("round trips Work draft preview state and drops disallowed linked asset kinds", () => {
+    const rev = "a".repeat(64)
+    const presetDraft: Tab = {
+      type: "draft",
+      draftID: "work-preset-draft",
+      server,
+      directory: "/work-project",
+      mode: "work",
+      work: {
+        source: "preset",
+        presetID: "write-prd",
+        presetRevision: rev,
+        presetTitle: "Write PRD",
+        category: "it-development",
+        recommendedAgent: "work-orchestrator",
+        requireReview: true,
+        output: {
+          outputType: "markdown",
+          artifact: { title: "Product Requirements", filename: "PRD.md", relativeDir: "docs/prd" },
+        },
+        linkedAssets: [
+          {
+            kind: "skill",
+            relativePath: "prd-writer/SKILL.md",
+            revision: rev,
+            target: { scope: "project", root: "/work-project" },
+          },
+          { kind: "mcp", relativePath: "mcp/docs.json", revision: rev },
+        ],
+      },
+    }
+
+    const workflowDraft: Tab = {
+      type: "draft",
+      draftID: "work-workflow-draft",
+      server,
+      directory: "/work-project",
+      mode: "work",
+      work: {
+        source: "workflow",
+        workflowID: "weekly-report",
+        workflowRelativePath: "workflows/weekly.md",
+        workflowRevision: rev,
+        recommendedAgent: "meta",
+        requiredWorkflow: true,
+        linkedAssets: [{ kind: "workflow", relativePath: "workflows/weekly.md", revision: rev }],
+      },
+    }
+
+    const encoded = JSON.parse(JSON.stringify(Schema.encodeSync(TabStorage.Tabs)([presetDraft, workflowDraft])))
+    const restored = decodeTabs(encoded)
+    expect(restored).toEqual([presetDraft, workflowDraft])
+    expect(TabStorage.isWorkDraftWorkflowBound(presetDraft.work)).toBe(false)
+    expect(TabStorage.isWorkDraftWorkflowBound(workflowDraft.work)).toBe(true)
+
+    const withInvalidKind = decodeTabs([
+      {
+        ...presetDraft,
+        work: {
+          ...presetDraft.work,
+          linkedAssets: [
+            ...(presetDraft.work?.linkedAssets ?? []),
+            { kind: "plugin", relativePath: "plugin.ts", revision: rev },
+            { kind: "custom-profile", relativePath: "profile.yaml", revision: rev },
+          ],
+        },
+      },
+    ])
+    expect(withInvalidKind[0]?.type === "draft" ? withInvalidKind[0].work?.linkedAssets : []).toEqual(
+      presetDraft.work?.linkedAssets,
+    )
+  })
+
   test("defaults only an omitted draft mode to coding", () => {
     const draft = { type: "draft" as const, draftID: "legacy-mode", server, directory: "/project" }
     const restored = decodeTabs([draft])[0]

@@ -53,6 +53,7 @@ import { PathIdentityGroup } from "./groups/path-identity.js"
 import { GrantGroup } from "./groups/grant.js"
 import { AgentTaskGroup } from "./groups/agent-task.js"
 import { WorkArtifactGroup } from "./groups/work-artifact.js"
+import { WorkPresetGroup } from "./groups/work-preset.js"
 import { ControlPlaneGroup } from "./groups/control-plane.js"
 import { ControlGroup } from "./groups/control.js"
 import { SyncGroup } from "./groups/sync.js"
@@ -152,6 +153,7 @@ type ApiGroups<
   | typeof ImportParserGroup
   | typeof AgentTaskGroup
   | typeof WorkArtifactGroup
+  | typeof WorkPresetGroup
   | typeof ControlPlaneGroup
   | typeof ControlGroup
   | typeof SyncGroup
@@ -280,6 +282,7 @@ const makeApiFromGroup = <
     .add(ImportParserGroup)
     .add(AgentTaskGroup)
     .add(WorkArtifactGroup)
+    .add(WorkPresetGroup)
     .add(ControlPlaneGroup)
     .add(ControlGroup)
     .add(SyncGroup)

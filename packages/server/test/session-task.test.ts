@@ -685,17 +685,57 @@ it.live("MC09 cache diagnostics read retained step usage after Session fencing",
   }),
 )
 
+const insertWorkCandidate = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  sessionID: Session.ID,
+  seq: number,
+  text: string,
+) {
+  const messageID = SessionMessage.ID.create()
+  const encoded = Schema.encodeSync(SessionMessage.Info)({
+    id: messageID,
+    type: "assistant",
+    agent: Agent.ID.make("work-orchestrator"),
+    model: { id: Model.ID.make("fixture"), providerID: Provider.ID.make("fixture") },
+    content: [{ type: "text", text }],
+    time: { created: DateTime.makeUnsafe(seq * 10), completed: DateTime.makeUnsafe(seq * 10 + 1) },
+  })
+  const { id, type, ...data } = encoded
+  yield* db
+    .insert(SessionMessageTable)
+    .values({
+      id: SessionMessage.ID.make(id),
+      session_id: sessionID,
+      seq,
+      type,
+      time_created: seq * 10,
+      time_updated: seq * 10 + 1,
+      data,
+    })
+    .run()
+    .pipe(Effect.orDie)
+  return {
+    messageID,
+    digest: WorkflowAsset.Revision.make(Hash.sha256(Buffer.from(text))),
+  }
+})
+
 it.live("MC09 artifact apply shares its Location snapshot and reads back the actual file", () =>
   Effect.gen(function* () {
     const directory = (yield* tmpdirScoped()).path
     const other = (yield* tmpdirScoped()).path
     const test = yield* boot(directory)
     const sessionID = yield* test.session
+    const db = Context.get(test.context, Database.Service).db
+    const first = yield* insertWorkCandidate(db, sessionID, 1, "# First saved brief\n")
+    const second = yield* insertWorkCandidate(db, sessionID, 2, "# Revised saved brief\n")
     const body = {
+      messageID: first.messageID,
+      expectedContentDigest: first.digest,
       title: "Release brief 中文",
       relativePath: "reports/brief.md",
-      content: "# First saved brief\n",
       overwrite: false,
+      clientIntentID: "intent-mc09-1",
     }
     const root = `/session/${sessionID}/work-artifact/apply`
     const applied = yield* test.request(root, { body })
@@ -707,12 +747,24 @@ it.live("MC09 artifact apply shares its Location snapshot and reads back the act
     expect((yield* Context.get(context, WorkArtifact.Service).get(sessionID))?.artifact.id).toBe(record.id)
     expect(
       yield* Effect.promise(() => test.client.file.read({ location: { directory }, path: record.relativePath })),
-    ).toEqual(new TextEncoder().encode(body.content))
-    expect((yield* test.request(root, { body })).status).toBe(409)
+    ).toEqual(new TextEncoder().encode("# First saved brief\n"))
+    expect((yield* test.request(root, { body: { ...body, clientIntentID: "intent-mc09-conflict" } })).status).toBe(409)
     expect((yield* test.request(root, { directory: other, body: { ...body, overwrite: true } })).status).toBe(409)
-    expect((yield* test.request(root, { body: { ...body, relativePath: "../escape.md" } })).status).toBe(400)
+    expect(
+      (yield* test.request(root, {
+        body: { ...body, relativePath: "../escape.md", clientIntentID: "intent-mc09-escape" },
+      })).status,
+    ).toBe(400)
     const overwritten = yield* test.request(root, {
-      body: { ...body, content: "# Revised saved brief\n", overwrite: true },
+      body: {
+        messageID: second.messageID,
+        expectedContentDigest: second.digest,
+        title: body.title,
+        relativePath: body.relativePath,
+        overwrite: true,
+        expectedFileDigest: record.fileDigest,
+        clientIntentID: "intent-mc09-2",
+      },
     })
     expect(overwritten.status).toBe(200)
     const next = Schema.decodeUnknownSync(WorkArtifact.ArtifactRecord)(yield* Effect.promise(() => overwritten.json()))
@@ -749,12 +801,13 @@ it.live("MP04 artifact HTTP apply records the exact producer after the Location 
     const bus = Context.get(test.context, Bus.Service)
     const db = Context.get(test.context, Database.Service).db
     const content = "# Verified generated artifact\n"
+    const candidate = yield* insertWorkCandidate(db, root.id, 1, content)
     const condition = Schema.decodeUnknownSync(ArtifactCondition)({
       id: "artifact",
       kind: "artifact",
       sessionID: root.id,
       artifactID: "pending-artifact",
-      revision: WorkflowAsset.Revision.make(Hash.sha256(content)),
+      revision: candidate.digest,
       relativePath: "result.md",
     })
     const acceptance = SessionGoal.Condition.make({
@@ -790,10 +843,12 @@ it.live("MP04 artifact HTTP apply records the exact producer after the Location 
     yield* Effect.addFinalizer(() => unsubscribe)
     const response = yield* test.request(`/session/${root.id}/work-artifact/apply`, {
       body: {
+        messageID: candidate.messageID,
+        expectedContentDigest: candidate.digest,
         title: "Applied result",
         relativePath: "result.md",
-        content,
         overwrite: false,
+        clientIntentID: "intent-mp04-1",
       },
     })
     expect({ status: response.status, body: yield* Effect.promise(() => response.clone().text()) }).toMatchObject({
@@ -823,14 +878,14 @@ it.live("MP04 artifact HTTP apply records the exact producer after the Location 
       producer: {
         sessionID: root.id,
         artifactID: artifact.id,
-        revision: Hash.sha256(content),
+        revision: candidate.digest,
         relativePath: artifact.relativePath,
       },
     })
     expect(goal.satisfiedConditionIDs).toEqual(["artifact"])
     expect(yield* Context.get(context, WorkArtifact.Service).get(root.id)).toMatchObject({
       artifact: { id: artifact.id, sessionID: root.id, relativePath: artifact.relativePath },
-      revision: Hash.sha256(content),
+      revision: candidate.digest,
     })
     expect(
       yield* Effect.promise(() => test.client.file.read({ location: { directory }, path: artifact.relativePath })),
@@ -840,10 +895,12 @@ it.live("MP04 artifact HTTP apply records the exact producer after the Location 
       (yield* test.request(`/session/${root.id}/work-artifact/apply`, {
         directory: other,
         body: {
+          messageID: candidate.messageID,
+          expectedContentDigest: candidate.digest,
           title: "Wrong location",
           relativePath: "result.md",
-          content,
           overwrite: false,
+          clientIntentID: "intent-mp04-wrong-loc",
         },
       })).status,
     ).toBe(409)

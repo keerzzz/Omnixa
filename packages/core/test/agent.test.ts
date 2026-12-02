@@ -342,6 +342,7 @@ describe("Agent", () => {
         "meta",
         "summary",
         "title",
+        "work-orchestrator",
       ])
       expect((yield* agent.get(Agent.defaultID))?.system).toBeUndefined()
       const permissions = (yield* agent.get(Agent.defaultID))?.permissions ?? []

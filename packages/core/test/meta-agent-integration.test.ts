@@ -2113,6 +2113,202 @@ effectTest.live(
     }),
 )
 
+effectTest.live("WK15 typed Work selection admits one Workflow with the exact Task and result sources", () =>
+  Effect.gen(function* () {
+    const fixture = yield* metaSetup(undefined, undefined, undefined, undefined, undefined, undefined, "work")
+    const directory = fixture.root.location.directory
+    const workflow = JSON.stringify({
+      kind: "workflow",
+      name: "wk15-selected",
+      description: "Published Work review",
+      version: "1",
+      steps: [{ id: "A", name: "A", agent: "wk15-worker", input: { prompt: "Selected published input" } }],
+    })
+    const agent =
+      "---\nkind: agent\nname: wk15-worker\ndescription: Review worker\nconfig: |\n  model: meta-keeper/keeper-worker\n  mode: subagent\n---\nReview work.\n"
+    yield* Effect.promise(() => Bun.write(`${directory}/.omnixa/agents/wk15-worker.md`, agent))
+    yield* Effect.promise(() => Bun.write(`${directory}/.omnixa/workflows/wk15.yaml`, workflow))
+    yield* fixture.sessions.setPermissions({
+      sessionID: fixture.root.id,
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    })
+
+    const selected = new Composition.WorkflowRef({
+      kind: "workflow",
+      relativePath: "wk15.yaml",
+      revision: Composition.Revision.make(createHash("sha256").update(workflow).digest("hex")),
+    })
+    const input = {
+      description: "Run selected workflow",
+      prompt: "Use published inputs",
+      workflow: {
+        source: "temporary",
+        agents: [
+          { kind: "agent", relativePath: "wk15-worker.md", revision: createHash("sha256").update(agent).digest("hex") },
+        ],
+        workflow: selected,
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+      },
+    }
+    yield* fixture.llm.push(
+      TestLLM.tool("wk15-wrong", TaskTool.name, {
+        ...input,
+        workflow: { ...input.workflow, workflow: { ...selected, revision: "b".repeat(64) } },
+      }),
+      TestLLM.tool("wk15-right", TaskTool.name, input),
+      TestLLM.text("Bound step result: actual output", "wk15-child"),
+      TestLLM.tool("wk15-duplicate", TaskTool.name, input),
+      TestLLM.text("Work result received", "wk15-parent"),
+    )
+    yield* fixture.sessions.prompt({
+      sessionID: fixture.root.id,
+      text: "Run my selection",
+      workWorkflow: { kind: "run", workflow: selected },
+    })
+    yield* awaitWithTimeout(fixture.runs.awaitIdle(fixture.root.id), "WK15 selection did not settle", "10 seconds")
+    const wrong = yield* mc07Result(fixture, "wk15-wrong")
+    expect(wrong.tool.state).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("workflow_task_does_not_match_selected_request") },
+    })
+    const result = yield* mc07Result(fixture, "wk15-right")
+    expect(result.tool.state).toMatchObject({
+      status: "completed",
+      content: [{ type: "text", text: expect.stringContaining("Bound step result: actual output") }],
+    })
+    const duplicate = yield* mc07Result(fixture, "wk15-duplicate")
+    expect(duplicate.tool.state.status).toBe("error")
+    const database = yield* Database.Service
+    const records = yield* database.db.select().from(WorkflowRunTable).all()
+    expect(records).toHaveLength(1)
+    const run = yield* WorkflowRun.Service.use((runs) => runs.getBySession(fixture.root.id))
+    expect(run).toMatchObject({
+      workflowRevision: selected.revision,
+      status: "completed",
+      source: { type: "tool", messageID: result.assistant.id, id: "wk15-right" },
+    })
+    if (!run) throw new Error("WK15 run is missing")
+    const steps = yield* WorkflowRun.Service.use((runs) => runs.getSteps(run.id))
+    expect(steps).toHaveLength(1)
+    if (!steps[0]?.childSessionId) throw new Error("WK15 child is missing")
+    const child = yield* fixture.sessions.get(Session.ID.make(steps[0].childSessionId))
+    expect(child).toMatchObject({
+      parentID: fixture.root.id,
+      controller: { kind: "child", source: { kind: "workflow", runID: run.id, stepRunID: steps[0].id } },
+    })
+  }),
+)
+
+effectTest.live("WK15 bound Work workflow executes adopted v1 after disk changes to v2 and rejects v2 requests", () =>
+  Effect.gen(function* () {
+    const fixture = yield* metaSetup(undefined, undefined, undefined, undefined, undefined, undefined, "work")
+    const directory = fixture.root.location.directory
+    const agent =
+      "---\nkind: agent\nname: wk15-bound-worker\ndescription: Bound review worker\nconfig: |\n  model: meta-keeper/keeper-worker\n  mode: subagent\n---\nBound worker.\n"
+    const workflowV1 = JSON.stringify({
+      kind: "workflow",
+      name: "wk15-bound",
+      description: "Bound workflow v1",
+      version: "1",
+      steps: [
+        { id: "A", name: "Draft result", agent: "wk15-bound-worker", input: { prompt: "WK11_WORKFLOW_INPUT_V1" } },
+      ],
+    })
+    const workflowV2 = JSON.stringify({
+      kind: "workflow",
+      name: "wk15-bound",
+      description: "Bound workflow v2",
+      version: "2",
+      steps: [
+        { id: "A", name: "Draft result", agent: "wk15-bound-worker", input: { prompt: "WK11_WORKFLOW_INPUT_V2" } },
+      ],
+    })
+    yield* Effect.promise(() => Bun.write(`${directory}/.omnixa/agents/wk15-bound-worker.md`, agent))
+    yield* Effect.promise(() => Bun.write(`${directory}/.omnixa/workflows/wk15-bound.yaml`, workflowV1))
+
+    const refV1 = new Composition.WorkflowRef({
+      kind: "workflow",
+      relativePath: "wk15-bound.yaml",
+      revision: Composition.Revision.make(createHash("sha256").update(workflowV1).digest("hex")),
+    })
+    const refV2 = new Composition.WorkflowRef({
+      kind: "workflow",
+      relativePath: "wk15-bound.yaml",
+      revision: Composition.Revision.make(createHash("sha256").update(workflowV2).digest("hex")),
+    })
+    const boundSession = yield* fixture.sessions.create({
+      mode: "work",
+      title: "Bound Work Workflow session",
+      location: fixture.root.location,
+      model: fixture.root.model,
+      agent: Agent.ID.make("meta"),
+      workAdoption: { source: "workflow", workflow: refV1 },
+    })
+    yield* fixture.sessions.setPermissions({
+      sessionID: boundSession.id,
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    })
+
+    // Overwrite disk workflow to v2 after adoption.
+    yield* Effect.promise(() => Bun.write(`${directory}/.omnixa/workflows/wk15-bound.yaml`, workflowV2))
+
+    // Requesting v2 against a v1-bound session must be rejected cleanly.
+    const rejectedV2 = yield* fixture.sessions
+      .prompt({
+        sessionID: boundSession.id,
+        text: "Try v2 on v1 bound session",
+        workWorkflow: { kind: "run", workflow: refV2 },
+        resume: false,
+      })
+      .pipe(Effect.flip)
+    expect(rejectedV2._tag).toBe("Session.WorkWorkflowError")
+
+    const agentRevision = createHash("sha256").update(agent).digest("hex")
+    const boundInput = {
+      description: "Run adopted workflow",
+      prompt: "Use published workflow step inputs.",
+      workflow: {
+        source: "temporary",
+        agents: [{ kind: "agent", relativePath: "wk15-bound-worker.md", revision: agentRevision }],
+        workflow: refV1,
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+      },
+    }
+    yield* fixture.llm.push(
+      TestLLM.tool("wk15-bound-run", TaskTool.name, boundInput),
+      TestLLM.text("Bound v1 step completed", "wk15-bound-child"),
+      TestLLM.text("Parent bound result ready", "wk15-bound-parent"),
+    )
+
+    yield* fixture.sessions.prompt({
+      sessionID: boundSession.id,
+      text: "Run originally adopted v1",
+      workWorkflow: { kind: "run", workflow: refV1 },
+    })
+    yield* awaitWithTimeout(fixture.runs.awaitIdle(boundSession.id), "WK15 bound v1 run did not settle", "10 seconds")
+
+    const boundMsgs = yield* fixture.sessions.messages({ sessionID: boundSession.id })
+    expect(JSON.stringify(boundMsgs)).toContain("wk15-bound-run")
+    const toolResult = yield* mc07Result({ ...fixture, root: boundSession }, "wk15-bound-run")
+    expect(toolResult.tool.state).toMatchObject({ status: "completed" })
+
+    const run = yield* WorkflowRun.Service.use((runs) => runs.getBySession(boundSession.id))
+    expect(run).toMatchObject({ workflowRevision: refV1.revision, status: "completed" })
+    if (!run) throw new Error("Expected bound workflow run")
+    const steps = yield* WorkflowRun.Service.use((runs) => runs.getSteps(run.id))
+    expect(steps).toHaveLength(1)
+    const step = steps[0]
+    if (!step?.childSessionId) throw new Error("Expected bound workflow child step")
+    const childMessages = yield* fixture.sessions.messages({ sessionID: Session.ID.make(step.childSessionId) })
+    expect(JSON.stringify(childMessages)).toContain("WK11_WORKFLOW_INPUT_V1")
+    expect(JSON.stringify(childMessages)).not.toContain("WK11_WORKFLOW_INPUT_V2")
+  }),
+)
+
 effectTest.live("MC08 W2 ordinary Work Meta consumes a frozen Workflow through its real Task result", () =>
   Effect.gen(function* () {
     const fixture = yield* metaSetup(undefined, undefined, undefined, undefined, undefined, undefined, "work")

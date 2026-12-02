@@ -147,7 +147,8 @@ export function availableForDelegation(
   )
 }
 
-export function ordinaryModes(agent: Pick<Info, "originKind">) {
+export function ordinaryModes(agent: Pick<Info, "id" | "originKind">) {
+  if (agent.id === "work-orchestrator") return ["work"] as ProductMode.ID[]
   return ProductMode.ID.literals.filter((mode) => mode === "custom" || agent.originKind !== "user")
 }
 

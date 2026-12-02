@@ -148,6 +148,9 @@ const artifactOf = (revision: WorkflowAsset.Revision): WorkArtifact.ArtifactSnap
   artifact: Schema.decodeUnknownSync(WorkArtifact.ArtifactRecord)({
     id: "art_identity_fixture",
     sessionID: "ses_identity_fixture",
+    messageID: "msg_identity_fixture",
+    contentDigest: revision,
+    fileDigest: revision,
     kind: "document",
     title: "Identity artifact",
     mediaType: "text/markdown",

@@ -13,6 +13,7 @@ import { useLocal } from "@/providers/models/selection"
 import { useData, useServer } from "@/runtime/server/current"
 import { type ServerSDK, useServerSDK } from "@/runtime/server/client"
 import { useTabs } from "@/shell/tabs/tabs"
+import { isWorkDraftWorkflowBound, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { createWorktree } from "@/workspaces/create"
 import { showToast } from "@/shell/notifications/toast"
@@ -52,7 +53,32 @@ export function createNewSessionComposerAdapter(props: {
   onCleanup(() => {
     disposed = true
   })
-  const controls = createComposerControls({ model })
+  const baseControls = createComposerControls({ model })
+
+  const controls = () => {
+    const value = baseControls()
+
+    if (props.mode() !== "work" || !isWorkDraftWorkflowBound(tabs.draft(props.draftID).work)) return value
+
+    return {
+      ...value,
+      agents: {
+        ...value.agents,
+        locked: true,
+        select: (name: string | undefined) => {
+          if (name && name !== "meta") {
+            showToast({
+              title: language.t("newSession.work.workflowLockedAgent"),
+            })
+
+            return
+          }
+
+          value.agents.select(name)
+        },
+      },
+    }
+  }
 
   const adapter: NewSessionComposerAdapter = {
     kind: "new-session",
@@ -77,15 +103,19 @@ export function createNewSessionComposerAdapter(props: {
       const attempt = ++generation
       const draftID = props.draftID
       const owner = serverSDK.api
-      const draftLocation = tabs.draft(draftID).location
+      const draft = tabs.draft(draftID)
+      const draftLocation = draft.location
       const savedLocation = draftLocation ? { ...draftLocation } : undefined
+      const workDraft = mode === "work" ? draft.work : undefined
+      const workflowLocked = mode === "work" && isWorkDraftWorkflowBound(workDraft)
+      const effectiveAgent = workflowLocked ? "meta" : selection.agent
       const currentDirectory = location().directory
 
       const projectDirectory =
         data.location.info({ directory: currentDirectory })?.project.canonical ?? currentDirectory
 
-      const worktree = props.worktree()
-      const branch = props.branch()
+      const worktree = workDraft ? "main" : props.worktree()
+      const branch = workDraft ? undefined : props.branch()
       const mcp = props.mcp.capture()
       const id = Session.ID.create()
 
@@ -144,10 +174,13 @@ export function createNewSessionComposerAdapter(props: {
         return
       }
 
+      const workPayload = buildWorkSessionCreatePayload(workDraft)
+
       const created = data.session.create({
         id,
         mode,
-        agent: selection.agent,
+        ...(workPayload ?? {}),
+        agent: effectiveAgent,
         executorPreference: selection.executorPreference,
         model: toSelection(selection.model, selection.variant),
         location: savedLocation ?? { directory: sessionDirectory },
@@ -203,7 +236,7 @@ export function createNewSessionComposerAdapter(props: {
 
         if (!pending) tabs.updateDraft(draftID, { worktree: undefined, branch: undefined })
         local.session.promote(sessionDirectory, created.id, {
-          agent: selection.agent,
+          agent: effectiveAgent,
           model: selection.model,
           variant: selection.variant ?? null,
           choices: model.remembered(),
@@ -344,6 +377,66 @@ async function resolveSessionDirectory(input: {
       description: errorMessage(input.language, error),
     })
   })
+}
+
+function buildWorkSessionCreatePayload(work: WorkDraft | undefined) {
+  if (!work) return undefined
+
+  const assets = (work.linkedAssets ?? []).map(toApiAssetRef)
+
+  if (work.source === "preset" && work.presetID) {
+    return {
+      ...(work.category ? { presetCategoryId: work.category } : {}),
+      workAdoption: {
+        source: "preset" as const,
+        presetID: work.presetID,
+        ...(work.presetRevision ? { presetRevision: work.presetRevision } : {}),
+        ...(work.output ? { output: work.output } : {}),
+        ...(work.linkedAssets ? { linkedAssets: assets } : {}),
+      },
+      ...(assets.length > 0 ? { linkedAssets: assets } : {}),
+    }
+  }
+
+  if (work.source === "workflow" && work.workflowRelativePath && work.workflowRevision) {
+    const workflowPath = work.workflowRelativePath
+    const extraAssets = assets.filter((item) => !(item.kind === "workflow" && item.relativePath === workflowPath))
+
+    return {
+      ...(work.category ? { presetCategoryId: work.category } : {}),
+      workAdoption: {
+        source: "workflow" as const,
+        workflow: {
+          kind: "workflow" as const,
+          relativePath: workflowPath,
+          revision: work.workflowRevision,
+        },
+        ...(work.output ? { output: work.output } : {}),
+        ...(extraAssets.length > 0 ? { linkedAssets: extraAssets } : {}),
+      },
+      ...(extraAssets.length > 0 ? { linkedAssets: extraAssets } : {}),
+    }
+  }
+
+  return {
+    ...(work.category ? { presetCategoryId: work.category } : {}),
+    workAdoption: {
+      source: "ad-hoc" as const,
+      ...(work.output ? { output: work.output } : {}),
+      ...(assets.length > 0 ? { linkedAssets: assets } : {}),
+    },
+    ...(assets.length > 0 ? { linkedAssets: assets } : {}),
+  }
+}
+
+function toApiAssetRef(ref: WorkDraftLinkedAsset) {
+  if (ref.kind === "prompt" || ref.kind === "skill" || ref.kind === "command") {
+    return ref.target
+      ? { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision, target: ref.target }
+      : { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision }
+  }
+
+  return { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision }
 }
 
 function errorMessage(language: ReturnType<typeof useLanguage>, cause: unknown) {

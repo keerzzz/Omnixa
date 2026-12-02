@@ -2,14 +2,16 @@ export * as SessionCommand from "./command.js"
 
 import type { PromptInput } from "@omnixa/schema/prompt-input"
 import type { SessionInbox } from "@omnixa/schema/session-inbox"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { Command } from "../command.js"
 import { CompositionConsumerView } from "../composition/consumer-view.js"
+import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Session } from "../session.js"
 import { SessionComposition } from "./composition.js"
+import { SessionWorkSnapshot } from "./work-snapshot.js"
 
 export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   session: Session.Info
@@ -21,8 +23,78 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
   delivery?: SessionInbox.Delivery
 }) {
   yield* ProductModePolicy.assertRuntimeSupported(input.session.mode)
+  if (input.session.mode === "work") {
+    const dbOpt = yield* Effect.serviceOption(Database.Service)
+    const snapshot = Option.isSome(dbOpt)
+      ? yield* SessionWorkSnapshot.read(dbOpt.value.db, input.session.id)
+      : undefined
+    if (snapshot) {
+      const matches = snapshot.commands.filter(
+        (command) => command.name === input.command || command.invocation === input.command,
+      )
+      if (matches.length > 1) {
+        yield* new Command.ExecutionError({
+          command: input.command,
+          message: "Frozen command name is ambiguous",
+        })
+        return
+      }
+      if (matches.length === 1 && matches[0]) {
+        const command = matches[0]
+        if (/!`[^`]+`/.test(command.content)) {
+          yield* new Command.ExecutionError({
+            command: input.command,
+            message: "Work commands cannot interpolate shell commands",
+          })
+          return
+        }
+        const sessions = yield* Session.Service
+        yield* sessions
+          .prompt({
+            sessionID: input.session.id,
+            text: Command.interpolate(command.content, input.text),
+            files: input.files,
+            agents: input.agents,
+            skills: input.skills,
+            delivery: input.delivery ?? "steer",
+          })
+          .pipe(
+            Effect.catchTags({
+              "SessionComposition.SnapshotNotFoundError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Work command snapshot is unavailable" }),
+              "SessionComposition.SnapshotDecodeError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Work command snapshot is invalid" }),
+              "SessionComposition.DependencyMissingError": (error) =>
+                new Command.ExecutionError({
+                  command: input.command,
+                  message: `Work command dependency is unavailable: ${error.reason}`,
+                }),
+              "SessionComposition.AgentDelegationForbiddenError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Work command consumer is unavailable" }),
+              "Composition.ResolveError": () =>
+                new Command.ExecutionError({
+                  command: input.command,
+                  message: "Work command attachment is unavailable",
+                }),
+              "Session.AttachmentError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Command attachment is unavailable" }),
+              "Session.SkillNotFoundError": () =>
+                new Command.ExecutionError({
+                  command: input.command,
+                  message: "Command Skill attachment is unavailable",
+                }),
+              "Session.PromptConflictError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Command prompt admission conflicted" }),
+              "Session.WorkWorkflowError": () =>
+                new Command.ExecutionError({ command: input.command, message: "Work workflow request is invalid" }),
+            }),
+          )
+        return
+      }
+    }
+  }
   if (input.session.mode === "custom") {
-    return yield* Effect.gen(function* () {
+    yield* Effect.gen(function* () {
       const compositions = yield* SessionComposition.Service
       const selected = yield* SessionComposition.selectSessionAgent(compositions, input.session)
       const matches = CompositionConsumerView.getCommands(selected.snapshot, selected.scope).filter(
@@ -60,6 +132,7 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
         skills: input.skills,
         delivery: input.delivery ?? "steer",
       })
+      return undefined
     }).pipe(
       Effect.catchTags({
         "SessionComposition.SnapshotNotFoundError": () =>
@@ -81,8 +154,11 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
           new Command.ExecutionError({ command: input.command, message: "Command Skill attachment is unavailable" }),
         "Session.PromptConflictError": () =>
           new Command.ExecutionError({ command: input.command, message: "Command prompt admission conflicted" }),
+        "Session.WorkWorkflowError": () =>
+          new Command.ExecutionError({ command: input.command, message: "Work workflow request is invalid" }),
       }),
     )
+    return
   }
   const instances = yield* Instance.Service
   const commands = yield* Plugin.awaitActivation.pipe(Effect.andThen(Command.Service), instances.provide(input.session))

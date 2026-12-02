@@ -1,12 +1,81 @@
 export * as TabStorage from "./schema"
 
 import { Schema, SchemaGetter } from "effect"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Location } from "@omnixa/schema/location"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { ServerKey } from "@/runtime/server/persistence"
 import { Persistence } from "@/runtime/persistence/schema"
 
 export { ServerKey }
+
+const WorkDraftTarget = Persistence.struct({
+  scope: AssetPlacement.Scope,
+  root: Schema.String,
+})
+
+export const WorkDraftLinkedAsset = Schema.Union([
+  Persistence.struct({ kind: Schema.Literal("agent"), relativePath: Schema.String, revision: Schema.String }),
+  Persistence.struct({
+    kind: Schema.Literal("prompt"),
+    relativePath: Schema.String,
+    revision: Schema.String,
+    target: Persistence.optional(WorkDraftTarget),
+  }),
+  Persistence.struct({
+    kind: Schema.Literal("skill"),
+    relativePath: Schema.String,
+    revision: Schema.String,
+    target: Persistence.optional(WorkDraftTarget),
+  }),
+  Persistence.struct({ kind: Schema.Literal("workflow"), relativePath: Schema.String, revision: Schema.String }),
+  Persistence.struct({
+    kind: Schema.Literal("command"),
+    relativePath: Schema.String,
+    revision: Schema.String,
+    target: Persistence.optional(WorkDraftTarget),
+  }),
+  Persistence.struct({ kind: Schema.Literal("mcp"), relativePath: Schema.String, revision: Schema.String }),
+])
+
+export const WorkDraftOutput = Persistence.struct({
+  outputType: WorkPreset.OutputType,
+  artifact: Persistence.struct({
+    title: Schema.String,
+    filename: Schema.String,
+    relativeDir: Persistence.optional(Schema.String),
+  }),
+})
+
+export const WorkDraft = Persistence.struct({
+  source: Schema.Literals(["preset", "workflow", "ad-hoc"]),
+  presetID: Persistence.optional(Schema.String),
+  presetRevision: Persistence.optional(Schema.String),
+  presetTitle: Persistence.optional(Schema.String),
+  category: Persistence.optional(WorkPreset.Category),
+  recommendedAgent: Persistence.optional(WorkPreset.RecommendedAgent),
+  requireReview: Persistence.optional(Schema.Boolean),
+  output: Persistence.optional(WorkDraftOutput),
+  workflowID: Persistence.optional(Schema.String),
+  workflowRelativePath: Persistence.optional(Schema.String),
+  workflowRevision: Persistence.optional(Schema.String),
+  requiredWorkflow: Persistence.optional(Schema.Boolean),
+  linkedAssets: Persistence.optional(Persistence.array(WorkDraftLinkedAsset)),
+})
+
+export type WorkDraft = typeof WorkDraft.Type
+
+export type WorkDraftLinkedAsset = typeof WorkDraftLinkedAsset.Type
+
+/** Whether a Work draft binds a formal workflow and must lock to the Meta orchestrator. */
+export function isWorkDraftWorkflowBound(work: WorkDraft | undefined) {
+  if (!work) return false
+
+  if (work.source === "workflow" || work.requiredWorkflow) return true
+
+  return work.linkedAssets?.some((asset) => asset.kind === "workflow") ?? false
+}
 
 export const Session = Persistence.struct({
   type: Schema.Literal("session"),
@@ -28,6 +97,7 @@ export const Draft = Persistence.struct({
   worktree: Persistence.optional(Schema.String),
   branch: Persistence.optional(Schema.String),
   mcp: Persistence.optional(Persistence.struct({ target: Schema.String, states: Persistence.record(Schema.Boolean) })),
+  work: Persistence.optional(WorkDraft),
 })
 
 const SessionCodec = Session.pipe(

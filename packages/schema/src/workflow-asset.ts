@@ -146,15 +146,6 @@ export class StepRunInfo extends Schema.Class<StepRunInfo>("WorkflowAsset.StepRu
   }).annotate({ identifier: "WorkflowAsset.StepRunInfo" }),
 ) {}
 
-export class WorkflowStatusResponse extends Schema.Class<WorkflowStatusResponse>(
-  "WorkflowAsset.WorkflowStatusResponse",
-)(
-  Schema.Struct({
-    run: optional(WorkflowRunInfo),
-    steps: Schema.Array(StepRunInfo),
-  }).annotate({ identifier: "WorkflowAsset.WorkflowStatusResponse" }),
-) {}
-
 // Graph and execution bounds are part of the persisted workflow contract.
 export const MAX_STEPS = 64
 export const MAX_PARALLEL = 8
@@ -198,6 +189,23 @@ export class StepDef extends Schema.Class<StepDef>("WorkflowAsset.StepDef")({
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(MAX_TIMEOUT_SECONDS)),
   ),
 }) {}
+
+const AdoptedWorkflow = Schema.Struct({
+  name: Schema.String,
+  relativePath: Schema.String,
+  revision: Revision,
+  steps: Schema.Array(Schema.Struct({ id: StepDef.fields.id, name: StepDef.fields.name, agent: StepDef.fields.agent })),
+}).annotate({ identifier: "WorkflowAsset.AdoptedWorkflow" })
+
+export class WorkflowStatusResponse extends Schema.Class<WorkflowStatusResponse>(
+  "WorkflowAsset.WorkflowStatusResponse",
+)(
+  Schema.Struct({
+    run: optional(WorkflowRunInfo),
+    steps: Schema.Array(StepRunInfo),
+    adoptedWorkflow: optional(AdoptedWorkflow),
+  }).annotate({ identifier: "WorkflowAsset.WorkflowStatusResponse" }),
+) {}
 
 export class Summary extends Schema.Class<Summary>("WorkflowAsset.Summary")({
   kind: Schema.Literal("workflow"),

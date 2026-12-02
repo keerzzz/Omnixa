@@ -14,6 +14,9 @@ import type { Money } from "@omnixa/schema/money"
 import type { Model } from "@omnixa/schema/model"
 import type { DateTime } from "effect"
 import type { MetaAgent } from "@omnixa/schema/meta-agent"
+import type { WorkPreset } from "@omnixa/schema/work-preset"
+import type { WorkContract } from "@omnixa/schema/work-contract"
+import type { Composition } from "@omnixa/schema/composition"
 import type { SessionMessage } from "@omnixa/schema/session-message"
 import type { Event } from "@omnixa/schema/event"
 import type { FileAttachment } from "@omnixa/schema/prompt"
@@ -57,13 +60,14 @@ import type { AgentAsset } from "@omnixa/schema/agent-asset"
 import type { PluginAsset } from "@omnixa/schema/plugin-asset"
 import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import type { CustomProfile } from "@omnixa/schema/custom-profile"
-import type { Composition } from "@omnixa/schema/composition"
 import type { PersonalMemory } from "@omnixa/schema/personal-memory"
 import type { KBNote } from "@omnixa/schema/kb-note"
 import type { Notebook } from "@omnixa/schema/notebook"
 import type { Schedule } from "@omnixa/schema/schedule"
 import type { ImportParser } from "@omnixa/schema/import-parser"
 import type { SessionTask } from "@omnixa/schema/session-task"
+import type { WorkArtifact } from "@omnixa/schema/work-artifact"
+import type { WorkReview } from "@omnixa/schema/work-review"
 import type { Question } from "@omnixa/schema/question"
 import type { DelegationID } from "@omnixa/schema/delegation-id"
 import type { Delegation } from "@omnixa/schema/delegation"
@@ -305,6 +309,19 @@ export type SessionCreateInput = {
   readonly permissions?: Permission.Ruleset | undefined
   readonly control?: "meta" | undefined
   readonly executorPreference?: MetaAgent.ExecutorPreference | undefined
+  readonly presetCategoryId?: WorkPreset.Category | undefined
+  readonly workContract?: WorkContract.Snapshot | undefined
+  readonly workAdoption?: WorkContract.AdoptionInput | undefined
+  readonly linkedAssets?:
+    | ReadonlyArray<
+        | Composition.AgentRef
+        | Composition.PromptRef
+        | Composition.SkillRef
+        | Composition.WorkflowRef
+        | Composition.CommandRef
+        | Composition.McpRef
+      >
+    | undefined
 }
 export type SessionCreateOutput = Session.Info
 export type SessionCreateOperation<E = never> = (input?: SessionCreateInput) => Effect.Effect<SessionCreateOutput, E>
@@ -349,6 +366,7 @@ export type SessionCreateConsultationInput = {
     readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
     readonly agents?: ReadonlyArray<AgentAttachment> | undefined
     readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+    readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
     readonly metadata?: { readonly [x: string]: unknown } | undefined
     readonly delivery?: SessionInbox.Delivery | undefined
   }
@@ -462,6 +480,7 @@ export type SessionPromptInput = {
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+  readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
@@ -476,6 +495,7 @@ export type SessionCommandInput = {
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
+  readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
 }
 export type SessionCommandOutput = void
@@ -3073,32 +3093,119 @@ export interface AgentTaskApi<E = never> {
   readonly list: AgentTaskListOperation<E>
 }
 
+export type WorkArtifactStatusInput = {
+  readonly sessionID: Session.ID
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+}
+export type WorkArtifactStatusOutput = WorkArtifact.StatusResult
+export type WorkArtifactStatusOperation<E = never> = (
+  input: WorkArtifactStatusInput,
+) => Effect.Effect<WorkArtifactStatusOutput, E>
+
 export type WorkArtifactApplyInput = {
   readonly sessionID: Session.ID
   readonly directory?: string | undefined
   readonly workspace?: string | undefined
+  readonly messageID: SessionMessage.ID
+  readonly expectedContentDigest: WorkflowAsset.Revision
   readonly title: string
   readonly relativePath: string
-  readonly content: string
   readonly overwrite: boolean
+  readonly expectedFileDigest?: WorkflowAsset.Revision | undefined
+  readonly expectedReviewRevision?: WorkflowAsset.Revision | undefined
+  readonly clientIntentID: string
 }
-export type WorkArtifactApplyOutput = {
-  readonly id: string
-  readonly sessionID: Session.ID
-  readonly kind: "document"
-  readonly title: string
-  readonly mediaType: "text/markdown"
-  readonly relativePath: string
-  readonly status: "available" | "missing"
-  readonly createdAt: number
-  readonly updatedAt: number
-}
+export type WorkArtifactApplyOutput = WorkArtifact.ArtifactRecord
 export type WorkArtifactApplyOperation<E = never> = (
   input: WorkArtifactApplyInput,
 ) => Effect.Effect<WorkArtifactApplyOutput, E>
 
+export type WorkArtifactReviewInput = {
+  readonly sessionID: Session.ID
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly action: WorkReview.Action
+  readonly messageID?: SessionMessage.ID | undefined
+  readonly expectedCandidateDigest?: WorkflowAsset.Revision | undefined
+}
+export type WorkArtifactReviewOutput = WorkReview.Review
+export type WorkArtifactReviewOperation<E = never> = (
+  input: WorkArtifactReviewInput,
+) => Effect.Effect<WorkArtifactReviewOutput, E>
+
 export interface WorkArtifactApi<E = never> {
+  readonly status: WorkArtifactStatusOperation<E>
   readonly apply: WorkArtifactApplyOperation<E>
+  readonly review: WorkArtifactReviewOperation<E>
+}
+
+export type WorkPresetListInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly category?: WorkPreset.Category | undefined
+  readonly search?: string | undefined
+}
+export type WorkPresetListOutput = WorkPreset.ListResult
+export type WorkPresetListOperation<E = never> = (input?: WorkPresetListInput) => Effect.Effect<WorkPresetListOutput, E>
+
+export type WorkPresetContentInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly id?: string | undefined
+  readonly scope?: AssetPlacement.Scope | undefined
+  readonly path?: string | undefined
+}
+export type WorkPresetContentOutput = WorkPreset.Preset
+export type WorkPresetContentOperation<E = never> = (
+  input?: WorkPresetContentInput,
+) => Effect.Effect<WorkPresetContentOutput, E>
+
+export type WorkPresetApplyInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly scope: AssetPlacement.Scope
+  readonly relativePath?: string | undefined
+  readonly candidate: WorkPreset.Candidate
+  readonly baseRevision?: WorkPreset.Revision | undefined
+  readonly overwrite: boolean
+}
+export type WorkPresetApplyOutput = WorkPreset.Preset
+export type WorkPresetApplyOperation<E = never> = (
+  input: WorkPresetApplyInput,
+) => Effect.Effect<WorkPresetApplyOutput, E>
+
+export type WorkPresetRemoveInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly scope: AssetPlacement.Scope
+  readonly relativePath: string
+  readonly baseRevision?: WorkPreset.Revision | undefined
+}
+export type WorkPresetRemoveOutput = void
+export type WorkPresetRemoveOperation<E = never> = (
+  input: WorkPresetRemoveInput,
+) => Effect.Effect<WorkPresetRemoveOutput, E>
+
+export type WorkPresetPreferencesInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly id: string
+  readonly scope?: "global" | "location" | undefined
+  readonly pinned?: boolean | undefined
+  readonly enabled?: boolean | undefined
+}
+export type WorkPresetPreferencesOutput = WorkPreset.Preset
+export type WorkPresetPreferencesOperation<E = never> = (
+  input: WorkPresetPreferencesInput,
+) => Effect.Effect<WorkPresetPreferencesOutput, E>
+
+export interface WorkPresetApi<E = never> {
+  readonly list: WorkPresetListOperation<E>
+  readonly content: WorkPresetContentOperation<E>
+  readonly apply: WorkPresetApplyOperation<E>
+  readonly remove: WorkPresetRemoveOperation<E>
+  readonly preferences: WorkPresetPreferencesOperation<E>
 }
 
 export type ControlPlaneMoveSessionInput = {
@@ -6008,7 +6115,7 @@ export type SessionInstanceSessionInstanceSessionCreateInput = {
     | {
         readonly parentID?: Session.ID | undefined
         readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | undefined
-        readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | undefined
+        readonly presetCategoryId?: WorkPreset.Category | undefined
         readonly title?: string | undefined
         readonly agent?: string | undefined
         readonly model?:
@@ -6594,6 +6701,7 @@ export interface AppApi<E = never> {
   readonly "import-parser": ImportParserApi<E>
   readonly "agent-task": AgentTaskApi<E>
   readonly "work-artifact": WorkArtifactApi<E>
+  readonly "work-preset": WorkPresetApi<E>
   readonly controlPlane: ControlPlaneApi<E>
   readonly control: ControlApi<E>
   readonly sync: SyncApi<E>

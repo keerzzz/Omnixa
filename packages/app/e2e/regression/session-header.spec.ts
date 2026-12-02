@@ -2811,6 +2811,11 @@ test.describe("session management", () => {
       })
       await expect(workflow.getByRole("button", { name: "Cancel workflow", exact: true })).toHaveCount(0)
       expect(sourceReads).toContainEqual({ sessionID, runID: "wfr_historical_ui" })
+      // Work keeps run identifiers inside the technical details until the user opens them.
+      const runDetails = workflow.getByRole("button", { name: "Recorded run details", exact: true })
+      await expect(runDetails).toBeVisible()
+      if ((await runDetails.getAttribute("aria-expanded")) !== "true") await runDetails.click()
+      await expect(runDetails).toHaveAttribute("aria-expanded", "true")
       await workflow.getByRole("button", { name: "Open retried step", exact: true }).click()
       await expect(selectedSource.getByText("wfr_saved_root", { exact: true })).toBeVisible()
       await expect(workflow.getByRole("listitem", { name: "Step build · attempt 1", exact: true })).toHaveAttribute(
@@ -2820,6 +2825,8 @@ test.describe("session management", () => {
       expect(sourceReads).toContainEqual({ sessionID, runID: "wfr_saved_root" })
       await workflow.getByRole("button", { name: "Show current run", exact: true }).click()
       await expect(selectedSource).toHaveCount(0)
+      if ((await runDetails.getAttribute("aria-expanded")) !== "true") await runDetails.click()
+      await expect(runDetails).toHaveAttribute("aria-expanded", "true")
       await expect(workflow.getByText("wfr_ui", { exact: true })).toBeVisible()
       expect(calls).toHaveLength(2)
       await page.getByRole("button", { name: "View context usage", exact: true }).click()
@@ -3272,20 +3279,14 @@ test.describe("session management", () => {
     expect(requests).toHaveLength(1)
     expect(requests[0]).toMatchObject({
       sessionID,
-      body: { id: expect.stringMatching(/^msg_/), text: expect.any(String) },
-    })
-    const first = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, text: Schema.String }))(requests[0]?.body)
-    const argumentsText = first.text.match(/```json\n([\s\S]*?)\n```/)?.[1]
-    expect(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(argumentsText)).toEqual({
-      description: `Run ${asset.name}`,
-      prompt: `Execute the published steps of ${asset.name}.`,
-      workflow: {
-        source: "temporary",
-        agents: [{ kind: "agent", relativePath: "workers/release.md", revision: "b".repeat(64) }],
-        workflow: { kind: "workflow", relativePath: asset.relativePath, revision: asset.revision },
-        bindings: {},
-        presentation: "native",
-        requestedCapabilities: [],
+      body: {
+        id: expect.stringMatching(/^msg_/),
+        text: `Run the published workflow ${asset.name} now.`,
+        workWorkflow: {
+          kind: "run",
+          workflow: { kind: "workflow", relativePath: asset.relativePath, revision: asset.revision },
+          description: `Run ${asset.name}`,
+        },
       },
     })
     status.run = {
@@ -3337,6 +3338,14 @@ test.describe("session management", () => {
         durable: { aggregateID: status.run.id, seq: 1, version: 1 },
       },
     ])
+    // Work keeps run identifiers inside the technical details until the user opens them.
+    const openRunDetails = async () => {
+      const details = workflow.getByRole("button", { name: "Recorded run details", exact: true })
+      await expect(details).toBeVisible()
+      if ((await details.getAttribute("aria-expanded")) !== "true") await details.click()
+      await expect(details).toHaveAttribute("aria-expanded", "true")
+    }
+    await openRunDetails()
     await expect(workflow.getByText("call_actual_task", { exact: true })).toBeVisible()
     const step = workflow.getByRole("listitem", { name: "Step build · attempt 1", exact: true })
     const retry = step.getByRole("button", { name: "Retry step", exact: true })
@@ -3354,23 +3363,20 @@ test.describe("session management", () => {
     await expect(workflow.getByText("call_actual_task", { exact: true })).toBeVisible()
     expect(requests).toHaveLength(2)
 
-    const second = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String, text: Schema.String }))(
-      requests[1]?.body,
-    )
+    const [firstRequest, secondRequest] = requests
+    const second = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(secondRequest?.body)
 
-    expect(second.id).not.toBe(first.id)
-    expect(
-      Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(
-        second.text.match(/```json\n([\s\S]*?)\n```/)?.[1],
-      ),
-    ).toEqual({
-      description: "Retry build",
-      prompt: `Retry the recorded build step of ${asset.name}.`,
-      workflow_retry: {
+    expect(second.id).not.toBe(Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(firstRequest?.body).id)
+    expect(secondRequest?.sessionID).toBe(sessionID)
+    expect(requests[1]?.body).toMatchObject({
+      text: `Retry the recorded build step of ${asset.name} now.`,
+      workWorkflow: {
+        kind: "retry",
         runID: status.run.id,
         stepRunID: "swr_request_original",
         expectedRunRevision: 5,
         expectedStepRevision: 4,
+        description: "Retry build",
       },
     })
     expect(direct).toEqual([])
@@ -3387,11 +3393,85 @@ test.describe("session management", () => {
     }
     status.steps = []
     await workflow.getByRole("button", { name: "Reload workflow", exact: true }).click()
+    await openRunDetails()
     await expect(workflow.getByText("call_retry_task", { exact: true })).toBeVisible()
     await page.reload()
     await openSidePanel(page, "Workflow run")
+    await openRunDetails()
     await expect(workflow.getByText("call_retry_task", { exact: true })).toBeVisible()
     expect(requests).toHaveLength(2)
+  })
+
+  test("WK15 bound Work runs the adopted workflow after a newer publication", async ({ page }) => {
+    const sessionID = "ses_adopted_workflow"
+    const adopted = {
+      name: "Release review",
+      relativePath: "review/Release review.yaml",
+      revision: "a".repeat(64),
+      steps: [{ id: "draft", name: "Adopted first step", agent: "release-worker" }],
+    }
+    const requests: unknown[] = []
+    await openSession(page, {
+      name: "Adopted workflow",
+      sessions: [
+        {
+          id: sessionID,
+          title: "Adopted workflow",
+          mode: "work",
+          agent: "meta",
+          controller: { kind: "root", metaAgentID: "mag_adopted", rootSessionID: sessionID },
+          workContract: {
+            source: "workflow",
+            contractVersion: 1,
+            workflowID: adopted.name,
+            revision: adopted.revision,
+          },
+        },
+      ],
+      workflows: { [sessionID]: { steps: [], adoptedWorkflow: adopted } },
+      workflowAssets: [
+        {
+          ...adopted,
+          kind: "workflow",
+          description: "Published replacement",
+          revision: "b".repeat(64),
+          content: "Version 2",
+          version: "2",
+          triggers: [],
+          steps: [{ id: "draft", name: "New published step", agent: "new-worker", input: {} }],
+        },
+      ],
+      onPrompt(input) {
+        requests.push(input)
+      },
+      strictDirectory: true,
+    })
+
+    await openSidePanel(page, "Workflow run")
+    const panel = page.getByRole("region", { name: "Workflow run", exact: true })
+    await panel.getByRole("button", { name: `Adopted definition: ${adopted.name}`, exact: true }).click()
+    await expect(panel.getByText("Adopted first step", { exact: true })).toBeVisible()
+    await expect(panel.getByRole("group", { name: "Workflow definition", exact: true })).toHaveCount(0)
+
+    const admitted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/session/${sessionID}/prompt`,
+    )
+    await panel.getByRole("button", { name: "Run workflow", exact: true }).click()
+    expect((await admitted).ok()).toBe(true)
+    await expect(panel.getByRole("status")).toHaveText("Workflow run request submitted to Meta.")
+    expect(requests).toMatchObject([
+      {
+        sessionID,
+        body: {
+          workWorkflow: {
+            kind: "run",
+            workflow: { kind: "workflow", relativePath: adopted.relativePath, revision: adopted.revision },
+          },
+        },
+      },
+    ])
   })
 
   for (const retained of [true, false]) {

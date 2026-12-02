@@ -1,18 +1,32 @@
 export * as SessionSkill from "./skill.js"
 
 import type { Session } from "@omnixa/schema/session"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { CompositionConsumerView } from "../composition/consumer-view.js"
+import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
 import { Plugin } from "../plugin/service.js"
 import { CompositionCatalog } from "../skill/composition-catalog.js"
 import { Skill } from "../skill.js"
 import { SessionComposition } from "./composition.js"
 import { SkillNotFoundError } from "./error.js"
+import { SessionWorkSnapshot } from "./work-snapshot.js"
 
 /** Select inside the activated Location so attachments and standalone activation share one catalog. */
 export const select = Effect.fn("SessionSkill.select")(function* (input: { session?: Session.Info; skill: Skill.ID }) {
   const skill = yield* Effect.gen(function* () {
+    if (input.session?.mode === "work") {
+      const dbOpt = yield* Effect.serviceOption(Database.Service)
+      const snapshot = Option.isSome(dbOpt)
+        ? yield* SessionWorkSnapshot.read(dbOpt.value.db, input.session.id)
+        : undefined
+      if (snapshot && snapshot.skills.length > 0) {
+        const frozen = yield* Effect.fromResult(
+          CompositionCatalog.frozenSkills(input.session.location.directory, snapshot.skills),
+        )
+        return frozen.find((skill) => skill.id === input.skill)
+      }
+    }
     if (input.session?.mode !== "custom") {
       const skills = yield* Skill.Service
       return yield* skills.get(input.skill)
