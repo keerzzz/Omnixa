@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import type { Config } from "@omnixa/schema/config"
 import type { Page, Route } from "@playwright/test"
 import type {
   AgentInfo,
@@ -201,6 +202,7 @@ export interface MockServerConfig {
   // Records `POST /api/experimental/fs/write` (attachment uploads), which answers the requested path.
   // Without it, writes answer 501 MockUnsupported.
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
+  onConfigUpdate?: (patch: Config.Patch) => void
   configEntries?: unknown[]
   beforeConfigResponse?: () => Promise<void>
   directory: string
@@ -2751,7 +2753,7 @@ function mockHandlers(
             canonical: projectSeed(config)?.canonical ?? config.directory,
           }),
         configShells: () => Effect.succeed(config.shells ?? []),
-        configUpdate: () => noContent,
+        configUpdate: (ctx) => Effect.sync(() => config.onConfigUpdate?.(ctx.payload)).pipe(Effect.andThen(noContent)),
         websearchProviders: () => Effect.succeed({ location: location(config), data: [] }),
         worktreeList: () =>
           Effect.sync(() => {

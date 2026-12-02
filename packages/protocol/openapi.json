@@ -47635,6 +47635,22 @@
         "required": ["template"],
         "additionalProperties": false
       },
+      "Config.DelegatedModel": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "$ref": "#/components/schemas/Provider.ID"
+          },
+          "modelID": {
+            "$ref": "#/components/schemas/Model.ID"
+          },
+          "credentialID": {
+            "$ref": "#/components/schemas/Credential.ID"
+          }
+        },
+        "required": ["providerID", "modelID", "credentialID"],
+        "additionalProperties": false
+      },
       "Config.DirectoryEncoded": {
         "type": "object",
         "properties": {
@@ -47754,6 +47770,16 @@
                 },
                 "required": ["type", "groupID"],
                 "additionalProperties": false
+              }
+            ]
+          },
+          "delegated_cli_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Config.DelegatedModel"
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -48311,10 +48337,20 @@
                 "type": "null"
               }
             ]
+          },
+          "delegated_cli_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Config.DelegatedModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "required": ["shell"],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "minProperties": 1
       },
       "Config.Plugin.EntryEncoded": {
         "type": "object",
@@ -63190,6 +63226,12 @@
           },
           "activeConnection": {
             "$ref": "#/components/schemas/Connection.Info"
+          },
+          "delegatedModelIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model.ID"
+            }
           }
         },
         "required": ["providerID", "source", "definition", "redactedPaths", "inherited", "connections"],
@@ -63233,6 +63275,12 @@
           },
           "activeConnection": {
             "$ref": "#/components/schemas/Connection.Info"
+          },
+          "delegatedModelIDs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model.ID"
+            }
           }
         },
         "required": ["providerID", "source", "definition", "redactedPaths", "inherited", "connections"],
@@ -63241,6 +63289,16 @@
       "ProviderDefinition.List": {
         "type": "object",
         "properties": {
+          "delegatedModel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Config.DelegatedModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "type": "array",
             "items": {

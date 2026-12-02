@@ -85,6 +85,45 @@ const provider = {
 }
 
 describe("Config", () => {
+  it.live("pins and clears a delegated CLI model only in the global file, preserving shell and JSONC comments", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir()))
+      const project = path.join(tmp.path, "project")
+      const global = path.join(tmp.path, "global")
+      const ref = Schema.decodeUnknownSync(ConfigProvider.DelegatedModel)({
+        providerID: "gateway",
+        modelID: "small",
+        credentialID: "fixture-account",
+      })
+      yield* Effect.promise(async () => {
+        await fs.mkdir(project)
+        await fs.mkdir(global)
+        await fs.writeFile(path.join(global, "omnixa.jsonc"), `{\n// preserve this comment\n"shell":"unchanged"\n}\n`)
+        await fs.writeFile(
+          path.join(project, "omnixa.json"),
+          JSON.stringify({ delegated_cli_model: { ...ref, providerID: "project-override" } }),
+        )
+      })
+      yield* Effect.gen(function* () {
+        const config = yield* Config.Service
+        yield* config.update!({ delegated_cli_model: ref })
+        const read = yield* config.globalDocuments!()
+        expect(Config.latest(read, "delegated_cli_model")).toEqual(ref)
+        expect(Config.latest(read, "shell")).toBe("unchanged")
+        yield* config.update!({ shell: "new-shell" })
+        expect(Config.latest(yield* config.globalDocuments!(), "delegated_cli_model")).toEqual(ref)
+        yield* config.update!({ delegated_cli_model: null })
+        expect(Config.latest(yield* config.globalDocuments!(), "delegated_cli_model")).toBeNull()
+        expect(yield* Effect.promise(() => fs.readFile(path.join(global, "omnixa.jsonc"), "utf8"))).toContain(
+          "// preserve this comment",
+        )
+        for (const invalid of ['{"delegated_cli_model": {"providerID": "gateway"}}', "{broken"]) {
+          yield* Effect.promise(() => fs.writeFile(path.join(global, "omnixa.jsonc"), invalid))
+          expect((yield* Effect.exit(config.globalDocuments!()))._tag).toBe("Failure")
+        }
+      }).pipe(Effect.provide(testLayer(project, global)))
+    }),
+  )
   it.live("preserves global protocol card declarations across native and legacy normalization", () =>
     Effect.gen(function* () {
       yield* Effect.promise(async () => {

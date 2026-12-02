@@ -1570,6 +1570,8 @@ export type SessionWorkSummary = {
 
 export type ModelSourceConnectionRef = { type: "credential"; id: CredentialID } | { type: "env"; name: string }
 
+export type ConfigDelegatedModel = { providerID: ProviderID; modelID: ModelID; credentialID: CredentialID }
+
 export type ConfigProviderAdoption = {
   phase: "draft" | "applying" | "ready"
   submissionID: string
@@ -8430,6 +8432,7 @@ export type ProviderDefinitionInfo = {
   inherited: Array<ProviderDefinitionSource>
   connections: Array<ConnectionInfo>
   activeConnection?: ConnectionInfo
+  delegatedModelIDs?: Array<ModelID>
 }
 
 export type ConfigInfo = {
@@ -8440,6 +8443,7 @@ export type ConfigInfo = {
     | string
     | { providerID: string; model: string; variant?: string }
     | { type: "group"; groupID: ModelGroupID }
+  delegated_cli_model?: ConfigDelegatedModel | null
   modelGroups?: { [x: ModelGroupID]: ModelGroupDefinition }
   default_agent?: string
   update?: "disable" | "notify" | "auto"
@@ -8585,6 +8589,7 @@ export type SessionMessagesResponse = {
 }
 
 export type ProviderDefinitionList = {
+  delegatedModel?: ConfigDelegatedModel | null
   targets: Array<ProviderDefinitionTargetRevision>
   definitions: Array<ProviderDefinitionInfo>
 }
@@ -25470,7 +25475,24 @@ export type ConfigGetOutput = Array<ConfigEntry>
 
 export type ConfigShellsOutput = Array<ConfigShellOption>
 
-export type ConfigUpdateInput = { readonly shell: { readonly shell: string | null }["shell"] }
+export type ConfigUpdateInput = {
+  readonly shell?: {
+    readonly shell?: string | null
+    readonly delegated_cli_model?: {
+      readonly providerID: string
+      readonly modelID: string
+      readonly credentialID: string
+    } | null
+  }["shell"]
+  readonly delegated_cli_model?: {
+    readonly shell?: string | null
+    readonly delegated_cli_model?: {
+      readonly providerID: string
+      readonly modelID: string
+      readonly credentialID: string
+    } | null
+  }["delegated_cli_model"]
+}
 
 export type ConfigUpdateOutput = void
 

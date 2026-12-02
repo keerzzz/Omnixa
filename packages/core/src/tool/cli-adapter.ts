@@ -1,3 +1,4 @@
+import type { DelegatedRoute } from "./delegated-model.js"
 export * as CliAdapter from "./cli-adapter"
 
 import { Effect, Schema } from "effect"
@@ -61,6 +62,8 @@ export interface CliAdapterValue<E = never> {
   readonly detect: () => Effect.Effect<boolean>
   readonly buildArgs: (input: { prompt: string; cwd: string; resumeId?: string }) => Effect.Effect<readonly string[]>
   readonly parseOutput: (stdout: string, stderr: string) => Effect.Effect<DelegationResult>
+  /** Only an invocation that isolates profile, environment and model may advertise a delegated protocol. */
+  readonly delegatedProtocol?: "anthropic-messages"
   /** Optional execution timeout in milliseconds; wins over the caller's default. */
   readonly timeout?: number
   /** Build invocation-owned state from a static descriptor. */
@@ -87,6 +90,7 @@ export interface CliAdapterValue<E = never> {
     timeoutMs?: number
     readOnly?: boolean
     canUseTool?: SdkPermissionHandler
+    delegatedRoute?: DelegatedRoute
     sdkInput?: AsyncIterable<SDKUserMessage>
     onSdkObservation?: (observation: DelegationReceipt.SdkObservation) => Effect.Effect<void, Error>
     readTextFile?: AcpReadTextFileHandler

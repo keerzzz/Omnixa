@@ -40,6 +40,43 @@
   }
 }
 
+[data-component="assistant-home-header"],
+[data-component="assistant-home-tools"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding-block: 8px;
+}
+
+[data-component="assistant-home-header"] {
+  justify-content: space-between;
+  padding-top: 16px;
+}
+
+[data-component="assistant-home-tools"] {
+  border-block-start: 1px solid var(--border-weak-base);
+}
+
+[data-slot="assistant-view"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-weak-base);
+  border-radius: 8px;
+}
+
+[data-component="schedule-workbench"] {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px;
+  border-block-end: 1px solid var(--border-weak-base);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 20px;
+}
+
 [data-component="home-workspace-grid"][data-mode="custom"] {
   grid-template-columns: 224px minmax(0, 1fr);
   gap: 20px;

@@ -22,7 +22,12 @@ export async function assistantJourney(page: Page, artifact?: NotebookStudioArti
   const pastes: unknown[] = []
   const versions: string[] = []
   const read: string[] = []
-  const state = { pasted: false, removed: false }
+  const state = {
+    pasted: false,
+    removed: false,
+    markReadFails: false,
+    schedule: "fixture" as "fixture" | "empty" | "unavailable",
+  }
   function detail(book: string, text: string): NotebookSourceDetail {
     const id = `nbs_${book}`
     const versionID = `nbv_${book}`
@@ -82,6 +87,8 @@ export async function assistantJourney(page: Page, artifact?: NotebookStudioArti
       const json = (body: unknown) => route.fulfill({ headers: corsHeaders, json: body })
       if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
       if (path === "/delivery/recent") {
+        if (state.schedule === "unavailable") return route.fulfill({ status: 503, headers: corsHeaders })
+        if (state.schedule === "empty") return json([])
         const delivery = {
           scheduleID: "sch_1",
           sessionID: "ses_1",
@@ -96,6 +103,8 @@ export async function assistantJourney(page: Page, artifact?: NotebookStudioArti
         ])
       }
       if (path === "/delivery/current/read" && request.method() === "POST") {
+        if (state.markReadFails)
+          return route.fulfill({ status: 503, headers: corsHeaders, body: "Service unavailable" })
         read.push("current")
         return route.fulfill({ status: 200, headers: corsHeaders })
       }

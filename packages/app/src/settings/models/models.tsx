@@ -1,3 +1,4 @@
+import { DelegatedModelSetting } from "@/settings/providers/delegated-model"
 import { useFilteredList } from "@omnixa/ui/hooks"
 import { Button } from "@omnixa/ui/button"
 import { useDialog } from "@omnixa/ui/context/dialog"
@@ -81,7 +82,7 @@ export const SettingsModels: Component<{
     void dialog.show(() => (
       <Dialog size="large" preventBackdropDismiss>
         <DialogHeader>
-          <DialogTitle>{language.t("provider.custom.title")}</DialogTitle>
+          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
         </DialogHeader>
         <DialogBody>
           <CustomProviderForm
@@ -149,6 +150,15 @@ export const SettingsModels: Component<{
                 description={item.api.id}
               >
                 <div class="flex items-center gap-3">
+                  <Show
+                    when={definitions
+                      .list()
+                      ?.definitions.some(
+                        (d) => d.providerID === key.providerID && d.delegatedModelIDs?.includes(key.modelID),
+                      )}
+                  >
+                    <DelegatedModelSetting list={definitions.list()!} model={key} />
+                  </Show>
                   <Show when={editable(item)}>
                     <Button
                       size="small"

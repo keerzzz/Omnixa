@@ -77,6 +77,18 @@ it.live("updates the global shell without replacing unrelated JSONC", () =>
       ),
     )
     const server = yield* startServer(global)
+    const before = yield* Effect.promise(() => fs.readFile(config, "utf8"))
+    for (const body of [{}, { delegated_cli_modle: null }, { delegated_cli_model: { providerID: "gateway" } }]) {
+      const invalid = yield* Effect.promise(() =>
+        fetch(new URL("/api/experimental/config", server.base), {
+          method: "PATCH",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      )
+      expect(invalid.status).toBe(400)
+      expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toBe(before)
+    }
     const response = yield* Effect.promise(() =>
       fetch(new URL("/api/experimental/config", server.base), {
         method: "PATCH",

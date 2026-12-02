@@ -832,6 +832,93 @@ test("model groups preserve dynamic strategies, connection facts and draft weigh
   expect(activations).toEqual([])
 })
 
+test("provider settings pin and clear a delegated CLI model without exchanging secrets or changing the primary model", async ({
+  page,
+}) => {
+  const saved: { selection?: { providerID: string; modelID: string; credentialID: string } | null; writes: unknown[] } =
+    { selection: null, writes: [] }
+  const { settings } = await open(page, {
+    providerDefinitions: () => ({
+      targets: [],
+      delegatedModel: saved.selection,
+      definitions: [
+        {
+          providerID: "gateway",
+          source: { scope: "global" },
+          definition: { name: "Gateway", models: { local: { name: "Local" } } },
+          redactedPaths: [],
+          inherited: [],
+          delegatedModelIDs: ["local"],
+          connections: [
+            { type: "credential", method: "key", id: "first", label: "Account A" },
+            { type: "credential", method: "key", id: "second", label: "Account B" },
+          ],
+        },
+      ],
+    }),
+    onConfigUpdate: (patch) => {
+      saved.writes.push(patch)
+      saved.selection = patch.delegated_cli_model
+    },
+  })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  const picker = settings
+    .getByRole("group", { name: "Default model for delegated CLIs", exact: true })
+    .getByRole("button")
+  await picker.click()
+  await page.getByRole("option", { name: "Gateway · Local · Account B", exact: true }).click()
+  await expect(picker).toHaveText("Gateway · Local · Account B")
+  await expect
+    .poll(() => saved.writes)
+    .toEqual([{ delegated_cli_model: { providerID: "gateway", modelID: "local", credentialID: "second" } }])
+  await settings.getByRole("button", { name: "Use CLI defaults", exact: true }).click()
+  await expect(picker).toHaveText("Choose a model and account…")
+  await expect.poll(() => saved.writes.at(-1)).toEqual({ delegated_cli_model: null })
+})
+
+test("provider settings distinguish an older server, an unavailable binding and an unconfirmed clear", async ({
+  page,
+}) => {
+  const removed = { providerID: "gone", modelID: "small", credentialID: "removed-account" }
+  const fixture = { advertises: false, cleared: false, attempts: 0, reads: 0 }
+  const { settings } = await open(page, {
+    providerDefinitions: () => {
+      fixture.reads++
+      return {
+        targets: [],
+        definitions: [],
+        ...(fixture.advertises ? { delegatedModel: fixture.cleared ? null : removed } : {}),
+      }
+    },
+    onConfigUpdate: () => {
+      fixture.attempts++
+      if (fixture.attempts === 2) fixture.cleared = true
+    },
+  })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  const heading = settings.getByRole("heading", { name: "Default model for delegated CLIs", exact: true })
+  const refresh = settings.getByRole("button", { name: "Refresh definitions", exact: true })
+  await expect(refresh).toBeEnabled()
+  await expect.poll(() => fixture.reads).toBeGreaterThan(0)
+  await expect(heading).toHaveCount(0)
+  fixture.advertises = true
+  await refresh.click()
+  const unavailable = settings
+    .getByRole("status")
+    .filter({ hasText: "Saved model gone/small or its account is unavailable." })
+  await expect(unavailable).toBeVisible()
+  const clear = settings.getByRole("button", { name: "Use CLI defaults", exact: true })
+  await clear.click()
+  await expect(settings.getByRole("alert")).toHaveText(
+    "The saved selection could not be confirmed. Refresh provider definitions.",
+  )
+  await expect(unavailable).toBeVisible()
+  await clear.click()
+  await expect(clear).toHaveCount(0)
+  await expect(settings.getByRole("alert")).toHaveCount(0)
+  expect(fixture.attempts).toBe(2)
+})
+
 test("provider definitions discover and import models, resume saves, and preserve overrides and picker preferences", async ({
   page,
 }, testInfo) => {
@@ -1111,9 +1198,13 @@ test("provider definitions discover and import models, resume saves, and preserv
 
   await settings.getByRole("tab", { name: "Providers", exact: true }).click()
   await settings.getByRole("button", { name: "Add provider", exact: true }).click()
-  const form = page.getByRole("dialog", { name: "Custom provider", exact: true })
+  const form = page.getByRole("dialog", { name: /^(Custom provider|Edit (Listed Model B|Personal Model B))$/ })
   await expect(form.getByRole("group", { name: "Save to", exact: true }).getByRole("button")).toBeEnabled()
 
+  await form
+    .locator("details > summary")
+    .filter({ hasText: /^Provider ID/ })
+    .click()
   await form.getByRole("textbox", { name: "Provider ID", exact: true }).fill("custom-provider")
   await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1")
   const authentication = form.getByRole("radiogroup", { name: "Authentication", exact: true })
@@ -1203,7 +1294,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   const submissionID = state.saves[0]?.submissionID
   await form.getByRole("button", { name: "Done", exact: true }).click()
   await settings.getByRole("button", { name: "Edit Custom Provider", exact: true }).click()
-  await expect(form.getByRole("textbox", { name: "Provider ID", exact: true })).toHaveValue("custom-provider")
+  await expect(form.locator("details > summary").filter({ hasText: "Provider ID · custom-provider" })).toBeVisible()
   await expect(form.getByRole("button", { name: "Continue save", exact: true })).toBeEnabled()
   await form.getByLabel("API key", { exact: true }).fill("fresh-draft-key")
   await form.getByRole("button", { name: "Continue save", exact: true }).click()
@@ -1276,6 +1367,8 @@ test("provider definitions discover and import models, resume saves, and preserv
   await settings.getByRole("button", { name: "Edit Listed Model B", exact: true }).click()
   await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Personal Model B")
   await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("128000")
+  await form.getByText("Provider connection", { exact: true }).click()
+  await form.locator("details > summary").filter({ hasText: "Model list" }).click()
   await useAuth.click()
   await expect(useAuth).toBeChecked()
   await account.click()
@@ -1334,6 +1427,10 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(settings.getByText("Add a provider to save its connection and models.", { exact: true })).toBeVisible()
   expect(state.removed).toBe(true)
   await settings.getByRole("button", { name: "Add provider", exact: true }).click()
+  await form
+    .locator("summary")
+    .filter({ hasText: /^Provider ID/ })
+    .click()
   await expect(form.getByRole("textbox", { name: "Provider ID", exact: true })).toBeEditable()
   await form.getByRole("button", { name: "List options", exact: true }).click()
   await expect(form.getByRole("group", { name: "Model list protocol", exact: true }).getByRole("button")).toBeEnabled()
@@ -1346,6 +1443,10 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(localizedSettings.getByRole("heading", { name: "提供商", exact: true })).toBeVisible()
   await localizedSettings.getByRole("button", { name: "添加提供商", exact: true }).click()
   const localizedForm = page.getByRole("dialog", { name: "自定义提供商", exact: true })
+  await localizedForm
+    .locator("summary")
+    .filter({ hasText: /^提供商 ID/ })
+    .click()
   await expect(localizedForm.getByRole("textbox", { name: "提供商 ID", exact: true })).toBeEditable()
   await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
   await expect(
@@ -1355,6 +1456,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(localizedForm.getByRole("radiogroup", { name: "身份验证", exact: true }).getByRole("radio")).toHaveCount(
     3,
   )
+  await localizedForm.locator("summary").filter({ hasText: "请求头（可选）" }).click()
   const titlePreset = localizedForm.getByRole("group", { name: "常用预设", exact: true }).getByRole("button", {
     name: /X-Title/,
   })

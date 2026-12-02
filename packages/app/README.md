@@ -109,3 +109,11 @@ HTTPS-to-HTTP error instead of the generic connection failure. HTTP servers on `
 browser local-network permissions can allow some HTTP LAN connections.
 QR scanning is enabled only in a browser-reported secure context with camera support and an available
 video input; insecure pages and unavailable cameras show an explanation beside the disabled action.
+
+### A separate model for Meta's CLI tasks
+
+In **Settings → Providers → Default model for delegated CLIs**, choose the provider, model and saved API key account together. The same choice is available beside eligible models in **Settings → Models**. **Use CLI defaults** clears this preference without changing the primary conversation's model. Older servers do not advertise this setting.
+
+For the first supported route, save a global **Messages** provider with a `/v1` base URL, a model and a stored key. Configure the `claude-code` CLI target with `command: "claude"` and `transport: "sdk"`. The endpoint must use HTTPS, or HTTP on loopback. Request header/body overrides, project-only sources, OAuth, background execution, and resuming a completed isolated CLI session are not supported by this route. A configured but unavailable selection fails instead of falling back to the CLI account.
+
+A new foreground Meta delegation uses a fresh Claude profile and passes only the selected API key to that process. Exiting or cancelling the invocation releases the profile. No normal Claude configuration or model list needs to be restored. A hard kill of the Omnixa server can leave its temporary directory; the feature does not delete other processes' directories on restart.
