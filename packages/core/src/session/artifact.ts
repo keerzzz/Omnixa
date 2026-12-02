@@ -513,7 +513,7 @@ export const layer = Layer.effect(
       const existsOnDisk = Option.isSome(target)
         ? yield* fs.stat(target.value.absolute).pipe(
             Effect.map((info) => info.type === "File"),
-            Effect.catch(() => Effect.succeed(false)),
+            Effect.orElseSucceed(() => false),
           )
         : false
 
