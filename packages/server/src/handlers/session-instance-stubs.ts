@@ -324,7 +324,11 @@ export const SessionInstanceHandler = HttpApiBuilder.group(Api, "session-instanc
                     name: adopted.workflowInfo.name,
                     relativePath: adopted.workflow.relativePath,
                     revision: WorkflowAsset.Revision.make(adopted.workflow.revision),
-                    steps: adopted.workflowInfo.steps.map((step) => ({ id: step.id, name: step.name, agent: step.agent })),
+                    steps: adopted.workflowInfo.steps.map((step) => ({
+                      id: step.id,
+                      name: step.name,
+                      agent: step.agent,
+                    })),
                   }
                 : undefined,
           })

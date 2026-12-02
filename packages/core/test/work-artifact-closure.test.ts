@@ -464,10 +464,12 @@ describe("WorkArtifact & WorkReview closure (AC04)", () => {
         const service = yield* WorkArtifact.Service
         const { db } = yield* Database.Service
         yield* db
-          .run(sql`CREATE TRIGGER test_fail_old_receipt BEFORE UPDATE ON work_artifact_intent
+          .run(
+            sql`CREATE TRIGGER test_fail_old_receipt BEFORE UPDATE ON work_artifact_intent
             WHEN NEW.client_intent_id = 'earlier-receipt' BEGIN
               SELECT RAISE(ABORT, 'synthetic receipt commit failure');
-            END`)
+            END`,
+          )
           .pipe(Effect.orDie)
         expect(Exit.isFailure(yield* service.apply(old).pipe(Effect.exit))).toBe(true)
         expect(yield* Effect.promise(() => fs.readFile(path.join(tmp.path, old.relativePath), "utf8"))).toBe(oldBody)
@@ -488,7 +490,10 @@ describe("WorkArtifact & WorkReview closure (AC04)", () => {
       const recovered = yield* Effect.gen(function* () {
         const service = yield* WorkArtifact.Service
         const applied = yield* service.apply(delivered.old)
-        expect(applied.artifact).toMatchObject({ relativePath: "earlier.md", fileDigest: delivered.old.expectedContentDigest })
+        expect(applied.artifact).toMatchObject({
+          relativePath: "earlier.md",
+          fileDigest: delivered.old.expectedContentDigest,
+        })
         expect((yield* service.status(sessionID)).artifact).toEqual(delivered.current)
         return applied.artifact
       }).pipe(Effect.provide(buildLayers(tmp.path, dbPath)))

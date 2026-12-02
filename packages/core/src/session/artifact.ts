@@ -492,7 +492,8 @@ export const layer = Layer.effect(
                 )
                 .pipe(Effect.orDie)
 
-              if (becomesCurrent) yield* events.publish(Event.ArtifactApplied, { sessionID: input.sessionID, artifactID })
+              if (becomesCurrent)
+                yield* events.publish(Event.ArtifactApplied, { sessionID: input.sessionID, artifactID })
               return { artifact, existed }
             }).pipe(Effect.uninterruptible),
           )
