@@ -72,6 +72,14 @@ import {
   CustomProfileDeletePayload,
   CustomProfileListQuery,
 } from "@omnixa/protocol/groups/custom-profile"
+import {
+  WorkPresetApplyPayload,
+  WorkPresetContentQuery,
+  WorkPresetListQuery,
+  WorkPresetPreferencePayload,
+  WorkPresetRemovePayload,
+} from "@omnixa/protocol/groups/work-preset"
+import { WorkArtifactApplyPayload, WorkArtifactReviewPayload } from "@omnixa/protocol/groups/work-artifact"
 
 // Handlers answer plain fixture data: undefined properties are dropped, and other non-JSON values become null.
 const Json = Schema.Json.pipe(
@@ -102,6 +110,7 @@ const MemoryEditPayload = MemoryGroup.endpoints["memory.edit"].payload.get("appl
 
 const Query = Schema.Struct({
   directory: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
   parentID: Schema.optional(Schema.String),
   search: Schema.optional(Schema.String),
   order: Schema.optional(Schema.String),
@@ -197,6 +206,44 @@ const Group = HttpApiGroup.make("mock")
       payload: CustomProfileDeletePayload,
       success: Json,
       error: [InvalidRequestError, ConflictError, ApiNotFoundError, Unsupported],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("work-preset.list", "/work-preset", {
+      query: WorkPresetListQuery,
+      success: Json,
+      error: InvalidRequestError,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("work-preset.content", "/work-preset/content", {
+      query: WorkPresetContentQuery,
+      success: Json,
+      error: [InvalidRequestError, ApiNotFoundError],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("work-preset.apply", "/work-preset/apply", {
+      query: WorkspaceRoutingQuery,
+      payload: WorkPresetApplyPayload,
+      success: Json,
+      error: [InvalidRequestError, ConflictError, Unsupported],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("work-preset.remove", "/work-preset/delete", {
+      query: WorkspaceRoutingQuery,
+      payload: WorkPresetRemovePayload,
+      success: Schema.Void,
+      error: [InvalidRequestError, ConflictError, ApiNotFoundError, Unsupported],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("work-preset.preferences", "/work-preset/preferences", {
+      query: WorkspaceRoutingQuery,
+      payload: WorkPresetPreferencePayload,
+      success: Json,
+      error: [InvalidRequestError, ApiNotFoundError, Unsupported],
     }),
   )
   .add(
@@ -461,10 +508,27 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
-    HttpApiEndpoint.post("artifact.apply", "/session/:sessionID/work-artifact/apply", {
+    HttpApiEndpoint.get("work-artifact.status", "/session/:sessionID/work-artifact", {
       params: SessionParams,
       query: Query,
-      payload: JsonPayload,
+      success: Json,
+      error: [InvalidRequestError, ConflictError, ApiNotFoundError],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("work-artifact.apply", "/session/:sessionID/work-artifact/apply", {
+      params: SessionParams,
+      query: Query,
+      payload: WorkArtifactApplyPayload,
+      success: Json,
+      error: [InvalidRequestError, ConflictError],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("work-artifact.review", "/session/:sessionID/work-artifact/review", {
+      params: SessionParams,
+      query: Query,
+      payload: WorkArtifactReviewPayload,
       success: Json,
       error: [InvalidRequestError, ConflictError],
     }),

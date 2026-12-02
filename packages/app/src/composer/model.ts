@@ -558,6 +558,7 @@ export function createComposerModel(
           ? {
               options: () => adapter.controls().agents.options.map((name) => ({ id: name, label: name })),
               current: () => adapter.controls().agents.current,
+              disabled: () => Boolean(adapter.controls().agents.locked),
               onSelect: (value: string) => adapter.controls().agents.select(value),
               keybind: () => command.keybindParts("agent.cycle"),
             }

@@ -6,8 +6,38 @@ import { WorkPresetRegistry } from "../src/session/work-preset"
 const CATEGORIES = ["it-development", "video-creation", "academic", "general-office"] as const
 
 describe("WorkPresetRegistry", () => {
-  test("registers exactly 4 high-confidence presets", () => {
-    expect(WorkPresetRegistry.list()).toHaveLength(4)
+  test("registers all 8 built-in presets across the 4 categories", () => {
+    const presets = WorkPresetRegistry.list()
+    expect(presets).toHaveLength(8)
+    for (const category of CATEGORIES) {
+      expect(presets.filter((preset) => preset.category === category)).toHaveLength(2)
+    }
+  })
+
+  test("assigns recommendedAgent and requireReview on built-in presets", () => {
+    expect(WorkPresetRegistry.byId("arch-adr")).toMatchObject({
+      recommendedAgent: "work-orchestrator",
+      requireReview: true,
+    })
+    expect(WorkPresetRegistry.byId("research-proposal")).toMatchObject({
+      recommendedAgent: "meta",
+      requireReview: true,
+    })
+    expect(WorkPresetRegistry.byId("official-document")).toMatchObject({
+      recommendedAgent: "work-orchestrator",
+      requireReview: true,
+    })
+    expect(WorkPresetRegistry.byId("literature-review")).toMatchObject({
+      recommendedAgent: "meta",
+      requireReview: false,
+    })
+    expect(WorkPresetRegistry.byId("competitor-brief")).toMatchObject({
+      recommendedAgent: "meta",
+      requireReview: false,
+    })
+    expect(WorkPresetRegistry.byId("write-prd")?.requireReview).toBe(false)
+    expect(WorkPresetRegistry.byId("storyboard-video")?.requireReview).toBe(false)
+    expect(WorkPresetRegistry.byId("longform-script")?.requireReview).toBe(false)
   })
 
   test("every preset decodes against the WorkPreset schema", () => {

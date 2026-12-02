@@ -49,6 +49,9 @@ import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
 import { EventLog } from "@omnixa/schema/event-log"
 import { FileDiff } from "@omnixa/schema/file-diff"
 import { Form } from "@omnixa/schema/form"
+import { Composition } from "@omnixa/schema/composition"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { PublicSessionMessage } from "./message.js"
 
 export const SessionLogItem = Schema.Union([SessionEvent.Durable, SessionTaskEvent.Durable, EventLog.Synced]).annotate({
@@ -189,9 +192,26 @@ export const SessionsQuery = Schema.Struct({
   cursor: SessionsCursor.pipe(Schema.optional),
 }).annotate({ identifier: "SessionsQuery" })
 
-export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
+export const SessionCreatePayload = Schema.Struct({
+  id: Session.ID.pipe(Schema.optional),
+  parentID: Session.ID.pipe(Schema.optional),
+  title: Schema.String.pipe(Schema.optional),
+  mode: ProductMode.ID.pipe(Schema.optional),
+  agent: Agent.ID.pipe(Schema.optional),
+  model: Model.Selection.pipe(Schema.optional),
+  location: Location.PublicRef.pipe(Schema.optional),
+  metadata: Session.Metadata.pipe(Schema.optional),
+  permissions: Permission.Ruleset.pipe(Schema.optional),
+  control: Schema.Literal("meta").pipe(Schema.optional),
+  executorPreference: Session.ExecutorPreference.pipe(Schema.optional),
+  presetCategoryId: WorkPreset.Category.pipe(Schema.optional),
+  workContract: WorkContract.Snapshot.pipe(Schema.optional),
+  workAdoption: WorkContract.AdoptionInput.pipe(Schema.optional),
+  linkedAssets: Schema.Array(Composition.AssetRef).pipe(Schema.optional),
+})
+
+export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
   sessionLocationMiddleware: Context.Key<I, S>,
-  formLocationMiddleware: Context.Key<FormI, FormS>,
 ) =>
   HttpApiGroup.make("server.session")
     .add(
@@ -235,19 +255,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
     )
     .add(
       HttpApiEndpoint.post("session.create", "/api/session", {
-        payload: Schema.Struct({
-          id: Session.ID.pipe(Schema.optional),
-          parentID: Session.ID.pipe(Schema.optional),
-          title: Schema.String.pipe(Schema.optional),
-          mode: ProductMode.ID.pipe(Schema.optional),
-          agent: Agent.ID.pipe(Schema.optional),
-          model: Model.Selection.pipe(Schema.optional),
-          location: Location.PublicRef.pipe(Schema.optional),
-          metadata: Session.Metadata.pipe(Schema.optional),
-          permissions: Permission.Ruleset.pipe(Schema.optional),
-          control: Schema.Literal("meta").pipe(Schema.optional),
-          executorPreference: Session.ExecutorPreference.pipe(Schema.optional),
-        }),
+        payload: SessionCreatePayload,
         success: Schema.Struct({ data: PublicSessionInfo }),
         error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError, LocationNotFoundError],
       }).annotateMerge(
@@ -596,6 +604,17 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           }),
         ),
     )
+
+export const makeSessionExtraGroup = <
+  I extends HttpApiMiddleware.AnyId,
+  S,
+  FormI extends HttpApiMiddleware.AnyId,
+  FormS,
+>(
+  sessionLocationMiddleware: Context.Key<I, S>,
+  formLocationMiddleware: Context.Key<FormI, FormS>,
+) =>
+  HttpApiGroup.make("server.session")
     .add(
       HttpApiEndpoint.post("session.wait", "/api/experimental/session/:sessionID/wait", {
         params: { sessionID: Session.ID },
@@ -996,9 +1015,30 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         }),
       ),
     )
-    .annotateMerge(
-      OpenApi.annotations({
-        title: "session",
-        description: "Experimental session routes.",
-      }),
-    )
+
+export interface SessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>
+  extends HttpApiGroup.HttpApiGroup<
+    "server.session",
+    | HttpApiGroup.Endpoints<ReturnType<typeof makeSessionCoreGroup<I, S>>>
+    | HttpApiGroup.Endpoints<ReturnType<typeof makeSessionExtraGroup<I, S, FormI, FormS>>>
+  > {}
+
+export function makeSessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
+  sessionLocationMiddleware: Context.Key<I, S>,
+  formLocationMiddleware: Context.Key<FormI, FormS>,
+): SessionGroup<I, S, FormI, FormS>
+export function makeSessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
+  sessionLocationMiddleware: Context.Key<I, S>,
+  formLocationMiddleware: Context.Key<FormI, FormS>,
+): object {
+  const core = makeSessionCoreGroup(sessionLocationMiddleware)
+  const extra = makeSessionExtraGroup(sessionLocationMiddleware, formLocationMiddleware)
+  const [first, ...rest] = Object.values(extra.endpoints)
+  const combined = first ? core.add(first, ...rest) : core
+  return combined.annotateMerge(
+    OpenApi.annotations({
+      title: "session",
+      description: "Experimental session routes.",
+    }),
+  )
+}

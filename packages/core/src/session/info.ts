@@ -9,10 +9,19 @@ import { SessionSchema } from "./schema.js"
 import type { SessionTable } from "./sql.js"
 import { PersistedRevert } from "@omnixa/schema/session-revert"
 import { Money } from "@omnixa/schema/money"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkReview } from "@omnixa/schema/work-review"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
+const decodeWorkContract = Schema.decodeUnknownSync(WorkContract.Snapshot)
+const decodeWorkReview = Schema.decodeUnknownSync(WorkReview.Review)
 
-export function fromRow(row: typeof SessionTable.$inferSelect & { last_message?: number | null }): SessionSchema.Info {
+export function fromRow(
+  row: typeof SessionTable.$inferSelect & {
+    last_message?: number | null
+    work_summary?: SessionSchema.WorkSummary
+  },
+): SessionSchema.Info {
   const model = row.model ? Schema.decodeUnknownSync(Model.Selection)(row.model) : undefined
   return SessionSchema.Info.make({
     id: SessionSchema.ID.make(row.id),
@@ -62,6 +71,10 @@ export function fromRow(row: typeof SessionTable.$inferSelect & { last_message?:
     }),
     subpath: row.path ? RelativePath.make(row.path) : undefined,
     mode: row.mode,
+    presetCategoryId: row.preset_category_id ?? undefined,
+    workContract: row.work_contract ? decodeWorkContract(row.work_contract) : undefined,
+    workReview: row.work_review ? decodeWorkReview(row.work_review) : undefined,
+    workSummary: row.work_summary,
     attended: row.attended === null ? undefined : row.attended === 1,
     permissionTier: row.permission_tier,
     metadata: row.metadata ?? undefined,

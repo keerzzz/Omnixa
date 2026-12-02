@@ -49,6 +49,11 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
 function ResolvedDraftContent(props: { draft: DraftTab }) {
   const server = useServer()
   const tabs = useTabs()
+  const liveDraft = createMemo(
+    () =>
+      tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === props.draft.draftID) ??
+      props.draft,
+  )
 
   return (
     <Show
@@ -69,7 +74,7 @@ function ResolvedDraftContent(props: { draft: DraftTab }) {
     >
       <ModelsProvider directory={props.draft.directory}>
         <LocationProvider directory={props.draft.directory} workspaceID={props.draft.location?.workspaceID}>
-          <SessionUIProvider directory={props.draft.directory} server={props.draft.server}>
+          <SessionUIProvider directory={props.draft.directory} server={props.draft.server} draft={liveDraft}>
             <DraftProviders>
               <NewSession draftId={props.draft.draftID} />
             </DraftProviders>

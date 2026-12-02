@@ -131,6 +131,32 @@
     overflow: hidden;
   }
 
+  [data-slot="work-guidance"] {
+    flex-shrink: 0;
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    padding: calc(var(--spacing) * 3);
+    border-block-start: 1px solid var(--v2-border-border-base);
+
+    textarea {
+      min-width: 0;
+      max-height: 22vh;
+      resize: vertical;
+    }
+
+    p {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  [data-slot="work-guidance-actions"] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: calc(var(--spacing) * 2);
+  }
+
   [data-slot="session-content-picker"] {
     min-height: 0;
     overflow-y: auto;

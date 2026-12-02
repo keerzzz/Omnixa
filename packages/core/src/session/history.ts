@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, lt, lte, or, sql } from "drizzle-orm"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Database } from "../database/database.js"
 import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
@@ -7,6 +7,7 @@ import { SessionSchema } from "./schema.js"
 import { Instructions } from "../instructions/index.js"
 import { InstructionState } from "./instruction-state.js"
 import { SessionProviderContext } from "./provider-context.js"
+import { decodeWorkWorkflow } from "./work-workflow-selection.js"
 import { SessionMessageTable } from "./sql.js"
 
 type DatabaseService = Database.Interface["db"]
@@ -216,6 +217,52 @@ export const firstUserMessage = Effect.fn("SessionHistory.firstUserMessage")(fun
   if (!row) return undefined
   const message = yield* decodeMessageRow(row).pipe(Effect.orElseSucceed(() => undefined))
   return message?.type === "user" ? message : undefined
+})
+
+/** Finds the last admitted selection in the execution window that produced this exact tool call. */
+export const workWorkflowBefore = Effect.fn("SessionHistory.workWorkflowBefore")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  assistantID: SessionMessage.ID,
+) {
+  const assistant = yield* db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.id, assistantID),
+        eq(SessionMessageTable.type, "assistant"),
+      ),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  if (!assistant) return undefined
+
+  const row = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        lt(SessionMessageTable.seq, assistant.seq),
+        or(
+          eq(SessionMessageTable.type, "idle"),
+          and(
+            eq(SessionMessageTable.type, "user"),
+            sql`json_type(${SessionMessageTable.data}, '$.metadata.workWorkflow') = 'object'`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(SessionMessageTable.seq))
+    .get()
+    .pipe(Effect.orDie)
+  if (row?.type !== "user") return undefined
+  const message = yield* decodeMessageRow(row).pipe(Effect.orDie)
+  if (message.type !== "user") return undefined
+  const request = Option.getOrUndefined(decodeWorkWorkflow(message.metadata?.workWorkflow))
+  return request ? { id: row.id, request } : undefined
 })
 
 export * as SessionHistory from "./history.js"

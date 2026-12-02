@@ -341,6 +341,9 @@ export function ActiveSessionComposerRegion(props: {
           {(sessionID) => (
             <SessionTodoDock
               sessionID={sessionID}
+              readonly={
+                props.model.region.child() || props.model.region.readonly?.() || props.model.region.state.blocked()
+              }
               onOpenSource={props.onOpenTaskSource}
               onOpenTask={props.onOpenTask}
             />

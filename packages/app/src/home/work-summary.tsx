@@ -68,13 +68,39 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
         .map((id) => data()?.session.root(id)),
     )
 
+    const waitingRecords = records.filter((row) => waiting(row.session.id))
+    const runningRecords = records.filter((row) => !waiting(row.session.id) && running.has(row.session.id))
+
+    if (props.home.mode.current() === "work") {
+      return [
+        { id: "waiting", icon: "comment" as const, records: waitingRecords },
+        { id: "running", icon: "status" as const, records: runningRecords },
+        {
+          id: "reviewPending",
+          icon: "outline-eye" as const,
+          records: records.filter(
+            (row) =>
+              !waiting(row.session.id) &&
+              !running.has(row.session.id) &&
+              row.session.workSummary?.deliveryState === "review_pending",
+          ),
+        },
+        {
+          id: "applied",
+          icon: "circle-check" as const,
+          records: records.filter(
+            (row) =>
+              !waiting(row.session.id) &&
+              !running.has(row.session.id) &&
+              row.session.workSummary?.deliveryState === "applied",
+          ),
+        },
+      ] as const
+    }
+
     return [
-      { id: "waiting", icon: "comment" as const, records: records.filter((row) => waiting(row.session.id)) },
-      {
-        id: "running",
-        icon: "status" as const,
-        records: records.filter((row) => !waiting(row.session.id) && running.has(row.session.id)),
-      },
+      { id: "waiting", icon: "comment" as const, records: waitingRecords },
+      { id: "running", icon: "status" as const, records: runningRecords },
       {
         id: "completed",
         icon: "circle-check" as const,
@@ -86,6 +112,24 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
       },
     ] as const
   })
+
+  const subtitle = (groupID: string, record: ReturnType<HomeSessionsController["data"]["records"]>[number]) => {
+    if (groupID === "waiting") {
+      return language.t(
+        waiting(record.session.id) === "permission" ? "home.workSummary.permission" : "home.workSummary.reply",
+      )
+    }
+
+    if (groupID === "applied" && record.session.workSummary?.artifactPath) {
+      return language.t("home.workSummary.artifactReady", { path: record.session.workSummary.artifactPath })
+    }
+
+    if (groupID === "reviewPending" && record.session.workSummary?.artifactPath) {
+      return record.session.workSummary.artifactPath
+    }
+
+    return record.projectName
+  }
 
   return (
     <aside data-component="home-work-summary" aria-label={language.t("home.workSummary.title")}>
@@ -128,13 +172,7 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
                   <span data-slot="summary-copy">
                     <strong>{sessionTitle(record.session.title) ?? language.t("command.session.new")}</strong>
                     <span>
-                      {group.id === "waiting"
-                        ? language.t(
-                            waiting(record.session.id) === "permission"
-                              ? "home.workSummary.permission"
-                              : "home.workSummary.reply",
-                          )
-                        : record.projectName}
+                      <bdi dir="auto">{subtitle(group.id, record)}</bdi>
                     </span>
                   </span>
                   <Icon name="chevron-right" size="small" />

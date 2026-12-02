@@ -6,12 +6,37 @@
 
 - 个人助手在开发期只验收同一源码版本的 App、CLI、Desktop、Server 和生成 Client。协议变更一次更新现用调用方，不要求新旧程序互通；已存个人资料的读取、迁移完整性和恢复另行验证。
 - 根 `test` 是 guard，禁止从根跑产品测试。使用 [script/bun](../script/bun) 对齐根 packageManager，包脚本决定条件、preload、wrapper 和测试 tsconfig。
-- 主线独占测试/构建槽，一次一个包；E2E 按任务使用 workers=1、retries=0。只读研究可并行，不并发测试/构建或初始化大型索引。
+- 主线任务独占本机验证槽，各工作树共用，一次一个包。测试、lint、类型检查、构建和大型索引任务不重叠执行；只读研究可并行。本机 E2E 使用 `--workers=1 --retries=0`。
 - 活跃测试由 owning package 检查；先得到可信且可满足的行为红证，再最小修复并复验。已有等价 keeper 就扩展，不复制生产实现进测试。
 - 一个可观察合同一个最强适用 owner。UI 行为沿 App keeper；宿主生命周期沿现有 host/graph component tests；纯领域/安全/编码由 owning module 证明，不重复覆盖。
 - 不加 test-only production seams、flags、globals 或 data attributes，不用固定 sleep/timeout 等待并发完成。复用 Deferred、真实事件/状态与 Playwright readiness。
 - 改公开 Protocol/Server HttpApi 后正式生成 Client，不手改 generated。执行前保护 WIP；Client `check:generated` 会先生成，不能当只读命令。
 - typecheck 不证明运行行为；App 要另验 E2E 类型，Desktop typecheck 不覆盖测试文件。Protocol 没有 test 脚本，使用当前合同检查和相邻 Server 行为测试。
+
+### 本机智能体验证
+
+日常迭代先选能验证当前改动的最小范围：一个用例、一个测试文件或受影响包的类型检查。沿用包脚本的隔离和参数；不要把根 `check`、全仓构建或整套 E2E 当作每轮的本机步骤。
+
+- **先定预算。** 本机验证用系统级限额约束命令及其子进程：限制 CPU、内存和总时长，禁止该任务使用 swap。启动前确认可用内存能覆盖任务上限和桌面预留。`--concurrency=1` 只减少任务并发，不能限制单个进程的内存。
+- **共用一个槽。** 在支持 cgroup v2 的 Linux systemd 用户会话下，同一用户的各工作树使用固定的 `omnixa-agent-verify.scope`。槽被占用时不启动第二个任务；超时后终止该 scope 内的进程。只读文档检查可以直接运行。
+- **到限即停。** 槽被占用、可用内存不足、超时或确认触及内存上限时，记录原因及已完成范围。未完成的范围不记为通过或用例失败。缩小到仍能验证改动的范围，或交由现有 CI 验证。没有可用的同等限额机制时，不降级为无限额的重验证。
+
+下面用现有的 PR 工作流回归文件示范。先确认固定版本的 Bun 和依赖已就绪。CPU 上限（约 1 核）、384 MiB 内存上限、2 GiB 桌面预留和 30 秒总时长仅适用于这个示例；其他任务按实测和机器余量定预算。
+
+```bash
+(
+  repo=$(git rev-parse --show-toplevel) || exit
+  if ! awk '$1 == "MemAvailable:" { available = $2 } END { exit !(available >= (2048 + 384) * 1024) }' /proc/meminfo; then
+    printf '%s\n' '验证未启动：可用内存不足以覆盖 384 MiB 测试预算和 2 GiB 桌面预留。' >&2
+    exit 1
+  fi
+  systemd-run --user --scope --collect --unit=omnixa-agent-verify.scope \
+    -p CPUQuota=100% -p MemoryMax=384M -p MemorySwapMax=0 -p OOMPolicy=kill \
+    -p RuntimeMaxSec=30s -p TimeoutStopSec=2s \
+    -- "$repo/script/bun" run --cwd="$repo/packages/script" test \
+    "$repo/packages/script/src/pr-ci.test.ts" --max-concurrency=1
+)
+```
 
 ## 2. 已核对命令入口
 
@@ -67,11 +92,15 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 ./script/bun run --cwd=packages/protocol check:generated
 ```
 
-根 `check` 为 canonical lint/typecheck，默认 typecheck concurrency=1，保留全部包任务。日常按受影响包串行；低资源全类型检查需明确任务与资源安排。禁止 `tsc`、跳 hook 或假定旧 skip 环境变量仍适用。
+根 `check` 是全量 lint/typecheck 入口；`--concurrency=1` 只限制根 `typecheck` 调度的包任务数。全量 lint、类型检查、跨平台测试和 E2E 沿用 [CI 汇总检查](../.github/workflows/ci.yml) `Lint, Test, and Typecheck`。任务确需在本机跑全量时，先按[本机验证预算](#本机智能体验证)安排资源。禁止直接运行 `tsc`。
+
+[pre-push](../.husky/pre-push) 默认在本机执行根 `typecheck`，推送前把它计入资源安排。资源不足时暂缓推送，不用参数或环境变量绕过检查。若要将这段全量检查移交 CI，先由维护者确认 `main` 必须经 PR 合并，且 CI 汇总检查已设为必需项；工作流定义本身不能证明分支保护已生效。
 
 ## 3. 每个小节的证据
 
 每条命令记录 cwd、完整命令、退出码、实际用例/skip、源码与依赖身份；失败与后续成功分别保留。help/usage 的 exit0、生成零漂移、hash 数量、单包 green 均不能代替产品语义证明。
+
+在 [PR 模板的验证小节](../.github/pull_request_template.md#how-did-you-verify-your-code-works) 分开写本地验证的命令、范围和结果，以及 CI 运行链接或待运行状态。记录因资源限制未完成的范围；只有实际完成了与改动相关的本地验证才勾选 `I have tested my changes locally`。
 
 | 影响面            | 必须观察的合同                                                                      |
 | ----------------- | ----------------------------------------------------------------------------------- |

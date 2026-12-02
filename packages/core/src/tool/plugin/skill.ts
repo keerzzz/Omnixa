@@ -2,12 +2,14 @@ export * as SkillTool from "./skill.js"
 
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { CompositionConsumerView } from "../../composition/consumer-view.js"
+import { Database } from "../../database/database.js"
 import { Location } from "../../location.js"
 import { SessionComposition } from "../../session/composition.js"
 import { SessionStore } from "../../session/store.js"
+import { SessionWorkSnapshot } from "../../session/work-snapshot.js"
 import { CompositionCatalog } from "../../skill/composition-catalog.js"
 import { Skill } from "../../skill.js"
 import { Permission } from "../../permission.js"
@@ -43,6 +45,7 @@ export const Plugin = {
     const sessions = yield* SessionStore.Service
     const composition = yield* SessionComposition.Service
     const location = yield* Location.Service
+    const dbOpt = yield* Effect.serviceOption(Database.Service)
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
@@ -55,6 +58,14 @@ export const Plugin = {
             Effect.gen(function* () {
               const session = yield* sessions.get(context.sessionID)
               const skill = yield* Effect.gen(function* () {
+                if (session?.mode === "work" && Option.isSome(dbOpt)) {
+                  const snapshot = yield* SessionWorkSnapshot.read(dbOpt.value.db, session.id)
+                  if (snapshot && snapshot.skills.length > 0) {
+                    const frozen = CompositionCatalog.frozenSkills(location.directory, snapshot.skills)
+                    if (Result.isFailure(frozen)) return yield* unableToLoad(input.id, frozen.failure)
+                    return frozen.success.find((skill) => skill.id === input.id)
+                  }
+                }
                 if (
                   session?.mode !== "custom" &&
                   !(session?.controller?.kind === "child" && session.controller.source.kind === "workflow")

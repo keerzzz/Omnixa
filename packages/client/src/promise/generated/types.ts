@@ -77,7 +77,21 @@ export type WorkPresetOutputType = "markdown" | "table" | "mixed"
 
 export type WorkPresetArtifactSpec = { title: string; filename: string; relativeDir?: string | null }
 
+export type WorkPresetRecommendedAgent = "work-orchestrator" | "meta"
+
+export type CompositionAgentRef = { kind: "agent"; relativePath: string; revision: string; target?: never }
+
+export type AssetPlacementScope = "project" | "global" | "location"
+
+export type CompositionWorkflowRef = { kind: "workflow"; relativePath: string; revision: string; target?: never }
+
+export type CompositionMcpRef = { kind: "mcp"; relativePath: string; revision: string; target?: never }
+
 export type WorkflowAssetRevision = string
+
+export type WorkReviewState = "open" | "fix_requested" | "responded" | "resolved"
+
+export type SessionWorkDeliveryState = "none" | "review_pending" | "applied"
 
 export type CredentialID = string
 
@@ -194,6 +208,8 @@ export type SessionGenerateResponse = { data: { text: string } }
 
 export type WorkspaceID = string
 
+export type WorkPresetArtifactSpec1 = { title: string; filename: string; relativeDir?: string | undefined }
+
 export type InstructionKey = string
 
 export type InstructionHash = string
@@ -217,8 +233,6 @@ export type SessionMessageToolStateRunning1 = {
   input: { [x: string]: any }
   metadata: { [x: string]: JsonValue }
 }
-
-export type AssetPlacementScope = "project" | "global" | "location"
 
 export type CompositionDigest = string
 
@@ -732,10 +746,6 @@ export type CustomProfileInvalidEntry = {
 
 export type CompositionBuiltinRoot = { source: "builtin"; id: "build" | "plan" | "meta"; revision?: string }
 
-export type CompositionAgentRef = { kind: "agent"; relativePath: string; revision: string; target?: never }
-
-export type CompositionWorkflowRef = { kind: "workflow"; relativePath: string; revision: string; target?: never }
-
 export type McpScopeMcpServerBinding = {
   serverName: string
   ref: { relativePath: string; revision: string }
@@ -794,8 +804,6 @@ export type CompositionMcpPlan = {
     credentialStatus?: "not-required" | "available" | "missing" | "expired" | "revoked" | null
   }>
 }
-
-export type CompositionMcpRef = { kind: "mcp"; relativePath: string; revision: string; target?: never }
 
 export type CompositionSnapshotMcpInfo = {
   bindings: Array<{
@@ -865,6 +873,12 @@ export type ScheduleLegacyReminderClaim = {
 export type ImportParserCandidate = { kind: string; name: string; description: string; template: string }
 
 export type ImportParserParseError = { section: string; reason: string }
+
+export type WorkPresetQuestion = { key: string; prompt: string; required: boolean; options?: Array<string> | null }
+
+export type WorkPresetOrigin = "builtin" | "global" | "project" | "location"
+
+export type WorkPresetErrorTag = "parse_error" | "bad_frontmatter" | "bad_body" | "id_conflict"
 
 export type SyncReplayResponse = { sessionID: string }
 
@@ -1403,18 +1417,6 @@ export type SessionCommunicationUserActor = { type: "user"; sessionID: SessionID
 
 export type ScheduleExistingTarget = { policy: "existing"; sessionID: SessionID }
 
-export type WorkArtifactArtifactRecord = {
-  id: string
-  sessionID: SessionID
-  kind: "document"
-  title: string
-  mediaType: "text/markdown"
-  relativePath: string
-  status: "available" | "missing"
-  createdAt: number
-  updatedAt: number
-}
-
 export type SyncSessionPayload = { sessionID: SessionID }
 
 export type SessionTaskOperationExistingRootTarget = { type: "existing_root"; sessionID: SessionID }
@@ -1498,9 +1500,73 @@ export type SessionIdentityPresetRevisionReady = { status: "ready"; revision: Wo
 
 export type WorkContractOutput = { outputType: WorkPresetOutputType; artifact: WorkPresetArtifactSpec }
 
+export type AssetPlacementTarget = { scope: AssetPlacementScope; root: AbsolutePath }
+
+export type WorkArtifactArtifactRecord = {
+  id: string
+  sessionID: SessionID
+  messageID: SessionMessageID
+  contentDigest: WorkflowAssetRevision
+  fileDigest: WorkflowAssetRevision
+  kind: "document"
+  title: string
+  mediaType: "text/markdown"
+  relativePath: string
+  status: "available" | "missing"
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+}
+
+export type WorkArtifactArtifactRecord1 = {
+  id: string
+  sessionID: SessionID
+  messageID: SessionMessageID
+  contentDigest: WorkflowAssetRevision
+  fileDigest: WorkflowAssetRevision
+  kind: "document"
+  title: string
+  mediaType: "text/markdown"
+  relativePath: string
+  status: "available" | "missing"
+  createdAt: number
+  updatedAt: number
+}
+
 export type SessionIdentityWorkContractWorkflow = { source: "workflow"; revision: WorkflowAssetRevision }
 
 export type SessionIdentityWorkArtifactReady = { status: "ready"; value: WorkflowAssetRevision }
+
+export type WorkflowAssetAdoptedWorkflow = {
+  name: string
+  relativePath: string
+  revision: WorkflowAssetRevision
+  steps: Array<{ id: string; name: string; agent: string }>
+}
+
+export type WorkReviewReview = {
+  contractVersion: WorkContractVersion
+  state: WorkReviewState
+  artifactRevision: WorkflowAssetRevision
+  reopenedFrom?: WorkReviewState | null
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+}
+
+export type WorkReviewReview1 = {
+  contractVersion: WorkContractVersion
+  state: WorkReviewState
+  artifactRevision: WorkflowAssetRevision
+  reopenedFrom?: WorkReviewState | undefined
+  updatedAt: number
+}
+
+export type SessionWorkSummary = {
+  deliveryState: SessionWorkDeliveryState
+  candidateMessageID?: SessionMessageID
+  candidateDigest?: WorkflowAssetRevision
+  artifactPath?: string
+  artifactStatus?: "available" | "missing"
+  requireReview?: boolean
+}
 
 export type ModelSourceConnectionRef = { type: "credential"; id: CredentialID } | { type: "env"; name: string }
 
@@ -1779,6 +1845,8 @@ export type WorkspaceInstanceConnectionStatus = {
   status: "connected" | "connecting" | "disconnected" | "error"
 }
 
+export type WorkContractOutput1 = { outputType: WorkPresetOutputType; artifact: WorkPresetArtifactSpec1 }
+
 export type SessionEventInputMembership = {
   anchorInputID: SessionMessageID
   operationRef?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
@@ -1875,8 +1943,6 @@ export type SessionMessageAssistantReasoning1 = {
 }
 
 export type ToolContent1 = ToolTextContent | ToolFileContent1
-
-export type AssetPlacementTarget = { scope: AssetPlacementScope; root: AbsolutePath }
 
 export type SessionIdentityCoordinationSelection = {
   agent?: AgentID
@@ -2572,6 +2638,14 @@ export type ImportParserResult = {
   errors: Array<ImportParserParseError>
 }
 
+export type WorkPresetInvalidEntry = {
+  scope: AssetPlacementScope
+  relativePath: string
+  id?: string
+  errorTag: WorkPresetErrorTag
+  message: string
+}
+
 export type DelegationTurnInfo = {
   id: DelegationTurnID
   delegationID: DelegationID
@@ -3064,32 +3138,170 @@ export type SessionIdentityPresetRevision =
   | SessionIdentityPresetRevisionReady
   | SessionIdentityPresetRevisionUnsupported
 
-export type WorkContractPreset = {
-  source: "preset"
-  contractVersion: WorkContractVersion
-  presetID: string
+export type CompositionPromptRef = {
+  kind: "prompt"
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+}
+
+export type CompositionSkillRef = {
+  kind: "skill"
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+}
+
+export type CompositionCommandRef = {
+  kind: "command"
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+}
+
+export type PromptAssetInfo = {
+  kind: "prompt"
+  name: PromptAssetName
+  description: PromptAssetDescription
+  relativePath: string
+  revision: PromptAssetRevision
+  template: PromptAssetTemplate
+  target?: AssetPlacementTarget
+}
+
+export type PromptAssetInspection = {
+  relativePath: string
+  exists: boolean
+  revision: null | PromptAssetRevision
+  nameConflict: boolean
+  pathConflict: boolean
+  target: AssetPlacementTarget
+}
+
+export type SkillAssetInfo = {
+  kind: "skill"
+  name: string
+  description: string
+  relativePath: string
+  revision: SkillAssetRevision
+  slash: boolean
+  content: string
+  triggers: Array<string>
+  tags: Array<string>
+  target?: AssetPlacementTarget
+}
+
+export type SkillAssetInspection = {
+  relativePath: string
+  exists: boolean
+  revision: null | SkillAssetRevision
+  nameConflict: boolean
+  pathConflict: boolean
+  target: AssetPlacementTarget
+}
+
+export type CommandAssetInfo = {
+  kind: "command"
+  name: CommandAssetName
+  description: CommandAssetDescription
+  relativePath: string
+  revision: CommandAssetRevision
+  invocation: CommandAssetInvocation
+  args?: string
+  source: CommandAssetSource
+  target?: AssetPlacementTarget
+}
+
+export type CommandAssetInspection = {
+  relativePath: string
+  exists: boolean
+  revision: null | CommandAssetRevision
+  nameConflict: boolean
+  pathConflict: boolean
+  target: AssetPlacementTarget
+}
+
+export type CompositionSkillInfo = {
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+}
+
+export type CompositionSnapshotPromptData = {
+  relativePath: string
+  revision: string
+  content: string
+  target?: AssetPlacementTarget
+}
+
+export type CompositionSnapshotSkillData = {
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+  content?: string
+}
+
+export type CompositionCommandInfo = {
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+  invocation?: string
+  args?: string | null
+  source?: string | null
+}
+
+export type CompositionStaleRevision = {
+  kind: string
+  relativePath: string
+  expectedRevision: string
+  currentRevision: string
+  target?: AssetPlacementTarget
+}
+
+export type WorkPresetPreset = {
+  id: string
   revision: WorkPresetRevision
-  output: WorkContractOutput
-}
-
-export type WorkContractWorkflow = {
-  source: "workflow"
-  contractVersion: WorkContractVersion
-  workflowID: string
-  revision: WorkflowAssetRevision
-  output?: WorkContractOutput | null
-}
-
-export type WorkContractAdHoc = {
-  source: "ad-hoc"
-  contractVersion: WorkContractVersion
-  output?: WorkContractOutput | null
+  title: string
+  category: WorkPresetCategory
+  description: string
+  guided: boolean
+  guidance: string
+  questions: Array<WorkPresetQuestion>
+  outputType: WorkPresetOutputType
+  artifact: WorkPresetArtifactSpec
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | { kind: "agent"; relativePath: string; revision: string; target?: never }
+    | { kind: "prompt"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "skill"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "workflow"; relativePath: string; revision: string; target?: never }
+    | { kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "mcp"; relativePath: string; revision: string; target?: never }
+  >
+  origin?: WorkPresetOrigin
+  relativePath?: string
+  pinned?: boolean
+  enabled?: boolean
+  content?: string
 }
 
 export type SessionIdentityWorkArtifact =
   | SessionIdentityWorkArtifactReady
   | SessionIdentityWorkArtifactMissing
   | SessionIdentityWorkArtifactUnsupported
+
+export type WorkArtifactStatusResult = {
+  artifact?: WorkArtifactArtifactRecord
+  review?: WorkReviewReview
+  requireReview: boolean
+}
 
 export type ModelGroupMember = {
   id: ModelID
@@ -4653,6 +4865,58 @@ export type McpResourcesChanged = {
   data: { server: string }
 }
 
+export type WorkContractPreset1 = {
+  source: "preset"
+  contractVersion: WorkContractVersion
+  presetID: string
+  revision: WorkPresetRevision
+  output: WorkContractOutput1
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | { kind: "agent"; relativePath: string; revision: string; target?: never }
+    | { kind: "prompt"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "skill"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "workflow"; relativePath: string; revision: string; target?: never }
+    | { kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "mcp"; relativePath: string; revision: string; target?: never }
+  >
+}
+
+export type WorkContractWorkflow1 = {
+  source: "workflow"
+  contractVersion: WorkContractVersion
+  workflowID: string
+  revision: WorkflowAssetRevision
+  output?: WorkContractOutput1 | undefined
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | { kind: "agent"; relativePath: string; revision: string; target?: never }
+    | { kind: "prompt"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "skill"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "workflow"; relativePath: string; revision: string; target?: never }
+    | { kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "mcp"; relativePath: string; revision: string; target?: never }
+  >
+}
+
+export type WorkContractAdHoc1 = {
+  source: "ad-hoc"
+  contractVersion: WorkContractVersion
+  output?: WorkContractOutput1 | undefined
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | { kind: "agent"; relativePath: string; revision: string; target?: never }
+    | { kind: "prompt"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "skill"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "workflow"; relativePath: string; revision: string; target?: never }
+    | { kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+    | { kind: "mcp"; relativePath: string; revision: string; target?: never }
+  >
+}
+
 export type SessionInboxDelivered = {
   id: EventID
   created: number
@@ -4835,132 +5099,6 @@ export type SessionMessageToolStateError1 = {
   error: SessionStructuredError
   content?: [ToolContent1, ...Array<ToolContent1>]
   metadata?: { [x: string]: JsonValue }
-}
-
-export type PromptAssetInfo = {
-  kind: "prompt"
-  name: PromptAssetName
-  description: PromptAssetDescription
-  relativePath: string
-  revision: PromptAssetRevision
-  template: PromptAssetTemplate
-  target?: AssetPlacementTarget
-}
-
-export type PromptAssetInspection = {
-  relativePath: string
-  exists: boolean
-  revision: null | PromptAssetRevision
-  nameConflict: boolean
-  pathConflict: boolean
-  target: AssetPlacementTarget
-}
-
-export type SkillAssetInfo = {
-  kind: "skill"
-  name: string
-  description: string
-  relativePath: string
-  revision: SkillAssetRevision
-  slash: boolean
-  content: string
-  triggers: Array<string>
-  tags: Array<string>
-  target?: AssetPlacementTarget
-}
-
-export type SkillAssetInspection = {
-  relativePath: string
-  exists: boolean
-  revision: null | SkillAssetRevision
-  nameConflict: boolean
-  pathConflict: boolean
-  target: AssetPlacementTarget
-}
-
-export type CommandAssetInfo = {
-  kind: "command"
-  name: CommandAssetName
-  description: CommandAssetDescription
-  relativePath: string
-  revision: CommandAssetRevision
-  invocation: CommandAssetInvocation
-  args?: string
-  source: CommandAssetSource
-  target?: AssetPlacementTarget
-}
-
-export type CommandAssetInspection = {
-  relativePath: string
-  exists: boolean
-  revision: null | CommandAssetRevision
-  nameConflict: boolean
-  pathConflict: boolean
-  target: AssetPlacementTarget
-}
-
-export type CompositionPromptRef = {
-  kind: "prompt"
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-}
-
-export type CompositionSkillRef = {
-  kind: "skill"
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-}
-
-export type CompositionSkillInfo = {
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-}
-
-export type CompositionCommandRef = {
-  kind: "command"
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-}
-
-export type CompositionSnapshotPromptData = {
-  relativePath: string
-  revision: string
-  content: string
-  target?: AssetPlacementTarget
-}
-
-export type CompositionSnapshotSkillData = {
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-  content?: string
-}
-
-export type CompositionCommandInfo = {
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
-  invocation?: string
-  args?: string | null
-  source?: string | null
-}
-
-export type CompositionStaleRevision = {
-  kind: string
-  relativePath: string
-  expectedRevision: string
-  currentRevision: string
-  target?: AssetPlacementTarget
 }
 
 export type SessionGoalRound = {
@@ -5383,7 +5521,96 @@ export type InstanceAgentInfo = {
 
 export type SessionIdentityWorkContractPreset = { source: "preset"; revision: SessionIdentityPresetRevision }
 
-export type WorkContractSnapshot = WorkContractPreset | WorkContractWorkflow | WorkContractAdHoc
+export type CompositionBinding = {
+  prompts: Array<CompositionPromptRef>
+  skills: Array<CompositionSkillRef>
+  commands?: Array<{ kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }>
+}
+
+export type WorkContractPreset = {
+  source: "preset"
+  contractVersion: WorkContractVersion
+  presetID: string
+  revision: WorkPresetRevision
+  output: WorkContractOutput
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | CompositionAgentRef
+    | CompositionPromptRef
+    | CompositionSkillRef
+    | CompositionWorkflowRef
+    | CompositionCommandRef
+    | CompositionMcpRef
+  >
+}
+
+export type WorkContractWorkflow = {
+  source: "workflow"
+  contractVersion: WorkContractVersion
+  workflowID: string
+  revision: WorkflowAssetRevision
+  output?: WorkContractOutput | null
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | CompositionAgentRef
+    | CompositionPromptRef
+    | CompositionSkillRef
+    | CompositionWorkflowRef
+    | CompositionCommandRef
+    | CompositionMcpRef
+  >
+}
+
+export type WorkContractAdHoc = {
+  source: "ad-hoc"
+  contractVersion: WorkContractVersion
+  output?: WorkContractOutput | null
+  recommendedAgent?: WorkPresetRecommendedAgent
+  requireReview?: boolean
+  linkedAssets?: Array<
+    | CompositionAgentRef
+    | CompositionPromptRef
+    | CompositionSkillRef
+    | CompositionWorkflowRef
+    | CompositionCommandRef
+    | CompositionMcpRef
+  >
+}
+
+export type CompositionDiagnostic = {
+  severity: "info" | "warning" | "error" | "blocking"
+  code: string
+  message: string
+  path?: string | null
+  asset?:
+    | CompositionAgentRef
+    | CompositionPromptRef
+    | CompositionSkillRef
+    | CompositionWorkflowRef
+    | CompositionCommandRef
+    | CompositionMcpRef
+    | null
+}
+
+export type CompositionSnapshotDataV1 = {
+  sourceLocation?: LocationRef
+  agentID: string
+  instructions: Array<CompositionInstruction>
+  prompts: Array<CompositionSnapshotPromptData>
+  skills: Array<CompositionSnapshotSkillData>
+  tools: CompositionSnapshotToolInfo
+}
+
+export type CompositionSnapshotBindingData = {
+  instructions?: Array<{ source: string; content: string }>
+  prompts: Array<CompositionSnapshotPromptData>
+  skills: Array<CompositionSnapshotSkillData>
+  commands: Array<CompositionCommandInfo>
+}
+
+export type WorkPresetListResult = { presets: Array<WorkPresetPreset>; invalid: Array<WorkPresetInvalidEntry> }
 
 export type ModelGroupBehaviorSnapshot = {
   groupID: ModelGroupID
@@ -5847,6 +6074,8 @@ export type SessionInboxItem =
   | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
   | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
 
+export type WorkContractSnapshot1 = WorkContractPreset1 | WorkContractWorkflow1 | WorkContractAdHoc1
+
 export type SessionGoalCondition =
   | SessionGoalCommandCondition
   | SessionGoalArtifactCondition
@@ -5942,43 +6171,6 @@ export type SessionMessageAssistantTool1 = {
     | SessionMessageToolStateCompleted1
     | SessionMessageToolStateError1
   time: { created: number; ran?: number; completed?: number }
-}
-
-export type CompositionBinding = {
-  prompts: Array<CompositionPromptRef>
-  skills: Array<CompositionSkillRef>
-  commands?: Array<{ kind: "command"; relativePath: string; revision: string; target?: AssetPlacementTarget }>
-}
-
-export type CompositionDiagnostic = {
-  severity: "info" | "warning" | "error" | "blocking"
-  code: string
-  message: string
-  path?: string | null
-  asset?:
-    | CompositionAgentRef
-    | CompositionPromptRef
-    | CompositionSkillRef
-    | CompositionWorkflowRef
-    | CompositionCommandRef
-    | CompositionMcpRef
-    | null
-}
-
-export type CompositionSnapshotDataV1 = {
-  sourceLocation?: LocationRef
-  agentID: string
-  instructions: Array<CompositionInstruction>
-  prompts: Array<CompositionSnapshotPromptData>
-  skills: Array<CompositionSnapshotSkillData>
-  tools: CompositionSnapshotToolInfo
-}
-
-export type CompositionSnapshotBindingData = {
-  instructions?: Array<{ source: string; content: string }>
-  prompts: Array<CompositionSnapshotPromptData>
-  skills: Array<CompositionSnapshotSkillData>
-  commands: Array<CompositionCommandInfo>
 }
 
 export type FormFields = [FormField, ...Array<FormField>]
@@ -6778,6 +6970,49 @@ export type SessionIdentityWorkContract =
   | SessionIdentityWorkContractPreset
   | SessionIdentityWorkContractAdHoc
 
+export type CustomProfileProfile = {
+  kind: "custom-profile"
+  name: string
+  description: string
+  root?: CompositionBuiltinRoot | CompositionAssetRoot
+  agents: Array<CompositionAgentRef>
+  workflow?: CompositionWorkflowRef | null
+  bindings: { [x: string]: CompositionBinding }
+  presentation: "native"
+  requestedCapabilities: Array<string>
+  mcpBindings?: Array<McpScopeMcpServerBinding>
+}
+
+export type CompositionTemporaryInput = {
+  source: "temporary"
+  profilePath?: string | null
+  profileRevision?: string | null
+  root?: CompositionBuiltinRoot | CompositionAssetRoot
+  agents: Array<CompositionAgentRef>
+  workflow?: CompositionWorkflowRef | null
+  bindings: { [x: string]: CompositionBinding }
+  presentation: "native"
+  requestedCapabilities: Array<string>
+}
+
+export type WorkContractSnapshot = WorkContractPreset | WorkContractWorkflow | WorkContractAdHoc
+
+export type CompositionHealth = {
+  status: "healthy" | "degraded" | "broken"
+  diagnostics: Array<CompositionDiagnostic>
+  staleRevisions: Array<CompositionStaleRevision>
+}
+
+export type CompositionSnapshotV1 = {
+  version: 1
+  digest: CompositionDigest
+  sessionID?: string
+  profilePath?: string
+  profileRevision?: string
+  createdAt: number
+  data: CompositionSnapshotDataV1
+}
+
 export type SessionExecutorBinding = {
   agent: AgentID
   model: ModelSelection
@@ -7048,53 +7283,13 @@ export type DelegationResult = { delivery: DelegationDeliveryInfo; available: bo
 export type WorkflowAssetWorkflowStatusResponse = {
   run?: WorkflowAssetWorkflowRunInfo
   steps: Array<WorkflowAssetStepRunInfo>
+  adoptedWorkflow?: WorkflowAssetAdoptedWorkflow
 }
 
 export type SessionMessageAssistantContentEncoded =
   | SessionMessageAssistantText1
   | SessionMessageAssistantReasoning1
   | SessionMessageAssistantTool1
-
-export type CustomProfileProfile = {
-  kind: "custom-profile"
-  name: string
-  description: string
-  root?: CompositionBuiltinRoot | CompositionAssetRoot
-  agents: Array<CompositionAgentRef>
-  workflow?: CompositionWorkflowRef | null
-  bindings: { [x: string]: CompositionBinding }
-  presentation: "native"
-  requestedCapabilities: Array<string>
-  mcpBindings?: Array<McpScopeMcpServerBinding>
-}
-
-export type CompositionTemporaryInput = {
-  source: "temporary"
-  profilePath?: string | null
-  profileRevision?: string | null
-  root?: CompositionBuiltinRoot | CompositionAssetRoot
-  agents: Array<CompositionAgentRef>
-  workflow?: CompositionWorkflowRef | null
-  bindings: { [x: string]: CompositionBinding }
-  presentation: "native"
-  requestedCapabilities: Array<string>
-}
-
-export type CompositionHealth = {
-  status: "healthy" | "degraded" | "broken"
-  diagnostics: Array<CompositionDiagnostic>
-  staleRevisions: Array<CompositionStaleRevision>
-}
-
-export type CompositionSnapshotV1 = {
-  version: 1
-  digest: CompositionDigest
-  sessionID?: string
-  profilePath?: string
-  profileRevision?: string
-  createdAt: number
-  data: CompositionSnapshotDataV1
-}
 
 export type FormInfo = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata; fields: FormFields }
 
@@ -7462,6 +7657,62 @@ export type SessionIdentityModeDetailWork = {
   artifact: SessionIdentityWorkArtifact
 }
 
+export type CustomProfileInfo = {
+  kind: "custom-profile"
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  profile: CustomProfileProfile
+  rawYaml?: string | null
+}
+
+export type CompositionPlan = {
+  version: 1 | 2
+  digest: CompositionDigest
+  valid: boolean
+  input: CompositionTemporaryInput | CompositionProfileInput
+  agent?: CompositionAgentInfo | null
+  orchestrator?: AgentInfo
+  agents?: Array<{
+    id: string
+    name: string
+    description: string
+    relativePath: string
+    revision: string
+    consumerKey?: string | null
+  }> | null
+  workflow?: CompositionWorkflowInfo | null | null
+  commands?: Array<{
+    name: string
+    description: string
+    relativePath: string
+    revision: string
+    target?: AssetPlacementTarget
+    invocation?: string
+    args?: string | null
+    source?: string | null
+  }>
+  instructions: Array<CompositionInstruction>
+  skills: Array<CompositionSkillInfo>
+  capabilities: Array<CompositionCapabilityInfo>
+  costPreview?: CompositionCostPreview | null
+  mcp?: CompositionMcpPlan
+  diagnostics: Array<CompositionDiagnostic>
+}
+
+export type SessionTaskOperationNewRootTarget = {
+  type: "new_root"
+  mode: ProductMode
+  location?: LocationRef
+  agent?: AgentID
+  model?: ModelSelection
+  executorPreference?: SessionExecutorPreference
+  composition?: CompositionTemporaryInput | CompositionProfileInput
+  expectedPlanDigest?: CompositionDigest
+  title?: string
+}
+
 export type SessionControllerChild = {
   kind: "child"
   metaAgentID: string
@@ -7612,62 +7863,6 @@ export type SessionMessageContentUpdated = {
   data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
 }
 
-export type CustomProfileInfo = {
-  kind: "custom-profile"
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  profile: CustomProfileProfile
-  rawYaml?: string | null
-}
-
-export type CompositionPlan = {
-  version: 1 | 2
-  digest: CompositionDigest
-  valid: boolean
-  input: CompositionTemporaryInput | CompositionProfileInput
-  agent?: CompositionAgentInfo | null
-  orchestrator?: AgentInfo
-  agents?: Array<{
-    id: string
-    name: string
-    description: string
-    relativePath: string
-    revision: string
-    consumerKey?: string | null
-  }> | null
-  workflow?: CompositionWorkflowInfo | null | null
-  commands?: Array<{
-    name: string
-    description: string
-    relativePath: string
-    revision: string
-    target?: AssetPlacementTarget
-    invocation?: string
-    args?: string | null
-    source?: string | null
-  }>
-  instructions: Array<CompositionInstruction>
-  skills: Array<CompositionSkillInfo>
-  capabilities: Array<CompositionCapabilityInfo>
-  costPreview?: CompositionCostPreview | null
-  mcp?: CompositionMcpPlan
-  diagnostics: Array<CompositionDiagnostic>
-}
-
-export type SessionTaskOperationNewRootTarget = {
-  type: "new_root"
-  mode: ProductMode
-  location?: LocationRef
-  agent?: AgentID
-  model?: ModelSelection
-  executorPreference?: SessionExecutorPreference
-  composition?: CompositionTemporaryInput | CompositionProfileInput
-  expectedPlanDigest?: CompositionDigest
-  title?: string
-}
-
 export type IntegrationMethod =
   | IntegrationOAuthMethod
   | IntegrationCommandMethod
@@ -7702,6 +7897,12 @@ export type SessionIdentityModeDetail =
   | SessionIdentityModeDetailWork
   | SessionIdentityModeDetailAssistant
   | SessionIdentityModeDetailCustom
+
+export type ScheduleNewOnceTarget = { policy: "new_once"; template: SessionTaskOperationNewRootTarget }
+
+export type ScheduleNewTarget = { policy: "new"; template: SessionTaskOperationNewRootTarget }
+
+export type SessionTaskOperationTarget1 = SessionTaskOperationNewRootTarget | SessionTaskOperationExistingRootTarget
 
 export type SessionController = SessionControllerRoot | SessionControllerChild
 
@@ -7741,6 +7942,8 @@ export type SessionCreated = {
     subpath?: RelativePath
     parentID?: SessionID
     mode?: ProductMode
+    presetCategoryId?: WorkPresetCategory
+    workContract?: WorkContractSnapshot1
     slug: string
     title?: string
     agent?: AgentID
@@ -7786,6 +7989,8 @@ export type SessionForked = {
     }
     executorPreference?: SessionExecutorPreference1
     instructionEntries?: InstructionEntrySnapshot
+    presetCategoryId?: WorkPresetCategory
+    workContract?: WorkContractSnapshot1
   }
 }
 
@@ -7884,12 +8089,6 @@ export type SessionCommunicationMessage = {
   state: SessionCommunicationState
 }
 
-export type ScheduleNewOnceTarget = { policy: "new_once"; template: SessionTaskOperationNewRootTarget }
-
-export type ScheduleNewTarget = { policy: "new"; template: SessionTaskOperationNewRootTarget }
-
-export type SessionTaskOperationTarget1 = SessionTaskOperationNewRootTarget | SessionTaskOperationExistingRootTarget
-
 export type IntegrationInfo = {
   id: IntegrationID
   name: string
@@ -7922,6 +8121,29 @@ export type SessionV1ToolPart1 = {
 
 export type SessionIdentityModeDetailAvailabilityReady = { status: "ready"; detail: SessionIdentityModeDetail }
 
+export type ScheduleTarget2 =
+  | ScheduleExistingTarget
+  | ScheduleNewOnceTarget
+  | ScheduleNewTarget
+  | ScheduleGoalTarget
+  | ScheduleLegacyChildTarget
+
+export type SessionTaskOperationRequest = {
+  operationID: SessionTaskOperationID
+  inputID: SessionMessageID
+  replacesOperationID?: SessionTaskOperationID
+  taskID?: string
+  expectedRevision?: number
+  target: SessionTaskOperationTarget1
+  description?: string
+  prompt: string
+  files?: Array<PromptInputFileAttachment>
+  reference?: SessionTaskOperationReference
+  delivery: SessionInboxDelivery
+  resume: boolean
+  background?: boolean
+}
+
 export type SessionInfo = {
   id: SessionID
   parentID?: SessionID
@@ -7932,6 +8154,8 @@ export type SessionInfo = {
   permissionTier?: PermissionTier
   presetCategoryId?: WorkPresetCategory
   workContract?: WorkContractSnapshot
+  workReview?: WorkReviewReview
+  workSummary?: SessionWorkSummary
   agent?: AgentID
   model?: ModelSelection
   controller?: SessionController
@@ -7960,6 +8184,8 @@ export type SessionInfo1 = {
   permissionTier?: PermissionTier
   presetCategoryId?: WorkPresetCategory
   workContract?: WorkContractSnapshot
+  workReview?: WorkReviewReview
+  workSummary?: SessionWorkSummary
   agent?: AgentID
   model?: ModelSelection
   controller?: SessionController
@@ -8255,29 +8481,6 @@ export type SessionCommunicationPage = {
   capability: SessionCommunicationCapability
 }
 
-export type ScheduleTarget2 =
-  | ScheduleExistingTarget
-  | ScheduleNewOnceTarget
-  | ScheduleNewTarget
-  | ScheduleGoalTarget
-  | ScheduleLegacyChildTarget
-
-export type SessionTaskOperationRequest = {
-  operationID: SessionTaskOperationID
-  inputID: SessionMessageID
-  replacesOperationID?: SessionTaskOperationID
-  taskID?: string
-  expectedRevision?: number
-  target: SessionTaskOperationTarget1
-  description?: string
-  prompt: string
-  files?: Array<PromptInputFileAttachment>
-  reference?: SessionTaskOperationReference
-  delivery: SessionInboxDelivery
-  resume: boolean
-  background?: boolean
-}
-
 export type SessionV1Part =
   | SessionV1TextPart
   | SessionV1SubtaskPart
@@ -8309,49 +8512,6 @@ export type SessionV1Part1 =
 export type SessionIdentityModeDetailAvailability =
   | SessionIdentityModeDetailAvailabilityReady
   | SessionIdentityModeDetailAvailabilityMissing
-
-export type SessionsResponse = {
-  data: Array<SessionInfo>
-  cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
-}
-
-export type SessionConsultationData = {
-  session: SessionInfo
-  reference: SessionConsultationReference
-  admission: SessionConsultationAdmission
-}
-
-export type CompositionStartResponse = {
-  session: SessionInfo1
-  snapshot: CompositionSnapshotV1 | CompositionSnapshotV2
-}
-
-export type SessionLogItem = SessionEventDurable | TaskOperationReserved | TaskOperationChanged | EventLogSynced
-
-export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
-
-export type SessionMessagesResponse = {
-  data: Array<SessionMessageInfo>
-  cursor: { previous?: string | null; next?: string | null }
-}
-
-export type ProviderDefinitionList = {
-  delegatedModel?: ConfigDelegatedModel | null
-  targets: Array<ProviderDefinitionTargetRevision>
-  definitions: Array<ProviderDefinitionInfo>
-}
-
-export type ProviderDefinitionSaveResult = {
-  providerID: ProviderID
-  submissionID: string
-  definition: ProviderDefinitionDefinitionResult
-  credential: ProviderDefinitionCredentialResult
-  catalog: ProviderDefinitionCatalogResult
-  info?: ProviderDefinitionInfo
-  addedModelIDs: Array<ModelID>
-}
-
-export type ConfigDocument = { type: "document"; path?: AbsolutePath; info: ConfigInfo }
 
 export type ScheduleRule = {
   id: ScheduleID
@@ -8403,6 +8563,49 @@ export type SessionTaskOperationInfo = {
   updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
+export type SessionsResponse = {
+  data: Array<SessionInfo>
+  cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
+}
+
+export type SessionConsultationData = {
+  session: SessionInfo
+  reference: SessionConsultationReference
+  admission: SessionConsultationAdmission
+}
+
+export type CompositionStartResponse = {
+  session: SessionInfo1
+  snapshot: CompositionSnapshotV1 | CompositionSnapshotV2
+}
+
+export type SessionLogItem = SessionEventDurable | TaskOperationReserved | TaskOperationChanged | EventLogSynced
+
+export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
+
+export type SessionMessagesResponse = {
+  data: Array<SessionMessageInfo>
+  cursor: { previous?: string | null; next?: string | null }
+}
+
+export type ProviderDefinitionList = {
+  delegatedModel?: ConfigDelegatedModel | null
+  targets: Array<ProviderDefinitionTargetRevision>
+  definitions: Array<ProviderDefinitionInfo>
+}
+
+export type ProviderDefinitionSaveResult = {
+  providerID: ProviderID
+  submissionID: string
+  definition: ProviderDefinitionDefinitionResult
+  credential: ProviderDefinitionCredentialResult
+  catalog: ProviderDefinitionCatalogResult
+  info?: ProviderDefinitionInfo
+  addedModelIDs: Array<ModelID>
+}
+
+export type ConfigDocument = { type: "document"; path?: AbsolutePath; info: ConfigInfo }
+
 export type SessionInstanceWithParts = { info: SessionInstanceMessage; parts: Array<SessionV1Part> }
 
 export type SessionIdentityIdentity = {
@@ -8417,8 +8620,6 @@ export type SessionIdentityIdentity = {
   coordination?: SessionIdentityCoordination
   detail: SessionIdentityModeDetailAvailability
 }
-
-export type ConfigEntry = ConfigDocument | ConfigDirectory
 
 export type ScheduleOccurrence = {
   id: ScheduleOccurrenceID
@@ -8455,6 +8656,8 @@ export type ScheduleOccurrence = {
   createdAt: number | "Infinity" | "-Infinity" | "NaN"
   updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
+
+export type ConfigEntry = ConfigDocument | ConfigDirectory
 
 export type InvalidRequestError = {
   readonly _tag: "InvalidRequestError"
@@ -9097,6 +9300,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["id"]
   readonly parentID?: {
     readonly id?: string | null
@@ -9124,6 +9674,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["parentID"]
   readonly title?: {
     readonly id?: string | null
@@ -9151,6 +10048,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["title"]
   readonly mode?: {
     readonly id?: string | null
@@ -9178,6 +10422,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["mode"]
   readonly agent?: {
     readonly id?: string | null
@@ -9205,6 +10796,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["agent"]
   readonly model?: {
     readonly id?: string | null
@@ -9232,6 +11170,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["model"]
   readonly location?: {
     readonly id?: string | null
@@ -9259,6 +11544,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["location"]
   readonly metadata?: {
     readonly id?: string | null
@@ -9286,6 +11918,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["metadata"]
   readonly permissions?: {
     readonly id?: string | null
@@ -9313,6 +12292,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["permissions"]
   readonly control?: {
     readonly id?: string | null
@@ -9340,6 +12666,353 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["control"]
   readonly executorPreference?: {
     readonly id?: string | null
@@ -9367,7 +13040,1850 @@ export type SessionCreateInput = {
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
         | { readonly type: "group"; readonly groupID: string }
     } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
   }["executorPreference"]
+  readonly presetCategoryId?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["presetCategoryId"]
+  readonly workContract?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["workContract"]
+  readonly workAdoption?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["workAdoption"]
+  readonly linkedAssets?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["linkedAssets"]
 }
 
 export type SessionCreateOutput = { data: SessionInfo }["data"]
@@ -9405,6 +14921,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9437,6 +14972,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9469,6 +15023,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9501,6 +15074,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9533,6 +15125,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9565,6 +15176,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9597,6 +15227,25 @@ export type SessionCreateConsultationInput = {
         readonly id: string
         readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
       }>
+      readonly workWorkflow?:
+        | {
+            readonly kind: "run"
+            readonly workflow: {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+            readonly description?: string
+          }
+        | {
+            readonly kind: "retry"
+            readonly runID: string
+            readonly stepRunID: string
+            readonly expectedRunRevision: number
+            readonly expectedStepRevision: number
+            readonly description?: string
+          }
       readonly metadata?: { readonly [x: string]: JsonValue }
       readonly delivery?: "steer" | "queue"
     }
@@ -9636,6 +15285,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             }
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "workflow"
@@ -9650,6 +15339,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "ad-hoc"
@@ -9662,7 +15391,62 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
+      readonly workReview?: {
+        readonly contractVersion: 1
+        readonly state: "open" | "fix_requested" | "responded" | "resolved"
+        readonly artifactRevision: string
+        readonly reopenedFrom?: ("open" | "fix_requested" | "responded" | "resolved") | null
+        readonly updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+      }
+      readonly workSummary?: {
+        readonly deliveryState: "none" | "review_pending" | "applied"
+        readonly candidateMessageID?: string
+        readonly candidateDigest?: string
+        readonly artifactPath?: string
+        readonly artifactStatus?: "available" | "missing"
+        readonly requireReview?: boolean
+      }
       readonly agent?: string
       readonly model?:
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
@@ -10432,6 +16216,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             }
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "workflow"
@@ -10446,6 +16270,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "ad-hoc"
@@ -10458,7 +16322,62 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
+      readonly workReview?: {
+        readonly contractVersion: 1
+        readonly state: "open" | "fix_requested" | "responded" | "resolved"
+        readonly artifactRevision: string
+        readonly reopenedFrom?: ("open" | "fix_requested" | "responded" | "resolved") | null
+        readonly updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+      }
+      readonly workSummary?: {
+        readonly deliveryState: "none" | "review_pending" | "applied"
+        readonly candidateMessageID?: string
+        readonly candidateDigest?: string
+        readonly artifactPath?: string
+        readonly artifactStatus?: "available" | "missing"
+        readonly requireReview?: boolean
+      }
       readonly agent?: string
       readonly model?:
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
@@ -11228,6 +17147,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             }
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "workflow"
@@ -11242,6 +17201,46 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
         | {
             readonly source: "ad-hoc"
@@ -11254,7 +17253,62 @@ export type SessionImportInput = {
                 readonly relativeDir?: string | null
               }
             } | null
+            readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly requireReview?: boolean
+            readonly linkedAssets?: ReadonlyArray<
+              | {
+                  readonly kind: "agent"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "prompt"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "skill"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "workflow"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+              | {
+                  readonly kind: "command"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                }
+              | {
+                  readonly kind: "mcp"
+                  readonly relativePath: string
+                  readonly revision: string
+                  readonly target?: never
+                }
+            >
           }
+      readonly workReview?: {
+        readonly contractVersion: 1
+        readonly state: "open" | "fix_requested" | "responded" | "resolved"
+        readonly artifactRevision: string
+        readonly reopenedFrom?: ("open" | "fix_requested" | "responded" | "resolved") | null
+        readonly updatedAt: number | "Infinity" | "-Infinity" | "NaN"
+      }
+      readonly workSummary?: {
+        readonly deliveryState: "none" | "review_pending" | "applied"
+        readonly candidateMessageID?: string
+        readonly candidateDigest?: string
+        readonly artifactPath?: string
+        readonly artifactStatus?: "available" | "missing"
+        readonly requireReview?: boolean
+      }
       readonly agent?: string
       readonly model?:
         | { readonly id: string; readonly providerID: string; readonly variant?: string }
@@ -12585,6 +18639,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12606,6 +18679,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12627,6 +18719,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12648,6 +18759,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12669,10 +18799,69 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
   }["skills"]
+  readonly workWorkflow?: {
+    readonly id?: string | null
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
+    readonly metadata?: { readonly [x: string]: JsonValue }
+    readonly delivery?: ("steer" | "queue") | null
+    readonly resume?: boolean | null
+  }["workWorkflow"]
   readonly metadata?: {
     readonly id?: string | null
     readonly text: string
@@ -12690,6 +18879,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12711,6 +18919,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12732,6 +18959,25 @@ export type SessionPromptInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: ("steer" | "queue") | null
     readonly resume?: boolean | null
@@ -12759,6 +19005,25 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["name"]
   readonly text: {
@@ -12778,6 +19043,25 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["text"]
   readonly files?: {
@@ -12797,6 +19081,25 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["files"]
   readonly agents?: {
@@ -12816,6 +19119,25 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["agents"]
   readonly skills?: {
@@ -12835,8 +19157,65 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["skills"]
+  readonly workWorkflow?: {
+    readonly name: string
+    readonly text: string
+    readonly files?: ReadonlyArray<{
+      readonly uri: string
+      readonly name?: string
+      readonly description?: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly agents?: ReadonlyArray<{
+      readonly name: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly skills?: ReadonlyArray<{
+      readonly id: string
+      readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
+    }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
+    readonly delivery?: ("steer" | "queue") | null
+  }["workWorkflow"]
   readonly delivery?: {
     readonly name: string
     readonly text: string
@@ -12854,6 +19233,25 @@ export type SessionCommandInput = {
       readonly id: string
       readonly mention?: { readonly start: number; readonly end: number; readonly text: string }
     }>
+    readonly workWorkflow?:
+      | {
+          readonly kind: "run"
+          readonly workflow: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+          readonly description?: string
+        }
+      | {
+          readonly kind: "retry"
+          readonly runID: string
+          readonly stepRunID: string
+          readonly expectedRunRevision: number
+          readonly expectedStepRevision: number
+          readonly description?: string
+        }
     readonly delivery?: ("steer" | "queue") | null
   }["delivery"]
 }
@@ -21589,37 +27987,513 @@ export type AgentTaskListInput = {
 
 export type AgentTaskListOutput = Array<SessionTaskInfo>
 
+export type WorkArtifactStatusInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+}
+
+export type WorkArtifactStatusOutput = WorkArtifactStatusResult
+
 export type WorkArtifactApplyInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
   readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
-  readonly title: {
+  readonly messageID: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
     readonly title: string
     readonly relativePath: string
-    readonly content: string
     readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["messageID"]
+  readonly expectedContentDigest: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["expectedContentDigest"]
+  readonly title: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
   }["title"]
   readonly relativePath: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
     readonly title: string
     readonly relativePath: string
-    readonly content: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["relativePath"]
+  readonly overwrite: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["overwrite"]
+  readonly expectedFileDigest?: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["expectedFileDigest"]
+  readonly expectedReviewRevision?: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["expectedReviewRevision"]
+  readonly clientIntentID: {
+    readonly messageID: string
+    readonly expectedContentDigest: string
+    readonly title: string
+    readonly relativePath: string
+    readonly overwrite: boolean
+    readonly expectedFileDigest?: string
+    readonly expectedReviewRevision?: string
+    readonly clientIntentID: string
+  }["clientIntentID"]
+}
+
+export type WorkArtifactApplyOutput = WorkArtifactArtifactRecord1
+
+export type WorkArtifactReviewInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly action: {
+    readonly action: "submit" | "request_changes" | "respond" | "re_review" | "approve" | "reopen"
+    readonly messageID?: string
+    readonly expectedCandidateDigest?: string
+  }["action"]
+  readonly messageID?: {
+    readonly action: "submit" | "request_changes" | "respond" | "re_review" | "approve" | "reopen"
+    readonly messageID?: string
+    readonly expectedCandidateDigest?: string
+  }["messageID"]
+  readonly expectedCandidateDigest?: {
+    readonly action: "submit" | "request_changes" | "respond" | "re_review" | "approve" | "reopen"
+    readonly messageID?: string
+    readonly expectedCandidateDigest?: string
+  }["expectedCandidateDigest"]
+}
+
+export type WorkArtifactReviewOutput = WorkReviewReview1
+
+export type WorkPresetListInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly category?: ("it-development" | "video-creation" | "academic" | "general-office") | undefined
+    readonly search?: string | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly category?: ("it-development" | "video-creation" | "academic" | "general-office") | undefined
+    readonly search?: string | undefined
+  }["workspace"]
+  readonly category?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly category?: ("it-development" | "video-creation" | "academic" | "general-office") | undefined
+    readonly search?: string | undefined
+  }["category"]
+  readonly search?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly category?: ("it-development" | "video-creation" | "academic" | "general-office") | undefined
+    readonly search?: string | undefined
+  }["search"]
+}
+
+export type WorkPresetListOutput = WorkPresetListResult
+
+export type WorkPresetContentInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["workspace"]
+  readonly id?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["id"]
+  readonly scope?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["scope"]
+  readonly path?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["path"]
+}
+
+export type WorkPresetContentOutput = WorkPresetPreset
+
+export type WorkPresetApplyInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly scope: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly category: "it-development" | "video-creation" | "academic" | "general-office"
+      readonly description: string
+      readonly guided: boolean
+      readonly guidance: string
+      readonly questions: ReadonlyArray<{
+        readonly key: string
+        readonly prompt: string
+        readonly required: boolean
+        readonly options?: ReadonlyArray<string> | null
+      }>
+      readonly outputType: "markdown" | "table" | "mixed"
+      readonly artifact: { readonly title: string; readonly filename: string; readonly relativeDir?: string | null }
+      readonly recommendedAgent?: "work-orchestrator" | "meta"
+      readonly requireReview?: boolean
+      readonly linkedAssets?: ReadonlyArray<
+        | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+        | {
+            readonly kind: "command"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["scope"]
+  readonly relativePath?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly category: "it-development" | "video-creation" | "academic" | "general-office"
+      readonly description: string
+      readonly guided: boolean
+      readonly guidance: string
+      readonly questions: ReadonlyArray<{
+        readonly key: string
+        readonly prompt: string
+        readonly required: boolean
+        readonly options?: ReadonlyArray<string> | null
+      }>
+      readonly outputType: "markdown" | "table" | "mixed"
+      readonly artifact: { readonly title: string; readonly filename: string; readonly relativeDir?: string | null }
+      readonly recommendedAgent?: "work-orchestrator" | "meta"
+      readonly requireReview?: boolean
+      readonly linkedAssets?: ReadonlyArray<
+        | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+        | {
+            readonly kind: "command"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
     readonly overwrite: boolean
   }["relativePath"]
-  readonly content: {
-    readonly title: string
-    readonly relativePath: string
-    readonly content: string
+  readonly candidate: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly category: "it-development" | "video-creation" | "academic" | "general-office"
+      readonly description: string
+      readonly guided: boolean
+      readonly guidance: string
+      readonly questions: ReadonlyArray<{
+        readonly key: string
+        readonly prompt: string
+        readonly required: boolean
+        readonly options?: ReadonlyArray<string> | null
+      }>
+      readonly outputType: "markdown" | "table" | "mixed"
+      readonly artifact: { readonly title: string; readonly filename: string; readonly relativeDir?: string | null }
+      readonly recommendedAgent?: "work-orchestrator" | "meta"
+      readonly requireReview?: boolean
+      readonly linkedAssets?: ReadonlyArray<
+        | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+        | {
+            readonly kind: "command"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
     readonly overwrite: boolean
-  }["content"]
+  }["candidate"]
+  readonly baseRevision?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly category: "it-development" | "video-creation" | "academic" | "general-office"
+      readonly description: string
+      readonly guided: boolean
+      readonly guidance: string
+      readonly questions: ReadonlyArray<{
+        readonly key: string
+        readonly prompt: string
+        readonly required: boolean
+        readonly options?: ReadonlyArray<string> | null
+      }>
+      readonly outputType: "markdown" | "table" | "mixed"
+      readonly artifact: { readonly title: string; readonly filename: string; readonly relativeDir?: string | null }
+      readonly recommendedAgent?: "work-orchestrator" | "meta"
+      readonly requireReview?: boolean
+      readonly linkedAssets?: ReadonlyArray<
+        | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+        | {
+            readonly kind: "command"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["baseRevision"]
   readonly overwrite: {
-    readonly title: string
-    readonly relativePath: string
-    readonly content: string
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly category: "it-development" | "video-creation" | "academic" | "general-office"
+      readonly description: string
+      readonly guided: boolean
+      readonly guidance: string
+      readonly questions: ReadonlyArray<{
+        readonly key: string
+        readonly prompt: string
+        readonly required: boolean
+        readonly options?: ReadonlyArray<string> | null
+      }>
+      readonly outputType: "markdown" | "table" | "mixed"
+      readonly artifact: { readonly title: string; readonly filename: string; readonly relativeDir?: string | null }
+      readonly recommendedAgent?: "work-orchestrator" | "meta"
+      readonly requireReview?: boolean
+      readonly linkedAssets?: ReadonlyArray<
+        | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }
+        | {
+            readonly kind: "command"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
     readonly overwrite: boolean
   }["overwrite"]
 }
 
-export type WorkArtifactApplyOutput = WorkArtifactArtifactRecord
+export type WorkPresetApplyOutput = WorkPresetPreset
+
+export type WorkPresetRemoveInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly scope: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["scope"]
+  readonly relativePath: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["relativePath"]
+  readonly baseRevision?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["baseRevision"]
+}
+
+export type WorkPresetRemoveOutput = void
+
+export type WorkPresetPreferencesInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly id: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["id"]
+  readonly scope?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["scope"]
+  readonly pinned?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["pinned"]
+  readonly enabled?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["enabled"]
+}
+
+export type WorkPresetPreferencesOutput = WorkPresetPreset
 
 export type ControlPlaneMoveSessionInput = {
   readonly sessionID: {

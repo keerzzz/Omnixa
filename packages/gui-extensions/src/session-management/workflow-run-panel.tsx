@@ -2,7 +2,8 @@ import {
   isConflictError,
   isInvalidRequestError,
   type AgentAssetSummary,
-  type CompositionTemporaryInput,
+  type SessionMessageInfo,
+  type SessionPromptInput,
   type WorkflowAssetInfo,
   type WorkflowAssetSummary,
   type WorkflowAssetStepRunInfo,
@@ -13,17 +14,56 @@ import { Badge } from "@omnixa/ui/badge"
 import { Collapsible } from "@omnixa/ui/collapsible"
 import { Select } from "@omnixa/ui/select"
 import { SessionMessage } from "@omnixa/schema/session-message"
-import { Match } from "effect"
+import { Match, Option, Schema } from "effect"
 import { For, Show, createMemo, onCleanup } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { errorMessage } from "@omnixa/util/error"
-import { createKeyed, useExtension, type MountedSession, type SessionTargetRef } from "../sdk"
+import { createKeyed, createLatest, useExtension, type MountedSession, type SessionTargetRef } from "../sdk"
 import type SessionManagement from "./index"
+
+type WorkWorkflowPayload = NonNullable<SessionPromptInput["workWorkflow"]>
+
+const decodeResultReceipt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      runID: Schema.String,
+      source: Schema.Struct({ type: Schema.Literal("tool"), messageID: Schema.String, id: Schema.String }),
+      steps: Schema.Array(
+        Schema.Struct({
+          stepRunID: Schema.optional(Schema.String),
+          revision: Schema.optional(Schema.Number),
+          source: Schema.optional(
+            Schema.Struct({ childSessionID: Schema.String, inputID: Schema.String, resultStatus: Schema.String }),
+          ),
+          detail: Schema.String,
+        }),
+      ),
+    }),
+  ),
+)
+
+function recordedWorkResult(
+  message: SessionMessageInfo | undefined,
+  owner: { runID: string; messageID: string; toolID: string },
+) {
+  if (message?.type !== "assistant" || message.id !== owner.messageID) return undefined
+  const tool = message.content.find((part) => part.type === "tool" && part.name === "task" && part.id === owner.toolID)
+  if (tool?.type !== "tool" || tool.state.status !== "completed" || tool.state.metadata?.workflowRunID !== owner.runID)
+    return undefined
+  const output = tool.state.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+  const prefix = "<workflow_result>\n"
+  const suffix = "\n</workflow_result>"
+  if (!output.startsWith(prefix) || !output.endsWith(suffix)) return undefined
+  const result = Option.getOrUndefined(decodeResultReceipt(output.slice(prefix.length, -suffix.length)))
+  if (result?.runID !== owner.runID || result.source.messageID !== owner.messageID || result.source.id !== owner.toolID)
+    return undefined
+  return result.steps
+}
 
 type Action =
   | { kind: "run"; digest: string }
-  | { kind: "requestRun"; text: string }
-  | { kind: "requestRetry"; text: string }
+  | { kind: "requestRun"; text: string; workWorkflow: WorkWorkflowPayload }
+  | { kind: "requestRetry"; text: string; workWorkflow: WorkWorkflowPayload }
   | { kind: "cancelRun"; runID: string; runRevision: number }
   | {
       kind: "cancelStep" | "retryStep"
@@ -99,6 +139,9 @@ function WorkflowRunContent(props: Props) {
       if (!session) return undefined
       const source = stored.value?.source
       const sourceDirectory = source ? data().session.get(source.sessionID)?.location.directory : undefined
+      const workBound =
+        session.workContract?.source === "workflow" ||
+        session.workContract?.linkedAssets?.some((asset) => asset.kind === "workflow") === true
 
       return {
         key: JSON.stringify([
@@ -109,6 +152,7 @@ function WorkflowRunContent(props: Props) {
           session.parentID,
           session.agent,
           session.controller?.kind,
+          workBound,
           source?.sessionID,
           source?.runID,
           source?.stepRunID,
@@ -130,6 +174,8 @@ function WorkflowRunContent(props: Props) {
             }
           : undefined,
         sourceDirectory,
+        work: session.mode === "work",
+        workBound,
         customRoot: session.mode === "custom" && session.parentID === undefined,
         workRoot:
           session.mode === "work" &&
@@ -188,29 +234,18 @@ function WorkflowRunContent(props: Props) {
   const snapshot = () => (ownsState() ? state.snapshot : undefined)
 
   const workSelection = createMemo(() => {
-    if (!scope()?.workRoot || !ownsState() || !state.workDefinition || !state.assets) return undefined
+    const owner = scope()
+    if (!owner?.workRoot || !ownsState()) return undefined
+    if (owner.workBound) {
+      const workflow = data().session.workflow.get(owner.sessionID)?.adoptedWorkflow
+      return workflow ? { workflow, missing: [], ready: true } : undefined
+    }
+
+    if (!state.workDefinition || !state.assets) return undefined
     const workflow = state.workDefinition
     const names = [...new Set(workflow.steps.map((step) => step.agent))]
     const missing = names.filter((name) => state.assets?.agents.filter((agent) => agent.name === name).length !== 1)
-    const agents = state.assets.agents.filter((agent) => names.includes(agent.name))
-
-    const input =
-      missing.length === 0 && agents.length > 0
-        ? ({
-            source: "temporary",
-            agents: agents.map((agent) => ({
-              kind: "agent",
-              relativePath: agent.relativePath,
-              revision: agent.revision,
-            })),
-            workflow: { kind: "workflow", relativePath: workflow.relativePath, revision: workflow.revision },
-            bindings: {},
-            presentation: "native",
-            requestedCapabilities: [],
-          } satisfies CompositionTemporaryInput)
-        : undefined
-
-    return { workflow, missing, input }
+    return { workflow, missing, ready: names.length > 0 && missing.length === 0 }
   })
 
   const definition = () => (scope()?.workRoot ? workSelection()?.workflow : snapshot()?.workflow)
@@ -367,6 +402,7 @@ function WorkflowRunContent(props: Props) {
       !owner ||
       owner.source ||
       (!owner.customRoot && !owner.workRoot) ||
+      owner.workBound ||
       !connected() ||
       (!refresh &&
         (owner.workRoot
@@ -433,8 +469,9 @@ function WorkflowRunContent(props: Props) {
   async function selectDefinition(path: string) {
     const owner = scope()
 
-    if (ctx.signal.aborted || !lifecycle.active || !props.active || !owner?.workRoot || !connected()) return
-    void stored.update((draft) => {
+    if (ctx.signal.aborted || !lifecycle.active || !props.active || !owner?.workRoot || owner.workBound || !connected())
+      return
+    stored.update((draft) => {
       draft.definitionPath = path
     })
     const read = ++lifecycle.definitionRead
@@ -489,7 +526,12 @@ function WorkflowRunContent(props: Props) {
 
     try {
       if (action.kind === "requestRun" || action.kind === "requestRetry") {
-        await data().session.prompt({ sessionID: owner.sessionID, id: requestID, text: action.text })
+        await data().session.prompt({
+          sessionID: owner.sessionID,
+          id: requestID,
+          text: action.text,
+          workWorkflow: action.workWorkflow,
+        })
 
         if (!current(owner) || state.operation !== operation) return
         write((draft) => {
@@ -574,22 +616,18 @@ function WorkflowRunContent(props: Props) {
     if (kind === "retryStep" && scope()?.workRoot && run.source) {
       void act({
         kind: "requestRetry",
-        text: ctx.t("session.workflow.request.retry", {
-          input: JSON.stringify(
-            {
-              description: ctx.t("session.workflow.request.retryDescription", { step: step.stepId }),
-              prompt: ctx.t("session.workflow.request.retryPrompt", { step: step.stepId, name: run.workflowName }),
-              workflow_retry: {
-                runID: run.id,
-                stepRunID: step.id,
-                expectedRunRevision: run.revision,
-                expectedStepRevision: step.revision,
-              },
-            },
-            null,
-            2,
-          ),
+        text: ctx.t("session.workflow.request.retryText", {
+          step: step.stepId,
+          name: run.workflowName,
         }),
+        workWorkflow: {
+          kind: "retry",
+          runID: run.id,
+          stepRunID: step.id,
+          expectedRunRevision: run.revision,
+          expectedStepRevision: step.revision,
+          description: ctx.t("session.workflow.request.retryDescription", { step: step.stepId }),
+        },
       })
 
       return
@@ -623,7 +661,7 @@ function WorkflowRunContent(props: Props) {
     const run = view()?.run
 
     if (!run) return
-    void stored.update((draft) => {
+    stored.update((draft) => {
       draft.source = { sessionID: run.sessionID, runID, stepRunID }
     })
   }
@@ -634,6 +672,80 @@ function WorkflowRunContent(props: Props) {
     return ctx.t("session.workflow.duration", {
       seconds: ((end - start) / 1000).toLocaleString(ctx.locale.locale(), { maximumFractionDigits: 1 }),
     })
+  }
+
+  const workRun = () => {
+    const run = view()?.run
+    return scope()?.work || (run && data().session.get(run.sessionID)?.mode === "work")
+  }
+
+  const resultOwner = createMemo(
+    () => {
+      const run = view()?.run
+      const owner = scope()
+      if (
+        !props.active ||
+        !connected() ||
+        !workRun() ||
+        !owner ||
+        !run ||
+        run.source?.type !== "tool" ||
+        run.timeCompleted === undefined
+      )
+        return undefined
+      const key = JSON.stringify([owner.key, run.id, run.revision, run.source.messageID, run.source.id])
+      return {
+        key,
+        client: owner.client,
+        sessionID: run.sessionID,
+        runID: run.id,
+        messageID: run.source.messageID,
+        toolID: run.source.id,
+      }
+    },
+    undefined,
+    { equals: (left, right) => left?.key === right?.key && left?.client === right?.client },
+  )
+  const retainedResult = createLatest(resultOwner, async (owner, signal) => {
+    if (recordedWorkResult(data().session.message.get(owner.sessionID, owner.messageID), owner)) return undefined
+    const message = await owner.client.session.message.get(
+      { sessionID: owner.sessionID, messageID: owner.messageID },
+      { signal },
+    )
+    return { key: owner.key, steps: recordedWorkResult(message, owner) }
+  })
+
+  function stepOutput(step: WorkflowAssetStepRunInfo) {
+    const childSessionId = step.childSessionId
+    if (!childSessionId) return undefined
+    if (workRun()) {
+      const owner = resultOwner()
+      if (!owner || step.runId !== owner.runID || step.status !== "completed") return undefined
+      const steps =
+        recordedWorkResult(data().session.message.get(owner.sessionID, owner.messageID), owner) ??
+        (retainedResult.latest?.key === owner.key ? retainedResult.latest.steps : undefined)
+      return steps?.find(
+        (value) =>
+          value.stepRunID === step.id &&
+          value.revision === step.revision &&
+          value.source?.childSessionID === childSessionId &&
+          value.source.resultStatus === "completed",
+      )?.detail
+    }
+
+    const latest = data()
+      .session.message.list(childSessionId)
+      .findLast(
+        (message) =>
+          message.type === "assistant" && message.content.some((part) => part.type === "text" && part.text.trim()),
+      )
+
+    if (latest?.type !== "assistant") return undefined
+
+    return latest.content
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n")
+      .trim()
   }
 
   // Only the visible panel refreshes; the session memory keeps its in-flight action and ACK across renders.
@@ -771,7 +883,7 @@ function WorkflowRunContent(props: Props) {
                 size="small"
                 variant="ghost"
                 onClick={() =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     delete draft.source
                   })
                 }
@@ -827,7 +939,7 @@ function WorkflowRunContent(props: Props) {
               </p>
             )}
           </Show>
-          <Show when={scope()?.workRoot && ownsState() && state.assets}>
+          <Show when={scope()?.workRoot && !scope()?.workBound && ownsState() && state.assets}>
             {(assets) => (
               <div class="workflow-selection">
                 <Select
@@ -863,7 +975,13 @@ function WorkflowRunContent(props: Props) {
               fallback={
                 <p class="workflow-notice">
                   {ctx.t(
-                    scope()?.workRoot ? "session.workflow.definition.select" : "session.workflow.definition.empty",
+                    scope()?.workBound
+                      ? loading()
+                        ? "session.workflow.definition.loading"
+                        : "session.workflow.definition.adoptedMissing"
+                      : scope()?.workRoot
+                        ? "session.workflow.definition.select"
+                        : "session.workflow.definition.empty",
                   )}
                 </p>
               }
@@ -873,7 +991,14 @@ function WorkflowRunContent(props: Props) {
                   <Collapsible variant="ghost" class="w-full min-w-0">
                     <Collapsible.Trigger type="button">
                       <Collapsible.Arrow />
-                      <span>{ctx.t("session.workflow.definition.title", { name: selected().name })}</span>
+                      <span>
+                        {ctx.t(
+                          scope()?.workBound
+                            ? "session.workflow.definition.adopted"
+                            : "session.workflow.definition.title",
+                          { name: selected().name },
+                        )}
+                      </span>
                     </Collapsible.Trigger>
                     <Collapsible.Content class="min-w-0 pb-2">
                       <dl class="workflow-facts">
@@ -910,30 +1035,29 @@ function WorkflowRunContent(props: Props) {
                       runActive() ||
                       view()?.run?.status === "cancelling" ||
                       state.definitionLoading ||
-                      (scope()?.workRoot && !workSelection()?.input)
+                      (scope()?.workRoot && (!workSelection()?.ready || (scope()?.workBound && !!state.readError)))
                     }
                     onClick={() => {
                       if (scope()?.workRoot) {
                         const selected = workSelection()
 
-                        if (!selected?.input) return
+                        if (!selected?.ready) return
                         void act({
                           kind: "requestRun",
-                          text: ctx.t("session.workflow.request.run", {
-                            input: JSON.stringify(
-                              {
-                                description: ctx.t("session.workflow.request.runDescription", {
-                                  name: selected.workflow.name,
-                                }),
-                                prompt: ctx.t("session.workflow.request.runPrompt", {
-                                  name: selected.workflow.name,
-                                }),
-                                workflow: selected.input,
-                              },
-                              null,
-                              2,
-                            ),
+                          text: ctx.t("session.workflow.request.runText", {
+                            name: selected.workflow.name,
                           }),
+                          workWorkflow: {
+                            kind: "run",
+                            workflow: {
+                              kind: "workflow",
+                              relativePath: selected.workflow.relativePath,
+                              revision: selected.workflow.revision,
+                            },
+                            description: ctx.t("session.workflow.request.runDescription", {
+                              name: selected.workflow.name,
+                            }),
+                          },
                         })
 
                         return
@@ -960,160 +1084,168 @@ function WorkflowRunContent(props: Props) {
                   <h4>{run().workflowName}</h4>
                   <Badge>{ctx.t(`session.workflow.status.${run().status}`)}</Badge>
                 </div>
-                <dl class="workflow-facts">
-                  <dt>{ctx.t("session.workflow.runID")}</dt>
-                  <dd>
-                    <code>{run().id}</code>
-                  </dd>
-                  <dt>{ctx.t("session.workflow.revision")}</dt>
-                  <dd>{run().revision}</dd>
-                  <dt>{ctx.t("session.workflow.definition.revision")}</dt>
-                  <dd>
-                    <code>{run().workflowRevision}</code>
-                  </dd>
-                  <dt>{ctx.t("session.workflow.snapshot")}</dt>
-                  <dd>
-                    <code>{run().snapshotDigest}</code>
-                  </dd>
-                  <dt>{ctx.t("session.workflow.elapsed")}</dt>
-                  <dd>{elapsed(run().timeCreated, run().timeCompleted)}</dd>
-                  <dt>{ctx.t("session.workflow.updated")}</dt>
-                  <dd>{new Date(run().timeUpdated).toLocaleString(ctx.locale.locale())}</dd>
-                  <Show when={run().currentStepId}>
-                    {(id) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.currentStep")}</dt>
-                        <dd>
-                          <code>{id()}</code>
-                        </dd>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={run().parentTaskID}>
-                    {(id) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.task")}</dt>
-                        <dd>
-                          <Show when={run().source} fallback={<code>{id()}</code>}>
-                            <Button
-                              type="button"
-                              size="small"
-                              variant="ghost"
-                              aria-label={ctx.t("session.workflow.openTaskSource")}
-                              onClick={openSource}
-                            >
-                              <code>{id()}</code>
-                            </Button>
-                          </Show>
-                        </dd>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={run().source} keyed>
-                    {(source) => {
-                      if (source.type === "tool")
-                        return (
+                <Collapsible variant="ghost" defaultOpen={!workRun()} class="workflow-step-details">
+                  <Collapsible.Trigger type="button">
+                    <Collapsible.Arrow />
+                    <span>{ctx.t("session.workflow.runDetails")}</span>
+                  </Collapsible.Trigger>
+                  <Collapsible.Content>
+                    <dl class="workflow-facts">
+                      <dt>{ctx.t("session.workflow.runID")}</dt>
+                      <dd>
+                        <code>{run().id}</code>
+                      </dd>
+                      <dt>{ctx.t("session.workflow.revision")}</dt>
+                      <dd>{run().revision}</dd>
+                      <dt>{ctx.t("session.workflow.definition.revision")}</dt>
+                      <dd>
+                        <code>{run().workflowRevision}</code>
+                      </dd>
+                      <dt>{ctx.t("session.workflow.snapshot")}</dt>
+                      <dd>
+                        <code>{run().snapshotDigest}</code>
+                      </dd>
+                      <dt>{ctx.t("session.workflow.elapsed")}</dt>
+                      <dd>{elapsed(run().timeCreated, run().timeCompleted)}</dd>
+                      <dt>{ctx.t("session.workflow.updated")}</dt>
+                      <dd>{new Date(run().timeUpdated).toLocaleString(ctx.locale.locale())}</dd>
+                      <Show when={run().currentStepId}>
+                        {(id) => (
                           <>
-                            <dt>{ctx.t("session.workflow.sourceMessage")}</dt>
+                            <dt>{ctx.t("session.workflow.currentStep")}</dt>
                             <dd>
-                              <code>{source.messageID}</code>
-                            </dd>
-                            <dt>{ctx.t("session.workflow.sourceTool")}</dt>
-                            <dd>
-                              <code>{source.id}</code>
+                              <code>{id()}</code>
                             </dd>
                           </>
-                        )
+                        )}
+                      </Show>
+                      <Show when={run().parentTaskID}>
+                        {(id) => (
+                          <>
+                            <dt>{ctx.t("session.workflow.task")}</dt>
+                            <dd>
+                              <Show when={run().source} fallback={<code>{id()}</code>}>
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="ghost"
+                                  aria-label={ctx.t("session.workflow.openTaskSource")}
+                                  onClick={openSource}
+                                >
+                                  <code>{id()}</code>
+                                </Button>
+                              </Show>
+                            </dd>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={run().source} keyed>
+                        {(source) => {
+                          if (source.type === "tool")
+                            return (
+                              <>
+                                <dt>{ctx.t("session.workflow.sourceMessage")}</dt>
+                                <dd>
+                                  <code>{source.messageID}</code>
+                                </dd>
+                                <dt>{ctx.t("session.workflow.sourceTool")}</dt>
+                                <dd>
+                                  <code>{source.id}</code>
+                                </dd>
+                              </>
+                            )
 
-                      return (
-                        <>
-                          <dt>{ctx.t("session.workflow.sourceSession")}</dt>
-                          <dd>
-                            <code>{source.sessionID}</code>
-                          </dd>
-                          <dt>{ctx.t("session.operation.title")}</dt>
-                          <dd>
-                            <Button
-                              type="button"
-                              size="small"
-                              variant="ghost"
-                              aria-label={ctx.t("session.operation.item", { id: source.operationID })}
-                              onClick={openSource}
-                            >
-                              <code>{source.operationID}</code>
-                            </Button>
-                          </dd>
-                        </>
-                      )
-                    }}
-                  </Show>
-                  <Show when={run().parentRunID}>
-                    {(id) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.parentRun")}</dt>
-                        <dd>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            aria-label={ctx.t("session.workflow.openParentRun")}
-                            onClick={() => selectRun(id())}
-                          >
-                            <code>{id()}</code>
-                          </Button>
-                        </dd>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={run().rootRunID}>
-                    {(id) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.rootRun")}</dt>
-                        <dd>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            aria-label={ctx.t("session.workflow.openRootRun")}
-                            onClick={() => selectRun(id())}
-                          >
-                            <code>{id()}</code>
-                          </Button>
-                        </dd>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={run().retryOfStepRunID}>
-                    {(id) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.retryOf")}</dt>
-                        <dd>
-                          <Show when={run().parentRunID} fallback={<code>{id()}</code>}>
-                            {(parentRunID) => (
+                          return (
+                            <>
+                              <dt>{ctx.t("session.workflow.sourceSession")}</dt>
+                              <dd>
+                                <code>{source.sessionID}</code>
+                              </dd>
+                              <dt>{ctx.t("session.operation.title")}</dt>
+                              <dd>
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="ghost"
+                                  aria-label={ctx.t("session.operation.item", { id: source.operationID })}
+                                  onClick={openSource}
+                                >
+                                  <code>{source.operationID}</code>
+                                </Button>
+                              </dd>
+                            </>
+                          )
+                        }}
+                      </Show>
+                      <Show when={run().parentRunID}>
+                        {(id) => (
+                          <>
+                            <dt>{ctx.t("session.workflow.parentRun")}</dt>
+                            <dd>
                               <Button
                                 type="button"
                                 size="small"
                                 variant="ghost"
-                                aria-label={ctx.t("session.workflow.openRetrySource")}
-                                onClick={() => selectRun(parentRunID(), id())}
+                                aria-label={ctx.t("session.workflow.openParentRun")}
+                                onClick={() => selectRun(id())}
                               >
                                 <code>{id()}</code>
                               </Button>
-                            )}
-                          </Show>
-                        </dd>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={run().errorCategory}>
-                    {(category) => (
-                      <>
-                        <dt>{ctx.t("session.workflow.errorCategory")}</dt>
-                        <dd>{ctx.t(`session.workflow.errorCategory.${category()}`)}</dd>
-                      </>
-                    )}
-                  </Show>
-                </dl>
+                            </dd>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={run().rootRunID}>
+                        {(id) => (
+                          <>
+                            <dt>{ctx.t("session.workflow.rootRun")}</dt>
+                            <dd>
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="ghost"
+                                aria-label={ctx.t("session.workflow.openRootRun")}
+                                onClick={() => selectRun(id())}
+                              >
+                                <code>{id()}</code>
+                              </Button>
+                            </dd>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={run().retryOfStepRunID}>
+                        {(id) => (
+                          <>
+                            <dt>{ctx.t("session.workflow.retryOf")}</dt>
+                            <dd>
+                              <Show when={run().parentRunID} fallback={<code>{id()}</code>}>
+                                {(parentRunID) => (
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="ghost"
+                                    aria-label={ctx.t("session.workflow.openRetrySource")}
+                                    onClick={() => selectRun(parentRunID(), id())}
+                                  >
+                                    <code>{id()}</code>
+                                  </Button>
+                                )}
+                              </Show>
+                            </dd>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={run().errorCategory}>
+                        {(category) => (
+                          <>
+                            <dt>{ctx.t("session.workflow.errorCategory")}</dt>
+                            <dd>{ctx.t(`session.workflow.errorCategory.${category()}`)}</dd>
+                          </>
+                        )}
+                      </Show>
+                    </dl>
+                  </Collapsible.Content>
+                </Collapsible>
                 <div class="workflow-actions">
                   <Show when={run().source}>
                     <Button type="button" size="small" variant="ghost" onClick={openSource}>
@@ -1137,148 +1269,200 @@ function WorkflowRunContent(props: Props) {
                     each={view()?.steps}
                     fallback={<li class="workflow-notice">{ctx.t("session.workflow.steps.empty")}</li>}
                   >
-                    {(step) => (
-                      <li
-                        class="workflow-step"
-                        aria-label={ctx.t("session.workflow.step", { id: step.stepId, attempt: step.attempt })}
-                        aria-current={scope()?.source?.stepRunID === step.id ? "step" : undefined}
-                      >
-                        <div class="workflow-step-heading">
-                          <h5>{step.stepId}</h5>
-                          <Badge>{ctx.t(`session.workflow.status.${step.status}`)}</Badge>
-                        </div>
-                        <div class="workflow-step-meta">
-                          <span>{step.agentId}</span>
-                          <span>{ctx.t("session.workflow.attempt", { attempt: step.attempt })}</span>
-                          <span>{ctx.t("session.workflow.stepRevision", { revision: step.revision })}</span>
-                          <span>{elapsed(step.timeStarted, step.timeCompleted)}</span>
-                        </div>
-                        <Show when={step.branchTarget}>
-                          {(target) => (
-                            <p class="workflow-branch">{ctx.t("session.workflow.branch", { target: target() })}</p>
-                          )}
-                        </Show>
-                        <Show when={step.errorCategory}>
-                          {(category) => (
-                            <p class="workflow-notice">{ctx.t(`session.workflow.errorCategory.${category()}`)}</p>
-                          )}
-                        </Show>
-                        <div class="workflow-actions">
-                          <Show when={step.childSessionId}>
-                            {(id) => (
-                              <>
-                                <Button
-                                  type="button"
-                                  size="small"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    props.openSession({
-                                      source: props.session,
-                                      target: ctx.sessions.target({ server: props.session.server, sessionID: id() }),
-                                      interaction: "readonly",
-                                    })
-                                  }
-                                >
-                                  {ctx.t("session.collaboration.viewSession")}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="small"
-                                  variant="ghost"
-                                  onClick={() => ctx.sessions.open({ source: props.session, sessionID: id() })}
-                                >
-                                  {ctx.t("session.workflow.openSession")}
-                                </Button>
-                              </>
+                    {(step) => {
+                      const childSource = createMemo(
+                        () =>
+                          props.active && connected() && !workRun() && step.childSessionId
+                            ? {
+                                key: scope()?.key,
+                                data: data(),
+                                client: props.session.server.client,
+                                attempt: props.session.server.attempt,
+                                childID: step.childSessionId,
+                                revision: step.revision,
+                              }
+                            : undefined,
+                        undefined,
+                        {
+                          equals: (previous, next) =>
+                            previous === next ||
+                            (!!previous &&
+                              !!next &&
+                              previous.key === next.key &&
+                              previous.client === next.client &&
+                              previous.attempt === next.attempt &&
+                              previous.childID === next.childID &&
+                              previous.revision === next.revision),
+                        },
+                      )
+
+                      createLatest(childSource, async (value, signal) => {
+                        await value.data.session.message.sync(value.childID)
+
+                        if (signal.aborted || ctx.signal.aborted) return
+                      })
+
+                      return (
+                        <li
+                          class="workflow-step"
+                          aria-label={ctx.t("session.workflow.step", { id: step.stepId, attempt: step.attempt })}
+                          aria-current={scope()?.source?.stepRunID === step.id ? "step" : undefined}
+                        >
+                          <div class="workflow-step-heading">
+                            <h5>{step.stepId}</h5>
+                            <Badge>{ctx.t(`session.workflow.status.${step.status}`)}</Badge>
+                          </div>
+                          <div class="workflow-step-meta">
+                            <span>{step.agentId}</span>
+                            <span>{ctx.t("session.workflow.attempt", { attempt: step.attempt })}</span>
+                            <Show when={!workRun()}>
+                              <span>{ctx.t("session.workflow.stepRevision", { revision: step.revision })}</span>
+                            </Show>
+                            <span>{elapsed(step.timeStarted, step.timeCompleted)}</span>
+                          </div>
+                          <Show when={step.branchTarget}>
+                            {(target) => (
+                              <p class="workflow-branch">{ctx.t("session.workflow.branch", { target: target() })}</p>
                             )}
                           </Show>
-                          <Show
-                            when={
-                              !scope()?.source &&
-                              runActive() &&
-                              ["pending", "ready", "dispatching", "running"].includes(step.status)
-                            }
-                          >
-                            <Button
-                              type="button"
-                              size="small"
-                              variant="ghost"
-                              disabled={!connected() || !!pending() || state.stale || loading()}
-                              onClick={() => stepAction("cancelStep", step)}
-                            >
-                              {ctx.t("session.workflow.cancelStep")}
-                            </Button>
+                          <Show when={step.errorCategory}>
+                            {(category) => (
+                              <p class="workflow-notice">{ctx.t(`session.workflow.errorCategory.${category()}`)}</p>
+                            )}
                           </Show>
-                          <Show
-                            when={
-                              !scope()?.source &&
-                              ((scope()?.customRoot && !run().source) || (scope()?.workRoot && run().source)) &&
-                              !runActive() &&
-                              run().status !== "cancelling" &&
-                              ["failed", "cancelled", "execution_unknown"].includes(step.status)
-                            }
-                          >
-                            <Button
-                              type="button"
-                              size="small"
-                              variant="ghost"
-                              disabled={!connected() || !!pending() || state.stale || loading()}
-                              onClick={() => stepAction("retryStep", step)}
-                            >
-                              {ctx.t("session.workflow.retryStep")}
-                            </Button>
-                          </Show>
-                        </div>
-                        <Collapsible
-                          variant="ghost"
-                          class="workflow-step-details"
-                          defaultOpen={scope()?.source?.stepRunID === step.id}
-                        >
-                          <Collapsible.Trigger type="button">
-                            <Collapsible.Arrow />
-                            <span>{ctx.t("session.workflow.stepDetails")}</span>
-                          </Collapsible.Trigger>
-                          <Collapsible.Content class="min-w-0 pb-2">
-                            <dl class="workflow-facts">
-                              <dt>{ctx.t("session.workflow.stepRunID")}</dt>
-                              <dd>
-                                <code>{step.id}</code>
-                              </dd>
-                              <Show when={step.taskId}>
-                                {(id) => (
-                                  <>
-                                    <dt>{ctx.t("session.workflow.task")}</dt>
-                                    <dd>
-                                      <code>{id()}</code>
-                                    </dd>
-                                  </>
-                                )}
-                              </Show>
-                              <Show when={step.inputDigest}>
-                                {(digest) => (
-                                  <>
-                                    <dt>{ctx.t("session.workflow.inputDigest")}</dt>
-                                    <dd>
-                                      <code>{digest()}</code>
-                                    </dd>
-                                  </>
-                                )}
-                              </Show>
-                            </dl>
-                            <Show when={step.outputDigest !== undefined}>
+                          <Show when={stepOutput(step)}>
+                            {(output) => (
                               <div
                                 class="workflow-output"
                                 role="region"
-                                aria-label={ctx.t("session.workflow.outputDigest")}
+                                aria-label={ctx.t("session.workflow.stepOutput")}
                               >
-                                <span>{ctx.t("session.workflow.outputDigest")}</span>
-                                <pre>{step.outputDigest}</pre>
+                                <span>{ctx.t("session.workflow.stepOutput")}</span>
+                                <pre>{output()}</pre>
                               </div>
+                            )}
+                          </Show>
+                          <div class="workflow-actions">
+                            <Show when={step.childSessionId}>
+                              {(id) => (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      props.openSession({
+                                        source: props.session,
+                                        target: ctx.sessions.target({ server: props.session.server, sessionID: id() }),
+                                        interaction: "readonly",
+                                      })
+                                    }
+                                  >
+                                    {ctx.t("session.collaboration.viewSession")}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="ghost"
+                                    onClick={() => ctx.sessions.open({ source: props.session, sessionID: id() })}
+                                  >
+                                    {ctx.t("session.workflow.openSession")}
+                                  </Button>
+                                </>
+                              )}
                             </Show>
-                          </Collapsible.Content>
-                        </Collapsible>
-                      </li>
-                    )}
+                            <Show
+                              when={
+                                !scope()?.source &&
+                                runActive() &&
+                                ["pending", "ready", "dispatching", "running"].includes(step.status)
+                              }
+                            >
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="ghost"
+                                disabled={!connected() || !!pending() || state.stale || loading()}
+                                onClick={() => stepAction("cancelStep", step)}
+                              >
+                                {ctx.t("session.workflow.cancelStep")}
+                              </Button>
+                            </Show>
+                            <Show
+                              when={
+                                !scope()?.source &&
+                                ((scope()?.customRoot && !run().source) || (scope()?.workRoot && run().source)) &&
+                                !runActive() &&
+                                run().status !== "cancelling" &&
+                                ["failed", "cancelled", "execution_unknown"].includes(step.status)
+                              }
+                            >
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="ghost"
+                                disabled={!connected() || !!pending() || state.stale || loading()}
+                                onClick={() => stepAction("retryStep", step)}
+                              >
+                                {ctx.t("session.workflow.retryStep")}
+                              </Button>
+                            </Show>
+                          </div>
+                          <Collapsible
+                            variant="ghost"
+                            class="workflow-step-details"
+                            defaultOpen={scope()?.source?.stepRunID === step.id}
+                          >
+                            <Collapsible.Trigger type="button">
+                              <Collapsible.Arrow />
+                              <span>{ctx.t("session.workflow.stepDetails")}</span>
+                            </Collapsible.Trigger>
+                            <Collapsible.Content class="min-w-0 pb-2">
+                              <dl class="workflow-facts">
+                                <Show when={workRun()}>
+                                  <dt>{ctx.t("session.workflow.revision")}</dt>
+                                  <dd>{step.revision}</dd>
+                                </Show>
+                                <dt>{ctx.t("session.workflow.stepRunID")}</dt>
+                                <dd>
+                                  <code>{step.id}</code>
+                                </dd>
+                                <Show when={step.taskId}>
+                                  {(id) => (
+                                    <>
+                                      <dt>{ctx.t("session.workflow.task")}</dt>
+                                      <dd>
+                                        <code>{id()}</code>
+                                      </dd>
+                                    </>
+                                  )}
+                                </Show>
+                                <Show when={step.inputDigest}>
+                                  {(digest) => (
+                                    <>
+                                      <dt>{ctx.t("session.workflow.inputDigest")}</dt>
+                                      <dd>
+                                        <code>{digest()}</code>
+                                      </dd>
+                                    </>
+                                  )}
+                                </Show>
+                              </dl>
+                              <Show when={step.outputDigest !== undefined}>
+                                <div
+                                  class="workflow-output"
+                                  role="region"
+                                  aria-label={ctx.t("session.workflow.outputDigest")}
+                                >
+                                  <span>{ctx.t("session.workflow.outputDigest")}</span>
+                                  <pre>{step.outputDigest}</pre>
+                                </div>
+                              </Show>
+                            </Collapsible.Content>
+                          </Collapsible>
+                        </li>
+                      )
+                    }}
                   </For>
                 </ol>
               </article>

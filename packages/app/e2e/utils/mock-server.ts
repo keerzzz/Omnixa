@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import type { Config } from "@omnixa/schema/config"
 import type { Page, Route } from "@playwright/test"
 import type {
@@ -8,8 +9,18 @@ import type {
   PersonalMemoryInfo,
   WorkflowAssetWorkflowStatusResponse,
   WorkflowAssetInfo,
+  WorkflowAssetInvalidEntry,
   AgentAssetInfo,
+  AgentAssetInvalidEntry,
   AgentAssetSummary,
+  WorkPresetApplyInput,
+  WorkPresetInvalidEntry,
+  WorkPresetPreferencesInput,
+  WorkPresetPreset,
+  WorkPresetRemoveInput,
+  WorkArtifactStatusOutput,
+  WorkArtifactReviewInput,
+  WorkReviewReview,
   CommandAssetInfo,
   MCPAssetInfo,
   PluginAssetBridgeEntry,
@@ -44,6 +55,8 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { Session } from "@omnixa/schema/session"
 import { SessionConsultation } from "@omnixa/schema/session-consultation"
 import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkPreset } from "@omnixa/schema/work-preset"
+import { WorkReview } from "@omnixa/schema/work-review"
 import { Model } from "@omnixa/schema/model"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { Integration } from "@omnixa/schema/integration"
@@ -343,7 +356,44 @@ export interface MockServerConfig {
   workflowHistory?: WorkflowAssetWorkflowStatusResponse[]
   onWorkflowRead?: (input: { sessionID: string; runID?: string }) => InvalidRequestError | undefined
   workflowAssets?: Resolvable<WorkflowAssetInfo[]>
+  workflowAssetInvalid?: Resolvable<WorkflowAssetInvalidEntry[]>
   agentAssets?: Resolvable<(AgentAssetSummary & AgentAssetInfo)[]>
+  agentAssetInvalid?: Resolvable<AgentAssetInvalidEntry[]>
+  workPresets?: Resolvable<WorkPresetPreset[]>
+  workPresetInvalid?: Resolvable<WorkPresetInvalidEntry[]>
+  onWorkPresetList?: (input: {
+    directory: string
+    category?: string
+    search?: string
+  }) => MockAnswer | void | Promise<MockAnswer | void>
+  onWorkPresetContent?: (input: {
+    directory: string
+    id?: string
+    scope?: string
+    path?: string
+  }) => MockAnswer | void | Promise<MockAnswer | void>
+  onWorkPresetApply?: (input: {
+    directory: string
+    body: WorkPresetApplyInput
+  }) => MockAnswer | void | Promise<MockAnswer | void>
+  onWorkPresetRemove?: (input: {
+    directory: string
+    body: WorkPresetRemoveInput
+  }) => MockAnswer | void | Promise<MockAnswer | void>
+  onWorkPresetPreferences?: (input: {
+    directory: string
+    body: WorkPresetPreferencesInput
+  }) => MockAnswer | void | Promise<MockAnswer | void>
+  workArtifactStatus?: Record<string, WorkArtifactStatusOutput>
+  onWorkArtifactReview?: (input: {
+    sessionID: string
+    directory?: string
+    body: Pick<WorkArtifactReviewInput, "action" | "messageID" | "expectedCandidateDigest">
+  }) =>
+    | WorkReviewReview
+    | InvalidRequestError
+    | ConflictError
+    | Promise<WorkReviewReview | InvalidRequestError | ConflictError>
   promptAssets?: Resolvable<PromptAssetInfo[]>
   skillAssets?: Resolvable<SkillAssetInfo[]>
   commandAssets?: Resolvable<CommandAssetInfo[]>
@@ -684,10 +734,10 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
     // Production serves the UI and API from one origin; leave app assets to Vite.
     if (
       !url.pathname.startsWith("/api/") &&
-      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|$)/.test(
+      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
-      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact\/apply)$/.test(
+      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
         url.pathname,
       )
     )
@@ -753,7 +803,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
   await page.context().route(/\/(?:prompt|skill|command|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact\/apply)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -865,6 +915,7 @@ export function createMockServerHandler(config: MockServerConfig, emit: (events:
           emit,
           mcp: new Map<string, MockMcpStatus>(),
           attempts: new Map<string, { integrationID: string; status: Integration.AttemptStatus }>(),
+          workArtifactStatus: new Map<string, WorkArtifactStatusOutput>(),
           oauthAttempts: 0,
         }),
       ),
@@ -1052,6 +1103,7 @@ function mockHandlers(
     // MCP status overrides by `<directory>\n<server>`, and OAuth attempts by attempt ID.
     mcp: Map<string, MockMcpStatus>
     attempts: Map<string, { integrationID: string; status: Integration.AttemptStatus }>
+    workArtifactStatus: Map<string, WorkArtifactStatusOutput>
     oauthAttempts: number
   },
 ) {
@@ -1456,7 +1508,269 @@ function mockHandlers(
           return HttpServerResponse.jsonUnsafe({ profiles: [], snapshots: [], snapshotsComplete: true })
         }),
       )
-      .handle("agent-asset.list", () => Effect.succeed({ assets: resolve(config.agentAssets ?? []), invalid: [] }))
+      .handle("work-preset.list", ({ query }) =>
+        Effect.gen(function* () {
+          const directory = query.directory ?? config.directory
+          if (config.onWorkPresetList) {
+            const answer = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onWorkPresetList?.({
+                  directory,
+                  category: query.category,
+                  search: query.search,
+                }),
+              ),
+            )
+
+            if (answer) {
+              if (answer.status >= 400) return yield* new InvalidRequestError({ message: String(answer.body) })
+
+              return answer.body
+            }
+          }
+
+          const search = query.search?.trim().toLowerCase()
+          const presets = resolve(config.workPresets ?? []).filter((preset) => {
+            if (query.category && preset.category !== query.category) return false
+
+            if (!search) return true
+
+            return (
+              preset.title.toLowerCase().includes(search) ||
+              preset.description.toLowerCase().includes(search) ||
+              preset.id.toLowerCase().includes(search)
+            )
+          })
+
+          return {
+            presets,
+            invalid: resolve(config.workPresetInvalid ?? []),
+          }
+        }),
+      )
+      .handle("work-preset.content", ({ query }) =>
+        Effect.gen(function* () {
+          const directory = query.directory ?? config.directory
+          if (config.onWorkPresetContent) {
+            const answer = yield* Effect.promise(() =>
+              Promise.resolve(
+                config.onWorkPresetContent?.({
+                  directory,
+                  id: query.id,
+                  scope: query.scope,
+                  path: query.path,
+                }),
+              ),
+            )
+
+            if (answer) {
+              if (answer.status >= 400) return yield* new InvalidRequestError({ message: String(answer.body) })
+
+              return answer.body
+            }
+          }
+
+          const presets = resolve(config.workPresets ?? [])
+          const found = presets.find((preset) => {
+            if (query.scope && query.path) {
+              return preset.origin === query.scope && preset.relativePath === query.path
+            }
+
+            return preset.id === query.id
+          })
+
+          if (!found) {
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Work preset not found" } })
+          }
+
+          return { ...found, content: found.content ?? found.guidance }
+        }),
+      )
+      .handle("work-preset.apply", ({ query, payload }) =>
+        Effect.gen(function* () {
+          const directory = query.directory ?? config.directory
+          const applyInput: WorkPresetApplyInput = {
+            directory,
+            workspace: query.workspace,
+            scope: payload.scope,
+            relativePath: payload.relativePath,
+            candidate: {
+              ...payload.candidate,
+              linkedAssets: payload.candidate.linkedAssets.map((ref) =>
+                ref.kind === "prompt" || ref.kind === "skill" || ref.kind === "command"
+                  ? ref.target
+                    ? { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision, target: ref.target }
+                    : { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision }
+                  : { kind: ref.kind, relativePath: ref.relativePath, revision: ref.revision },
+              ),
+            },
+            baseRevision: payload.baseRevision,
+            overwrite: payload.overwrite,
+          }
+          if (config.onWorkPresetApply) {
+            const answer = yield* Effect.promise(() =>
+              Promise.resolve(config.onWorkPresetApply?.({ directory, body: applyInput })),
+            )
+
+            if (answer) {
+              if (answer.status === 409) {
+                return yield* new ConflictError({ resource: "work-preset", message: String(answer.body) })
+              }
+
+              if (answer.status >= 400) return yield* new InvalidRequestError({ message: String(answer.body) })
+
+              return answer.body
+            }
+          }
+
+          if (!Array.isArray(config.workPresets)) {
+            return yield* new InvalidRequestError({ message: "Work presets fixture is not mutable" })
+          }
+
+          const relativePath = payload.relativePath ?? `${payload.candidate.id}.md`
+          const index = config.workPresets.findIndex(
+            (preset) =>
+              (preset.origin === payload.scope && preset.relativePath === relativePath) ||
+              (preset.origin === payload.scope && preset.id === payload.candidate.id),
+          )
+          const existing = index >= 0 ? config.workPresets[index] : undefined
+
+          if (payload.baseRevision !== undefined && existing?.revision !== payload.baseRevision) {
+            return yield* new ConflictError({
+              resource: relativePath,
+              message: `Stale revision for ${relativePath}`,
+            })
+          }
+
+          if (payload.baseRevision === undefined && existing && !payload.overwrite) {
+            return yield* new ConflictError({
+              resource: relativePath,
+              message: `Overwrite required for ${relativePath}`,
+            })
+          }
+
+          const revision = crypto
+            .createHash("sha256")
+            .update(JSON.stringify({ scope: payload.scope, relativePath, candidate: payload.candidate }))
+            .digest("hex")
+
+          const next: WorkPresetPreset = {
+            id: payload.candidate.id,
+            revision,
+            title: payload.candidate.title,
+            category: payload.candidate.category,
+            description: payload.candidate.description,
+            guided: payload.candidate.guided,
+            guidance: payload.candidate.guidance,
+            questions: payload.candidate.questions.map((question) => ({
+              key: question.key,
+              prompt: question.prompt,
+              required: question.required,
+              ...(question.options ? { options: [...question.options] } : {}),
+            })),
+            outputType: payload.candidate.outputType,
+            artifact: { ...payload.candidate.artifact },
+            recommendedAgent: payload.candidate.recommendedAgent,
+            requireReview: payload.candidate.requireReview,
+            linkedAssets: applyInput.candidate.linkedAssets ? [...applyInput.candidate.linkedAssets] : [],
+            origin: payload.scope,
+            relativePath,
+            pinned: existing?.pinned ?? false,
+            enabled: existing?.enabled ?? true,
+            content: payload.candidate.guidance,
+          }
+
+          if (index >= 0) config.workPresets[index] = next
+          if (index < 0) config.workPresets.push(next)
+
+          return next
+        }),
+      )
+      .handle("work-preset.remove", ({ query, payload }) =>
+        Effect.gen(function* () {
+          const directory = query.directory ?? config.directory
+          if (config.onWorkPresetRemove) {
+            const answer = yield* Effect.promise(() =>
+              Promise.resolve(config.onWorkPresetRemove?.({ directory, body: { directory, ...payload } })),
+            )
+
+            if (answer) {
+              if (answer.status === 409) {
+                return yield* new ConflictError({ resource: payload.relativePath, message: String(answer.body) })
+              }
+
+              if (answer.status >= 400) return yield* new InvalidRequestError({ message: String(answer.body) })
+
+              return undefined
+            }
+          }
+
+          if (!Array.isArray(config.workPresets)) return undefined
+
+          const index = config.workPresets.findIndex(
+            (preset) => preset.origin === payload.scope && preset.relativePath === payload.relativePath,
+          )
+
+          if (index < 0) {
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Work preset not found" } })
+          }
+
+          const existing = config.workPresets[index]
+
+          if (payload.baseRevision !== undefined && existing?.revision !== payload.baseRevision) {
+            return yield* new ConflictError({
+              resource: payload.relativePath,
+              message: `Stale revision for ${payload.relativePath}`,
+            })
+          }
+
+          config.workPresets.splice(index, 1)
+
+          return undefined
+        }),
+      )
+      .handle("work-preset.preferences", ({ query, payload }) =>
+        Effect.gen(function* () {
+          const directory = query.directory ?? config.directory
+          if (config.onWorkPresetPreferences) {
+            const answer = yield* Effect.promise(() =>
+              Promise.resolve(config.onWorkPresetPreferences?.({ directory, body: { directory, ...payload } })),
+            )
+
+            if (answer) {
+              if (answer.status >= 400) return yield* new InvalidRequestError({ message: String(answer.body) })
+
+              return answer.body
+            }
+          }
+
+          if (!Array.isArray(config.workPresets)) {
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Work preset not found" } })
+          }
+
+          const index = config.workPresets.findIndex((preset) => preset.id === payload.id)
+
+          if (index < 0) {
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Work preset not found" } })
+          }
+
+          const current = config.workPresets[index]
+          const updated: WorkPresetPreset = {
+            ...current,
+            ...(payload.pinned === undefined ? {} : { pinned: payload.pinned }),
+            ...(payload.enabled === undefined ? {} : { enabled: payload.enabled }),
+          }
+          config.workPresets[index] = updated
+
+          return updated
+        }),
+      )
+      .handle("agent-asset.list", () =>
+        Effect.succeed({
+          assets: resolve(config.agentAssets ?? []),
+          invalid: resolve(config.agentAssetInvalid ?? []),
+        }),
+      )
       .handle("agent-asset.content", ({ query }) =>
         Effect.gen(function* () {
           const asset = resolve(config.agentAssets ?? []).find((asset) => asset.relativePath === query.path)
@@ -1630,7 +1944,7 @@ function mockHandlers(
             relativePath: asset.relativePath,
             revision: asset.revision,
           })),
-          invalid: [],
+          invalid: resolve(config.workflowAssetInvalid ?? []),
         }),
       )
       .handle("workflow-asset.content", ({ query }) =>
@@ -1809,25 +2123,92 @@ function mockHandlers(
       .handle("workflow.cancelRun", ({ params, payload }) => workflowAction("cancelRun", params, payload))
       .handle("workflow.cancelStep", ({ params, payload }) => workflowAction("cancelStep", params, payload))
       .handle("workflow.retryStep", ({ params, payload }) => workflowAction("retryStep", params, payload))
-      .handle("artifact.apply", ({ params, query, payload }) =>
+      .handle("work-artifact.status", ({ params }) => {
+        const persisted = state.workArtifactStatus.get(params.sessionID)
+
+        if (persisted) return Effect.succeed(persisted)
+
+        const configured = config.workArtifactStatus?.[params.sessionID]
+
+        if (configured) return Effect.succeed(configured)
+
+        const target = config.sessions.find((session) => session.id === params.sessionID)
+
+        const decoded = Option.getOrUndefined(
+          Schema.decodeUnknownOption(Schema.Struct({ requireReview: Schema.optional(Schema.Boolean) }))(
+            target?.workContract,
+          ),
+        )
+
+        return Effect.succeed({ requireReview: decoded?.requireReview ?? false })
+      })
+      .handle("work-artifact.apply", ({ params, query, payload }) =>
         Effect.gen(function* () {
           if (!config.onArtifactApply)
             return yield* new InvalidRequestError({ message: "Artifact action is not configured" })
 
-          const body = Schema.decodeUnknownSync(
-            Schema.Struct({
-              title: Schema.String,
-              relativePath: Schema.String,
-              content: Schema.String,
-              overwrite: Schema.Boolean,
-            }),
-          )(payload)
-
           const result = yield* Effect.promise(() =>
-            Promise.resolve(config.onArtifactApply?.({ ...params, directory: query.directory, ...body })),
+            Promise.resolve(
+              config.onArtifactApply?.({
+                sessionID: params.sessionID,
+                directory: query.directory,
+                workspace: query.workspace,
+                ...payload,
+              }),
+            ),
           )
 
           if (result instanceof ConflictError || result instanceof InvalidRequestError) return yield* result
+
+          const target = config.sessions.find((session) => session.id === params.sessionID)
+
+          const decoded = Option.getOrUndefined(
+            Schema.decodeUnknownOption(Schema.Struct({ requireReview: Schema.optional(Schema.Boolean) }))(
+              target?.workContract,
+            ),
+          )
+
+          const current = state.workArtifactStatus.get(params.sessionID) ??
+            config.workArtifactStatus?.[params.sessionID] ?? {
+              requireReview: decoded?.requireReview ?? false,
+            }
+
+          state.workArtifactStatus.set(params.sessionID, { ...current, artifact: result })
+
+          return result
+        }),
+      )
+      .handle("work-artifact.review", ({ params, query, payload }) =>
+        Effect.gen(function* () {
+          if (!config.onWorkArtifactReview)
+            return yield* new InvalidRequestError({ message: "Work review action is not configured" })
+
+          const result = yield* Effect.promise(() =>
+            Promise.resolve(
+              config.onWorkArtifactReview?.({
+                sessionID: params.sessionID,
+                directory: query.directory,
+                body: payload,
+              }),
+            ),
+          )
+
+          if (result instanceof ConflictError || result instanceof InvalidRequestError) return yield* result
+
+          const target = config.sessions.find((session) => session.id === params.sessionID)
+
+          const decoded = Option.getOrUndefined(
+            Schema.decodeUnknownOption(Schema.Struct({ requireReview: Schema.optional(Schema.Boolean) }))(
+              target?.workContract,
+            ),
+          )
+
+          const current = state.workArtifactStatus.get(params.sessionID) ??
+            config.workArtifactStatus?.[params.sessionID] ?? {
+              requireReview: decoded?.requireReview ?? false,
+            }
+
+          state.workArtifactStatus.set(params.sessionID, { ...current, review: result })
 
           return result
         }),
@@ -3434,10 +3815,28 @@ export function currentSession(session: MockSession, fallbackDirectory?: string)
     location: placement,
     subpath: session.subpath ?? session.path,
     revert: session.revert,
+    presetCategoryId:
+      session.presetCategoryId === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(WorkPreset.Category)(session.presetCategoryId),
     workContract:
       session.workContract === undefined
         ? undefined
         : Schema.decodeUnknownSync(WorkContract.Snapshot)(session.workContract),
+    workAdoption:
+      session.workAdoption === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(WorkContract.AdoptionInput)(session.workAdoption),
+    workReview:
+      session.workReview === undefined ? undefined : Schema.decodeUnknownSync(WorkReview.Review)(session.workReview),
+    workSummary:
+      session.workSummary === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(Session.WorkSummary)(session.workSummary),
+    linkedAssets:
+      session.linkedAssets === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(Schema.Array(Composition.AssetRef))(session.linkedAssets),
   }
 }
 

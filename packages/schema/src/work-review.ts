@@ -1,6 +1,8 @@
 export * as WorkReview from "./work-review.js"
 
 import { Schema } from "effect"
+import { optional } from "./schema.js"
+import { ID as SessionMessageID } from "./session-message-id.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkflowAsset } from "./workflow-asset.js"
 
@@ -15,6 +17,25 @@ export const State = Schema.Literals(["open", "fix_requested", "responded", "res
   identifier: "WorkReview.State",
 })
 export type State = typeof State.Type
+
+export const Action = Schema.Literals([
+  "submit",
+  "request_changes",
+  "respond",
+  "re_review",
+  "approve",
+  "reopen",
+]).annotate({
+  identifier: "WorkReview.Action",
+})
+export type Action = typeof Action.Type
+
+export const TransitionInput = Schema.Struct({
+  action: Action,
+  messageID: SessionMessageID.pipe(optional),
+  expectedCandidateDigest: WorkflowAsset.Revision.pipe(optional),
+}).annotate({ identifier: "WorkReview.TransitionInput" })
+export type TransitionInput = typeof TransitionInput.Type
 
 export const Review = Schema.Struct({
   contractVersion: WorkContract.ContractVersion,

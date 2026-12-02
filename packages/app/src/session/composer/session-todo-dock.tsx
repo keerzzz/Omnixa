@@ -1,13 +1,16 @@
 import { createEffect, createMemo, For, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Schema } from "effect"
+import { SessionMessage } from "@omnixa/schema/session-message"
 import { Checkbox } from "@omnixa/ui/checkbox"
 import { Button } from "@omnixa/ui/button"
 import { DockTray } from "@omnixa/ui/dock-surface"
 import { Icon } from "@omnixa/ui/icon"
 import { Keybind } from "@omnixa/ui/keybind"
 import { Tooltip } from "@omnixa/ui/tooltip"
+import { errorMessage } from "@omnixa/util/error"
 import { useCommand } from "@/shell/commands/command"
+import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
@@ -19,8 +22,14 @@ export type SessionTaskSource = {
   readonly toolCallID: string
 }
 
+type DockLifecycle = {
+  live: boolean
+  operation: symbol | undefined
+}
+
 export function SessionTodoDock(props: {
   sessionID: string
+  readonly?: boolean
   onOpenSource?: (source: SessionTaskSource) => void
   onOpenTask?: (taskID: string) => void
 }) {
@@ -29,10 +38,15 @@ export function SessionTodoDock(props: {
   const server = useServerSDK()
   const command = useCommand()
   const embedded = useSessionContent()
-  const [state, setState] = createStore({ collapsed: false, failed: false })
+  const lifecycle: DockLifecycle = { live: true, operation: undefined }
+  const [state, setState] = createStore({ collapsed: false, failed: false, continuing: false })
   const tasks = createMemo(() => data.session.task.list(props.sessionID) ?? [])
   const done = createMemo(() => tasks().filter((task) => task.status === "completed").length)
   const toggle = () => setState("collapsed", !state.collapsed)
+
+  onCleanup(() => {
+    lifecycle.live = false
+  })
 
   // Embedded conversations do not publish global commands, like their composer.
   if (!embedded)
@@ -79,6 +93,62 @@ export function SessionTodoDock(props: {
         .at(-1) ??
       tasks()[0],
   )
+
+  const incomplete = createMemo(() =>
+    tasks().some((task) => task.status !== "completed" && task.status !== "cancelled"),
+  )
+
+  const running = createMemo(
+    () =>
+      data.session.status(props.sessionID) === "running" || (data.session.input.list(props.sessionID)?.length ?? 0) > 0,
+  )
+
+  const nextPending = createMemo(
+    () => tasks().find((task) => task.status === "in_progress") ?? tasks().find((task) => task.status === "pending"),
+  )
+
+  const canContinue = createMemo(
+    () => !props.readonly && !embedded && incomplete() && !running() && server.connection.status() === "connected",
+  )
+
+  async function continueDrafting() {
+    if (!canContinue() || state.continuing) return
+
+    const sessionID = props.sessionID
+    const client = server.api
+    const attempt = server.connection.attempt()
+    const nextTask = nextPending()
+    const operation = Symbol()
+    lifecycle.operation = operation
+    setState("continuing", true)
+
+    try {
+      await data.session.prompt({
+        sessionID,
+        id: SessionMessage.ID.create(),
+        text: language.t("session.todo.continuePrompt", {
+          pending: nextTask?.content ?? language.t("session.tasks.title"),
+        }),
+      })
+    } catch (error) {
+      if (
+        !lifecycle.live ||
+        lifecycle.operation !== operation ||
+        props.sessionID !== sessionID ||
+        server.api !== client ||
+        server.connection.attempt() !== attempt
+      )
+        return
+
+      showToast({
+        variant: "error",
+        title: language.t("session.todo.continueError"),
+        description: errorMessage(error, language.t("common.requestFailed")),
+      })
+    } finally {
+      if (lifecycle.live && lifecycle.operation === operation) setState("continuing", false)
+    }
+  }
 
   // Data owns the task snapshot and rejects stale reads. The dock only requests refreshes.
   createEffect(
@@ -137,42 +207,57 @@ export function SessionTodoDock(props: {
         aria-label={language.t("session.tasks.title")}
         class="mb-2"
       >
-        <Tooltip
-          value={
-            <>
-              {language.t(state.collapsed ? "session.tasks.expand" : "session.tasks.collapse")}
-              <Show when={!embedded && command.keybindParts("session.tasks.toggle").length > 0}>
-                <Keybind keys={command.keybindParts("session.tasks.toggle")} variant="neutral" />
-              </Show>
-            </>
-          }
-          class="w-full"
-          placement="top"
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            class="min-h-10 w-full justify-start gap-2 px-3 py-2 text-start text-13-regular"
-            aria-label={language.t(state.collapsed ? "session.tasks.expand" : "session.tasks.collapse")}
-            aria-expanded={!state.collapsed}
-            onClick={toggle}
+        <div class="flex items-center gap-1 pe-2">
+          <Tooltip
+            value={
+              <>
+                {language.t(state.collapsed ? "session.tasks.expand" : "session.tasks.collapse")}
+                <Show when={!embedded && command.keybindParts("session.tasks.toggle").length > 0}>
+                  <Keybind keys={command.keybindParts("session.tasks.toggle")} variant="neutral" />
+                </Show>
+              </>
+            }
+            class="min-w-0 flex-1"
+            placement="top"
           >
-            <span class="shrink-0 text-text-strong">
-              <Show when={tasks().length} fallback={language.t("session.tasks.title")}>
-                {language.plural("session.todo.progress", tasks().length, { done: done(), total: tasks().length })}
+            <Button
+              type="button"
+              variant="ghost"
+              class="min-h-10 w-full justify-start gap-2 px-3 py-2 text-start text-13-regular"
+              aria-label={language.t(state.collapsed ? "session.tasks.expand" : "session.tasks.collapse")}
+              aria-expanded={!state.collapsed}
+              onClick={toggle}
+            >
+              <span class="shrink-0 text-text-strong">
+                <Show when={tasks().length} fallback={language.t("session.tasks.title")}>
+                  {language.plural("session.todo.progress", tasks().length, { done: done(), total: tasks().length })}
+                </Show>
+              </span>
+              <Show when={state.collapsed}>
+                <span class="min-w-0 flex-1 truncate text-text-weak">{active()?.content}</span>
               </Show>
-            </span>
-            <Show when={state.collapsed}>
-              <span class="min-w-0 flex-1 truncate text-text-weak">{active()?.content}</span>
-            </Show>
-            <Icon
-              name="chevron-down"
+              <Icon
+                name="chevron-down"
+                size="small"
+                class="ml-auto shrink-0"
+                classList={{ "rotate-180": state.collapsed }}
+              />
+            </Button>
+          </Tooltip>
+          <Show when={canContinue()}>
+            <Button
+              type="button"
+              variant="ghost"
               size="small"
-              class="ml-auto shrink-0"
-              classList={{ "rotate-180": state.collapsed }}
-            />
-          </Button>
-        </Tooltip>
+              class="shrink-0"
+              disabled={state.continuing}
+              aria-busy={state.continuing}
+              onClick={() => void continueDrafting()}
+            >
+              {language.t("session.todo.continueDrafting")}
+            </Button>
+          </Show>
+        </div>
         <Show when={state.failed}>
           <div role="status" class="px-3 pb-2 text-13-regular text-text-weak">
             {language.t("session.todo.error")}

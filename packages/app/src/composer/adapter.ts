@@ -18,6 +18,7 @@ export type ComposerControls = {
     options: string[]
     current: string
     visible: boolean
+    locked?: boolean
     select: (name: string | undefined) => void
   }
   executor?: {

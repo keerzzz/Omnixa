@@ -1,5 +1,6 @@
 import { Session } from "@omnixa/core/session"
 import { SessionComposition } from "@omnixa/core/session/composition"
+import { SessionWorkSnapshot } from "@omnixa/core/session/work-snapshot"
 import { SessionIdentityProjection } from "@omnixa/core/session/session-identity"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { SessionTask } from "@omnixa/core/session/task"
@@ -298,7 +299,7 @@ export const SessionInstanceHandler = HttpApiBuilder.group(Api, "session-instanc
       )
       .handle("workflow", ({ params, query }) =>
         Effect.gen(function* () {
-          yield* requireSession(params.sessionID)
+          const session = yield* requireSession(params.sessionID)
           const run =
             query.runID === undefined
               ? yield* workflows.getBySession(params.sessionID)
@@ -307,9 +308,29 @@ export const SessionInstanceHandler = HttpApiBuilder.group(Api, "session-instanc
                   .pipe(Effect.mapError((error) => notFound(`Workflow run not found: ${error.runID}`)))
           if (run && run.sessionID !== params.sessionID)
             return yield* notFound(`Workflow run not found: ${query.runID}`)
+          const adopted =
+            query.runID === undefined &&
+            session.mode === "work" &&
+            session.parentID === undefined &&
+            SessionWorkSnapshot.isWorkflowBound(session.workContract)
+              ? yield* SessionWorkSnapshot.read(database.db, session.id)
+              : undefined
           return new WorkflowAsset.WorkflowStatusResponse({
             run,
             steps: run === undefined ? [] : yield* workflows.getSteps(run.id),
+            adoptedWorkflow:
+              adopted?.workflowSnapshot && adopted.workflow && adopted.workflowInfo
+                ? {
+                    name: adopted.workflowInfo.name,
+                    relativePath: adopted.workflow.relativePath,
+                    revision: WorkflowAsset.Revision.make(adopted.workflow.revision),
+                    steps: adopted.workflowInfo.steps.map((step) => ({
+                      id: step.id,
+                      name: step.name,
+                      agent: step.agent,
+                    })),
+                  }
+                : undefined,
           })
         }),
       )

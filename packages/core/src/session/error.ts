@@ -136,6 +136,15 @@ export class SkillNotFoundError extends Schema.TaggedError<SkillNotFoundError>()
   skill: Skill.ID,
 }) {}
 
+export class WorkWorkflowError extends Schema.TaggedError<WorkWorkflowError>()("Session.WorkWorkflowError", {
+  field: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return this.reason
+  }
+}
+
 /** Fork-retained (System Context): context snapshot decode failure. */
 export class ContextSnapshotDecodeError extends Schema.TaggedError<ContextSnapshotDecodeError>()(
   "Session.ContextSnapshotDecodeError",

@@ -1,7 +1,7 @@
 import type { SessionInfo, SessionMessageUser } from "@omnixa/client/promise"
 import type { ComposerSelection } from "@/composer/adapter"
 import { createSimpleContext } from "@omnixa/ui/context"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, unwrap } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/runtime/persistence/storage"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useExtensionServers } from "@/runtime/extension/servers"
@@ -358,7 +358,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         preview: { message: SessionMessageUser; selection: ComposerSelection },
       ) {
         // Snapshot the draft before replacing its store entry; keep its composer alive for rollback.
-        const draft = { ...actions.draft(draftID) }
+        const draft = structuredClone(unwrap(actions.draft(draftID)))
         const releaseDraft = memory.retain(tabKey(draft))
         const next = { type: "session" as const, ...session }
         const key = tabKey(next)

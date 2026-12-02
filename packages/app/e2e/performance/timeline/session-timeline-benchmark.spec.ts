@@ -836,11 +836,10 @@ async function runTimelineStreamBenchmark(page: Page, options: TimelineStreamOpt
 }
 
 async function measureReviewPaneLoad(page: Page, file: string) {
-  // Default git mode reads the mocked /vcs/diff data, so opening the pane is enough
-  // and the flow works across review pane implementations.
+  // Default git mode reads the mocked /vcs/diff data, so opening the Review tab loads the diff view.
   await installReviewPaneProbe(page, { file })
   await startReviewPaneProbe(page)
-  await page.getByRole("button", { name: "Toggle review" }).click()
+  await openSidePanel(page, "Review")
   await expect(page.locator("#review-panel")).toBeVisible()
 
   return collectReviewPaneProbe(page)

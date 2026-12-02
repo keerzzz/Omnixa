@@ -1095,3 +1095,24 @@
     min-width: 44px;
   }
 }
+
+[data-component="session-delegation-panel"][data-work] {
+  :is([data-slot="collaboration-related-session"], [data-slot="monitor-task-list"] li) {
+    margin-inline-start: min(calc(var(--work-stage-depth, 0) * var(--spacing) * 3), 15%);
+  }
+
+  [data-slot="work-collaboration-requests"] {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    padding-block: calc(var(--spacing) * 2);
+    border-block-end: 1px solid var(--v2-border-border-base);
+
+    button {
+      justify-content: start;
+      white-space: normal;
+      text-align: start;
+      height: auto;
+      min-height: calc(var(--spacing) * 7);
+    }
+  }
+}

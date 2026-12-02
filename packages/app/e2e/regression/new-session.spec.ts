@@ -15,7 +15,7 @@ import {
 } from "../utils/app"
 import { mockServers, type MockAnswer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
-import { openDraft, openSession, openWorktreeDraft, type WorkspaceInput } from "../utils/workspace"
+import { mockWorkspace, openDraft, openSession, openWorktreeDraft, type WorkspaceInput } from "../utils/workspace"
 import { attachSession } from "../utils/side-panel"
 
 const directory = "C:/Omnixa/WorkspacePending"
@@ -2149,3 +2149,241 @@ async function expectToken(element: Locator, property: string, token: string) {
 
   await expect(element).toHaveCSS(property, color)
 }
+
+const WK_NS_REV_A = "a".repeat(64)
+const WK_NS_REV_B = "b".repeat(64)
+
+function workDraftAgents() {
+  return [
+    {
+      id: "work-orchestrator",
+      name: "work-orchestrator",
+      mode: "primary" as const,
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      handoffs: [],
+      ordinaryModes: ["work"] as ("coding" | "chat" | "assistant" | "custom" | "work")[],
+    },
+    {
+      id: "meta",
+      name: "meta",
+      mode: "primary" as const,
+      hidden: false,
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      handoffs: [],
+      ordinaryModes: ["coding", "chat", "assistant", "custom", "work"] as (
+        | "coding"
+        | "chat"
+        | "assistant"
+        | "custom"
+        | "work"
+      )[],
+    },
+  ]
+}
+
+test("WK05 New Session Work draft hides git controls, previews contract with zero mutations, preserves draft on failure, and creates Work session without worktree (AC05, AC06)", async ({
+  page,
+}) => {
+  const dir = "C:/Omnixa/WorkNewSession"
+  const creates: Record<string, unknown>[] = []
+  const worktrees: string[] = []
+
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (request.method() === "POST" && pathname === "/api/worktree") {
+      worktrees.push(pathname)
+    }
+  })
+
+  await mockWorkspace(page, {
+    name: "WorkNewSession",
+    directory: dir,
+    project: { id: "proj_work_ns", name: "WorkNewSession" },
+    sessions: [],
+    provider: provider({ id: "work-model", name: "Work Model" }),
+    agents: workDraftAgents(),
+    workPresets: [
+      {
+        id: "weekly-report",
+        title: "Weekly Report",
+        category: "general-office",
+        description: "Weekly status report",
+        guided: true,
+        guidance: "Write a weekly report.",
+        questions: [],
+        outputType: "markdown",
+        artifact: { title: "Weekly Report", filename: "weekly.md" },
+        recommendedAgent: "work-orchestrator",
+        requireReview: true,
+        linkedAssets: [],
+        origin: "location",
+        relativePath: "weekly-report.md",
+        pinned: true,
+        enabled: true,
+        revision: WK_NS_REV_A,
+      },
+    ],
+    promptAssets: [
+      {
+        kind: "prompt",
+        name: "tone-guide",
+        description: "Executive tone",
+        relativePath: "prompts/tone.md",
+        revision: WK_NS_REV_B,
+        template: "Be concise.",
+      },
+    ],
+    onSessionCreate: (body, attempt) => {
+      creates.push(body as Record<string, unknown>)
+      if (attempt === 1) {
+        return { status: 500, body: { message: "Work session creation failed" } }
+      }
+      return undefined
+    },
+  })
+
+  await page.goto("/")
+  await page
+    .getByRole("navigation", { name: "Modes", exact: true })
+    .getByRole("button", { name: "Work", exact: true })
+    .click()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "WorkNewSession" }).click()
+  const workbench = page.locator('[data-component="work-workbench"]')
+  const mountSelects = workbench.locator('[data-component="work-adhoc-mounts"] select[data-slot="work-select"]')
+  await mountSelects.nth(0).selectOption("prompt")
+  await mountSelects.nth(1).selectOption("prompts/tone.md")
+  await workbench.getByRole("button", { name: "Mount asset", exact: true }).click()
+
+  await workbench
+    .locator('[data-preset-id="weekly-report"]')
+    .getByRole("button", { name: "Start Draft", exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+
+  // Work draft hides Git Worktree selector and Git status indicator, keeps Project selector.
+  await expect(page.locator('[data-component="new-session-workspace-selector"]')).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-git-status"]')).toHaveCount(0)
+
+  const preview = page.locator('[data-component="work-draft-contract-preview"]')
+  await expect(preview).toBeVisible()
+  await expect(preview).toContainText("Weekly Report")
+  await expect(preview).toContainText("weekly.md")
+  await expect(preview).toContainText("Review required before write")
+  await expect(preview).toContainText("Preview only until submitted")
+  await expect(preview).toContainText("prompts/tone.md")
+
+  // Agent preselected to recommendedAgent ("work-orchestrator").
+  await expect(page.locator('[data-component="composer"]')).toContainText("work-orchestrator")
+
+  // First submit fails: Draft + Work contract preview + text remain intact.
+  await editor(page).fill("Prepare Q4 weekly summary.")
+  await submit(page).click()
+  await expect(preview).toContainText("Weekly Report")
+  await expect(editor(page)).toHaveText("Prepare Q4 weekly summary.")
+
+  // Retry succeeds without creating a git worktree and submits Work metadata.
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/session\/ses_/)
+  expect(worktrees).toEqual([])
+  expect(creates.length).toBeGreaterThanOrEqual(2)
+  const finalPayload = creates[creates.length - 1]
+  expect(finalPayload).toMatchObject({
+    mode: "work",
+    agent: "work-orchestrator",
+    presetCategoryId: "general-office",
+    workAdoption: {
+      source: "preset",
+      presetID: "weekly-report",
+      presetRevision: WK_NS_REV_A,
+    },
+    linkedAssets: [
+      {
+        kind: "prompt",
+        relativePath: "prompts/tone.md",
+        revision: WK_NS_REV_B,
+      },
+    ],
+  })
+})
+
+test("WK06 Workflow-bound Work draft locks agent to Meta and blocks switching away (AC06)", async ({ page }) => {
+  const dir = "C:/Omnixa/WorkWorkflowLock"
+  const creates: Record<string, unknown>[] = []
+
+  await mockWorkspace(page, {
+    name: "WorkWorkflowLock",
+    directory: dir,
+    project: { id: "proj_work_wf", name: "WorkWorkflowLock" },
+    sessions: [],
+    provider: provider({ id: "wf-model", name: "WF Model" }),
+    agents: workDraftAgents(),
+    workflowAssets: [
+      {
+        kind: "workflow",
+        name: "release-sop",
+        description: "Release SOP",
+        relativePath: "workflows/release.md",
+        revision: WK_NS_REV_A,
+        content: "steps:\n  - id: step_1\n    agent: work-orchestrator\n",
+        version: "1",
+        triggers: [],
+        steps: [{ id: "step_1", name: "Draft", agent: "work-orchestrator" }],
+      },
+    ],
+    agentAssets: [
+      {
+        kind: "agent",
+        name: "work-orchestrator",
+        description: "Orchestrator",
+        relativePath: "agents/work-orchestrator.md",
+        revision: WK_NS_REV_A,
+        mode: "primary",
+        hidden: false,
+        disabled: false,
+        config: "{}",
+        source: "Orchestrator",
+      },
+    ],
+    onSessionCreate: (body) => {
+      creates.push(body as Record<string, unknown>)
+    },
+  })
+
+  await page.goto("/")
+  await page
+    .getByRole("navigation", { name: "Modes", exact: true })
+    .getByRole("button", { name: "Work", exact: true })
+    .click()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "WorkWorkflowLock" }).click()
+  const workflowCard = page.locator('[data-component="work-workflow-card"]').filter({ hasText: "release-sop" })
+  await workflowCard.getByRole("button", { name: "Start in Meta", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+
+  const preview = page.locator('[data-component="work-draft-contract-preview"]')
+  await expect(preview).toContainText("Workflow SOP: release-sop")
+  await expect(preview).toContainText("Agent locked to meta (workflow bound)")
+
+  // Composer agent selector is locked to meta and disabled against cycling/clicking.
+  const agentSelectTrigger = page.locator('[data-component="composer"] [data-slot="composer-controls"] button').first()
+  await expect(agentSelectTrigger).toContainText("meta")
+  await expect(agentSelectTrigger).toBeDisabled()
+
+  await editor(page).fill("Execute release checklist.")
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/session\/ses_/)
+  expect(creates[0]).toMatchObject({
+    mode: "work",
+    agent: "meta",
+    workAdoption: {
+      source: "workflow",
+      workflow: {
+        kind: "workflow",
+        relativePath: "workflows/release.md",
+        revision: WK_NS_REV_A,
+      },
+    },
+  })
+})

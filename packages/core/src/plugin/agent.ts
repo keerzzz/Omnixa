@@ -4,6 +4,7 @@ import { define } from "@omnixa/plugin/effect/plugin"
 import { Effect } from "effect"
 import { Agent } from "../agent.js"
 import { MetaPrompt } from "../agent/meta/meta-prompt.js"
+import { WorkOrchestratorPrompt } from "../agent/prompt/work-orchestrator.js"
 
 export const metaSystem = `You are Omnixa Meta Agent. When selected, you understand the user's request, coordinate available agents and tools, and report verified outcomes.
 
@@ -318,6 +319,39 @@ export const Plugin = define({
           { action: "taskwrite", resource: "*", effect: "allow" },
           { action: "goal", resource: "*", effect: "allow" },
           { action: "schedule", resource: "*", effect: "allow" },
+        ]
+      })
+
+      editor.update(Agent.ID.make("work-orchestrator"), (item) => {
+        item.originKind = "builtin"
+        item.name = Agent.Name.make("Work Orchestrator")
+        item.description = "Document drafting orchestrator for Work mode."
+        item.system = WorkOrchestratorPrompt.SYSTEM_PROMPT
+        item.mode = "primary"
+        item.hidden = false
+        item.permissions = [
+          { action: "*", resource: "*", effect: "deny" },
+          { action: "read", resource: "*", effect: "allow" },
+          { action: "read", resource: "*.env", effect: "ask" },
+          { action: "read", resource: "*.env.*", effect: "ask" },
+          { action: "read", resource: "*.env.example", effect: "allow" },
+          { action: "glob", resource: "*", effect: "allow" },
+          { action: "grep", resource: "*", effect: "allow" },
+          { action: "webfetch", resource: "*", effect: "allow" },
+          { action: "websearch", resource: "*", effect: "allow" },
+          { action: "question", resource: "*", effect: "allow" },
+          { action: "work-preset", resource: "*", effect: "allow" },
+          { action: "skill", resource: "*", effect: "allow" },
+          { action: "task_create", resource: "*", effect: "allow" },
+          { action: "task_update", resource: "*", effect: "allow" },
+          { action: "task_delete", resource: "*", effect: "allow" },
+          { action: "task_reorder", resource: "*", effect: "allow" },
+          { action: "taskwrite", resource: "*", effect: "allow" },
+          { action: "edit", resource: "*", effect: "deny" },
+          { action: "write", resource: "*", effect: "deny" },
+          { action: "shell", resource: "*", effect: "deny" },
+          { action: "task", resource: "*", effect: "deny" },
+          { action: "subagent", resource: "*", effect: "deny" },
         ]
       })
     })

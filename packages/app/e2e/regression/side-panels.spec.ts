@@ -39,7 +39,7 @@ import {
   tabKey,
 } from "../utils/app"
 import { installSseTransport } from "../utils/sse-transport"
-import { fileDiff, fileNode, mockRemoteServer, openSession, switchMetaToBuild } from "../utils/workspace"
+import { fileDiff, fileNode, mockRemoteServer, mockWorkspace, openSession, switchMetaToBuild } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { attachSession, openAdvanced, openSidePanel } from "../utils/side-panel"
 import {
@@ -359,13 +359,12 @@ test("new tab launcher keeps one placeholder and opens advanced management insid
   await expect(guide).toHaveAttribute("aria-selected", "true")
   await expect(guide).toHaveCount(1)
   await expect(launcher.getByRole("button", { name: "Task delegation", exact: true })).toBeVisible()
-  await expect(launcher.getByRole("button", { name: "Subagents", exact: true })).toBeVisible()
+  // Work merges Subagents into the single collaborations panel.
+  await expect(launcher.getByRole("button", { name: "Subagents", exact: true })).toHaveCount(0)
   await expect(launcher.getByRole("button", { name: "Advanced management", exact: true })).toHaveCount(0)
   await composer.press("Control+Alt+A")
-  const subagents = side.getByRole("tab", { name: "Subagents", exact: true })
-  await expect(subagents).toHaveAttribute("aria-selected", "true")
-  await expect(subagents).toHaveCount(1)
-  await expect(guide).toHaveCount(0)
+  await expect(side.getByRole("tab", { name: "Subagents", exact: true })).toHaveCount(0)
+  await expect(guide).toHaveAttribute("aria-selected", "true")
   await composer.press("Control+Alt+N")
   await expect(guide).toHaveAttribute("aria-selected", "true")
   await add.click()
@@ -7651,4 +7650,240 @@ test("dispatch task list keeps records visible while group and item details coll
   await page.screenshot({ path: testInfo.outputPath("dispatch-list-wide.png") })
   await expect(workspace.editor).toHaveText("Keep this parent draft")
   expect(writes).toEqual([])
+})
+
+test("WK09 locking a deliverable candidate pins it against later replies and restores across session switch and reload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const directory = "C:/Omnixa/WorkCandidateLock"
+  const sessionA = "ses_wk09_a"
+  const sessionB = "ses_wk09_b"
+  const detailed = "# Full Specification\n\nDetailed deliverable body.\n"
+  const shortFollowup = "Sure, noted."
+
+  await openSession(page, {
+    name: "Work Candidate Lock",
+    directory,
+    sessionID: sessionA,
+    sessions: [
+      { id: sessionA, title: "Session Alpha", mode: "work" },
+      { id: sessionB, title: "Session Beta", mode: "work" },
+    ],
+    pageMessages: (id) =>
+      id === sessionA
+        ? {
+            items: [
+              { id: "msg_wk09_u1", type: "user", text: "Draft the specification", time: { created: 1 } },
+              {
+                id: "msg_wk09_a1",
+                type: "assistant",
+                agent: "work-orchestrator",
+                model: { providerID: "fixture", id: "fixture" },
+                time: { created: 2, completed: 3 },
+                needsContinuation: false,
+                content: [{ id: "part_wk09_a1", type: "text", text: detailed, time: { created: 2, completed: 3 } }],
+              },
+              { id: "msg_wk09_u2", type: "user", text: "One quick note", time: { created: 4 } },
+              {
+                id: "msg_wk09_a2",
+                type: "assistant",
+                agent: "work-orchestrator",
+                model: { providerID: "fixture", id: "fixture" },
+                time: { created: 5, completed: 6 },
+                needsContinuation: false,
+                content: [
+                  { id: "part_wk09_a2", type: "text", text: shortFollowup, time: { created: 5, completed: 6 } },
+                ],
+              },
+            ],
+          }
+        : { items: [] },
+  })
+
+  await openSidePanel(page, "Artifacts")
+  const artifact = page.getByRole("region", { name: "Work artifact", exact: true })
+  const preview = artifact.locator('[data-slot="artifact-preview"]')
+  await expect(preview).toContainText(shortFollowup)
+  await expect(artifact.getByText("Latest response", { exact: true })).toBeVisible()
+
+  const firstAnswer = page.locator('[data-component="text-part"]', { hasText: "Detailed deliverable body." })
+  await firstAnswer.hover()
+  await firstAnswer.getByRole("button", { name: "Pin as deliverable candidate", exact: true }).click()
+
+  await expect(preview).toContainText("Detailed deliverable body.")
+  await expect(artifact.getByText("Locked candidate", { exact: true })).toBeVisible()
+  await expect(artifact.getByText("Newer response available", { exact: true })).toBeVisible()
+
+  await page.locator("[data-titlebar-tab-slot]", { hasText: "Session Beta" }).click()
+  await expectSessionTitle(page, "Session Beta")
+  await page.locator("[data-titlebar-tab-slot]", { hasText: "Session Alpha" }).click()
+  await expectSessionTitle(page, "Session Alpha")
+
+  await expect(preview).toContainText("Detailed deliverable body.")
+  await expect(artifact.getByText("Locked candidate", { exact: true })).toBeVisible()
+
+  await page.reload()
+  await expectSessionTitle(page, "Session Alpha")
+  await expect(preview).toContainText("Detailed deliverable body.")
+  await expect(artifact.getByText("Locked candidate", { exact: true })).toBeVisible()
+
+  await artifact.getByRole("button", { name: "Use latest", exact: true }).click()
+  await expect(preview).toContainText(shortFollowup)
+  await expect(artifact.getByText("Latest response", { exact: true })).toBeVisible()
+})
+
+test("WK13–14 Work keeps every persisted stage in one collaboration tree, steers the exact child, and routes requests to their owner", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const directory = "C:/Omnixa/WorkCollaborationTree"
+  const root = "ses_wk13_root"
+  const stages = Array.from({ length: 9 }, (_, index) => ({
+    id: `ses_wk13_stage_${index}`,
+    title: `Work stage ${index}`,
+    parentID: root,
+    mode: "work",
+    agent: "work-orchestrator",
+  }))
+  const nested = {
+    id: "ses_wk13_nested",
+    title: "Nested work stage",
+    parentID: stages[3].id,
+    mode: "work",
+    agent: "work-orchestrator",
+  }
+  const guided = stages[0].id
+  const asking = stages[1].id
+  const sent: MockCommunicationMutation[] = []
+
+  // A pending permission for a stage is promoted to the root Composer, so this scenario navigates without the
+  // composer readiness wait and asserts the panel instead.
+  const workspace = await mockWorkspace(page, {
+    name: "Work collaboration tree",
+    directory,
+    sessions: [
+      {
+        id: root,
+        title: "Work collaboration tree",
+        mode: "work",
+        agent: "meta",
+        controller: { kind: "root", metaAgentID: "mag_wk13", rootSessionID: root },
+      },
+      ...stages,
+      nested,
+    ],
+    sessionPermissions: {
+      [asking]: [
+        {
+          id: "per_wk13_ask",
+          sessionID: asking,
+          action: "shell",
+          resources: ["*"],
+          source: { type: "tool", messageID: "msg_wk13_ask", id: "call_wk13_ask" },
+        },
+      ],
+    },
+    onCommunicationMutation(input) {
+      sent.push(input)
+
+      if (input.action !== "send" || input.body.content.type !== "text")
+        return new InvalidRequestError({ message: "This scenario accepts one exact text send" })
+
+      const message: SessionCommunicationMessage = {
+        id: input.body.id,
+        actor: { type: "user", sessionID: root },
+        contentSource: { sessionID: root, scope: "text" },
+        targetSessionID: input.body.targetSessionID,
+        body: { sessionID: input.body.targetSessionID, inputID: `msg_${input.body.id}`, digest: "c".repeat(64) },
+        requestDigest: "d".repeat(64),
+        delivery: input.body.delivery ?? "queue",
+        trigger: false,
+        createdAt: 10,
+        text: input.body.content.text,
+        state: "pending",
+      }
+
+      return { ...message, admission: "admitted", wake: "not_requested" }
+    },
+  })
+
+  await page.goto(sessionHref(root))
+  await expectSessionTitle(page, "Work collaboration tree")
+  expect(workspace.sessions).toHaveLength(11)
+
+  const side = page.locator("#review-panel")
+  await openSidePanel(page, "Task delegation")
+  const panel = side.getByRole("region", { name: "Task delegation", exact: true })
+  const stagesSection = panel.locator('[data-slot="collaboration-related-group"]')
+  const rows = stagesSection.locator('[data-slot="collaboration-related-session"]')
+
+  // Work merges Subagents into the collaborations panel; the separate tab is not offered.
+  await expect(side.getByRole("tab", { name: "Subagents", exact: true })).toHaveCount(0)
+
+  // Every persisted stage shows up: nine siblings plus the nested one, with no six-node cap.
+  await expect(stagesSection.getByRole("heading", { name: "Execution stages", exact: true })).toBeVisible()
+  await expect(rows).toHaveCount(10)
+  await expect(stagesSection.getByRole("button", { name: "Work stage 8", exact: true })).toBeVisible()
+  await expect(stagesSection.getByRole("button", { name: "Nested work stage", exact: true })).toBeVisible()
+  // The persisted parent edge is reflected as a deeper row rather than an invented stage.
+  await expect(
+    stagesSection
+      .locator('[data-slot="collaboration-related-session"]')
+      .filter({ has: page.getByRole("button", { name: "Nested work stage", exact: true }) }),
+  ).toHaveAttribute("data-depth", "1")
+
+  // The pending request is surfaced with the Session that actually owns it.
+  const requests = panel.locator('[data-slot="work-collaboration-requests"]')
+  await expect(requests.getByRole("button", { name: /Work stage 1: Permission requested/, exact: false })).toBeVisible()
+
+  // The pending request opens the Session that actually owns it, not the panel's own root.
+  await requests.getByRole("button", { name: /Work stage 1: Permission requested/, exact: false }).click()
+  await expect(page.getByRole("heading", { name: "Work stage 1", level: 1, exact: true })).toBeVisible()
+  await expect(page.getByText("Permission required", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Back to main session.", exact: true }).click()
+  await expectSessionTitle(page, "Work collaboration tree")
+  await expect(stagesSection.getByRole("heading", { name: "Execution stages", exact: true })).toBeVisible()
+
+  // Inspecting a stage replaces the tree with the read-only inspector and steers exactly that child.
+  const inspector = side.getByRole("region", { name: "Session views", exact: true })
+  await stagesSection.getByRole("button", { name: "Work stage 0", exact: true }).click()
+  await expect(inspector.getByRole("heading", { name: "Work stage 0", level: 3, exact: true })).toBeVisible()
+  const guidance = inspector.getByRole("textbox", { name: "Additional guidance", exact: true })
+  await guidance.fill("Prefer the short outline")
+  await inspector.getByRole("button", { name: "Steer now", exact: true }).click()
+  await expect(inspector.getByRole("status").filter({ hasText: "Pending delivery" })).toHaveCount(1)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatchObject({
+    action: "send",
+    sessionID: root,
+    body: {
+      targetSessionID: guided,
+      content: { type: "text", text: "Prefer the short outline" },
+      delivery: "steer",
+    },
+  })
+
+  await side.getByRole("button", { name: "Back to collaborations", exact: true }).click()
+  await expect(stagesSection.getByRole("heading", { name: "Execution stages", exact: true })).toBeVisible()
+
+  // A stored legacy "subagents" tab key restores as the merged panel with the same selection.
+  await seed(page, {
+    storage: {
+      "omnixa.global.dat:layout": {
+        sessionTabs: {
+          [`local\u0000${base64Encode(directory)}/${root}`]: {
+            all: ["session-management:subagents"],
+            active: "session-management:subagents",
+          },
+        },
+      },
+    },
+  })
+  await page.reload()
+  await expectSessionTitle(page, "Work collaboration tree")
+  const restored = side.getByRole("tab", { name: "Task delegation", exact: true })
+  await expect(restored).toHaveAttribute("aria-selected", "true")
+  await expect(side.getByRole("tab", { name: "Subagents", exact: true })).toHaveCount(0)
+  await expect(stagesSection.locator('[data-slot="collaboration-related-session"]')).toHaveCount(10)
 })

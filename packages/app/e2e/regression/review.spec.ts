@@ -1,13 +1,19 @@
-import type { OmnixaEvent, SessionMessageInfo } from "@omnixa/client/promise"
+import { createHash } from "node:crypto"
+import type { OmnixaEvent, SessionMessageInfo, WorkReviewReview } from "@omnixa/client/promise"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { base64Encode } from "@omnixa/util/encode"
 import { SERVER, holdRoute, project, provider, session, sessionHref, workspaceKey } from "../utils/app"
 import { mockOmnixaServer } from "../utils/mock-server"
+import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { openSidePanel } from "../utils/side-panel"
 import { ConflictError, FileNotFoundError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
+
+function sha256Hex(value: string) {
+  return createHash("sha256").update(value).digest("hex")
+}
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
@@ -74,6 +80,7 @@ test("MC09 Work artifact preserves write ACK, reads the real file, opens its vie
   page,
 }, testInfo) => {
   const content = "# Owner document\n\nActual candidate body 中文.\n"
+  const contentDigest = sha256Hex(content)
   // SAFETY: The file begins absent; the fixture only writes UTF-8 content into this slot.
   const state = { content: undefined as string | undefined, unreadable: false, writes: 0 }
   const writeStarted = Promise.withResolvers<void>()
@@ -119,9 +126,13 @@ test("MC09 Work artifact preserves write ACK, reads the real file, opens its vie
             }
           : undefined,
     async onArtifactApply(input) {
+      expect(input.messageID).toBe("msg_work_document")
+      expect(input.expectedContentDigest).toBe(contentDigest)
+      expect(input.clientIntentID.length).toBeGreaterThan(0)
+
       if (!input.overwrite && state.content !== undefined)
         return new ConflictError({ resource: input.relativePath, message: "File exists" })
-      state.content = input.content
+      state.content = content
       state.writes++
       state.unreadable = state.writes === 1
 
@@ -133,10 +144,13 @@ test("MC09 Work artifact preserves write ACK, reads the real file, opens its vie
       return {
         id: `art_write_${state.writes}`,
         sessionID: input.sessionID,
-        title: input.title,
-        relativePath: input.relativePath,
+        messageID: input.messageID,
+        contentDigest,
+        fileDigest: contentDigest,
         kind: "document",
+        title: input.title,
         mediaType: "text/markdown",
+        relativePath: input.relativePath,
         status: "available",
         createdAt: 1,
         updatedAt: state.writes,
@@ -1278,3 +1292,386 @@ async function expectHeaderClearOfToggle(page: Page, toggle: Locator, progress: 
   await test.info().attach(`review-header-hidden-${progress}.png`, { body: hidden, contentType: "image/png" })
   expect(visible).toEqual(hidden)
 }
+
+test("WK07 WorkArtifactPanel renders Markdown table and Mermaid SVG, diffs with expectedFileDigest, and refreshes Diff on 409", async ({
+  page,
+}) => {
+  const candidate = [
+    "# Sync PRD",
+    "",
+    "| Metric | Target |",
+    "| :--- | :--- |",
+    "| Latency | < 50ms |",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  Draft --> Review",
+    "```",
+    "",
+  ].join("\n")
+
+  const initialDisk = "# Existing PRD\n\nPrevious baseline.\n"
+  const changedDisk = "# Existing PRD\n\nModified on disk externally.\n"
+  const candidateDigest = sha256Hex(candidate)
+  const appliedDigests: (string | undefined)[] = []
+  const state = { disk: initialDisk, writes: 0 }
+
+  await openSession(page, {
+    name: "Work Three View Diff",
+    sessions: [
+      {
+        id: "ses_wk07_diff",
+        title: "Work Three View Diff",
+        mode: "work",
+        workContract: {
+          source: "ad-hoc",
+          contractVersion: 1,
+          output: {
+            outputType: "markdown",
+            artifact: { title: "Sync PRD", filename: "prd.md", relativeDir: "docs" },
+          },
+        },
+      },
+    ],
+    pageMessages: () => ({
+      items: [
+        { id: "msg_wk07_u1", type: "user", text: "Draft Sync PRD", time: { created: 1 } },
+        {
+          id: "msg_wk07_a1",
+          type: "assistant",
+          agent: "work-orchestrator",
+          model: { providerID: "fixture", id: "fixture" },
+          time: { created: 2, completed: 3 },
+          content: [{ id: "part_wk07_a1", type: "text", text: candidate, time: { created: 2, completed: 3 } }],
+        },
+      ],
+    }),
+    fileContent: () => state.disk,
+    onArtifactApply(input) {
+      appliedDigests.push(input.expectedFileDigest)
+      const currentDigest = sha256Hex(state.disk)
+
+      if (!input.overwrite || input.expectedFileDigest !== currentDigest) {
+        return new ConflictError({
+          resource: input.relativePath,
+          message: "Disk file changed before overwrite (expectedFileDigest mismatch)",
+        })
+      }
+
+      state.disk = candidate
+      state.writes++
+
+      return {
+        id: "art_wk07",
+        sessionID: input.sessionID,
+        messageID: input.messageID,
+        contentDigest: candidateDigest,
+        fileDigest: candidateDigest,
+        kind: "document",
+        title: input.title,
+        mediaType: "text/markdown",
+        relativePath: input.relativePath,
+        status: "available",
+        createdAt: 1,
+        updatedAt: state.writes,
+      }
+    },
+  })
+
+  await openSidePanel(page, "Artifacts")
+  const artifact = page.getByRole("region", { name: "Work artifact", exact: true })
+  const viewTabs = artifact.getByRole("tablist", { name: "Artifact view mode", exact: true })
+  await expect(viewTabs.getByRole("tab", { name: "Rendered", exact: true })).toHaveAttribute("aria-selected", "true")
+
+  const preview = artifact.locator('[data-slot="artifact-preview"]')
+  await expect(preview.locator("table")).toContainText("Latency")
+  await expect(preview.locator("table")).toContainText("< 50ms")
+  await expect(preview.locator('svg[id^="markdown-mermaid-"]').first()).toBeVisible()
+
+  await viewTabs.getByRole("tab", { name: "Source", exact: true }).click()
+  await expect(viewTabs.getByRole("tab", { name: "Source", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(preview.locator('[data-component="file"][data-mode="text"]')).toBeVisible()
+
+  await viewTabs.getByRole("tab", { name: "Diff", exact: true }).click()
+  await expect(viewTabs.getByRole("tab", { name: "Diff", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(preview.locator('[data-component="file"][data-mode="diff"]')).toBeVisible()
+  await expect(artifact.getByRole("button", { name: "Overwrite file", exact: true })).toBeEnabled()
+
+  // Simulate external disk change after user inspected Diff.
+  state.disk = changedDisk
+  await artifact.getByRole("button", { name: "Overwrite file", exact: true }).click()
+
+  await expect.poll(() => appliedDigests.length).toBe(1)
+  expect(appliedDigests[0]).toBe(sha256Hex(initialDisk))
+  await expect(artifact.getByRole("button", { name: "Overwrite file", exact: true })).toBeEnabled()
+  await expect(artifact.getByRole("status")).toHaveText("The file differs from this candidate.")
+
+  // Second overwrite sends the refreshed expectedFileDigest and succeeds.
+  await artifact.getByRole("button", { name: "Overwrite file", exact: true }).click()
+  await expect.poll(() => appliedDigests.length).toBe(2)
+  expect(appliedDigests[1]).toBe(sha256Hex(changedDisk))
+  await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
+  expect(state.writes).toBe(1)
+})
+
+test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, detects stale drafts, and persists across reload", async ({
+  page,
+}) => {
+  const directory = "C:/Omnixa/WorkReviewFlow"
+  const sessionID = "ses_wk08_review"
+  const v1 = "# Official Notice v1\n\nFirst draft content.\n"
+  const v2 = "# Official Notice v2\n\nRevised final notice.\n"
+  const digest1 = sha256Hex(v1)
+  const digest2 = sha256Hex(v2)
+  const transport = await installSseTransport(page, { server: SERVER, retry: 20 })
+
+  const messages: SessionMessageInfo[] = [
+    { id: "msg_wk08_u1", type: "user", text: "Draft official notice", time: { created: 1 } },
+    {
+      id: "msg_wk08_a1",
+      type: "assistant",
+      agent: "work-orchestrator",
+      model: { providerID: "fixture", id: "fixture" },
+      time: { created: 2, completed: 3 },
+      needsContinuation: false,
+      content: [{ type: "text", text: v1 }],
+    },
+  ]
+
+  type ReviewFlowState = {
+    review: WorkReviewReview | undefined
+    disk: string | undefined
+    writes: number
+  }
+
+  const state: ReviewFlowState = {
+    review: undefined,
+    disk: undefined,
+    writes: 0,
+  }
+
+  await openSession(page, {
+    name: "Work Review Flow",
+    directory,
+    sessions: [
+      {
+        id: sessionID,
+        title: "Work Review Flow",
+        mode: "work",
+        workContract: {
+          source: "preset",
+          contractVersion: 1,
+          presetID: "preset_wk08_notice",
+          revision: "a".repeat(64),
+          requireReview: true,
+          output: {
+            outputType: "markdown",
+            artifact: { title: "Official Notice", filename: "notice.md", relativeDir: "docs" },
+          },
+        },
+      },
+    ],
+    pageMessages: () => ({ items: messages }),
+    workArtifactStatus: { [sessionID]: { requireReview: true } },
+    fileContent: () => state.disk,
+    fileReadAnswer: (path) =>
+      state.disk === undefined
+        ? {
+            status: 404,
+            body: Schema.encodeSync(FileNotFoundError)(new FileNotFoundError({ path, message: "Missing" })),
+          }
+        : undefined,
+    onWorkArtifactReview({ body }) {
+      const digest = body.messageID === "msg_wk08_a2" ? digest2 : digest1
+      const at = Date.now()
+
+      if (body.action === "submit") {
+        state.review = { contractVersion: 1, state: "open", artifactRevision: digest, updatedAt: at }
+
+        return state.review
+      }
+
+      if (body.action === "request_changes" && state.review?.state === "open") {
+        state.review = { contractVersion: 1, state: "fix_requested", artifactRevision: digest, updatedAt: at }
+
+        return state.review
+      }
+
+      if (body.action === "respond" && state.review?.state === "fix_requested") {
+        state.review = {
+          contractVersion: 1,
+          state: "responded",
+          artifactRevision: state.review.artifactRevision,
+          updatedAt: at,
+        }
+
+        return state.review
+      }
+
+      if (body.action === "re_review" && state.review?.state === "responded") {
+        state.review = {
+          contractVersion: 1,
+          state: "open",
+          artifactRevision: state.review.artifactRevision,
+          updatedAt: at,
+        }
+
+        return state.review
+      }
+
+      if (body.action === "approve" && state.review?.state === "open") {
+        state.review = { contractVersion: 1, state: "resolved", artifactRevision: digest, updatedAt: at }
+
+        return state.review
+      }
+
+      if (body.action === "reopen" && state.review?.state === "resolved") {
+        state.review = {
+          contractVersion: 1,
+          state: "open",
+          artifactRevision: state.review.artifactRevision,
+          reopenedFrom: "resolved",
+          updatedAt: at,
+        }
+
+        return state.review
+      }
+
+      return new ConflictError({ resource: sessionID, message: `Unexpected transition ${body.action}` })
+    },
+    onArtifactApply(input) {
+      if (state.review?.state !== "resolved" || state.review.artifactRevision !== input.expectedContentDigest) {
+        return new ConflictError({ resource: sessionID, message: "Review must be resolved for current draft" })
+      }
+
+      state.disk = input.messageID === "msg_wk08_a2" ? v2 : v1
+      state.writes++
+
+      return {
+        id: "art_wk08",
+        sessionID: input.sessionID,
+        messageID: input.messageID,
+        contentDigest: input.expectedContentDigest,
+        fileDigest: input.expectedContentDigest,
+        kind: "document",
+        title: input.title,
+        mediaType: "text/markdown",
+        relativePath: input.relativePath,
+        status: "available",
+        createdAt: 1,
+        updatedAt: state.writes,
+      }
+    },
+  })
+
+  await transport.waitForConnection()
+  await openSidePanel(page, "Artifacts")
+  const artifact = page.getByRole("region", { name: "Work artifact", exact: true })
+  const review = artifact.getByRole("group", { name: "Deliverable review", exact: true })
+  const apply = artifact.getByRole("button", { name: "Apply", exact: true })
+
+  await expect(review.getByText("Review required", { exact: true })).toBeVisible()
+  await expect(review.getByText("None", { exact: true })).toBeVisible()
+  await expect(apply).toBeDisabled()
+
+  await review.getByRole("button", { name: "Submit for review", exact: true }).click()
+  await expect(review.getByText("In Review (open)", { exact: true })).toBeVisible()
+  await expect(apply).toBeDisabled()
+
+  await review.getByRole("button", { name: "Request changes", exact: true }).click()
+  await expect(review.getByText("Changes Requested (fix_requested)", { exact: true })).toBeVisible()
+  await expect(page.locator('[data-component="composer-editor"]')).toContainText(
+    'Please revise "Official Notice" based on the following review feedback:',
+  )
+  await expect(apply).toBeDisabled()
+
+  // New assistant revision arrives and renders derived stale state while locking Apply.
+  messages.push({
+    id: "msg_wk08_a2",
+    type: "assistant",
+    agent: "work-orchestrator",
+    model: { providerID: "fixture", id: "fixture" },
+    time: { created: 4, completed: 5 },
+    needsContinuation: false,
+    content: [{ type: "text", text: v2 }],
+  })
+
+  for (const event of [
+    {
+      id: "evt_wk08_step_start",
+      created: 4,
+      type: "session.step.started",
+      location: { directory },
+      durable: { aggregateID: sessionID, seq: 10, version: 1 },
+      data: {
+        sessionID,
+        assistantMessageID: "msg_wk08_a2",
+        agent: "work-orchestrator",
+        model: { providerID: "fixture", id: "fixture" },
+        started: 4,
+      },
+    },
+    {
+      id: "evt_wk08_text_start",
+      created: 4,
+      type: "session.text.started",
+      location: { directory },
+      durable: { aggregateID: sessionID, seq: 11, version: 1 },
+      data: { sessionID, assistantMessageID: "msg_wk08_a2", ordinal: 0 },
+    },
+    {
+      id: "evt_wk08_text_end",
+      created: 5,
+      type: "session.text.ended",
+      location: { directory },
+      durable: { aggregateID: sessionID, seq: 12, version: 1 },
+      data: { sessionID, assistantMessageID: "msg_wk08_a2", ordinal: 0, text: v2 },
+    },
+    {
+      id: "evt_wk08_step_end",
+      created: 5,
+      type: "session.step.ended",
+      location: { directory },
+      durable: { aggregateID: sessionID, seq: 13, version: 1 },
+      data: {
+        sessionID,
+        assistantMessageID: "msg_wk08_a2",
+        finish: "stop",
+        cost: 0,
+        tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    },
+    {
+      id: "evt_wk08_step_complete",
+      created: 5,
+      type: "session.step.completed",
+      location: { directory },
+      durable: { aggregateID: sessionID, seq: 14, version: 1 },
+      data: { sessionID, assistantMessageID: "msg_wk08_a2" },
+    },
+  ] satisfies OmnixaEvent[]) {
+    await transport.send(event)
+  }
+
+  await expect(review.locator('[data-slot="artifact-review-stale"]')).toHaveText("Stale — re-review required")
+  await expect(apply).toBeDisabled()
+
+  await review.getByRole("button", { name: "Respond & re-open review", exact: true }).click()
+  await expect(review.getByRole("button", { name: "Approve", exact: true })).toBeVisible()
+
+  await review.getByRole("button", { name: "Approve", exact: true }).click()
+  await expect(review.getByText("Approved (resolved)", { exact: true })).toBeVisible()
+  await expect(review.locator('[data-slot="artifact-review-stale"]')).toHaveCount(0)
+  await expect(apply).toBeEnabled()
+
+  await apply.click()
+  await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
+  expect(state.writes).toBe(1)
+  expect(state.disk).toBe(v2)
+
+  // Persisted receipt & review state survive full reload.
+  await page.reload()
+  await openSidePanel(page, "Artifacts")
+  await expect(review.getByText("Approved (resolved)", { exact: true })).toBeVisible()
+  await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
+})

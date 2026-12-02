@@ -1,9 +1,33 @@
 export * as PromptInput from "./prompt-input.js"
 
 import { Schema } from "effect"
+import { WorkflowRef } from "./composition-ref.js"
 import { AgentAttachment, PromptMention } from "./prompt.js"
-import { optional, statics } from "./schema.js"
+import { optional, PositiveInt, statics } from "./schema.js"
 import { Skill } from "./skill.js"
+import { WorkflowAsset } from "./workflow-asset.js"
+
+export const WorkWorkflowRunRequest = Schema.Struct({
+  kind: Schema.Literal("run"),
+  workflow: WorkflowRef,
+  description: Schema.String.pipe(optional),
+}).annotate({ identifier: "PromptInput.WorkWorkflowRunRequest" })
+export type WorkWorkflowRunRequest = typeof WorkWorkflowRunRequest.Type
+
+export const WorkWorkflowRetryRequest = Schema.Struct({
+  kind: Schema.Literal("retry"),
+  runID: WorkflowAsset.WorkflowRunID,
+  stepRunID: WorkflowAsset.StepRunID,
+  expectedRunRevision: PositiveInt,
+  expectedStepRevision: PositiveInt,
+  description: Schema.String.pipe(optional),
+}).annotate({ identifier: "PromptInput.WorkWorkflowRetryRequest" })
+export type WorkWorkflowRetryRequest = typeof WorkWorkflowRetryRequest.Type
+
+export const WorkWorkflowRequest = Schema.Union([WorkWorkflowRunRequest, WorkWorkflowRetryRequest]).annotate({
+  identifier: "PromptInput.WorkWorkflowRequest",
+})
+export type WorkWorkflowRequest = typeof WorkWorkflowRequest.Type
 
 export interface FileAttachment extends Schema.Schema.Type<typeof FileAttachment> {}
 export const FileAttachment = Schema.Struct({
@@ -31,4 +55,5 @@ export const Prompt = Schema.Struct({
   files: Schema.Array(FileAttachment).pipe(optional),
   agents: Schema.Array(AgentAttachment).pipe(optional),
   skills: Schema.Array(SkillAttachment).pipe(optional),
+  workWorkflow: WorkWorkflowRequest.pipe(optional),
 }).annotate({ identifier: "PromptInput" })

@@ -47,6 +47,12 @@ const ScheduleWorkbench = lazy(async () => {
   return { default: ScheduleWorkbench }
 })
 
+const WorkWorkbench = lazy(async () => {
+  const { WorkWorkbench } = await import("./work/workbench")
+
+  return { default: WorkWorkbench }
+})
+
 export function Home() {
   const mobile = createMediaQuery("(max-width: 767px)")
   const home = createHomeController()
@@ -102,13 +108,20 @@ export function Home() {
             </Show>
           </Show>
           <div class="flex min-h-0 min-w-0 flex-col">
-            <Show when={home.mode.workspace() === "custom" ? home.project.selected() : home.project.newSession()}>
+            <Show
+              when={
+                home.mode.workspace() === "custom" || home.mode.workspace() === "work"
+                  ? home.project.selected()
+                  : home.project.newSession()
+              }
+            >
               {(project) => (
                 <div data-component="home-workspace-context" aria-label={language.t("home.workspace.current")}>
                   <Icon name="folder" size="small" />
                   <strong>{project().name ?? project().worktree.split(/[\\/]/).at(-1)}</strong>
                   <Show
                     when={
+                      home.mode.workspace() !== "work" &&
                       home.server.focusedContext()?.data.location.vcs.info({ directory: project().worktree })?.branch
                         .current
                     }
@@ -121,13 +134,24 @@ export function Home() {
                     )}
                   </Show>
                   <span data-slot="workspace-path" title={project().worktree}>
-                    {project().worktree}
+                    <bdi dir="ltr">{project().worktree}</bdi>
                   </span>
                 </div>
               )}
             </Show>
             <Show when={home.mode.workspace() === "custom"}>
               <CustomComposition home={home} />
+            </Show>
+            <Show when={home.mode.workspace() === "work"}>
+              <Suspense
+                fallback={
+                  <p role="status" class="py-3 text-[12px] text-v2-text-text-muted">
+                    {language.t("common.loading")}
+                  </p>
+                }
+              >
+                <WorkWorkbench home={home} />
+              </Suspense>
             </Show>
             <Show
               when={home.mode.current() === "assistant"}

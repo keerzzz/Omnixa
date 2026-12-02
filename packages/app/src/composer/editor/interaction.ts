@@ -29,6 +29,7 @@ import type { ComposerQueue } from "../adapter"
 export type ComposerSelectControl = {
   options: Accessor<ComposerOption[]>
   current: Accessor<string>
+  disabled?: Accessor<boolean>
   onSelect: (id: string) => void
   keybind?: Accessor<string[]>
 }

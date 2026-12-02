@@ -526,8 +526,22 @@ import type {
   ImportParserParseOutput,
   AgentTaskListInput,
   AgentTaskListOutput,
+  WorkArtifactStatusInput,
+  WorkArtifactStatusOutput,
   WorkArtifactApplyInput,
   WorkArtifactApplyOutput,
+  WorkArtifactReviewInput,
+  WorkArtifactReviewOutput,
+  WorkPresetListInput,
+  WorkPresetListOutput,
+  WorkPresetContentInput,
+  WorkPresetContentOutput,
+  WorkPresetApplyInput,
+  WorkPresetApplyOutput,
+  WorkPresetRemoveInput,
+  WorkPresetRemoveOutput,
+  WorkPresetPreferencesInput,
+  WorkPresetPreferencesOutput,
   ControlPlaneMoveSessionInput,
   ControlPlaneMoveSessionOutput,
   ControlAuthSetInput,
@@ -1030,6 +1044,10 @@ const EndpointSessionCreate = (raw: RawClient["server.session"]) => (input?: Ses
           permissions: input?.["permissions"],
           control: input?.["control"],
           executorPreference: input?.["executorPreference"],
+          presetCategoryId: input?.["presetCategoryId"],
+          workContract: input?.["workContract"],
+          workAdoption: input?.["workAdoption"],
+          linkedAssets: input?.["linkedAssets"],
         },
         {
           parseOptions: Context.getOrElse(
@@ -1293,39 +1311,81 @@ const EndpointSessionMove = (raw: RawClient["server.session"]) => (input: Sessio
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+type SessionPromptRequest = Parameters<RawClient["server.session"]["session.prompt"]>[0]
+const EndpointSessionPromptPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<SessionPromptRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["server.session"].endpoints["session.prompt"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
 const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: SessionPromptInput) =>
   preserveEffect<SessionPromptOutput>()(
-    raw["session.prompt"]({
-      params: { sessionID: input["sessionID"] },
-      payload: {
-        id: input["id"],
-        text: input["text"],
-        files: input["files"],
-        agents: input["agents"],
-        skills: input["skills"],
-        metadata: input["metadata"],
-        delivery: input["delivery"],
-        resume: input["resume"],
-      },
-    }).pipe(
-      Effect.mapError(mapClientError),
-      Effect.map((value) => value.data),
-    ),
+    Effect.gen(function* () {
+      const payload = yield* EndpointSessionPromptPayload(
+        {
+          id: input["id"],
+          text: input["text"],
+          files: input["files"],
+          agents: input["agents"],
+          skills: input["skills"],
+          workWorkflow: input["workWorkflow"],
+          metadata: input["metadata"],
+          delivery: input["delivery"],
+          resume: input["resume"],
+        },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["server.session"].endpoints["session.prompt"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["session.prompt"]({ params: { sessionID: input["sessionID"] }, payload }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      )
+    }),
   )
 
+type SessionCommandRequest = Parameters<RawClient["server.session"]["session.command"]>[0]
+const EndpointSessionCommandPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<SessionCommandRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["server.session"].endpoints["session.command"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
 const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: SessionCommandInput) =>
   preserveEffect<SessionCommandOutput>()(
-    raw["session.command"]({
-      params: { sessionID: input["sessionID"] },
-      payload: {
-        name: input["name"],
-        text: input["text"],
-        files: input["files"],
-        agents: input["agents"],
-        skills: input["skills"],
-        delivery: input["delivery"],
-      },
-    }).pipe(Effect.mapError(mapClientError)),
+    Effect.gen(function* () {
+      const payload = yield* EndpointSessionCommandPayload(
+        {
+          name: input["name"],
+          text: input["text"],
+          files: input["files"],
+          agents: input["agents"],
+          skills: input["skills"],
+          workWorkflow: input["workWorkflow"],
+          delivery: input["delivery"],
+        },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["server.session"].endpoints["session.command"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["session.command"]({ params: { sessionID: input["sessionID"] }, payload }).pipe(
+        Effect.mapError(mapClientError),
+      )
+    }),
   )
 
 const EndpointSessionSkill = (raw: RawClient["server.session"]) => (input: SessionSkillInput) =>
@@ -4428,21 +4488,135 @@ const EndpointAgentTaskList = (raw: RawClient["agent-task"]) => (input?: AgentTa
 
 const adaptGroupAgentTask = (raw: RawClient["agent-task"]) => ({ list: EndpointAgentTaskList(raw) })
 
+const EndpointWorkArtifactStatus = (raw: RawClient["work-artifact"]) => (input: WorkArtifactStatusInput) =>
+  preserveEffect<WorkArtifactStatusOutput>()(
+    raw["work-artifact.status"]({
+      params: { sessionID: input["sessionID"] },
+      query: { directory: input["directory"], workspace: input["workspace"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointWorkArtifactApply = (raw: RawClient["work-artifact"]) => (input: WorkArtifactApplyInput) =>
   preserveEffect<WorkArtifactApplyOutput>()(
     raw["work-artifact.apply"]({
       params: { sessionID: input["sessionID"] },
       query: { directory: input["directory"], workspace: input["workspace"] },
       payload: {
+        messageID: input["messageID"],
+        expectedContentDigest: input["expectedContentDigest"],
         title: input["title"],
         relativePath: input["relativePath"],
-        content: input["content"],
         overwrite: input["overwrite"],
+        expectedFileDigest: input["expectedFileDigest"],
+        expectedReviewRevision: input["expectedReviewRevision"],
+        clientIntentID: input["clientIntentID"],
       },
     }).pipe(Effect.mapError(mapClientError)),
   )
 
-const adaptGroupWorkArtifact = (raw: RawClient["work-artifact"]) => ({ apply: EndpointWorkArtifactApply(raw) })
+const EndpointWorkArtifactReview = (raw: RawClient["work-artifact"]) => (input: WorkArtifactReviewInput) =>
+  preserveEffect<WorkArtifactReviewOutput>()(
+    raw["work-artifact.review"]({
+      params: { sessionID: input["sessionID"] },
+      query: { directory: input["directory"], workspace: input["workspace"] },
+      payload: {
+        action: input["action"],
+        messageID: input["messageID"],
+        expectedCandidateDigest: input["expectedCandidateDigest"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupWorkArtifact = (raw: RawClient["work-artifact"]) => ({
+  status: EndpointWorkArtifactStatus(raw),
+  apply: EndpointWorkArtifactApply(raw),
+  review: EndpointWorkArtifactReview(raw),
+})
+
+const EndpointWorkPresetList = (raw: RawClient["work-preset"]) => (input?: WorkPresetListInput) =>
+  preserveEffect<WorkPresetListOutput>()(
+    raw["work-preset.list"]({
+      query: {
+        directory: input?.["directory"],
+        workspace: input?.["workspace"],
+        category: input?.["category"],
+        search: input?.["search"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkPresetContent = (raw: RawClient["work-preset"]) => (input?: WorkPresetContentInput) =>
+  preserveEffect<WorkPresetContentOutput>()(
+    raw["work-preset.content"]({
+      query: {
+        directory: input?.["directory"],
+        workspace: input?.["workspace"],
+        id: input?.["id"],
+        scope: input?.["scope"],
+        path: input?.["path"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+type WorkPresetApplyRequest = Parameters<RawClient["work-preset"]["work-preset.apply"]>[0]
+const EndpointWorkPresetApplyPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<WorkPresetApplyRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["work-preset"].endpoints["work-preset.apply"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
+const EndpointWorkPresetApply = (raw: RawClient["work-preset"]) => (input: WorkPresetApplyInput) =>
+  preserveEffect<WorkPresetApplyOutput>()(
+    Effect.gen(function* () {
+      const payload = yield* EndpointWorkPresetApplyPayload(
+        {
+          scope: input["scope"],
+          relativePath: input["relativePath"],
+          candidate: input["candidate"],
+          baseRevision: input["baseRevision"],
+          overwrite: input["overwrite"],
+        },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["work-preset"].endpoints["work-preset.apply"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["work-preset.apply"]({
+        query: { directory: input["directory"], workspace: input["workspace"] },
+        payload,
+      }).pipe(Effect.mapError(mapClientError))
+    }),
+  )
+
+const EndpointWorkPresetRemove = (raw: RawClient["work-preset"]) => (input: WorkPresetRemoveInput) =>
+  preserveEffect<WorkPresetRemoveOutput>()(
+    raw["work-preset.remove"]({
+      query: { directory: input["directory"], workspace: input["workspace"] },
+      payload: { scope: input["scope"], relativePath: input["relativePath"], baseRevision: input["baseRevision"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkPresetPreferences = (raw: RawClient["work-preset"]) => (input: WorkPresetPreferencesInput) =>
+  preserveEffect<WorkPresetPreferencesOutput>()(
+    raw["work-preset.preferences"]({
+      query: { directory: input["directory"], workspace: input["workspace"] },
+      payload: { id: input["id"], scope: input["scope"], pinned: input["pinned"], enabled: input["enabled"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const adaptGroupWorkPreset = (raw: RawClient["work-preset"]) => ({
+  list: EndpointWorkPresetList(raw),
+  content: EndpointWorkPresetContent(raw),
+  apply: EndpointWorkPresetApply(raw),
+  remove: EndpointWorkPresetRemove(raw),
+  preferences: EndpointWorkPresetPreferences(raw),
+})
 
 const EndpointControlPlaneMoveSession = (raw: RawClient["controlPlane"]) => (input: ControlPlaneMoveSessionInput) =>
   preserveEffect<ControlPlaneMoveSessionOutput>()(
@@ -6258,6 +6432,7 @@ const adaptClient = (raw: RawClient) => ({
   "import-parser": adaptGroupImportParser(raw["import-parser"]),
   "agent-task": adaptGroupAgentTask(raw["agent-task"]),
   "work-artifact": adaptGroupWorkArtifact(raw["work-artifact"]),
+  "work-preset": adaptGroupWorkPreset(raw["work-preset"]),
   controlPlane: adaptGroupControlPlane(raw["controlPlane"]),
   control: adaptGroupControl(raw["control"]),
   sync: adaptGroupSync(raw["sync"]),

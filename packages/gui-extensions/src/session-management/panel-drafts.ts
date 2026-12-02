@@ -44,8 +44,10 @@ export class WorkflowDraft extends Schema.Class<WorkflowDraft>("SessionManagemen
 
 export class ArtifactDraft extends Schema.Class<ArtifactDraft>("SessionManagement.ArtifactDraft")({
   messageID: Schema.optional(Schema.String),
+  lockedMessageID: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   relativePath: Schema.optional(Schema.String),
+  viewMode: Schema.optional(Schema.Literals(["rendered", "source", "diff"])),
 }) {}
 
 // Session placement is persisted by the Server; viewing a root read-only does not make it a child.

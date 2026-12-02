@@ -3,6 +3,8 @@ export * as WorkReviewMachine from "./work-review"
 import { absurd } from "effect/Function"
 import { WorkReview } from "@omnixa/schema/work-review"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { Hash } from "@omnixa/util/hash"
+import type { SessionMessage } from "./message"
 
 /**
  * Pure S9A Work review-lifecycle state machine
@@ -96,4 +98,14 @@ export function transition(current: WorkReview.Review | undefined, event: Event)
  */
 export function isVerdictCurrent(review: WorkReview.Review, currentArtifactRevision: WorkflowAsset.Revision): boolean {
   return review.artifactRevision === currentArtifactRevision
+}
+
+export function extractCandidate(message: SessionMessage.Info) {
+  if (message.type !== "assistant" || message.time.completed === undefined || message.error !== undefined) {
+    return undefined
+  }
+  const content = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+  if (content.length === 0) return undefined
+  const digest = WorkflowAsset.Revision.make(Hash.sha256(Buffer.from(content)))
+  return { content, digest }
 }

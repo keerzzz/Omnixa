@@ -6,7 +6,7 @@ import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
 import { Location } from "./location"
 import { LocationMutation } from "./location-mutation"
-import { COMMANDS_DIR, PROMPTS_DIR, SKILLS_DIR } from "./constants"
+import { COMMANDS_DIR, PROMPTS_DIR, SKILLS_DIR, WORK_PRESETS_DIR } from "./constants"
 
 export { Scope, Target }
 
@@ -42,7 +42,7 @@ export const resolve = Effect.fn("AssetPlacement.resolve")(function* (
   scope: Scope,
   sources: Sources,
   reviewed?: Target,
-  family: "skill" | "command" | "prompt" = "skill",
+  family: "skill" | "command" | "prompt" | "work-preset" = "skill",
 ) {
   const directory =
     scope === "global"
@@ -58,7 +58,14 @@ export const resolve = Effect.fn("AssetPlacement.resolve")(function* (
         sources.mutation.resolve({ path: directory, kind: "directory" }).pipe(Effect.map((value) => value.absolute)),
       ),
     )
-  const ownerDirectory = family === "command" ? COMMANDS_DIR : family === "prompt" ? PROMPTS_DIR : SKILLS_DIR
+  const ownerDirectory =
+    family === "command"
+      ? COMMANDS_DIR
+      : family === "prompt"
+        ? PROMPTS_DIR
+        : family === "work-preset"
+          ? WORK_PRESETS_DIR
+          : SKILLS_DIR
   const owner = yield* resolveWithin(
     AbsolutePath.make(base),
     scope === "global" ? path.basename(ownerDirectory) : ownerDirectory,

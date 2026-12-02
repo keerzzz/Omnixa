@@ -15,6 +15,7 @@ import { absurd } from "effect/Function"
 import { fileURLToPath } from "url"
 import { SessionMessage } from "../message.js"
 import { SessionProviderContext } from "../provider-context.js"
+import { decodeWorkWorkflow, workWorkflowComposition } from "../work-workflow-selection.js"
 import type { FileAttachment } from "@omnixa/schema/prompt"
 
 const imageMimes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
@@ -112,6 +113,45 @@ const decodeCommunication = Schema.decodeUnknownOption(
     actorSessionID: SessionID,
   }),
 )
+
+function renderWorkWorkflowRequest(metadata: Record<string, unknown> | undefined): ContentPart[] {
+  const decoded = decodeWorkWorkflow(metadata?.workWorkflow)
+  if (Option.isNone(decoded)) return []
+  const req = decoded.value
+  if (req.kind === "run") {
+    const compositionPayload = JSON.stringify(workWorkflowComposition(req))
+    return [
+      Message.text(
+        [
+          `<work-workflow-request kind="run">`,
+          `Execute this published workflow using the foreground \`task\` tool (do not set background=true).`,
+          `- description: ${req.description ?? `Run workflow ${req.workflow.relativePath}`}`,
+          `- prompt: Use the published workflow step inputs.`,
+          `- workflow: ${compositionPayload}`,
+          `</work-workflow-request>`,
+        ].join("\n"),
+      ),
+    ]
+  }
+  const retryPayload = JSON.stringify({
+    runID: req.runID,
+    stepRunID: req.stepRunID,
+    expectedRunRevision: req.expectedRunRevision,
+    expectedStepRevision: req.expectedStepRevision,
+  })
+  return [
+    Message.text(
+      [
+        `<work-workflow-request kind="retry">`,
+        `Retry this failed workflow step using the foreground \`task\` tool (do not set background=true).`,
+        `- description: ${req.description ?? `Retry workflow step ${req.stepRunID}`}`,
+        `- prompt: Use the saved workflow step inputs.`,
+        `- workflow_retry: ${retryPayload}`,
+        `</work-workflow-request>`,
+      ].join("\n"),
+    ),
+  ]
+}
 
 const providerMetadata = (
   provider: string,
@@ -296,6 +336,7 @@ function toLLMMessage(
       const content = [
         ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [Message.text(skill.text)])),
         ...(message.text === "" ? [] : [Message.text(message.text)]),
+        ...renderWorkWorkflowRequest(message.metadata),
         ...userAttachmentContent(message.files ?? []),
       ]
       if (content.length === 0) return []

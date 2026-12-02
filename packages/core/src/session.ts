@@ -47,6 +47,7 @@ import {
   PromptConflictError,
   SkillNotFoundError,
   SyntheticConflictError,
+  WorkWorkflowError,
 } from "./session/error.js"
 import { Node } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -100,6 +101,9 @@ import { SessionGoal } from "./session/goal.js"
 import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { ScheduleService } from "./session/schedule-service.js"
 import { Schedule } from "@omnixa/schema/schedule"
+import { WorkContract } from "@omnixa/schema/work-contract"
+import { WorkPreset } from "@omnixa/schema/work-preset"
+import { SessionWorkSnapshot } from "./session/work-snapshot.js"
 
 // get project -> project.locations
 //
@@ -218,6 +222,10 @@ export const resolveExecutor = Effect.fn("Session.resolveExecutor")(function* (
 type CreateBaseInput = {
   id?: SessionSchema.ID
   mode?: ProductMode.ID
+  presetCategoryId?: WorkPreset.Category
+  workContract?: WorkContract.Snapshot
+  workAdoption?: WorkContract.AdoptionInput
+  linkedAssets?: ReadonlyArray<Composition.AssetRef>
   title?: string
   agent?: Agent.ID
   model?: Model.Selection
@@ -308,6 +316,7 @@ type CreateError =
   | ProductModePolicy.UnsupportedProductModeError
   | ControllerConflictError
   | FileSystem.DirectoryNotFoundError
+  | SessionWorkSnapshot.WorkAdoptionError
 type CreateCustomError = CreateError | Composition.ResolveError | FileSystem.DirectoryNotFoundError
 type UpgradeCustomError = CreateCustomError | UpgradeSourceModeError | UpgradeSourceMovedError | BusyError
 type ForkError = CreateError | MessageNotFoundError | ForkEmptyError | ForkConflictError
@@ -333,6 +342,7 @@ export {
   PromptConflictError,
   SkillNotFoundError,
   SyntheticConflictError,
+  WorkWorkflowError,
 }
 type InboxItemRef = { readonly sessionID: SessionSchema.ID; readonly inboxID: SessionMessage.ID }
 type TaskDispatchError = NotFoundError | ControllerConflictError | SessionTask.TaskWriteError | OperationConflictError
@@ -340,6 +350,8 @@ const taskResultLocks = KeyedMutex.makeUnsafe<string>()
 
 export { DestinationNotFoundError, DestinationNotDirectoryError, DestinationUnavailableError }
 export { TurnRangeError }
+export const WorkAdoptionError = SessionWorkSnapshot.WorkAdoptionError
+export type WorkAdoptionError = SessionWorkSnapshot.WorkAdoptionError
 
 export interface Interface {
   readonly dispatchTask: (
@@ -1810,6 +1822,7 @@ const layer = Layer.effect(
                   Effect.provideService(Instance.Service, instances),
                   Effect.provideService(FSUtil.Service, fs),
                   Effect.provideService(SessionComposition.Service, compositions),
+                  Effect.provideService(WorkflowRun.Service, workflowRuns),
                 ),
               )
               if (target.revert) yield* sessions.forSession(target.id).revert.commit()
@@ -1928,12 +1941,31 @@ const layer = Layer.effect(
         const location = parent?.location ?? input.location
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
+        const workPrepared = !parent
+          ? yield* SessionWorkSnapshot.prepare({
+              mode,
+              agent: input.agent,
+              presetCategoryId: input.presetCategoryId,
+              workContract: input.workContract,
+              workAdoption: input.workAdoption,
+              linkedAssets: input.linkedAssets,
+            }).pipe(Effect.provide(locations.get(location)))
+          : undefined
+        const requestedRootAgent =
+          input.agent ??
+          (workPrepared?.workContract
+            ? Agent.ID.make(
+                SessionWorkSnapshot.isWorkflowBound(workPrepared.workContract)
+                  ? "meta"
+                  : (workPrepared.workContract.recommendedAgent ?? "meta"),
+              )
+            : undefined)
         const agent = parent
           ? (selection?.info.id ?? input.agent)
           : yield* Effect.gen(function* () {
-              if (input.agent === undefined) yield* Plugin.awaitActivation
+              if (requestedRootAgent === undefined) yield* Plugin.awaitActivation
               const agents = yield* Agent.Service
-              const selected = yield* agents.select(input.agent, mode)
+              const selected = yield* agents.select(requestedRootAgent, mode)
               if (selected.info) yield* Agent.assertOrdinaryMode(selected.info, mode)
               return selected.id
             }).pipe(Effect.provide(locations.get(location)))
@@ -2022,6 +2054,8 @@ const layer = Layer.effect(
               projectID: project.id,
               parentID: input.parentID,
               mode: parent ? undefined : mode,
+              presetCategoryId: parent ? undefined : workPrepared?.presetCategoryId,
+              workContract: parent ? undefined : workPrepared?.workContract,
               location,
               subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
               title: input.title,
@@ -2058,6 +2092,8 @@ const layer = Layer.effect(
                       )
                   }
                   if (snapshot) yield* SessionComposition.insertSnapshot(db, sessionID, snapshot)
+                  if (workPrepared?.frozenSnapshot)
+                    yield* SessionWorkSnapshot.insert(db, sessionID, workPrepared.frozenSnapshot)
                   if (controller) yield* commitMetaAssociation(controller, sessionID, model!, input.title)
                 }).pipe(Effect.orDie),
             },
@@ -2424,6 +2460,8 @@ const layer = Layer.effect(
               groupBehavior,
               executorPreference:
                 controller?.kind === "root" ? (input.executorPreference ?? parent.executorPreference) : undefined,
+              presetCategoryId: parent.presetCategoryId,
+              workContract: parent.workContract,
               ...inherited,
             },
             {
@@ -2453,6 +2491,7 @@ const layer = Layer.effect(
                       parent.metadata,
                     )
                   if (snapshot) yield* SessionComposition.insertSnapshot(db, sessionID, snapshot)
+                  if (parent.mode === "work") yield* SessionWorkSnapshot.copy(db, parent.id, sessionID)
                   if (controller)
                     yield* commitMetaAssociation(
                       controller,
@@ -2547,6 +2586,7 @@ const layer = Layer.effect(
         const session = yield* result.get(input.sessionID)
         return yield* SessionCommand.execute({ ...input, session }).pipe(
           Effect.provideService(Instance.Service, instances),
+          Effect.provideService(Database.Service, database),
           Effect.provideService(SessionComposition.Service, compositions),
           Effect.provideService(Service, result),
         )

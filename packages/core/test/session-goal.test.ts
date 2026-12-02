@@ -1109,6 +1109,9 @@ describe("SessionGoal persisted owner", () => {
           artifact: {
             id: "artifact",
             sessionID: workerID,
+            messageID: assistantMessageID,
+            contentDigest: revision,
+            fileDigest: revision,
             kind: "document",
             title: "Result",
             mediaType: "text/markdown",
@@ -1161,10 +1164,14 @@ describe("SessionGoal persisted owner", () => {
   it.live("MP04 reuses the immutable artifact evidence only after explicit revision confirmation", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
+      const artifactRevision = WorkflowAsset.Revision.make(Hash.sha256("pinned result"))
       const artifact: WorkArtifact.ArtifactSnapshot = {
         artifact: {
           id: "existing_artifact",
           sessionID: fixture.sessionID,
+          messageID: SessionMessage.ID.make("msg_pinned_result"),
+          contentDigest: artifactRevision,
+          fileDigest: artifactRevision,
           kind: "document",
           title: "Pinned result",
           mediaType: "text/markdown",
@@ -1173,7 +1180,7 @@ describe("SessionGoal persisted owner", () => {
           createdAt: 0,
           updatedAt: 0,
         },
-        revision: WorkflowAsset.Revision.make(Hash.sha256("pinned result")),
+        revision: artifactRevision,
       }
       const started = yield* start(fixture, {}, [
         SessionGoal.Condition.make({

@@ -1,8 +1,12 @@
+import type { SessionCommunicationSendInput } from "@omnixa/client/promise"
+import { SessionCommunication } from "@omnixa/schema/session-communication"
 import { Button } from "@omnixa/ui/button"
 import { Collapsible } from "@omnixa/ui/collapsible"
 import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
-import { For, Show, createMemo } from "solid-js"
+import { TextField } from "@omnixa/ui/text-field"
+import { errorMessage } from "@omnixa/util/error"
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js"
 import { createLatest, useExtension, type MountedSession, type SessionScreen, type SessionTargetRef } from "../sdk"
 import type definition from "./index"
 import { isChildSession } from "./panel-drafts"
@@ -12,6 +16,7 @@ export function SessionPanel(props: {
   screen: SessionScreen
   active: boolean
   ready: boolean
+  workInspector?: boolean
   onBack?: () => void
   binding:
     | { readonly serverID: string; readonly sessionID: string; readonly interaction: "interactive" | "readonly" }
@@ -135,8 +140,12 @@ export function SessionPanel(props: {
                     type="button"
                     size="small"
                     variant="ghost-muted"
-                    aria-label={ctx.t("session.content.backToSubagents")}
-                    title={ctx.t("session.content.backToSubagents")}
+                    aria-label={ctx.t(
+                      props.workInspector ? "session.content.backToCollaborations" : "session.content.backToSubagents",
+                    )}
+                    title={ctx.t(
+                      props.workInspector ? "session.content.backToCollaborations" : "session.content.backToSubagents",
+                    )}
                     icon={<Icon name="outline-arrow-left" size="small" />}
                     onClick={() => props.onBack?.()}
                   />
@@ -237,11 +246,107 @@ export function SessionPanel(props: {
                   }
                 </Show>
               </div>
+              <Show
+                when={props.workInspector && child() && target()?.server.id === props.session.server.id && target()}
+                keyed
+              >
+                {(session) => <WorkGuidance source={props.session} target={session} active={props.active} />}
+              </Show>
             </>
           )}
         </Show>
       </Show>
     </section>
+  )
+}
+
+function WorkGuidance(props: { source: MountedSession; target: SessionTargetRef; active: boolean }) {
+  const ctx = useExtension<typeof definition>()
+  const [text, setText] = createSignal("")
+  const [pending, setPending] = createSignal(false)
+  const [status, setStatus] = createSignal<{ error: boolean; message: string }>()
+  let request: SessionCommunicationSendInput["payload"] | undefined
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  const ready = () => props.active && props.source.server.connected && !!props.source.location && !pending()
+
+  async function send(delivery: "steer" | "queue") {
+    const source = props.source
+    const server = source.server
+    const location = source.location
+    const targetID = props.target.id
+    const body = text().trim()
+    if (!ready() || !location || !body) return
+    const client = server.client
+    const attempt = server.attempt
+    const current = () => !disposed && !ctx.signal.aborted && server.client === client && server.attempt === attempt
+
+    if (request?.delivery !== delivery)
+      request = {
+        id: SessionCommunication.ID.create(),
+        targetSessionID: targetID,
+        content: { type: "text", text: body },
+        delivery,
+      }
+
+    setPending(true)
+    setStatus(undefined)
+    try {
+      const receipt = await server.data.session.communication.send(
+        {
+          sessionID: source.id,
+          directory: location.directory,
+          workspace: location.workspaceID,
+          payload: request,
+        },
+        { signal: ctx.signal },
+      )
+      if (!current()) return
+
+      request = undefined
+      setText("")
+      setStatus({ error: false, message: ctx.t(`session.communication.state.${receipt.state}`) })
+    } catch (error) {
+      if (!current()) return
+      setStatus({ error: true, message: errorMessage(error, ctx.t("common.requestFailed")) })
+    } finally {
+      if (!disposed) setPending(false)
+    }
+  }
+
+  return (
+    <div data-slot="work-guidance">
+      <TextField
+        label={ctx.t("session.content.guidance")}
+        multiline
+        rows={2}
+        value={text()}
+        disabled={!ready()}
+        onChange={(value) => {
+          request = undefined
+          setText(value)
+          setStatus(undefined)
+        }}
+      />
+      <div data-slot="work-guidance-actions">
+        <Button
+          type="button"
+          size="small"
+          variant="ghost"
+          disabled={!ready() || !text().trim()}
+          onClick={() => void send("queue")}
+        >
+          {ctx.t("session.content.guidance.queue")}
+        </Button>
+        <Button type="button" size="small" disabled={!ready() || !text().trim()} onClick={() => void send("steer")}>
+          {ctx.t("session.content.guidance.steer")}
+        </Button>
+      </div>
+      <Show when={status()}>{(value) => <p role={value().error ? "alert" : "status"}>{value().message}</p>}</Show>
+    </div>
   )
 }
 

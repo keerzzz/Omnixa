@@ -43,6 +43,8 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionComposition } from "./composition.js"
+import { SessionWorkSnapshot } from "./work-snapshot.js"
+import { WorkContract } from "@omnixa/schema/work-contract"
 import type { ModelGroup } from "../model-group.js"
 
 export type Error =
@@ -304,16 +306,24 @@ const layer = Layer.effect(
               CompositionConsumerView.getSkills(frozen.snapshot, frozen.scope),
             )
       if (frozenSkills !== undefined && Result.isFailure(frozenSkills)) return yield* frozenSkills.failure
+      const workSnapshot = session.mode === "work" ? yield* SessionWorkSnapshot.read(db, sessionID) : undefined
+      const workFrozenSkills =
+        workSnapshot !== undefined && workSnapshot.skills.length > 0
+          ? CompositionCatalog.frozenSkills(location.directory, workSnapshot.skills)
+          : undefined
+      if (workFrozenSkills !== undefined && Result.isFailure(workFrozenSkills)) return yield* workFrozenSkills.failure
       const liveMeta = frozen === undefined && coordination.available && agent.info.system !== undefined
       const tools = yield* registry.snapshot(permissions, include)
       const hasSkill = tools.catalog.some((tool) => tool.name === "skill")
-      const liveSkills = liveMeta && hasSkill ? yield* skills.list() : undefined
+      const effectiveSkills = workFrozenSkills?.success ?? frozenSkills?.success
+      const liveSkills = liveMeta && hasSkill && effectiveSkills === undefined ? yield* skills.list() : undefined
+      const visibleSkills = effectiveSkills ?? liveSkills
       const loaded = yield* Effect.all(
         {
           builtins: builtins.load(),
           discovery: discovery.load(),
           // An empty observation publishes a removal; omitting the source would retain stale guidance.
-          skills: skillInstructions.load(permissions, hasSkill ? (frozenSkills?.success ?? liveSkills) : []),
+          skills: skillInstructions.load(permissions, hasSkill ? visibleSkills : []),
           references: referenceInstructions.load(),
           mcp: frozen === undefined ? mcpInstructions.load(permissions) : Effect.succeed(Instructions.empty),
           entries: entries.load(sessionID),
@@ -360,7 +370,7 @@ const layer = Layer.effect(
                 ]
               : []),
             ...(hasSkill
-              ? Skill.available(liveSkills ?? [], permissions).map((skill) => ({
+              ? Skill.available(visibleSkills ?? [], permissions).map((skill) => ({
                   kind: "Registered skills",
                   name: JSON.stringify({
                     id: skill.id,
@@ -417,6 +427,7 @@ const layer = Layer.effect(
           loaded.references,
           loaded.skills,
           frozen === undefined ? Instructions.empty : frozenInstructions(frozen),
+          workSnapshot === undefined ? Instructions.empty : workContractInstructions(workSnapshot),
           loaded.discovery,
           loaded.builtins,
           personalMemory,
@@ -543,6 +554,56 @@ const loadPersonalMemoryInstructions = Effect.fnUntraced(function* (
     },
   })
 })
+
+function workContractInstructions(snapshot: WorkContract.FrozenSnapshot) {
+  const render = (value: WorkContract.FrozenSnapshot) => {
+    const sections: string[] = []
+    if (value.presetTitle || value.presetID) {
+      sections.push(`## Work Playbook: ${value.presetTitle ?? value.presetID}`)
+    }
+    if (value.guidance) {
+      sections.push(`### Guidance\n${value.guidance}`)
+    }
+    if (value.questions && value.questions.length > 0) {
+      const qLines = value.questions.map(
+        (q) =>
+          `- ${q.prompt}${q.options?.length ? ` (options: ${q.options.join(", ")})` : ""}${q.required ? " [required]" : ""}`,
+      )
+      sections.push(`### Clarifying Questions\n${qLines.join("\n")}`)
+    }
+    if (value.contract.output) {
+      const artifact = value.contract.output.artifact
+      const rel = [artifact.relativeDir, artifact.filename].filter(Boolean).join("/")
+      sections.push(
+        `### Target Deliverable\n- Title: ${artifact.title}\n- Path: ${rel}\n- Format: ${value.contract.output.outputType}\n- Review required before apply: ${value.contract.requireReview ? "yes" : "no"}`,
+      )
+    }
+    if (value.prompts.length > 0) {
+      const promptBlocks = value.prompts.map(
+        (prompt) => `#### Prompt: ${prompt.name} (${prompt.relativePath})\n${prompt.content}`,
+      )
+      sections.push(`### Linked Prompts\n${promptBlocks.join("\n\n")}`)
+    }
+    if (value.workflowInfo) {
+      const stepLines = value.workflowInfo.steps.map((step) => `- ${step.id} (agent: ${step.agent})`)
+      sections.push(
+        `### Bound Workflow: ${value.workflowInfo.name} (${value.workflowInfo.relativePath})\n${stepLines.join("\n")}`,
+      )
+    }
+    const text = sections.join("\n\n")
+    return text.length === 0 ? undefined : text
+  }
+  return Instructions.make({
+    key: Instructions.Key.make("core/work-contract"),
+    codec: Schema.toCodecJson(WorkContract.FrozenSnapshot),
+    read: Effect.succeed(render(snapshot) === undefined ? Instructions.removed : snapshot),
+    render: {
+      initial: render,
+      changed: (_previous, next) => render(next),
+      removed: () => undefined,
+    },
+  })
+}
 
 function frozenInstructions(selection: SessionComposition.Selection) {
   // The model request adds the selected Agent system separately. Preserve explicit
