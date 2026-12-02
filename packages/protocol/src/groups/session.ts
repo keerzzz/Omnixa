@@ -1023,18 +1023,22 @@ export interface SessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extend
     | HttpApiGroup.Endpoints<ReturnType<typeof makeSessionExtraGroup<I, S, FormI, FormS>>>
   > {}
 
-export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
+export function makeSessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
   sessionLocationMiddleware: Context.Key<I, S>,
   formLocationMiddleware: Context.Key<FormI, FormS>,
-): SessionGroup<I, S, FormI, FormS> => {
+): SessionGroup<I, S, FormI, FormS>
+export function makeSessionGroup<I extends HttpApiMiddleware.AnyId, S, FormI extends HttpApiMiddleware.AnyId, FormS>(
+  sessionLocationMiddleware: Context.Key<I, S>,
+  formLocationMiddleware: Context.Key<FormI, FormS>,
+): object {
   const core = makeSessionCoreGroup(sessionLocationMiddleware)
   const extra = makeSessionExtraGroup(sessionLocationMiddleware, formLocationMiddleware)
-  const extraEndpoints = Object.values(extra.endpoints)
-  const combined = extraEndpoints.length > 0 ? core.add(extraEndpoints[0]!, ...extraEndpoints.slice(1)) : core
+  const [first, ...rest] = Object.values(extra.endpoints)
+  const combined = first ? core.add(first, ...rest) : core
   return combined.annotateMerge(
     OpenApi.annotations({
       title: "session",
       description: "Experimental session routes.",
     }),
-  ) as unknown as SessionGroup<I, S, FormI, FormS>
+  )
 }
