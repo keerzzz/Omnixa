@@ -39,6 +39,40 @@ const endEpsilon = 0.5
 
 const upwardKeys = new Set(["up", "page-up", "home"])
 
+const wheelLineHeightPx = 40
+
+function nestedScrollsVertical(target: EventTarget | null, root: HTMLElement, deltaY: number, deltaMode: number) {
+  if (!(target instanceof Element) || deltaY === 0) return false
+  let current: Element | null = target
+
+  while (current && current !== root) {
+    if (current instanceof HTMLElement && current.hasAttribute("data-scrollable")) {
+      const overflow = current.scrollHeight - current.clientHeight
+
+      if (overflow > 1) {
+        const delta =
+          deltaMode === 0
+            ? deltaY
+            : deltaMode === 1
+              ? deltaY * wheelLineHeightPx
+              : deltaMode === 2
+                ? deltaY * current.clientHeight
+                : undefined
+
+        if (delta === undefined) return false
+
+        if (delta < 0 && current.scrollTop >= -delta) return true
+
+        if (delta > 0 && overflow - current.scrollTop >= delta) return true
+      }
+    }
+
+    current = current.parentElement
+  }
+
+  return false
+}
+
 const cache = new Map<
   string,
   {
@@ -654,7 +688,10 @@ export function createTimelineVirtualizer(input: Input) {
 
   // Upward input is the one intent geometry cannot recover: nudging up while still a pixel from
   // the end must stop following, even though the resulting position still looks like the end.
+  // When a nested scrollable region can consume the wheel gesture, keep timeline follow intact
+  // until scrolling reaches the nested boundary and chains to the timeline.
   const handleListWheel = (event: WheelEvent & { currentTarget: HTMLDivElement }) => {
+    if (nestedScrollsVertical(event.target, event.currentTarget, event.deltaY, event.deltaMode)) return
     releaseAnchor()
     input.onUserScroll(event.target)
 

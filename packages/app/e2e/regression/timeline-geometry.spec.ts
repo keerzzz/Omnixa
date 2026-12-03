@@ -3,7 +3,10 @@ import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
 import { createTwoFilesPatch } from "diff"
 import {
   assistantMessage,
+  historyMessages,
+  partDelta,
   partUpdated,
+  reasoningPart,
   renderedPartID,
   sessionID,
   setupTimeline,
@@ -545,6 +548,88 @@ for (const failed of [false, true]) {
     }
   })
 }
+
+test("preserves timeline follow during nested reasoning scroll until a wheel gesture crosses the top boundary", async ({
+  page,
+}) => {
+  const reasoningID = "prt_nested_reasoning_follow"
+  const responseID = "prt_nested_reasoning_response"
+  const longReasoning = Array.from(
+    { length: 28 },
+    (_, index) => `Reasoning paragraph ${index + 1}: verifying nested upward scroll keeps timeline pinned until boundary.`,
+  ).join("\n\n")
+
+  const timeline = await setupTimeline(page, {
+    settings: {
+      timelineDetail: { ...timelinePresets[0].value },
+    },
+    messages: [
+      ...historyMessages(10),
+      userMessage([userText("Check nested reasoning scrolling.")]),
+      assistantMessage([reasoningPart(reasoningID, longReasoning), textPart(responseID, "Initial answer line.")]),
+    ],
+  })
+
+  const scroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+  const reasoningScroll = page.locator('[data-slot="reasoning-part-scroll"]').first()
+  await expect(reasoningScroll).toBeVisible()
+  await expect(reasoningScroll).toHaveAttribute("data-scrollable", "true")
+
+  const distanceFromBottom = () =>
+    scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
+
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 1. Upward wheel wholly consumed inside the nested reasoning region keeps timeline follow pinned.
+  const box = (await reasoningScroll.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 240
+  })
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(150)
+
+  const innerBeforeUp = await reasoningScroll.evaluate((el) => el.scrollTop)
+  await page.mouse.wheel(0, -100)
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBeLessThan(innerBeforeUp)
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // Appending incremental assistant text via partDelta must continue following the bottom.
+  const followDelta = `\n\n${Array.from({ length: 4 }, (_, index) => `Streamed line ${index + 1} while still pinned.`).join("\n\n")}`
+  await timeline.send([partDelta(responseID, followDelta)])
+  await expect(page.getByText("Streamed line 4 while still pinned.")).toBeVisible()
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 1b. Line-mode (DOM_DELTA_LINE) and page-mode (DOM_DELTA_PAGE) upward wheel inputs consumable inside
+  // the nested reasoning container must also keep timeline follow pinned.
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 300
+    el.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE }),
+    )
+    el.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -1, deltaMode: WheelEvent.DOM_DELTA_PAGE }),
+    )
+  })
+  const deltaModeFollow = `\n\nLine and page wheel modes kept follow pinned.`
+  await timeline.send([partDelta(responseID, deltaModeFollow)])
+  await expect(page.getByText("Line and page wheel modes kept follow pinned.")).toBeVisible()
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 2. A single larger upward wheel crossing the nested top boundary (from 20px above top) unpins the outer timeline.
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 20
+  })
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBe(20)
+  await reasoningScroll.hover()
+  await page.mouse.wheel(0, -240)
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBe(0)
+
+  // Wait for new streamed content to actually render before verifying the timeline stays unpinned.
+  const afterCrossDelta = `\n\n${Array.from({ length: 10 }, (_, index) => `After boundary cross line ${index + 1}.`).join("\n\n")}`
+  await timeline.send([partDelta(responseID, afterCrossDelta)])
+  await expect(page.getByText("After boundary cross line 10.")).toBeAttached()
+  await expect.poll(distanceFromBottom).toBeGreaterThan(50)
+})
 
 async function captureCardEdges(page: Page, card: Locator) {
   const box = await card.boundingBox()

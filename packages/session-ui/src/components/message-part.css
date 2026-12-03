@@ -320,6 +320,46 @@
   color: var(--v2-text-text-muted);
   line-height: var(--line-height-normal);
 
+  [data-slot="reasoning-part-scroll"] {
+    max-height: 240px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+
+    &:focus-visible {
+      outline: 2px solid var(--v2-icon-icon-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
+    &[data-fade-top="true"]:not([data-fade-bottom="true"]) {
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+      mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+    }
+
+    &[data-fade-bottom="true"]:not([data-fade-top="true"]) {
+      -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%);
+    }
+
+    &[data-fade-top="true"][data-fade-bottom="true"] {
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 16px,
+        #000 calc(100% - 16px),
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 16px,
+        #000 calc(100% - 16px),
+        transparent 100%
+      );
+    }
+  }
+
   [data-component="markdown"] {
     margin-top: 0;
     font-style: normal;
