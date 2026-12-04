@@ -396,7 +396,8 @@ export const prepare = Effect.fn("SessionWorkSnapshot.prepare")(function* (input
     }
   }
 
-  const selectedCoordinator = effectiveAgent === "work-orchestrator" ? "work-orchestrator" : "meta"
+  const selectedCoordinator =
+    effectiveAgent === "work-orchestrator" ? ("work-orchestrator" as const) : ("meta" as const)
   const sharedContractFields = {
     ...(recommendedAgent !== undefined ? { recommendedAgent } : {}),
     ...(workflowRefs.length > 0 ? { coordinator: selectedCoordinator } : {}),

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
@@ -128,7 +129,7 @@ test.each([details, context])("$id preserves disabled state from its shipping le
 })
 
 test("packaged loader gate blocks historical installed extensions on demand and startup while preserving read-only inventory", async () => {
-  const root = mkdtempSync(path.join(tmpdir(), "omnixa-legacy-ext-"))
+  const root = await mkdtemp(path.join(tmpdir(), "omnixa-legacy-ext-"))
   const dbPath = path.join(root, "drafts.sqlite")
   const sentinelPath = path.join(root, "legacy-main-executed")
   try {
@@ -267,6 +268,7 @@ test("packaged loader gate blocks historical installed extensions on demand and 
     await lifecycle.dispose()
     reopened.close()
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    // Bun's node:sqlite shim pins WAL files on Windows after close(); tolerate the leftover here as in storage.test.ts.
+    await rm(root, { recursive: true, force: true }).catch(() => undefined)
   }
 })

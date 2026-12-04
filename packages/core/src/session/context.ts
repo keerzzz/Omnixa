@@ -313,9 +313,11 @@ const layer = Layer.effect(
       const agent = frozen
         ? { id: frozen.info.id, info: frozen.info }
         : yield* agents.select(session.agent, session.mode)
-      if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
-      if (frozen === undefined) yield* Agent.assertOrdinaryMode(agent.info, session.mode)
-      const coordination = yield* metas.coordination(sessionID, { agent: agent.info.id })
+      const selectedAgent = agent.info
+      if (!selectedAgent)
+        return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      if (frozen === undefined) yield* Agent.assertOrdinaryMode(selectedAgent, session.mode)
+      const coordination = yield* metas.coordination(sessionID, { agent: selectedAgent.id })
       const placement = location.workspaceID
         ? `${location.directory}#${location.workspaceID}`
         : String(location.directory)
@@ -327,11 +329,11 @@ const layer = Layer.effect(
       const workflowCoordinator =
         workSnapshot !== undefined &&
         SessionWorkSnapshot.isWorkflowBound(workSnapshot.contract) &&
-        SessionWorkSnapshot.coordinator(workSnapshot.contract) === agent.info.id
+        SessionWorkSnapshot.coordinator(workSnapshot.contract) === selectedAgent.id
       const membership = (name: string) => frozen === undefined || frozen.snapshot.data.tools.catalog.includes(name)
       const include = (name: string) =>
         membership(name) &&
-        (name !== "task" || agent.info.id !== "work-orchestrator" || workflowCoordinator) &&
+        (name !== "task" || selectedAgent.id !== "work-orchestrator" || workflowCoordinator) &&
         (name !== "share" || communication.available) &&
         (session.controller?.kind !== "child" ||
           (name !== "task" &&

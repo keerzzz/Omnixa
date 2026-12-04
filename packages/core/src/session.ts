@@ -548,6 +548,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const app = yield* App.Metadata
+    const global = yield* Global.Service
     const database = yield* Database.Service
     const db = database.db
     const bus = yield* Bus.Service
@@ -1589,7 +1590,6 @@ const layer = Layer.effect(
             message: "Managed adoption requires identified execution sources",
             diagnostics: [{ severity: "blocking", code: sources.failure.reason, message: sources.failure.details }],
           })
-        const global = yield* Global.Service
         yield* Effect.forEach(
           executionSnapshot.data.sdkSources ?? [],
           (source) =>
@@ -1777,10 +1777,18 @@ const layer = Layer.effect(
               orchestrator: Agent.Info.make({ ...agent, model }),
             }),
           })
-      const rejection =
-        confirmationDigest === undefined
-          ? "adoption_confirmation_required"
-          : input.agentAdoption.verify(frozen.digest, CompositionDigest.computeExecutionDigest(executionSnapshot.data))
+      if (confirmationDigest === undefined)
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "The adoption confirmation does not match this target or plan",
+          diagnostics: [
+            { severity: "blocking", code: "adoption_confirmation_required", message: "adoption confirmation rejected" },
+          ],
+        })
+      const rejection = input.agentAdoption.verify(
+        frozen.digest,
+        CompositionDigest.computeExecutionDigest(executionSnapshot.data),
+      )
       if (rejection !== undefined)
         return yield* new Composition.ResolveError({
           code: "invalid_composition_plan",
@@ -1794,7 +1802,6 @@ const layer = Layer.effect(
           message: "Managed adoption requires identified execution sources",
           diagnostics: [{ severity: "blocking", code: sources.failure.reason, message: sources.failure.details }],
         })
-      const global = yield* Global.Service
       yield* Effect.forEach(
         executionSnapshot.data.sdkSources ?? [],
         (source) =>
@@ -2168,12 +2175,13 @@ const layer = Layer.effect(
       ),
       create: Effect.fn("Session.create")(function* (input) {
         const sessionID = input.id ?? SessionSchema.ID.create()
-        if (input.agentAdoption !== undefined) {
+        const agentAdoption = input.agentAdoption
+        if (agentAdoption !== undefined) {
           if (input.parentID !== undefined || (input.mode !== undefined && input.mode !== "coding"))
             return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_requires_coding_root" })
           if (!("location" in input))
             return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_requires_location" })
-          return yield* startAgentAdoption({ ...input, mode: "coding", location: input.location })
+          return yield* startAgentAdoption({ ...input, mode: "coding", location: input.location, agentAdoption })
         }
         const recorded = yield* store.get(sessionID)
         if (recorded && recorded.mode !== "custom" && input.frozenSnapshot === undefined) return recorded
