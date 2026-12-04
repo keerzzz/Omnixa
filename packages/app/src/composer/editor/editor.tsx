@@ -944,6 +944,7 @@ function ComposerEditorConfiguredSelect(props: {
       keybind={props.control.keybind?.() ?? props.keybind}
       options={props.control.options()}
       current={current()}
+      disabled={props.control.disabled?.()}
       currentIcon={
         <Show when={props.model && providerID()}>
           {(id) => <ProviderModelIcon provider={{ id: id(), name: id() }} class="shrink-0 opacity-60" />}
@@ -960,6 +961,7 @@ export function ComposerEditorSelect(props: {
   keybind?: string[]
   options: ComposerOption[]
   current: string
+  disabled?: boolean
   currentIcon?: JSX.Element
   class?: string
   onOpenChange?: (open: boolean) => void
@@ -1011,6 +1013,7 @@ export function ComposerEditorSelect(props: {
               as={Button}
               variant="ghost-muted"
               size="normal"
+              disabled={props.disabled}
               class={`max-w-[220px] justify-start ![font-weight:440] ${props.class ?? ""}`}
               aria-label={props.title}
             >
@@ -1038,6 +1041,7 @@ export function ComposerEditorSelect(props: {
           }}
           variant="ghost-muted"
           size="normal"
+          disabled={props.disabled}
           class={`max-w-[220px] justify-start ![font-weight:440] ${props.class ?? ""}`}
           aria-label={props.title}
           aria-haspopup="dialog"

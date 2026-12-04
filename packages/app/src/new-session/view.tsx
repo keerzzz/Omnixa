@@ -97,22 +97,36 @@ export function NewSessionView(props: {
       ? language.t("newSession.agent.modelGroup") + " " + model.groupID
       : model.providerID + "/" + model.id
   }
-  const [agentAssets] = createResource(
-    () => {
-      const directory = agentDirectory()
+  const agentAssetRequest = createMemo(() => {
+    const directory = agentDirectory()
 
-      if (props.mode.current() !== "coding" || !directory) return undefined
+    if (props.mode.current() !== "coding" || !directory) return undefined
 
-      return { directory, api: serverSDK.api }
-    },
-    ({ directory, api }) =>
-      api["agent-asset"].list({ directory }).then((result) => ({ directory, assets: result.assets })),
-  )
-  const availableAgents = createMemo(() =>
-    (agentAssets()?.directory === agentDirectory() ? (agentAssets()?.assets ?? []) : []).filter(
-      (asset) => asset.disabled !== true && asset.hidden !== true && asset.mode !== "subagent",
+    return { directory, api: serverSDK.api }
+  })
+  // A disconnected server must not unmount the draft. Keep transport failures local to the picker.
+  const [agentAssets] = createResource(agentAssetRequest, (request) =>
+    request.api["agent-asset"].list({ directory: request.directory }).then(
+      (result) => ({ request, status: "ready" as const, assets: result.assets }),
+      () => ({ request, status: "failed" as const }),
     ),
   )
+  const agentInventory = createMemo(() => {
+    if (agentAssets.loading) return undefined
+
+    const result = agentAssets()
+
+    return result?.request === agentAssetRequest() ? result : undefined
+  })
+  const availableAgents = createMemo(() => {
+    const inventory = agentInventory()
+
+    return inventory?.status === "ready"
+      ? inventory.assets.filter(
+          (asset) => asset.disabled !== true && asset.hidden !== true && asset.mode !== "subagent",
+        )
+      : []
+  })
 
   const clearAgentPreview = () => {
     agentPlanGeneration += 1
@@ -317,8 +331,7 @@ export function NewSessionView(props: {
                         disabled={
                           !agentState.path ||
                           !agentModel() ||
-                          agentAssets.loading ||
-                          !agentDirectory() ||
+                          agentInventory()?.status !== "ready" ||
                           agentState.loading
                         }
                         onClick={() => void previewAgent()}
@@ -343,14 +356,10 @@ export function NewSessionView(props: {
                     <Show when={agentAssets.loading}>
                       <p>{language.t("newSession.agent.loading")}</p>
                     </Show>
-                    <Show when={agentAssets.error}>
+                    <Show when={agentInventory()?.status === "failed"}>
                       <p role="alert">{language.t("newSession.agent.listFailed")}</p>
                     </Show>
-                    <Show
-                      when={
-                        !agentAssets.loading && !agentAssets.error && agentDirectory() && availableAgents().length === 0
-                      }
-                    >
+                    <Show when={agentInventory()?.status === "ready" && availableAgents().length === 0}>
                       <p>{language.t("newSession.agent.empty")}</p>
                     </Show>
                     <Show when={!agentDirectory()}>
