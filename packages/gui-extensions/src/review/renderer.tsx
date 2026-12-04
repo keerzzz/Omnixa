@@ -37,11 +37,10 @@ import { createReviewModel, type Demand, type ReviewModel } from "./model"
 
 const TAB = "changes"
 
-const editTools = new Set(["edit", "write", "patch", "apply_patch"])
-
 const KEY = `review:${TAB}`
 
 const setup: Setup<typeof Review> = (ctx) => {
+  const editTools = new Set(["edit", "write", "patch", "apply_patch"])
   const owner = getOwner()
   const sessions = ctx.sessions
   const layout = ctx.layout
