@@ -1,4 +1,5 @@
 import type { JSX } from "solid-js"
+import type { SessionMessageAssistant } from "@omnixa/client/promise"
 import type { IconName } from "@omnixa/ui/icons/catalog"
 import type { SessionFork } from "@omnixa/schema/session-fork"
 import type { SessionReference } from "@omnixa/schema/session-reference"
@@ -619,6 +620,42 @@ export interface SlotMap {
      * The host's persisted boundary for a completed group, including messages after its last text block.
      * `through` includes its message; `before` excludes it. The response host supplies `through` and omits
      * the boundary while a group is incomplete. Capture it with the target before asynchronous action work.
+     */
+    readonly boundary?: SessionFork.Boundary
+  }
+  /**
+   * Compact delivery summary rendered once at the end of a response group (after its process rows and
+   * text blocks). Does not introduce a persisted Turn entity; it reuses the existing projection keyed
+   * by `userMessageID`.
+   *
+   * Contributions render nothing when the response group has no deliverable to summarize, and may open
+   * their own `Panel` via `ctx.layout.open` or manage an inline reader without adding a second SSE stream.
+   * Cached timelines remain mounted while hidden (active is false); do not poll or start network/disk work while
+   * inactive. Before asynchronous work, capture the session, boundary, ctx.signal, session.server.client and
+   * session.server.attempt; ignore results after the signal aborts or the server attempt changes.
+   */
+  readonly "session.response.delivery": {
+    /** The source's constant owning screen; present during the first render and while content is cached. */
+    readonly screen: SessionScreen
+    /** The latest mounted source whose screen owns layout. Read this getter when opening panels. */
+    readonly source: MountedSession
+    /** The response group's actual target on its live server and saved Location. */
+    readonly session: SessionTargetRef
+    /** This content view is selected and visible. False while it is hidden or cached. */
+    readonly active: boolean
+    /** The real user message that owns this response group. */
+    readonly userMessageID: string
+    /** Cached assistant messages grouped by the timeline, including those hidden by the detail preset. Read only. */
+    readonly assistantMessages: readonly SessionMessageAssistant[]
+    /** The actual target is on this computer's designated personal server, not merely a loopback URL. */
+    readonly canonicalLocal: boolean
+    /** The host has observed that this response group completed. */
+    readonly completed: boolean
+    /** This is the target's latest response group. Completed earlier groups may also render summaries. */
+    readonly latest: boolean
+    /**
+     * The host's persisted boundary for a completed group, matching `session.response.actions`.
+     * Omitted while a group is incomplete. Capture it with the target before asynchronous work.
      */
     readonly boundary?: SessionFork.Boundary
   }

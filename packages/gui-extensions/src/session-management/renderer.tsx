@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, lazy, onCleanup, Suspense } from "solid-js"
 import { createStore } from "solid-js/store"
+import { Button } from "@omnixa/ui/button"
 import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Switch } from "@omnixa/ui/switch"
@@ -265,6 +266,55 @@ const setup: Setup<typeof definition> = (ctx) => {
               onClick={toggle}
             />
           </Tooltip>
+        </Show>
+      )
+    },
+  })
+
+  ctx.add(Slot, {
+    at: "session.response.delivery",
+    order: 20,
+    render(input) {
+      const candidate = createMemo(() => {
+        if (
+          !input.active ||
+          !input.completed ||
+          input.source.key !== input.session.key ||
+          !ctx.stores.display.value.artifacts
+        )
+          return undefined
+        const session = input.session.server.data.session.get(input.session.id)
+
+        if (session?.mode !== "work") return undefined
+        const messageID = session.workSummary?.candidateMessageID
+
+        if (!messageID || !input.assistantMessages.some((message) => message.id === messageID)) return undefined
+
+        return messageID
+      })
+
+      const open = () => {
+        const messageID = candidate()
+
+        if (ctx.signal.aborted || !messageID) return
+        const source = input.source
+        const stored = ctx.stores.artifact(source)
+
+        if (!stored.ready()) return
+        // Select this summary's exact candidate even when the artifact panel retained an older lock.
+        stored.update((draft) => {
+          draft.messageID = messageID
+          draft.lockedMessageID = messageID
+        })
+        ctx.layout.open(`${ctx.id}:artifacts`, source, ctx.layout.narrow() ? undefined : { tab: "select" })
+      }
+
+      return (
+        <Show when={candidate()}>
+          <Button size="small" variant="ghost" disabled={!ctx.stores.artifact(input.source).ready()} onClick={open}>
+            <Icon name="file-tree" size="small" />
+            <span>{ctx.t("session.artifact.title")}</span>
+          </Button>
         </Show>
       )
     },

@@ -8,6 +8,7 @@ import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { openSidePanel } from "../utils/side-panel"
+import { assistantMessage, textPart, toolPart, userMessage, userText } from "../utils/timeline"
 import { ConflictError, FileNotFoundError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
 
@@ -1107,6 +1108,68 @@ test("review keeps its changed-file tree and filter usable while Files are hidde
   await expect(sidebar.getByRole("button", { name: "alpha.ts", exact: true })).toBeVisible()
   await expect(sidebar.getByRole("button", { name: "beta.ts", exact: true })).toBeVisible()
   await expect(selected).toHaveText("beta.ts")
+})
+
+test("withdraws each delivery summary, collapses the empty footer, and restores both", async ({ page }) => {
+  const id = "ses_delivery_visibility"
+  const userID = "msg_delivery_visibility_user"
+  const candidateID = "msg_delivery_visibility_candidate"
+  const title = "Delivery summary visibility"
+  const candidate = "The revised document is ready for review."
+  const { editor } = await openSession(page, {
+    name: title,
+    sessions: [
+      { id, title, mode: "work", workSummary: { deliveryState: "review_pending", candidateMessageID: candidateID } },
+    ],
+    pageMessages: () => ({
+      items: [
+        userMessage([userText("Revise the document.")], { id: userID }),
+        {
+          ...assistantMessage(
+            [
+              toolPart("prt_delivery_visibility_edit", "edit", "completed", { filePath: "document.md" }),
+              textPart("prt_delivery_visibility_text", candidate),
+            ],
+            { id: candidateID, parentID: userID },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    }),
+  })
+
+  const footer = page.locator(`[data-message-id="${userID}"] [data-slot="session-response-delivery"]`)
+  const actions = footer.getByRole("button", { includeHidden: true })
+  const settings = page.getByTestId("settings-screen")
+  const setDisplay = async (checked: boolean, ...names: string[]) => {
+    await editor.click()
+    await page.keyboard.press("Control+,")
+
+    for (const name of names) {
+      const toggle = settings.getByRole("switch", { name, exact: true })
+      await toggle.press("Space")
+      await expect(toggle).toBeChecked({ checked })
+    }
+
+    await page.locator(`[data-slot="titlebar-tabs"] a[href="${sessionHref(id)}"]`).click()
+    await expectSessionTitle(page, title)
+  }
+
+  await expect(footer).toBeVisible()
+  await expect(actions).toHaveText(["Review", "Work artifact"])
+  await setDisplay(false, "Show Review")
+  await expect(footer).toBeVisible()
+  await expect(actions).toHaveText(["Work artifact"])
+
+  await setDisplay(false, "Show Artifacts")
+  await expect(page.getByText(candidate, { exact: true })).toBeVisible()
+  await expect(footer).toHaveCount(1)
+  await expect(actions).toHaveCount(0)
+  await expect.poll(() => footer.evaluate((element) => element.getClientRects().length)).toBe(0)
+
+  await setDisplay(true, "Show Review", "Show Artifacts")
+  await expect(footer).toBeVisible()
+  await expect(actions).toHaveText(["Review", "Work artifact"])
 })
 
 test("names a single change source and keeps the review header rows at 48px", async ({ page }) => {

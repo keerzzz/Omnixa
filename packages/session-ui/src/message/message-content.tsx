@@ -783,8 +783,36 @@ export function AssistantReasoningContent(props: {
 }) {
   const i18n = useI18n()
   const [state, setState] = createStore<{ open?: boolean }>({})
+  const [scrollRef, setScrollRef] = createSignal<HTMLDivElement | undefined>()
+  const [scrollState, setScrollState] = createStore({ overflow: false, fadeTop: false, fadeBottom: false })
   const open = () => props.open ?? state.open ?? props.defaultOpen ?? false
   const heading = createMemo(() => (props.streaming ? reasoningHeading(props.content.text) : ""))
+
+  const syncScroll = (el = scrollRef()) => {
+    if (!el) return
+    const overflow = el.scrollHeight - el.clientHeight > 1
+    setScrollState({
+      overflow,
+      fadeTop: overflow && el.scrollTop > 1,
+      fadeBottom: overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1,
+    })
+  }
+
+  createEffect(() => {
+    const el = scrollRef()
+    const isOpen = open()
+    void props.content.text
+    if (!el || !isOpen) {
+      setScrollState({ overflow: false, fadeTop: false, fadeBottom: false })
+      return
+    }
+    syncScroll(el)
+    if (typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => syncScroll(el))
+    observer.observe(el)
+    if (el.firstElementChild) observer.observe(el.firstElementChild)
+    onCleanup(() => observer.disconnect())
+  })
 
   const duration = createMemo(() => {
     const time = props.content.time
@@ -846,7 +874,19 @@ export function AssistantReasoningContent(props: {
           </div>
         }
       >
-        <PacedMarkdown text={props.content.text} cacheKey={props.id} streaming={props.streaming} />
+        <div
+          ref={setScrollRef}
+          data-slot="reasoning-part-scroll"
+          data-scrollable={scrollState.overflow ? "true" : undefined}
+          data-fade-top={scrollState.fadeTop ? "true" : undefined}
+          data-fade-bottom={scrollState.fadeBottom ? "true" : undefined}
+          tabIndex={scrollState.overflow ? 0 : undefined}
+          role={scrollState.overflow ? "region" : undefined}
+          aria-label={scrollState.overflow ? i18n.t("ui.message.thought") : undefined}
+          onScroll={(event) => syncScroll(event.currentTarget)}
+        >
+          <PacedMarkdown text={props.content.text} cacheKey={props.id} streaming={props.streaming} />
+        </div>
       </BasicTool>
     </div>
   )

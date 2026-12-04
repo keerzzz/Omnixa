@@ -106,10 +106,25 @@ test("SC03 views a real child beside its parent, reuses the view, and closes wit
     userMessage([{ id: "prt_sc03_readonly_child_user", type: "text", text: "Inspect the child timeline." }], {
       id: childUserID,
     }),
-    assistantMessage([{ id: "prt_sc03_readonly_child_response", type: "text", text: childResponse }], {
-      id: "msg_sc03_readonly_child_response",
-      parentID: childUserID,
-    }),
+    {
+      ...assistantMessage(
+        [
+          { id: "prt_sc03_readonly_child_response", type: "text", text: childResponse },
+          toolPart(
+            "prt_sc03_readonly_child_edit",
+            "edit",
+            "completed",
+            { filePath: resource },
+            { output: "Updated child workspace" },
+          ),
+        ],
+        {
+          id: "msg_sc03_readonly_child_response",
+          parentID: childUserID,
+        },
+      ),
+      needsContinuation: false,
+    },
   ]
 
   const workspace = await setup(page, undefined, 0, {
@@ -148,6 +163,9 @@ test("SC03 views a real child beside its parent, reuses the view, and closes wit
   const viewTabs = page.locator("#session-side-panel-subagents-tab")
   await expect(view).toBeVisible()
   await expect(view.getByText(childResponse, { exact: true })).toBeVisible()
+  await expect(
+    view.locator('[data-slot="session-response-delivery"]').getByRole("button", { name: "Review", exact: true }),
+  ).toHaveCount(0)
   await expect(
     view
       .locator('[data-slot="session-content-metadata"]')

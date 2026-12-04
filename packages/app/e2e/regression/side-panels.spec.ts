@@ -7656,10 +7656,17 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
+  const writes: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method()) && /(?:session|task)/.test(path))
+      writes.push(`${request.method()} ${path}`)
+  })
   const directory = "C:/Omnixa/WorkCandidateLock"
   const sessionA = "ses_wk09_a"
   const sessionB = "ses_wk09_b"
   const detailed = "# Full Specification\n\nDetailed deliverable body.\n"
+  const projectedCandidate = "The revised specification is ready."
   const shortFollowup = "Sure, noted."
 
   await openSession(page, {
@@ -7667,7 +7674,12 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
     directory,
     sessionID: sessionA,
     sessions: [
-      { id: sessionA, title: "Session Alpha", mode: "work" },
+      {
+        id: sessionA,
+        title: "Session Alpha",
+        mode: "work",
+        workSummary: { deliveryState: "review_pending", candidateMessageID: "msg_wk09_a2" },
+      },
       { id: sessionB, title: "Session Beta", mode: "work" },
     ],
     pageMessages: (id) =>
@@ -7684,7 +7696,7 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
                 needsContinuation: false,
                 content: [{ id: "part_wk09_a1", type: "text", text: detailed, time: { created: 2, completed: 3 } }],
               },
-              { id: "msg_wk09_u2", type: "user", text: "One quick note", time: { created: 4 } },
+              { id: "msg_wk09_u2", type: "user", text: "Revise the specification", time: { created: 4 } },
               {
                 id: "msg_wk09_a2",
                 type: "assistant",
@@ -7693,7 +7705,19 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
                 time: { created: 5, completed: 6 },
                 needsContinuation: false,
                 content: [
-                  { id: "part_wk09_a2", type: "text", text: shortFollowup, time: { created: 5, completed: 6 } },
+                  { id: "part_wk09_a2", type: "text", text: projectedCandidate, time: { created: 5, completed: 6 } },
+                ],
+              },
+              { id: "msg_wk09_u3", type: "user", text: "One quick note", time: { created: 7 } },
+              {
+                id: "msg_wk09_a3",
+                type: "assistant",
+                agent: "work-orchestrator",
+                model: { providerID: "fixture", id: "fixture" },
+                time: { created: 8, completed: 9 },
+                needsContinuation: false,
+                content: [
+                  { id: "part_wk09_a3", type: "text", text: shortFollowup, time: { created: 8, completed: 9 } },
                 ],
               },
             ],
@@ -7703,9 +7727,19 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
 
   await openSidePanel(page, "Artifacts")
   const artifact = page.getByRole("region", { name: "Work artifact", exact: true })
-  const preview = artifact.locator('[data-slot="artifact-preview"]')
-  await expect(preview).toContainText(shortFollowup)
+  const preview = artifact.getByLabel("Candidate document", { exact: true })
+  await expect(preview).toHaveText(shortFollowup)
   await expect(artifact.getByText("Latest response", { exact: true })).toBeVisible()
+  await expect(
+    page.locator('[data-message-id="msg_wk09_u1"]').getByRole("button", { name: "Work artifact", exact: true }),
+  ).toHaveCount(0)
+  const delivery = page
+    .locator('[data-message-id="msg_wk09_u2"]')
+    .getByRole("button", { name: "Work artifact", exact: true })
+  await expect(delivery).toHaveCount(1)
+  const later = page.locator('[data-message-id="msg_wk09_u3"]')
+  await expect(later.getByText(shortFollowup, { exact: true })).toBeVisible()
+  await expect(later.getByRole("button", { name: "Work artifact", exact: true })).toHaveCount(0)
 
   const firstAnswer = page.locator('[data-component="text-part"]', { hasText: "Detailed deliverable body." })
   await firstAnswer.hover()
@@ -7728,9 +7762,29 @@ test("WK09 locking a deliverable candidate pins it against later replies and res
   await expect(preview).toContainText("Detailed deliverable body.")
   await expect(artifact.getByText("Locked candidate", { exact: true })).toBeVisible()
 
-  await artifact.getByRole("button", { name: "Use latest", exact: true }).click()
-  await expect(preview).toContainText(shortFollowup)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(
+    page.getByRole("tablist", { name: "Session view", exact: true }).getByRole("tab", { name: "Session", exact: true }),
+  ).toHaveAttribute("aria-selected", "true")
+  await expect(artifact).toBeHidden()
+  await delivery.click()
+  await expect(artifact).toBeVisible()
+  await expect(preview).toHaveText(projectedCandidate)
+  await expect(artifact.getByText("Locked candidate", { exact: true })).toBeVisible()
+  await expect(artifact.getByText("Newer response available", { exact: true })).toBeVisible()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openSidePanel(page, "Artifacts")
+  const lockedFollowup = page
+    .locator('[data-message-id="msg_wk09_u2"]')
+    .getByRole("button", { name: "Locked deliverable", exact: true })
+  await lockedFollowup.focus()
+  await expect(lockedFollowup).toBeFocused()
+  await lockedFollowup.press("Enter")
+  await expect(preview).toHaveText(shortFollowup)
   await expect(artifact.getByText("Latest response", { exact: true })).toBeVisible()
+  await expect(artifact.getByText("Locked candidate", { exact: true })).toHaveCount(0)
+  expect(writes).toEqual([])
 })
 
 test("WK13–14 Work keeps every persisted stage in one collaboration tree, steers the exact child, and routes requests to their owner", async ({

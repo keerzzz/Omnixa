@@ -922,8 +922,14 @@ for (const delivery of ["steer", "queue"] as const) {
     })
 
     for (const tool of [
-      { id: "tool_queue_read", name: "read", input: { path: "src/queue.ts" } },
-      { id: "tool_queue_grep", name: "grep", input: { pattern: "retry", path: "src" } },
+      { id: "tool_queue_read", name: "read", input: { path: "src/queue.ts" }, output: "Inspection complete." },
+      { id: "tool_queue_grep", name: "grep", input: { pattern: "retry", path: "src" }, output: "Inspection complete." },
+      {
+        id: "tool_queue_edit",
+        name: "edit",
+        input: { path: "src/queue.ts", oldString: "return false", newString: "return queue.length > 0" },
+        output: "Updated src/queue.ts.",
+      },
     ]) {
       const ref = { sessionID, assistantMessageID: assistantID, id: tool.id }
       mock.emit("session.tool.input.started", { ...ref, name: tool.name })
@@ -931,7 +937,7 @@ for (const delivery of ["steer", "queue"] as const) {
       mock.emit("session.tool.called", { ...ref, input: tool.input, executed: true })
       mock.emit("session.tool.success", {
         ...ref,
-        content: [{ type: "text", text: "Inspection complete." }],
+        content: [{ type: "text", text: tool.output }],
         executed: true,
       })
     }
@@ -940,24 +946,34 @@ for (const delivery of ["steer", "queue"] as const) {
       sessionID,
       assistantMessageID: assistantID,
       finish: "tool-calls",
+      needsContinuation: false,
       cost: 0,
       tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
     })
-    const tools = page.locator('[data-timeline-part-ids="tool_queue_read,tool_queue_grep"]')
+    const tools = page.locator('[data-timeline-part-ids="tool_queue_read,tool_queue_grep,tool_queue_edit"]')
+    const toolSummary = /^Used\s*3\s*Read, Grep, Edit$/
     await expect(tools).toBeVisible()
-    await expect(tools).toHaveText(/^Used\s*2\s*Read, Grep$/)
+    await expect(tools).toHaveText(toolSummary)
     await expect(tools.locator('[data-component="context-tool-group-trigger"]')).toHaveAttribute(
       "aria-label",
-      "Used 2 Read, Grep",
+      "Used 3 Read, Grep, Edit",
     )
     await expect(thinking).toHaveCount(0)
     await expect(pending).toBeVisible()
     expect(mock.rows.map((row) => ({ id: row.id, delivery: row.delivery }))).toEqual([
       { id: inboxID, delivery: "steer" },
     ])
+    const review = transcript.getByRole("button", { name: "Review", exact: true })
+    await expect(review).toBeVisible()
+    await expect(
+      transcript.locator(`[data-message-id="${userID}"] [data-slot="session-response-delivery"]`).getByRole("button", {
+        name: "Review",
+        exact: true,
+      }),
+    ).toHaveCount(1)
     await transcript.screenshot({ path: testInfo.outputPath("pending-steer.png") })
 
-    await expect(tools.or(pending)).toHaveText([/^Used\s*2\s*Read, Grep$/, /U2: Also check the retry path\./])
+    await expect(tools.or(review).or(pending)).toHaveText([toolSummary, "Review", /U2: Also check the retry path\./])
     await expect(transcript.locator('[data-timeline-row="AssistantPart"]').filter({ has: tools })).toHaveAttribute(
       "data-message-id",
       userID,
@@ -1004,9 +1020,61 @@ for (const delivery of ["steer", "queue"] as const) {
     await expect(response).toHaveAttribute("data-message-id", inboxID)
     await expect(thinking).toHaveCount(0)
     await expect(tools.or(pending).or(response)).toHaveText([
-      /^Used\s*2\s*Read, Grep$/,
+      toolSummary,
       /U2: Also check the retry path\./,
       /A3: Now checking the retry path for U2\./,
     ])
   })
 }
+
+test("keeps Review above an undelivered synthetic notice", async ({ page }) => {
+  const mock = createQueueMock(
+    [],
+    [
+      { id: "msg_notice_user", type: "user", text: "Update the queue implementation.", time: { created: 1 } },
+      {
+        id: "msg_notice_assistant",
+        type: "assistant",
+        agent: "build",
+        model: { id: "queue-model", providerID: "omnixa" },
+        time: { created: 2, completed: 3 },
+        needsContinuation: false,
+        content: [
+          {
+            type: "tool",
+            id: "tool_notice_edit",
+            name: "edit",
+            state: {
+              status: "completed",
+              input: { path: "src/queue.ts", oldString: "return false", newString: "return queue.length > 0" },
+              content: [{ type: "text", text: "Updated src/queue.ts." }],
+            },
+            time: { created: 2, completed: 3 },
+          },
+        ],
+      },
+    ],
+  )
+  await openQueue(page, mock)
+
+  const transcript = page.locator("[data-timeline-virtual-content]")
+  const review = transcript.getByRole("button", { name: "Review", exact: true })
+  await expect(review).toBeVisible()
+
+  // Expand the Compact group so a notice merged into it is visible when checking order.
+  const edit = transcript.locator('[data-timeline-part-ids="tool_notice_edit"] [data-slot="collapsible-trigger"]')
+  await expect(edit).toBeVisible()
+  await edit.click()
+  await expect(edit).toHaveAttribute("aria-expanded", "true")
+
+  const description = "Context from a background check"
+  mock.emit("session.inbox.enqueued", {
+    sessionID,
+    inboxID: "msg_notice_pending",
+    item: { type: "synthetic", delivery: "steer", payload: { text: "Queue checks passed.", description } },
+  })
+
+  const notice = transcript.getByText(description, { exact: true })
+  await expect(notice).toBeVisible()
+  await expect(review.or(notice)).toHaveText(["Review", description])
+})

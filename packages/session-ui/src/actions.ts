@@ -1,4 +1,4 @@
-import type { PromptFileAttachment, SessionForkBoundary } from "@omnixa/client/promise"
+import type { PromptFileAttachment, SessionForkBoundary, SessionMessageAssistant } from "@omnixa/client/promise"
 import type { JSX } from "solid-js"
 
 /** Cached facts for actions on one ordinary answer text block. */
@@ -15,6 +15,19 @@ export type SessionResponseActionInput = {
 }
 
 export type SessionResponseActions = (input: SessionResponseActionInput) => JSX.Element
+
+/** Cached facts for response-group delivery summaries rendered once at the end of a group. */
+export type SessionResponseDeliveryInput = {
+  readonly userMessageID: string
+  /** All assistant messages the timeline groups under this user, even when their rows are hidden. */
+  readonly assistantMessages: readonly SessionMessageAssistant[]
+  readonly completed: boolean
+  readonly latest: boolean
+  /** The settled end of the whole response group, matching `SessionResponseActionInput.boundary`. */
+  readonly boundary: SessionForkBoundary | undefined
+}
+
+export type SessionResponseDelivery = (input: SessionResponseDeliveryInput) => JSX.Element
 
 export type SessionUserComment =
   | {

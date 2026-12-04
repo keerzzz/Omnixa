@@ -1,6 +1,7 @@
 // Type-level contract of typed composition, checked by `bun typecheck`. Nothing imports this file. Each
 // `@ts-expect-error` fails the typecheck if its line stops being an error.
 import type { Accessor } from "solid-js"
+import type { SessionMessageAssistant } from "@omnixa/client/promise"
 import { Schema } from "effect"
 import {
   Extension,
@@ -182,6 +183,9 @@ equal<Parameters<NonNullable<Panel["normalize"]>>[0]["screen"], SessionScreen>(t
 equal<Parameters<NonNullable<Panel["close"]>>[0], PanelProps>(true)
 
 equal<SlotMap["session.header"]["screen"], SessionScreen>(true)
+
+equal<SlotMap["session.response.delivery"]["screen"], SessionScreen>(true)
+equal<SlotMap["session.response.delivery"]["assistantMessages"], readonly SessionMessageAssistant[]>(true)
 
 equal<SlotMap["session.panel.end"]["screen"], SessionScreen>(true)
 
