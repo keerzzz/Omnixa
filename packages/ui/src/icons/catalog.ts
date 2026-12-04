@@ -294,6 +294,22 @@ const icons = {
     viewBox: "0 0 16 16",
     body: `<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect vector-effect="non-scaling-stroke" x="1.75" y="2.5" width="12.5" height="3" rx="0.8"/><path vector-effect="non-scaling-stroke" d="M3 5.5v6.75a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.25V5.5"/><path vector-effect="non-scaling-stroke" d="M6.5 8.25h3"/></g>`,
   },
+  skill: {
+    viewBox: "0 0 16 16",
+    body: `<g><path d="M7.5 2.35c.35 2.35 1.4 3.4 3.75 3.75-2.35.35-3.4 1.4-3.75 3.75-.35-2.35-1.4-3.4-3.75-3.75 2.35-.35 3.4-1.4 3.75-3.75Z" fill="currentColor" fill-opacity="0.14"/><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M7.5 2.35c.35 2.35 1.4 3.4 3.75 3.75-2.35.35-3.4 1.4-3.75 3.75-.35-2.35-1.4-3.4-3.75-3.75 2.35-.35 3.4-1.4 3.75-3.75Z"/><path vector-effect="non-scaling-stroke" d="M12 10.1v3.3M10.35 11.75h3.3"/></g></g>`,
+  },
+  "bookmark-plus": {
+    viewBox: "0 0 16 16",
+    body: `<g><path d="M4.25 2.5h7.5a1.25 1.25 0 0 1 1.25 1.25v9.75L8 10.75 3 13.5V3.75A1.25 1.25 0 0 1 4.25 2.5Z" fill="currentColor" fill-opacity="0.08"/><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M4.25 2.5h7.5a1.25 1.25 0 0 1 1.25 1.25v9.75L8 10.75 3 13.5V3.75A1.25 1.25 0 0 1 4.25 2.5Z"/><path vector-effect="non-scaling-stroke" d="M8 5.25v3.5M6.25 7h3.5"/></g></g>`,
+  },
+  "memory-sparkle": {
+    viewBox: "0 0 16 16",
+    body: `<g><rect x="2.5" y="2.75" width="9.5" height="10.5" rx="1.75" fill="currentColor" fill-opacity="0.08"/><g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M9.25 2.75H4.25A1.75 1.75 0 0 0 2.5 4.5v7A1.75 1.75 0 0 0 4.25 13.25h6A1.75 1.75 0 0 0 12 11.5V7.75"/><path vector-effect="non-scaling-stroke" d="M5.25 6.75h2.75M5.25 9.5h4"/><path vector-effect="non-scaling-stroke" d="M12.25 2c0 1.4.65 2.05 2.05 2.05-1.4 0-2.05.65-2.05 2.05 0-1.4-.65-2.05-2.05-2.05 1.4 0 2.05-.65 2.05-2.05Z"/></g></g>`,
+  },
+  "bell-plus": {
+    viewBox: "0 0 16 16",
+    body: `<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path vector-effect="non-scaling-stroke" d="M9.25 2.6A4 4 0 0 0 4 6.4v2.45c0 .6-.25 1.15-.7 1.55l-.55.5h10.5l-.55-.5a2.1 2.1 0 0 1-.7-1.55V8"/><path vector-effect="non-scaling-stroke" d="M6.5 12.85a1.5 1.5 0 0 0 3 0"/><path vector-effect="non-scaling-stroke" d="M12.25 2.25v3.5M10.5 4h3.5"/></g>`,
+  },
 } as const
 
 export type IconName = keyof typeof icons | keyof typeof additionalIcons

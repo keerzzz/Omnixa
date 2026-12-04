@@ -1,6 +1,9 @@
 import { isConflictError, isInvalidRequestError } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
 import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
+import { Icon } from "@omnixa/ui/icon"
+import { IconButton } from "@omnixa/ui/icon-button"
+import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
 import { DateTime, Option } from "effect"
 import { createMemo, createSignal, onCleanup, Show } from "solid-js"
@@ -162,16 +165,34 @@ const setup: Setup<typeof definition> = (ctx) => {
           </Dialog>
         ))
       }
+      const visible = () =>
+        input.active &&
+        input.completed &&
+        input.session.server.data.session.get(input.session.id)?.mode === "assistant" &&
+        Boolean(input.text.trim())
+
+      const savedHere = () => saved() === owner()
+      const label = () => ctx.t(savedHere() ? "saved" : "action")
+
       return (
-        <Show when={input.active && input.completed && input.text.trim()}>
-          <div class="inline-flex items-center gap-1.5">
-            <Button type="button" size="small" variant="ghost" onClick={open}>
-              {ctx.t("action")}
-            </Button>
-            <Show when={saved() === owner()}>
-              <span data-assistant-action-saved="reminder">{ctx.t("saved")}</span>
-            </Show>
-          </div>
+        <Show when={visible()}>
+          <Tooltip value={label()}>
+            <IconButton
+              type="button"
+              size="small"
+              variant="ghost-muted"
+              data-assistant-action="reminder"
+              icon={<Icon name={savedHere() ? "check" : "bell-plus"} size="small" />}
+              aria-label={label()}
+              disabled={!input.session.server.connected}
+              onClick={open}
+            />
+          </Tooltip>
+          <Show when={savedHere()}>
+            <span class="sr-only" role="status" data-assistant-action-saved="reminder">
+              {ctx.t("saved")}
+            </span>
+          </Show>
         </Show>
       )
     },

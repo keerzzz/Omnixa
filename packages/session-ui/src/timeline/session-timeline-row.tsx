@@ -282,7 +282,24 @@ export function createSessionTimelineRowRenderer(input: {
             open={input.disclosure.value(key()) === true}
             busy={
               workingTurn(row().userMessageID) &&
-              input.projection.lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+              parts().some((part) => {
+                if (part.type === "tool") {
+                  if (part.state.status === "streaming" || part.state.status === "running") return true
+                  const shellID = part.state.metadata?.shellID
+
+                  if (Predicate.isString(shellID) && data.shellRunning?.(shellID) === true) return true
+                  const subagentID = part.name === "subagent" ? part.state.metadata?.sessionID : undefined
+
+                  return (
+                    Predicate.isString(subagentID) && (data.store.session_status[subagentID]?.type ?? "idle") !== "idle"
+                  )
+                }
+
+                if (part.type === "reasoning") return part.streaming === true
+                const message = input.projection.messageByID().get(part.id)
+
+                return (message?.type === "shell" || message?.type === "compaction") && message.status === "running"
+              })
             }
             onOpenChange={(open) => input.disclosure.set(key(), open)}
             onSizeChange={onSizeChange}

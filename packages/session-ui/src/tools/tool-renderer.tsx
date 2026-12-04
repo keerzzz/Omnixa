@@ -26,7 +26,7 @@ import { Dynamic } from "solid-js/web"
 import { type SessionSummary, useData } from "../context"
 import { useFileComponent } from "@omnixa/ui/context/file"
 import { type UiI18n, useI18n } from "@omnixa/ui/context/i18n"
-import { BasicTool, GenericTool } from "../components/basic-tool"
+import { BasicTool, GenericTool, ToolRailIcon } from "../components/basic-tool"
 import { FileIcon } from "@omnixa/ui/file-icon"
 import { Icon, type IconProps } from "@omnixa/ui/icon"
 import { resolveAgentColor } from "@omnixa/ui/theme"
@@ -254,7 +254,7 @@ export function getToolInfo(
       const path = readToolPath(input)
 
       return {
-        icon: "glasses",
+        icon: "cube",
         title: i18n.t("ui.tool.read"),
         subtitle: path ? getFilename(path) : undefined,
       }
@@ -262,36 +262,36 @@ export function getToolInfo(
 
     case "list":
       return {
-        icon: "bullet-list",
+        icon: "cube",
         title: i18n.t("ui.tool.list"),
         subtitle: Predicate.isString(input.path) ? getFilename(input.path) : undefined,
       }
     case "glob":
       return {
-        icon: "magnifying-glass-menu",
+        icon: "cube",
         title: i18n.t("ui.tool.glob"),
         subtitle: Predicate.isString(input.pattern) ? input.pattern : undefined,
       }
     case "grep":
       return {
-        icon: "magnifying-glass-menu",
+        icon: "cube",
         title: i18n.t("ui.tool.grep"),
         subtitle: Predicate.isString(input.pattern) ? input.pattern : undefined,
       }
     case "browser":
       return {
-        icon: "window-cursor",
+        icon: "cube",
         title: i18n.t("ui.tool.browser"),
       }
     case "webfetch":
       return {
-        icon: "window-cursor",
+        icon: "cube",
         title: i18n.t("ui.tool.webfetch"),
         subtitle: Predicate.isString(input.url) ? input.url : undefined,
       }
     case "websearch":
       return {
-        icon: "window-cursor",
+        icon: "cube",
         title: webSearchProviderLabel(metadata?.provider, i18n),
         subtitle: Predicate.isString(input.query) ? input.query : undefined,
       }
@@ -308,38 +308,38 @@ export function getToolInfo(
 
     case "task":
       return {
-        icon: Predicate.isObject(input.target) && input.target.type === "new_root" ? "new-session" : "task",
+        icon: "cube",
         title: i18n.t("ui.tool.task"),
         subtitle: Predicate.isString(input.description) ? input.description : undefined,
       }
 
     case "shell":
       return {
-        icon: "console",
+        icon: "terminal",
         title: i18n.t("ui.tool.shell"),
         subtitle: Predicate.isString(input.command) ? input.command : undefined,
       }
     case "execute":
       return {
-        icon: "console",
+        icon: "terminal",
         title: i18n.t("ui.tool.execute"),
         subtitle: Predicate.isString(input.code) ? input.code : undefined,
       }
     case "edit":
       return {
-        icon: "code-lines",
+        icon: "cube",
         title: i18n.t("ui.messagePart.title.edit"),
         subtitle: Predicate.isString(input.path) ? getFilename(input.path) : undefined,
       }
     case "write":
       return {
-        icon: "code-lines",
+        icon: "cube",
         title: i18n.t("ui.messagePart.title.write"),
         subtitle: Predicate.isString(input.path) ? getFilename(input.path) : undefined,
       }
     case "patch":
       return {
-        icon: "code-lines",
+        icon: "cube",
         title: i18n.t("ui.tool.patch"),
         subtitle:
           Array.isArray(input.files) && input.files.length
@@ -348,24 +348,69 @@ export function getToolInfo(
       }
     case "todowrite":
       return {
-        icon: "checklist",
+        icon: "cube",
         title: i18n.t("ui.tool.todos"),
       }
     case "question":
       return {
-        icon: "bubble-5",
+        icon: "help",
         title: i18n.t("ui.tool.questions"),
       }
     case "skill":
       return {
-        icon: "brain",
+        icon: "skill",
         title: skillToolName(input, metadata) || i18n.t("ui.tool.skill"),
       }
-    default:
+    case "schedule":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.schedule"),
+      }
+    case "reminder_create":
+    case "reminder_update":
+    case "reminder_cancel":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.reminder"),
+      }
+    case "goal":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.goal"),
+      }
+    case "judge":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.judge"),
+      }
+    case "communicate":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.communicate"),
+      }
+    case "list_assets":
+      return {
+        icon: "cube",
+        title: i18n.t("ui.tool.assets"),
+      }
+    case "list_mcp_resources":
+    case "read_mcp_resource":
       return {
         icon: "mcp",
+        title: i18n.t("ui.tool.mcpResources"),
+      }
+    default: {
+      if (tool.startsWith("propose_") && tool.endsWith("_asset")) {
+        return {
+          icon: "cube",
+          title: i18n.t("ui.tool.assets"),
+        }
+      }
+      return {
+        icon: tool.startsWith("mcp_") ? "mcp" : "cube",
         title: tool,
       }
+    }
   }
 }
 
@@ -501,26 +546,21 @@ export function CurrentContextToolGroup(props: {
       (actions.length ? actions : props.parts).map((part) => (part.type === "tool" ? part.name : part.type)),
     )
 
-    if (kinds.size !== 1) return "glasses"
+    if (kinds.size !== 1) return "cube"
 
     if (kinds.has("reasoning")) return "brain"
 
-    if (kinds.has("shell")) return "console"
+    if (kinds.has("shell")) return "terminal"
 
     const tool = tools()[0]
 
-    if (!tool) return "glasses"
+    if (!tool) return "cube"
 
-    const selectedIcon = getToolInfo(
+    return getToolInfo(
       tool.name,
       tool.name === "task" ? currentToolInput(tool) : undefined,
       tool.name === "websearch" ? currentToolMetadata(tool) : undefined,
     ).icon
-
-    return tool.name === "task" &&
-      tools().some((item) => getToolInfo(item.name, currentToolInput(item)).icon !== selectedIcon)
-      ? "task"
-      : selectedIcon
   })
 
   const names = createMemo(() =>
@@ -665,16 +705,12 @@ export function CurrentContextToolGroup(props: {
         status={pending() ? "running" : "completed"}
         compact
         hasContent
-        allowOpenWhilePending
+        triggerAriaLabel={label().text}
         open={props.open}
         onOpenChange={change}
         trigger={
           <div data-component="context-tool-group-trigger" aria-label={label().text}>
-            <span data-slot="tool-summary-icon" data-working={pending() ? "" : undefined} aria-hidden="true">
-              <Show when={pending()} fallback={<Icon name={icon()} size="small" />}>
-                <SessionProgressIndicatorV2 />
-              </Show>
-            </span>
+            <ToolRailIcon icon={icon()} working={pending()} summary />
             <span data-slot="context-tool-group-title">
               <Show when={label().before || label().count || label().between}>
                 <span data-slot="context-tool-group-usage">
@@ -689,7 +725,15 @@ export function CurrentContextToolGroup(props: {
                   </Show>
                 </span>
               </Show>
-              <Show when={label().title}>{(title) => <span data-slot="basic-tool-tool-title">{title()}</span>}</Show>
+              <Show when={label().title}>
+                {(title) => (
+                  <span data-slot="basic-tool-tool-title">
+                    <Show when={pending()} fallback={title()}>
+                      <TextShimmer text={title()} active />
+                    </Show>
+                  </span>
+                )}
+              </Show>
               <Show when={label().after}>
                 {(after) => <span data-slot="context-tool-group-prefix">{after()}</span>}
               </Show>
@@ -764,6 +808,14 @@ export function CurrentContextToolGroup(props: {
                       i18n.plural("ui.tool.loadedSkills", skills().length, { name: marker }),
                     )
 
+                    const groupRunning = createMemo(() =>
+                      group().some(
+                        (item) =>
+                          (item.state.status === "streaming" || item.state.status === "running") &&
+                          data.toolMotion?.(item.id) !== false,
+                      ),
+                    )
+
                     return (
                       <div data-slot="context-tool-group-item">
                         <Show
@@ -830,6 +882,7 @@ export function CurrentContextToolGroup(props: {
                                     name: skills().join(", "),
                                   })}
                                 >
+                                  <ToolRailIcon icon="skill" working={groupRunning()} summary />
                                   <span data-slot="tool-loaded-label" aria-hidden="true">
                                     {loaded().split(marker)[0]?.trim()}
                                   </span>
@@ -866,6 +919,13 @@ export function CurrentContextToolGroup(props: {
                                 <div data-slot="basic-tool-tool-info">
                                   <div data-slot="basic-tool-tool-info-structured">
                                     <div data-slot="basic-tool-tool-info-main">
+                                      <ToolRailIcon
+                                        icon="cube"
+                                        working={
+                                          (tool().state.status === "streaming" || tool().state.status === "running") &&
+                                          data.toolMotion?.(tool().id) !== false
+                                        }
+                                      />
                                       <span data-slot="basic-tool-tool-title">
                                         <TextShimmer
                                           text={trigger().title}
@@ -976,11 +1036,7 @@ export function CurrentReadToolGroup(props: {
           <div data-slot="basic-tool-tool-info">
             <div data-slot="basic-tool-tool-info-structured">
               <div data-slot="basic-tool-tool-info-main">
-                <span data-slot="tool-summary-icon" data-working={pending() ? "" : undefined} aria-hidden="true">
-                  <Show when={pending()} fallback={<Icon name="glasses" size="small" />}>
-                    <SessionProgressIndicatorV2 />
-                  </Show>
-                </span>
+                <ToolRailIcon icon="cube" working={pending()} summary />
                 <span data-slot="basic-tool-tool-title">
                   <TextShimmer text={i18n.t("ui.tool.read")} active={pending()} />
                 </span>
@@ -1006,7 +1062,7 @@ export function CurrentReadToolGroup(props: {
         </div>
         <Show when={expandable()}>
           <span data-slot="read-tool-group-arrow" aria-hidden="true">
-            <Icon name="fill-triangle-down" size="small" />
+            <Icon name="chevron-down" size="small" />
           </span>
         </Show>
       </div>
@@ -1628,7 +1684,7 @@ ToolRegistry.register({
       <>
         <BasicTool
           {...props}
-          icon="glasses"
+          icon="cube"
           hasContent={!!image()}
           defer
           onOpenChange={(open) => {
@@ -1704,7 +1760,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="bullet-list"
+        icon="cube"
         hasContent={!!props.output}
         trigger={{
           title: i18n.t("ui.tool.list"),
@@ -1735,7 +1791,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="magnifying-glass-menu"
+        icon="cube"
         hasContent={!!props.output}
         trigger={{
           title: i18n.t("ui.tool.glob"),
@@ -1772,7 +1828,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="magnifying-glass-menu"
+        icon="cube"
         hasContent={!!props.output}
         trigger={{
           title: i18n.t("ui.tool.grep"),
@@ -1814,10 +1870,11 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         hideDetails
-        icon="window-cursor"
+        icon="cube"
         trigger={
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
+              <ToolRailIcon icon="cube" working={pending()} />
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.webfetch")} active={pending()} />
               </span>
@@ -1860,7 +1917,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="window-cursor"
+        icon="cube"
         trigger={{
           title: title(),
           subtitle: query(),
@@ -2077,14 +2134,14 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="console"
+        icon="terminal"
         rail={false}
         hasContent
         compact
-        allowOpenWhilePending
         trigger={(open) => (
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
+              <ToolRailIcon icon="terminal" working={pending()} />
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.execute")} active={pending()} />
               </span>
@@ -2162,14 +2219,14 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        icon="console"
+        icon="terminal"
         rail={false}
         hasContent
         compact
-        allowOpenWhilePending
         trigger={(open) => (
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
+              <ToolRailIcon icon="terminal" working={pending()} />
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.shell")} active={pending()} />
               </span>
@@ -2535,8 +2592,9 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        status={completed() ? "completed" : "pending-input"}
         defaultOpen={completed()}
-        icon="bubble-5"
+        icon="help"
         trigger={{
           title: i18n.t("ui.tool.questions"),
           subtitle: subtitle(),
@@ -2573,25 +2631,58 @@ ToolRegistry.register({
     const parts = createMemo(() => i18n.t("ui.tool.loadedSkill", { name: marker }).split(marker))
 
     return (
-      <Show when={name()} fallback={<TextShimmer text={i18n.t("ui.tool.skill")} active={running()} />}>
-        {(name) => (
-          <div data-component="tool-loaded-item" aria-label={i18n.t("ui.tool.loadedSkill", { name: name() })}>
-            <span data-slot="tool-loaded-label" aria-hidden="true">
-              {parts()[0].trim()}
-            </span>
-            <span data-slot="tool-loaded-value" aria-hidden="true">
-              <TextShimmer as="span" text={name()} active={running()} />
-            </span>
-            <Show when={parts()[1]?.trim()}>
-              {(suffix) => (
-                <span data-slot="tool-loaded-kind" aria-hidden="true">
-                  {suffix()}
+      <BasicTool
+        {...props}
+        icon="skill"
+        compact
+        hasContent={!!props.output}
+        trigger={
+          <Show
+            when={name()}
+            fallback={
+              <div data-slot="basic-tool-tool-info-structured">
+                <div data-slot="basic-tool-tool-info-main">
+                  <ToolRailIcon icon="skill" working={running()} summary />
+                  <span data-slot="basic-tool-tool-title">
+                    <TextShimmer text={i18n.t("ui.tool.skill")} active={running()} />
+                  </span>
+                </div>
+              </div>
+            }
+          >
+            {(name) => (
+              <div data-component="tool-loaded-item" aria-label={i18n.t("ui.tool.loadedSkill", { name: name() })}>
+                <ToolRailIcon icon="skill" working={running()} summary />
+                <span data-slot="tool-loaded-label" aria-hidden="true">
+                  {parts()[0].trim()}
                 </span>
-              )}
-            </Show>
+                <span data-slot="tool-loaded-value" aria-hidden="true">
+                  <TextShimmer as="span" text={name()} active={running()} />
+                </span>
+                <Show when={parts()[1]?.trim()}>
+                  {(suffix) => (
+                    <span data-slot="tool-loaded-kind" aria-hidden="true">
+                      {suffix()}
+                    </span>
+                  )}
+                </Show>
+              </div>
+            )}
+          </Show>
+        }
+      >
+        <Show when={props.output}>
+          <div
+            data-component="tool-output"
+            data-scrollable
+            tabIndex={0}
+            role="region"
+            aria-label={i18n.t("ui.scrollView.ariaLabel")}
+          >
+            <Markdown text={props.output!} />
           </div>
-        )}
-      </Show>
+        </Show>
+      </BasicTool>
     )
   },
 })

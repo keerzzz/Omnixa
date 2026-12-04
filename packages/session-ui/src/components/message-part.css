@@ -673,15 +673,16 @@
 :is(
     [data-component="context-tool-group-trigger"],
     [data-component="read-tool-group"],
-    [data-component="reasoning-part"]
+    [data-component="reasoning-part"],
+    [data-component="tool-loaded-item"]
   )
   [data-slot="tool-summary-icon"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   align-self: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
   color: var(--v2-icon-icon-muted);
 
@@ -690,8 +691,8 @@
   }
 
   &:not([data-working]) [data-slot="icon-svg"] {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
   }
 }
 

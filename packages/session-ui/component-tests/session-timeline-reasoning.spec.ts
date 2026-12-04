@@ -29,7 +29,7 @@ for (const mode of ["hidden", "compact", "full"] as const) {
       const trigger = part.getByRole("button")
       const body = part.getByText("I will inspect the timeline before changing its state.", { exact: true })
       await expect(trigger).toHaveAttribute("aria-expanded", String(mode === "full"))
-      await expect(part.locator('[data-component="text-shimmer"]')).toHaveAttribute("data-active", "false")
+      await expect(part.locator('[data-component="text-shimmer"]')).toHaveAttribute("data-active", "true")
 
       if (mode === "compact") {
         await expect(trigger).toContainText("Inspecting stability")
@@ -63,7 +63,7 @@ for (const mode of ["hidden", "compact", "full"] as const) {
       if (following === "tool") {
         const group = timeline.locator('[data-component="collapsed-tool-group"]')
         const trigger = group.locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-trigger"]')
-        await expect(trigger).toHaveText(/^Used\s*1\s*Skill$/)
+        await expect(trigger).toHaveAttribute("aria-label", "Used 1 Skill")
         await expect(trigger).toHaveAttribute("aria-expanded", "false")
         await expect(group.locator('[data-component="context-tool-group-trigger"]')).toHaveAttribute(
           "aria-label",
@@ -73,7 +73,7 @@ for (const mode of ["hidden", "compact", "full"] as const) {
           group.locator(
             '[data-component="context-tool-group-trigger"] [data-component="session-progress-indicator-v2"]',
           ),
-        ).toHaveCount(1)
+        ).toHaveAttribute("data-variant", "agent")
         await expect(timeline.getByText("Inspecting stability", { exact: true })).toBeHidden()
         await trigger.click()
         await expect(trigger).toHaveAttribute("aria-expanded", "true")

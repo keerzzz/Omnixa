@@ -59,5 +59,7 @@ describe("localizedListSeparator", () => {
     expect(i18n("en-US", "").list(["Read", "Search"])).toBe("Read, Search")
     expect(i18n("en", "").listSeparator(2, 3)).toBe(",")
     expect(i18n("de", "").list(["Lesen", "Suchen"])).toBe("Lesen und Suchen")
+    expect(i18n("zh-CN", "").list(["Shell", "日程"])).toBe("Shell、日程")
+    expect(i18n("zh-TW", "").listSeparator(1, 2)).toBe("、")
   })
 })

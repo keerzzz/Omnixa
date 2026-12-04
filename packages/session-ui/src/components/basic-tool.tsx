@@ -17,6 +17,7 @@ import { useI18n } from "@omnixa/ui/context/i18n"
 import { createStore } from "solid-js/store"
 import { Collapsible } from "@omnixa/ui/collapsible"
 import { Icon, type IconProps } from "@omnixa/ui/icon"
+import { TextShimmer } from "@omnixa/ui/text-shimmer"
 import { SessionProgressIndicatorV2 } from "../v2/components/session-progress-indicator-v2"
 
 export type TriggerTitle = {
@@ -57,6 +58,7 @@ export interface BasicToolProps {
   onSubtitleClick?: () => void
   onTriggerClick?: JSX.EventHandlerUnion<HTMLElement, MouseEvent>
   onTriggerKeyDown?: JSX.EventHandlerUnion<HTMLElement, KeyboardEvent>
+  triggerAriaLabel?: string
   triggerHref?: string
   triggerAsLink?: boolean
   clickable?: boolean
@@ -107,6 +109,20 @@ function scheduleFrameMount(fn: () => void) {
   const frame = requestAnimationFrame(fn)
 
   return () => cancelAnimationFrame(frame)
+}
+
+export function ToolRailIcon(props: { icon: IconProps["name"]; working?: boolean; summary?: boolean }) {
+  return (
+    <span
+      data-slot={props.summary ? "tool-summary-icon" : "basic-tool-tool-icon"}
+      data-working={props.working ? "" : undefined}
+      aria-hidden="true"
+    >
+      <Show when={props.working} fallback={<Icon name={props.icon} />}>
+        <SessionProgressIndicatorV2 variant="agent" />
+      </Show>
+    </span>
+  )
 }
 
 export function BasicTool(props: BasicToolProps) {
@@ -226,8 +242,12 @@ export function BasicTool(props: BasicToolProps) {
     heightAnim?.stop()
   })
 
+  const allowOpen = () => props.allowOpenWhilePending ?? true
+
   const handleOpenChange = (value: boolean) => {
-    if (pending() && !props.allowOpenWhilePending) return
+    if (value && (!hasChildren() || props.hideDetails)) return
+
+    if (pending() && !allowOpen()) return
 
     if (props.locked && !value) return
     setOpen(value)
@@ -246,18 +266,16 @@ export function BasicTool(props: BasicToolProps) {
               {(title) => (
                 <div data-slot="basic-tool-tool-info-structured">
                   <div data-slot="basic-tool-tool-info-main">
-                    <span data-slot="basic-tool-tool-icon" aria-hidden="true">
-                      <Show when={pending()} fallback={<Icon name={props.icon} size="small" />}>
-                        <SessionProgressIndicatorV2 width={18} height={18} />
-                      </Show>
-                    </span>
+                    <ToolRailIcon icon={props.icon} working={pending()} />
                     <span
                       data-slot="basic-tool-tool-title"
                       classList={{
                         [title().titleClass ?? ""]: !!title().titleClass,
                       }}
                     >
-                      {title().title}
+                      <Show when={pending()} fallback={title().title}>
+                        <TextShimmer text={title().title} active />
+                      </Show>
                     </span>
                     <Show when={!pending() || title().subtitle || title().args?.length}>
                       <Show when={title().subtitle}>
@@ -303,7 +321,7 @@ export function BasicTool(props: BasicToolProps) {
           </Switch>
         </div>
       </div>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && (!pending() || props.allowOpenWhilePending)}>
+      <Show when={hasChildren() && !props.hideDetails && !props.locked && (!pending() || allowOpen())}>
         <Collapsible.Arrow />
       </Show>
     </div>
@@ -333,6 +351,7 @@ export function BasicTool(props: BasicToolProps) {
             }
           >
             <Collapsible.Trigger
+              aria-label={props.triggerAriaLabel}
               data-hide-details={props.hideDetails ? "true" : undefined}
               onClick={props.onTriggerClick}
             >
