@@ -64,6 +64,104 @@ export const StreamingReasoningAndText = {
   ),
 }
 
+export const ResponseActionMultiplicity = {
+  render: () => <ResponseActionMultiplicityStory />,
+}
+
+function ResponseActionMultiplicityStory() {
+  const messages: SessionMessageInfo[] = [
+    {
+      id: "msg_response_action_tool_user",
+      type: "user",
+      text: "Inspect tool-only response actions.",
+      time: { created: STORY_TIME },
+    },
+    {
+      id: "msg_response_action_tool_assistant",
+      type: "assistant",
+      metadata: { parentID: "msg_response_action_tool_user" },
+      agent: "build",
+      model: STORY_MODEL,
+      needsContinuation: false,
+      time: { created: STORY_TIME + 100, completed: STORY_TIME + 2000 },
+      content: [
+        {
+          id: "tool_response_action_only",
+          type: "tool",
+          name: "edit",
+          state: {
+            status: "completed",
+            input: {},
+            content: [{ type: "text", text: "Updated file." }],
+          },
+          time: { created: STORY_TIME + 200, ran: STORY_TIME + 300, completed: STORY_TIME + 1900 },
+        },
+      ],
+    },
+    {
+      id: "msg_response_action_multi_user",
+      type: "user",
+      text: "Inspect multi-text response actions.",
+      time: { created: STORY_TIME + 3000 },
+    },
+    {
+      id: "msg_response_action_multi_assistant",
+      type: "assistant",
+      metadata: { parentID: "msg_response_action_multi_user" },
+      agent: "build",
+      model: STORY_MODEL,
+      needsContinuation: false,
+      time: { created: STORY_TIME + 3100, completed: STORY_TIME + 5000 },
+      content: [
+        { type: "text", text: "First response block." },
+        {
+          id: "tool_response_action_before_final_text",
+          type: "tool",
+          name: "edit",
+          state: {
+            status: "completed",
+            input: {},
+            content: [{ type: "text", text: "Updated another file." }],
+          },
+          time: { created: STORY_TIME + 3500, ran: STORY_TIME + 3600, completed: STORY_TIME + 4000 },
+        },
+        { type: "text", text: "Final response block." },
+        {
+          id: "tool_response_action_after_final_text",
+          type: "tool",
+          name: "write",
+          state: {
+            status: "completed",
+            input: {},
+            content: [{ type: "text", text: "Wrote the final file." }],
+          },
+          time: { created: STORY_TIME + 4100, ran: STORY_TIME + 4200, completed: STORY_TIME + 4900 },
+        },
+      ],
+    },
+  ]
+  const document: SessionDocument = {
+    sessionID: CURRENT_SESSION_ID,
+    status: { type: "idle" },
+    diffs: [],
+    messages,
+  }
+
+  return (
+    <section class="mx-auto flex w-full max-w-[720px] flex-col p-6">
+      <div role="region" aria-label="Response action granularity timeline">
+        <CurrentSessionProviders document={document}>
+          <SessionTimeline
+            document={document}
+            responseActions={(input) => <span>Action for {input.userMessageID}</span>}
+            reasoningMode="full"
+          />
+        </CurrentSessionProviders>
+      </div>
+    </section>
+  )
+}
+
 function ResponseActionsStory() {
   const [assistant, setAssistant] = createStore<SessionMessageAssistant>({
     id: "msg_response_actions_assistant",

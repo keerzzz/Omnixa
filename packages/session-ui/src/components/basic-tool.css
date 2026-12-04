@@ -73,7 +73,7 @@
     height: 18px;
     flex-shrink: 0;
     align-self: center;
-    color: var(--v2-text-text-muted);
+    color: var(--v2-icon-icon-muted);
 
     [data-slot="icon-svg"] {
       width: 18px;
@@ -108,7 +108,7 @@
     font-weight: var(--font-weight-medium);
     line-height: var(--line-height-compact);
     letter-spacing: var(--letter-spacing-normal);
-    color: var(--v2-text-text-base);
+    color: var(--v2-text-text-muted);
 
     &.capitalize {
       text-transform: capitalize;
@@ -190,24 +190,40 @@
 }
 
 /* A real execution indicator owns continuous feedback; its label stays readable and still. */
-[data-component="tool-trigger"]:has([data-component="session-progress-indicator-v2"])
+[data-component="tool-trigger"]:has([data-component="session-progress-indicator-v2"]) {
+  [data-slot="basic-tool-tool-title"] {
+    color: var(--v2-text-text-base);
+  }
+
   [data-slot="text-shimmer-char-shimmer"] {
-  animation: none;
-  background-image: none;
-  color: inherit;
-  -webkit-text-fill-color: currentColor;
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
 }
 
 [data-component="collapsible"].tool-collapsible > [data-slot="collapsible-trigger"] {
   :is(
     [data-slot="basic-tool-tool-icon"],
+    [data-slot="basic-tool-tool-title"],
     [data-slot="tool-summary-icon"]:not([data-working]),
     [data-slot="collapsible-arrow"]
   ) {
     transition: color 0.15s ease;
   }
 
+  &:focus-visible {
+    outline: 2px solid var(--v2-icon-icon-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
   &:is(:hover, :focus-visible, [aria-expanded="true"]):not([data-locked]):not([data-hide-details="true"]) {
+    [data-slot="basic-tool-tool-title"] {
+      color: var(--v2-text-text-base);
+    }
+
     :is(
       [data-slot="basic-tool-tool-icon"],
       [data-slot="tool-summary-icon"]:not([data-working]),
@@ -220,7 +236,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-component="collapsible"].tool-collapsible > [data-slot="collapsible-trigger"] {
-    :is([data-slot="basic-tool-tool-icon"], [data-slot="tool-summary-icon"], [data-slot="collapsible-arrow"]) {
+    :is(
+      [data-slot="basic-tool-tool-icon"],
+      [data-slot="basic-tool-tool-title"],
+      [data-slot="tool-summary-icon"],
+      [data-slot="collapsible-arrow"]
+    ) {
       transition: none;
     }
   }
@@ -365,6 +386,13 @@
       transform: none;
     }
   }
+}
+
+[data-component="collapsible"][data-variant="ghost"].tool-collapsible
+  > [data-slot="collapsible-trigger"]:focus-visible {
+  outline: 2px solid var(--v2-icon-icon-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 [data-component="collapsible"].tool-collapsible:not([data-rail="false"]) {

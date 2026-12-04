@@ -3,7 +3,10 @@ import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
 import { createTwoFilesPatch } from "diff"
 import {
   assistantMessage,
+  historyMessages,
+  partDelta,
   partUpdated,
+  reasoningPart,
   renderedPartID,
   sessionID,
   setupTimeline,
@@ -542,6 +545,218 @@ for (const failed of [false, true]) {
     } finally {
       release.resolve()
       await observation.dispose()
+    }
+  })
+}
+
+test("preserves timeline follow during nested reasoning scroll until a wheel gesture crosses the top boundary", async ({
+  page,
+}) => {
+  const reasoningID = "prt_nested_reasoning_follow"
+  const responseID = "prt_nested_reasoning_response"
+  const longReasoning = Array.from(
+    { length: 28 },
+    (_, index) =>
+      `Reasoning paragraph ${index + 1}: verifying nested upward scroll keeps timeline pinned until boundary.`,
+  ).join("\n\n")
+
+  const timeline = await setupTimeline(page, {
+    settings: {
+      timelineDetail: { ...timelinePresets[0].value },
+    },
+    messages: [
+      ...historyMessages(10),
+      userMessage([userText("Check nested reasoning scrolling.")]),
+      assistantMessage([reasoningPart(reasoningID, longReasoning), textPart(responseID, "Initial answer line.")]),
+    ],
+  })
+
+  const scroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+  const reasoningScroll = page.locator('[data-slot="reasoning-part-scroll"]').first()
+  await expect(reasoningScroll).toBeVisible()
+  await expect(reasoningScroll).toHaveAttribute("data-scrollable", "true")
+
+  const distanceFromBottom = () =>
+    scroller.evaluate((el) => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop))
+
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 1. Upward wheel wholly consumed inside the nested reasoning region keeps timeline follow pinned.
+  const box = (await reasoningScroll.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 240
+  })
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(150)
+
+  const innerBeforeUp = await reasoningScroll.evaluate((el) => el.scrollTop)
+  await page.mouse.wheel(0, -100)
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBeLessThan(innerBeforeUp)
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // Appending incremental assistant text via partDelta must continue following the bottom.
+  const followDelta = `\n\n${Array.from({ length: 4 }, (_, index) => `Streamed line ${index + 1} while still pinned.`).join("\n\n")}`
+  await timeline.send([partDelta(responseID, followDelta)])
+  await expect(page.getByText("Streamed line 4 while still pinned.")).toBeVisible()
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 1b. Line-mode (DOM_DELTA_LINE) and page-mode (DOM_DELTA_PAGE) upward wheel inputs consumable inside
+  // the nested reasoning container must also keep timeline follow pinned.
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 300
+    el.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE }),
+    )
+    el.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -1, deltaMode: WheelEvent.DOM_DELTA_PAGE }),
+    )
+  })
+  const deltaModeFollow = `\n\nLine and page wheel modes kept follow pinned.`
+  await timeline.send([partDelta(responseID, deltaModeFollow)])
+  await expect(page.getByText("Line and page wheel modes kept follow pinned.")).toBeVisible()
+  await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2)
+
+  // 2. A single larger upward wheel crossing the nested top boundary (from 20px above top) unpins the outer timeline.
+  await reasoningScroll.evaluate((el) => {
+    el.scrollTop = 20
+  })
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBe(20)
+  await reasoningScroll.hover()
+  await page.mouse.wheel(0, -240)
+  await expect.poll(() => reasoningScroll.evaluate((el) => el.scrollTop)).toBe(0)
+
+  // Wait for new streamed content to actually render before verifying the timeline stays unpinned.
+  const afterCrossDelta = `\n\n${Array.from({ length: 10 }, (_, index) => `After boundary cross line ${index + 1}.`).join("\n\n")}`
+  await timeline.send([partDelta(responseID, afterCrossDelta)])
+  await expect(page.getByText("After boundary cross line 10.")).toBeAttached()
+  await expect.poll(distanceFromBottom).toBeGreaterThan(50)
+})
+
+for (const preset of [timelinePresets[2], timelinePresets[4]]) {
+  test(`renders session.response.delivery once per response group for tool-only and multi-text edits (${preset.id})`, async ({
+    page,
+  }) => {
+    await setupTimeline(page, {
+      settings: {
+        timelineDetail: { ...preset.value },
+      },
+      messages: [
+        userMessage([userText("Pure text answer with no edits.")], { id: "msg_delivery_u1" }),
+        {
+          ...assistantMessage([textPart("prt_delivery_t1", "No files were changed here.")], {
+            id: "msg_delivery_a1",
+            parentID: "msg_delivery_u1",
+          }),
+          needsContinuation: false,
+        },
+        userMessage([userText("Apply an edit without plain text.")], { id: "msg_delivery_u2" }),
+        {
+          ...assistantMessage(
+            [
+              toolPart(
+                "prt_delivery_e1",
+                "edit",
+                "completed",
+                { filePath: "src/a.ts" },
+                { output: "Updated src/a.ts" },
+              ),
+            ],
+            {
+              id: "msg_delivery_a2",
+              parentID: "msg_delivery_u2",
+            },
+          ),
+          needsContinuation: false,
+        },
+        userMessage([userText("Explain before and after editing two files.")], { id: "msg_delivery_u3" }),
+        {
+          ...assistantMessage(
+            [
+              textPart("prt_delivery_t2", "Starting two edits.\n".repeat(36)),
+              toolPart(
+                "prt_delivery_e2",
+                "edit",
+                "completed",
+                { filePath: "src/b.ts" },
+                { output: "Updated src/b.ts" },
+              ),
+              textPart("prt_delivery_t3", "Both edits are complete.\n".repeat(36)),
+              toolPart("prt_delivery_e3", "write", "completed", { filePath: "src/c.ts" }, { output: "Wrote src/c.ts" }),
+            ],
+            {
+              id: "msg_delivery_a3",
+              parentID: "msg_delivery_u3",
+            },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    })
+
+    const timelineScroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+    await timelineScroller.evaluate((element) => {
+      element.scrollTop = 0
+    })
+    await expect(page.getByText("No files were changed here.", { exact: true })).toBeVisible()
+    await expect(
+      page.locator('[data-message-id="msg_delivery_u1"]').getByRole("button", { name: "Review", exact: true }),
+    ).toHaveCount(0)
+
+    const toolOnlyDelivery = page.locator('[data-message-id="msg_delivery_u2"] [data-slot="session-response-delivery"]')
+    await expect(toolOnlyDelivery.getByRole("button", { name: "Review", exact: true })).toHaveCount(1)
+    if (preset.id === "text-only") {
+      await expect(page.locator('#message-msg_delivery_u2 [data-slot="session-response-delivery"]')).toHaveCount(1)
+    }
+
+    const multiTextDelivery = page.locator(
+      '[data-message-id="msg_delivery_u3"] [data-slot="session-response-delivery"]',
+    )
+    await timelineScroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    const multiTextButton = multiTextDelivery.getByRole("button", { name: "Review", exact: true })
+    await expect(multiTextButton).toHaveCount(1)
+    const finalTool = page.getByRole("button", { name: "Used 1 Write", exact: true })
+    if (preset.id === "text-only") await expect(finalTool).toHaveCount(0)
+    const lastVisible =
+      preset.id === "text-only"
+        ? page.locator(`[data-timeline-part-id="${renderedPartID("prt_delivery_t3")}"]`)
+        : finalTool
+    await expect(lastVisible).toBeVisible()
+    // DOM order alone still allows a horizontal layout that squeezes the response alongside the summary.
+    await expect
+      .poll(async () => {
+        const [content, delivery] = await Promise.all([lastVisible.boundingBox(), multiTextDelivery.boundingBox()])
+
+        return content && delivery ? delivery.y - (content.y + content.height) : -1
+      })
+      .toBeGreaterThanOrEqual(0)
+
+    if (preset.id === "compact") {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(multiTextButton).toBeVisible()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+      await multiTextButton.scrollIntoViewIfNeeded()
+      await expect(multiTextButton).toBeInViewport({ ratio: 1 })
+      const reviewOffset = () =>
+        multiTextButton.evaluate((button) => {
+          const viewport = button.closest(".scroll-view__viewport")
+
+          if (!viewport) throw new Error("The response summary needs a timeline viewport")
+          return button.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+        })
+      const beforeReview = await reviewOffset()
+      await multiTextButton.click()
+      const sessionViews = page.getByRole("tablist", { name: "Session view", exact: true })
+      const changesTab = sessionViews.getByRole("tab", { name: "Changes", exact: true })
+      await expect(changesTab).toHaveAttribute("aria-selected", "true")
+      await expect(page.getByText("No uncommitted changes yet", { exact: true })).toBeVisible()
+      const sessionTab = sessionViews.getByRole("tab", { name: "Session", exact: true })
+      await sessionTab.click()
+      await expect(sessionTab).toHaveAttribute("aria-selected", "true")
+      await expect(multiTextButton).toBeInViewport({ ratio: 1 })
+      // Remeasuring rows above the viewport can change scrollTop without moving the visible content.
+      await expect.poll(async () => Math.abs((await reviewOffset()) - beforeReview)).toBeLessThanOrEqual(2)
     }
   })
 }

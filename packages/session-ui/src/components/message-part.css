@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px;
 }
 
 [data-component="user-message"] {
@@ -320,6 +320,40 @@
   color: var(--v2-text-text-muted);
   line-height: var(--line-height-normal);
 
+  [data-slot="reasoning-part-scroll"] {
+    max-height: 240px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+
+    &:focus-visible {
+      outline: 2px solid var(--v2-icon-icon-accent);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
+    &[data-fade-top="true"]:not([data-fade-bottom="true"]) {
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+      mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+    }
+
+    &[data-fade-bottom="true"]:not([data-fade-top="true"]) {
+      -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 16px), transparent 100%);
+    }
+
+    &[data-fade-top="true"][data-fade-bottom="true"] {
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 16px,
+        #000 calc(100% - 16px),
+        transparent 100%
+      );
+      mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+    }
+  }
+
   [data-component="markdown"] {
     margin-top: 0;
     font-style: normal;
@@ -344,7 +378,7 @@
     }
 
     p:has(strong) {
-      margin-top: 24px;
+      margin-top: 12px;
       margin-bottom: 0;
 
       &:first-child {
@@ -649,10 +683,10 @@
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  color: var(--v2-text-text-muted);
+  color: var(--v2-icon-icon-muted);
 
   &[data-working] {
-    color: var(--v2-text-text-base);
+    color: var(--v2-icon-icon-accent);
   }
 
   &:not([data-working]) [data-slot="icon-svg"] {
@@ -713,8 +747,12 @@
   }
 
   [data-slot="context-tool-group-count"] {
-    color: var(--v2-text-text-base);
+    color: var(--v2-text-text-muted);
     font-variant-numeric: tabular-nums;
+  }
+
+  &:has([data-working]) [data-slot="context-tool-group-count"] {
+    color: var(--v2-text-text-base);
   }
 
   [data-slot="context-tool-group-prefix"] {
@@ -765,7 +803,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 
   [data-slot="context-tool-group-item"] {
     min-width: 0;
@@ -801,7 +839,7 @@
     }
 
     [data-slot="basic-tool-tool-subtitle"] {
-      color: var(--v2-text-text-faint);
+      color: var(--v2-text-text-muted);
     }
 
     [data-slot="context-tool-group-dot"] {
@@ -824,7 +862,7 @@
     [data-slot="context-tool-group-matches"] {
       flex-shrink: 0;
       white-space: nowrap;
-      color: var(--v2-text-text-faint);
+      color: var(--v2-text-text-muted);
     }
   }
 }
@@ -1587,12 +1625,8 @@
   }
 
   &[data-expanded="true"] {
-    /* Wrapped lines use body line height; padding keeps the first line where the collapsed row placed it. */
+    /* Wrapped file labels use body line height while retaining the collapsed row's outer padding. */
     padding-block: calc((var(--read-tool-group-height) - var(--line-height-base)) / 2);
-
-    > [data-component="tool-trigger"] {
-      align-items: flex-start;
-    }
 
     [data-slot="basic-tool-tool-subtitle"] {
       overflow: visible;

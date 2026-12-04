@@ -4,6 +4,7 @@
   min-height: 0;
   min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
 
@@ -90,8 +91,11 @@
   }
 
   [data-component="card"][data-kind="session-retry-card"] {
-    --card-pad-l: 0px;
-    --card-pad-r: 0px;
+    --card-pad-y: 8px;
+    --card-pad-l: 12px;
+    --card-pad-r: 12px;
+    background: var(--v2-state-bg-warning);
+    border: none;
 
     &::before {
       display: none;
@@ -106,7 +110,7 @@
 
     [data-slot="session-turn-retry-info"] {
       margin-top: 4px;
-      color: var(--v2-text-text-faint);
+      color: var(--v2-text-text-muted);
       font-family: var(--v2-font-family-sans);
       font-size: 13px;
       font-weight: 440;
@@ -116,9 +120,11 @@
   }
 
   [data-component="card"][data-kind="session-error-card"] {
-    --card-pad-y: 0px;
-    --card-pad-l: 0px;
-    --card-pad-r: 0px;
+    --card-pad-y: 8px;
+    --card-pad-l: 12px;
+    --card-pad-r: 12px;
+    background: var(--v2-state-bg-danger);
+    border: none;
 
     &::before {
       display: none;
@@ -131,7 +137,19 @@
     display: flex;
     flex-direction: column;
     align-self: stretch;
-    gap: 12px;
+    gap: 8px;
+  }
+
+  [data-slot="session-response-delivery"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+
+    &:empty {
+      display: none;
+    }
   }
 
   [data-slot="session-turn-diffs"] {

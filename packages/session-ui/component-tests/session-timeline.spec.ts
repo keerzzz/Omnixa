@@ -60,6 +60,24 @@ story("aligns the retry icon with the error label", async ({ mount }) => {
   expect(iconY).toBe(labelY)
 })
 
+story("shows why response-group summaries need a response-scoped slot", async ({ mount }) => {
+  const root = await mount("current-session-timeline-rows--response-action-multiplicity")
+  const timeline = root.getByRole("region", { name: "Response action granularity timeline", exact: true })
+
+  await expect(
+    timeline.locator('[data-message-id="msg_response_action_tool_user"]').getByText("Action for", { exact: false }),
+  ).toHaveCount(0)
+  const action = timeline
+    .locator('[data-message-id="msg_response_action_multi_user"]')
+    .getByText("Action for", { exact: false })
+  const finalTool = timeline.getByRole("button", { name: "Used 1 Write", exact: true })
+  await expect(action).toHaveCount(1)
+  await expect(finalTool).toBeVisible()
+  const [actionBox, finalToolBox] = await Promise.all([action.boundingBox(), finalTool.boundingBox()])
+  if (!actionBox || !finalToolBox) throw new Error("The response action and trailing tool need layout boxes")
+  expect(actionBox.y).toBeLessThan(finalToolBox.y)
+})
+
 story("centers the error icon on the first line of short and wrapped errors", async ({ mount }) => {
   const timeline = await mount("current-session-error-card--provider-errors")
   const cards = timeline.locator('[data-kind="session-error-card"]')
