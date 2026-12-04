@@ -119,8 +119,8 @@ story("summarizes subagents as Agent while retaining their card titles", async (
     [prefix, count, title].map((part) => part.evaluate((node) => getComputedStyle(node).color)),
   )
 
-  expect(colors[1]).toBe(colors[2])
-  expect(colors[0]).not.toBe(colors[1])
+  expect(colors[0]).toBe(colors[1])
+  expect(colors[1]).not.toBe(colors[2])
 
   const gap = await group.evaluate((element) => {
     const title = element.querySelector('[data-component="context-tool-group-trigger"]')!.getBoundingClientRect()
