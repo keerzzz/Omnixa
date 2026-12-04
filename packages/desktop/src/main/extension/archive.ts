@@ -1,9 +1,10 @@
 import { TextWriter, Uint8ArrayReader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js"
 import { ExtensionError } from "./error"
-import { archivePath, decodeManifest } from "./manifest"
+import { archiveLimit, archivePath, decodeManifest } from "./manifest"
 import { mainImportAllowed } from "./module"
+import { createHash } from "node:crypto"
 
-export const archiveLimit = 104_857_600
+export { archiveLimit } from "./manifest"
 
 const entryLimit = 4_096
 
@@ -19,6 +20,7 @@ export async function readArchive(data: Uint8Array) {
   })
 
   return read(reader)
+    .then((archive) => ({ ...archive, contentDigest: createHash("sha256").update(data).digest("hex") }))
     .catch((error: unknown) => {
       if (error instanceof ExtensionError) throw error
       throw new ExtensionError("invalidArchive", { cause: error })

@@ -2,6 +2,8 @@ import { APICallError } from "@ai-sdk/provider"
 import type { LanguageModelV3, LanguageModelV3StreamPart } from "@ai-sdk/provider"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { AISDK } from "@omnixa/core/aisdk"
+import { PluginHooks } from "@omnixa/core/plugin/hooks"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { SessionRunnerRetry } from "@omnixa/core/session/runner/retry"
 import { toSessionError } from "@omnixa/core/session/to-session-error"
 import { Model } from "@omnixa/core/model"
@@ -24,11 +26,11 @@ import {
 import { LLMClient, RequestExecutor } from "@omnixa/ai/route"
 import { compileRequest } from "@omnixa/ai/route/client"
 import { expect } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
 
-const it = testEffect(AISDK.locationLayer)
+const it = testEffect(AISDK.locationLayer.pipe(Layer.provideMerge(LayerNode.compile(PluginHooks.node))))
 
 const model = (packageName: string, settings: Provider.Settings = {}): Model.RuntimeInfo => ({
   ...Model.Info.make({
@@ -56,6 +58,43 @@ const streamModel = (events: ReadonlyArray<LanguageModelV3StreamPart>): Language
       }),
     }),
 })
+
+it.effect("late SDK initialization stays in its captured hook generation and cannot poison a newer cache", () =>
+  Effect.gen(function* () {
+    const aisdk = yield* AISDK.Service
+    const hooks = yield* PluginHooks.Service
+    const started = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    const firstSDK = yield* aisdk.hook.sdk((event) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(started, undefined)
+        yield* Deferred.await(release)
+        event.sdk = { languageModel: () => streamModel([]) }
+      }),
+    )
+    const firstLanguage = yield* aisdk.hook.language((event) => {
+      event.language = { ...streamModel([]), provider: "first-language" }
+    })
+    const captured = yield* hooks.snapshot()
+    const old = yield* aisdk.language(model("deferred-sdk")).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    yield* firstSDK.dispose
+    yield* firstLanguage.dispose
+    yield* aisdk.hook.sdk((event) => {
+      event.sdk = { languageModel: () => streamModel([]) }
+    })
+    yield* aisdk.hook.language((event) => {
+      event.language = { ...streamModel([]), provider: "second-language" }
+    })
+    const current = yield* aisdk.language(model("deferred-sdk"))
+    expect(current.provider).toBe("second-language")
+    yield* Deferred.succeed(release, undefined)
+    const previous = yield* Fiber.join(old)
+    expect(previous.provider).toBe("first-language")
+    expect(yield* aisdk.language(model("deferred-sdk"))).toBe(current)
+    expect(yield* aisdk.language(model("deferred-sdk")).pipe(PluginHooks.withSnapshot(captured))).toBe(previous)
+  }),
+)
 
 const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },

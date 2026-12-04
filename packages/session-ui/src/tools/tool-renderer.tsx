@@ -586,13 +586,20 @@ export function CurrentContextToolGroup(props: {
 
       const previous = groups.at(-1)
 
-      if (isFileChangeTool(tool) && Array.isArray(previous) && previous[0] && isFileChangeTool(previous[0])) {
+      if (
+        data.toolRenderer?.("patch") === undefined &&
+        isFileChangeTool(tool) &&
+        Array.isArray(previous) &&
+        previous[0] &&
+        isFileChangeTool(previous[0])
+      ) {
         previous.push(tool)
 
         return groups
       }
 
       if (
+        data.toolRenderer?.("read") === undefined &&
         currentToolGroupedRead(tool) &&
         Array.isArray(previous) &&
         previous[0] &&
@@ -760,7 +767,7 @@ export function CurrentContextToolGroup(props: {
                     return (
                       <div data-slot="context-tool-group-item">
                         <Show
-                          when={!currentToolGroupedRead(tool())}
+                          when={data.toolRenderer?.("read") !== undefined || !currentToolGroupedRead(tool())}
                           fallback={
                             <CurrentReadToolGroup
                               tools={group()}
@@ -779,7 +786,7 @@ export function CurrentContextToolGroup(props: {
                                 }
                                 fallback={
                                   <Show
-                                    when={isFileChangeTool(tool())}
+                                    when={data.toolRenderer?.("patch") === undefined && isFileChangeTool(tool())}
                                     fallback={
                                       <ToolDisplay
                                         id={tool().id}
@@ -1099,7 +1106,11 @@ export function CurrentFileToolGroup(props: {
     props.tools.some((tool) => tool.state.status === "streaming" || tool.state.status === "running"),
   )
 
-  const render = ToolRegistry.render("patch") ?? GenericTool
+  const render = createMemo(() => {
+    const renderer = data.toolRenderer?.("patch")
+
+    return renderer === null ? GenericTool : (renderer ?? ToolRegistry.render("patch") ?? GenericTool)
+  })
 
   const tool = createMemo(() => {
     const name = props.tools[0]?.name
@@ -1123,7 +1134,7 @@ export function CurrentFileToolGroup(props: {
       data-timeline-part-ids={props.tools.length > 1 ? props.tools.map((tool) => tool.id).join(",") : undefined}
     >
       <Dynamic
-        component={render}
+        component={render()}
         tool={tool()}
         input={{}}
         metadata={metadata()}
@@ -1465,7 +1476,12 @@ export function ToolDisplay(
 
   const errorSubtitle = createMemo(() => toolErrorSubtitle(props, i18n))
   const error = createMemo(() => toolDisplayError(props, i18n.t("ui.toolErrorCard.failed")))
-  const render = createMemo(() => ToolRegistry.render(props.tool) ?? GenericTool)
+  const render = createMemo(() => {
+    const name = props.tool === "write" || props.tool === "edit" ? "patch" : props.tool
+    const renderer = data.toolRenderer?.(name)
+
+    return renderer === null ? GenericTool : (renderer ?? ToolRegistry.render(props.tool) ?? GenericTool)
+  })
 
   return (
     <Show when={!hideQuestion()}>

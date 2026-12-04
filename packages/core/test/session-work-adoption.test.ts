@@ -239,7 +239,7 @@ describe("Session Work adoption & frozen snapshot (AC03)", () => {
     }),
   )
 
-  it.live("locks workflow-bound Work session agent to meta and blocks leaving meta", () =>
+  it.live("freezes work-orchestrator as workflow coordinator and blocks coordinator switching", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
       const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
@@ -276,6 +276,7 @@ describe("Session Work adoption & frozen snapshot (AC03)", () => {
       const sessions = yield* Session.Service
       const session = yield* sessions.create({
         mode: "work",
+        agent: Agent.ID.make("work-orchestrator"),
         location,
         model,
         workAdoption: {
@@ -287,19 +288,81 @@ describe("Session Work adoption & frozen snapshot (AC03)", () => {
           }),
         },
       })
-      expect(session.agent).toBe(Agent.ID.make("meta"))
+      expect(session.agent).toBe(Agent.ID.make("work-orchestrator"))
       expect(session.workContract?.source).toBe("workflow")
+      expect(session.workContract?.coordinator).toBe("work-orchestrator")
 
       const err = yield* sessions
         .switchAgent({
           sessionID: session.id,
-          agent: Agent.ID.make("work-orchestrator"),
+          agent: Agent.ID.make("meta"),
         })
         .pipe(Effect.flip)
       expect(err._tag).toBe("Session.ControllerConflictError")
       if (err._tag === "Session.ControllerConflictError") {
         expect(err.kind).toBe("work_workflow_agent_locked")
       }
+
+      const missingAgentWorkflow = path.join(dir.path, ".omnixa", "workflows", "missing-dep.yaml")
+      yield* Effect.promise(() =>
+        fs.writeFile(
+          missingAgentWorkflow,
+          [
+            "kind: workflow",
+            "name: missing-dep",
+            "description: Workflow referencing an unavailable step agent",
+            'version: "1.0.0"',
+            "triggers: []",
+            "steps:",
+            "  - id: draft",
+            '    name: "Draft Step"',
+            '    agent: "missing-step-agent"',
+            "    input: {}",
+            "",
+          ].join("\n"),
+        ),
+      )
+      const missingWf = yield* Effect.gen(function* () {
+        const workflows = yield* WorkflowAsset.Service
+        yield* workflows.reload()
+        return yield* workflows.getByPath("missing-dep.yaml")
+      }).pipe(Effect.provide(locations.get(location)))
+      const missingErr = yield* sessions
+        .create({
+          mode: "work",
+          agent: Agent.ID.make("work-orchestrator"),
+          location,
+          model,
+          workAdoption: {
+            source: "workflow",
+            workflow: new Composition.WorkflowRef({
+              kind: "workflow",
+              relativePath: missingWf.relativePath,
+              revision: Composition.Revision.make(missingWf.revision),
+            }),
+          },
+        })
+        .pipe(Effect.flip)
+      expect(missingErr).toMatchObject({
+        _tag: "SessionWork.AdoptionError",
+        code: "workflow_unknown_agent",
+      })
+
+      const mismatchPrompt = yield* sessions
+        .prompt({
+          sessionID: session.id,
+          text: "Attempt to run a different workflow revision.",
+          workWorkflow: {
+            kind: "run",
+            workflow: new Composition.WorkflowRef({
+              kind: "workflow",
+              relativePath: missingWf.relativePath,
+              revision: Composition.Revision.make(missingWf.revision),
+            }),
+          },
+        })
+        .pipe(Effect.flip)
+      expect(mismatchPrompt._tag).toBe("Session.WorkWorkflowError")
     }),
   )
 })

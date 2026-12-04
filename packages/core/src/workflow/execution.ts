@@ -1089,14 +1089,20 @@ export const make = Effect.gen(function* () {
         yield* requireAvailable(input.sessionID)
         const parent = yield* sessions.get(input.sessionID)
         yield* ProductModePolicy.assertRuntimeSupported(parent.mode)
+        const workflowBound = SessionWorkSnapshot.isWorkflowBound(parent.workContract)
+        const coordinator = SessionWorkSnapshot.coordinator(parent.workContract)
+        const selectedCoordinator =
+          parent.agent === input.agent && parent.agent === coordinator && (workflowBound || parent.agent === "meta")
         if (
           parent.mode !== "work" ||
           parent.parentID !== undefined ||
-          parent.agent !== "meta" ||
-          input.agent !== "meta" ||
+          !selectedCoordinator ||
           parent.controller?.kind !== "root"
         )
-          return yield* new InvalidError({ sessionID: parent.id, reason: "workflow_task_requires_selected_work_meta" })
+          return yield* new InvalidError({
+            sessionID: parent.id,
+            reason: "workflow_task_requires_selected_work_coordinator",
+          })
         yield* metas
           .assertOwner(parent)
           .pipe(

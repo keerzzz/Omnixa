@@ -283,7 +283,13 @@ function SessionSurfaceState(props: SessionPreviewProps & { onReset: () => void 
                   </div>
                   <SessionComposerRegion
                     controller={region}
-                    composer={<Composer model={prompt.controller} borderUnderlay />}
+                    composer={
+                      <Composer
+                        model={prompt.controller}
+                        target={{ kind: "draft", draftID: "story-session" }}
+                        borderUnderlay
+                      />
+                    }
                   />
                 </section>
                 <Show when={state.reviewOpened}>

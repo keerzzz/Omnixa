@@ -7,6 +7,7 @@ import { Tool } from "@omnixa/schema/tool"
 import { Cause, Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Types } from "effect"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import type { Agent } from "./agent.js"
+import { App } from "./app.js"
 import { CodeModeCatalog } from "./codemode/catalog.js"
 import { CodeModeTool } from "./codemode/tool.js"
 import { CompositionDigest } from "./composition/digest.js"
@@ -59,6 +60,8 @@ export interface NormalizedResult extends Tool.Result {
 }
 
 export interface Snapshot {
+  /** The same Location hook generation shapes model resolution and every deferred callback. */
+  readonly hooks?: PluginHooks.Snapshot
   /** Local identity of the immutable registry state captured by this snapshot. */
   readonly revision?: object
   readonly definitions: ReadonlyArray<ToolDefinition>
@@ -135,24 +138,17 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const hooks = yield* PluginHooks.Service
     const image = yield* Image.Service
-
-    const beforeExecute = (name: string, input: unknown, context: Tool.Context) =>
-      hooks.trigger("tool", "execute.before", {
-        tool: name,
-        sessionID: context.sessionID,
-        agent: context.agent,
-        messageID: context.messageID,
-        id: context.id,
-        input,
-      })
+    const app = yield* App.Metadata
 
     const executeTool = Effect.fn("Tool.execute")(function* (
       tool: Tool.Info,
       name: string,
       input: unknown,
       context: Tool.Context,
+      executionHooks: PluginHooks.Interface,
     ) {
       const execution = yield* execute(tool, input, context).pipe(
+        Effect.provideService(PluginHooks.Service, executionHooks),
         Effect.map((value) => ({ value })),
         Effect.catchTag("Tool.Error", (failure) => Effect.succeed({ failure })),
       )
@@ -170,7 +166,7 @@ const layer = Layer.effect(
           status: "error",
           error: execution.failure,
         }
-        yield* hooks.trigger("tool", "execute.after", afterEvent)
+        yield* executionHooks.trigger("tool", "execute.after", afterEvent)
         return yield* afterEvent.error
       }
       const afterEvent: PluginHooks.Domains["tool"]["execute.after"] = {
@@ -183,12 +179,13 @@ const layer = Layer.effect(
         },
       }
       return yield* finalizeResult(afterEvent).pipe(
-        Effect.provideService(PluginHooks.Service, hooks),
+        Effect.provideService(PluginHooks.Service, executionHooks),
         Effect.provideService(Image.Service, image),
       )
     })
 
     let catalog: { data: Data; names: string; value: CodeModeCatalog.Inventory } | undefined
+    let revision: { data: Data; hooks: object } | undefined
     const state = State.create<
       Data,
       Omit<Editor, "add" | "update"> & {
@@ -222,7 +219,7 @@ const layer = Layer.effect(
           const id = effectiveName(tool)
           const registered = { ...tool, id, producer, options: tool.options && { ...tool.options } }
           if (producer === undefined) delete registered.producer
-          editor.tools.set(id, registered)
+          editor.tools.set(id, sealTool(registered))
         },
         update: (id, update, producer) => {
           const current = editor.tools.get(id)
@@ -247,7 +244,7 @@ const layer = Layer.effect(
                   revision: CompositionDigest.computeDigest({ base: current.producer, update: producer }),
                 })
           if (tool.producer === undefined) delete tool.producer
-          editor.tools.set(id, tool)
+          editor.tools.set(id, sealTool(tool))
         },
         remove: (id) => {
           editor.tools.delete(id)
@@ -280,8 +277,28 @@ const layer = Layer.effect(
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
       snapshot: Effect.fn("Tool.snapshot")((permissions, includeRegistered) =>
-        Effect.sync(() => {
+        Effect.map(hooks.snapshot(), (capturedHooks) => {
           const data = state.get()
+          if (revision?.data !== data || revision.hooks !== capturedHooks.revision)
+            revision = { data, hooks: capturedHooks.revision }
+          const beforeExecute = (name: string, input: unknown, context: Tool.Context) =>
+            capturedHooks.hooks.trigger("tool", "execute.before", {
+              tool: name,
+              sessionID: context.sessionID,
+              agent: context.agent,
+              messageID: context.messageID,
+              id: context.id,
+              input,
+            })
+          const captureProducer = (producer?: Producer) => {
+            // An identified hook cannot prove an unidentified base, or another unidentified hook.
+            if (!capturedHooks.complete || producer === undefined) return undefined
+            if (capturedHooks.producer === undefined) return producer
+            return new Producer({
+              id: producer.id,
+              revision: CompositionDigest.computeDigest({ base: producer, hooks: capturedHooks.producer }),
+            })
+          }
           const active = new Map<string, Tool.Info & { readonly producer?: Producer }>()
           const rules = permissions ?? []
           for (const [name, tool] of data.tools) {
@@ -297,7 +314,7 @@ const layer = Layer.effect(
           const createCodeModeTool = (fatal?: Ref.Ref<Cause.Cause<Tool.Error> | undefined>) =>
             CodeModeTool.create(codeModeInventory, (name, tool, input, context) =>
               beforeExecute(name, input, context).pipe(
-                Effect.flatMap((event) => executeTool(tool, name, event.input, context)),
+                Effect.flatMap((event) => executeTool(tool, name, event.input, context, capturedHooks.hooks)),
                 Effect.catchCause((cause) => {
                   const fatalCause =
                     Cause.hasDies(cause) || (Cause.hasInterrupts(cause) && !Cause.hasInterruptsOnly(cause))
@@ -325,7 +342,8 @@ const layer = Layer.effect(
             ...(codeModeTool ? [definition(codeModeTool)] : []),
           ])
           return {
-            revision: data,
+            revision,
+            hooks: capturedHooks,
             ...(codeModeCatalog === undefined ? {} : { codeModeCatalog }),
             definitions,
             // Separate JSON data from producer schemas and request-hook mutations. Captured
@@ -333,7 +351,15 @@ const layer = Layer.effect(
             catalog: structuredClone([
               ...definitions.map((tool) => {
                 const options = captureOptions(direct.get(tool.name)?.options)
-                const producer = direct.get(tool.name)?.producer
+                const producer = captureProducer(
+                  direct.get(tool.name)?.producer ??
+                    (tool.name === codeModeTool?.name && capturedHooks.producer !== undefined
+                      ? new Producer({
+                          id: "omnixa.tool.execute",
+                          revision: CompositionDigest.computeDigest({ host: app.version }),
+                        })
+                      : undefined),
+                )
                 return {
                   ...tool,
                   placement: "direct" as const,
@@ -344,6 +370,7 @@ const layer = Layer.effect(
               ...(codeModeEnabled
                 ? Array.from(codeModeTools.values()).map((tool) => {
                     const options = captureOptions(tool.options)
+                    const producer = captureProducer(tool.producer)
                     const namespaceMetadata = (
                       tool.options?.namespace === undefined
                         ? normalizedName(tool)
@@ -360,7 +387,7 @@ const layer = Layer.effect(
                       ...definition(tool),
                       placement: "codemode" as const,
                       ...(options === undefined ? {} : { options }),
-                      ...(tool.producer === undefined ? {} : { producer: tool.producer }),
+                      ...(producer === undefined ? {} : { producer }),
                       // An empty capture freezes an unregistered namespace; historical omission
                       // cannot silently adopt its current discovery metadata during restoration.
                       ...(namespaceMetadata.length === 0 && tool.options?.namespace === undefined
@@ -396,7 +423,7 @@ const layer = Layer.effect(
                     // Each invocation owns its cause, including concurrent uses of one snapshot.
                     const fatal = yield* Ref.make<Cause.Cause<Tool.Error> | undefined>(undefined)
                     const result = yield* Effect.exit(
-                      restore(executeTool(createCodeModeTool(fatal), name, event.input, context)),
+                      restore(executeTool(createCodeModeTool(fatal), name, event.input, context, capturedHooks.hooks)),
                     )
                     const cause = yield* Ref.get(fatal)
                     if (cause !== undefined) return yield* Effect.failCause(cause)
@@ -404,17 +431,26 @@ const layer = Layer.effect(
                   }),
                 )
               const tool = direct.get(name)
-              if (tool) return yield* executeTool(tool, name, event.input, context)
+              if (tool) return yield* executeTool(tool, name, event.input, context, capturedHooks.hooks)
               return yield* new Tool.Error({
                 message: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
               })
-            }),
+            }, PluginHooks.withSnapshot(capturedHooks)),
           }
         }),
       ),
     })
   }),
 )
+
+// Readers and captured executors share immutable records. A transform's retained draft cannot rewrite them later.
+function sealTool(tool: Tool.Info & { readonly id: string; readonly producer?: Producer }) {
+  return Object.freeze({
+    ...tool,
+    ...(tool.options === undefined ? {} : { options: Object.freeze({ ...tool.options }) }),
+    ...(tool.producer === undefined ? {} : { producer: Object.freeze(new Producer(tool.producer)) }),
+  })
+}
 
 const whollyDisabled = (action: string, rules: Permission.Ruleset) => {
   const rule = rules.findLast((rule) => Wildcard.match(action, rule.action))
@@ -475,5 +511,5 @@ function namespaceError(name: string) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, Image.node],
+  deps: [PluginHooks.node, Image.node, App.node],
 })

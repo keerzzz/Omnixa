@@ -1,6 +1,10 @@
 import { Extension, type Definition } from "./sdk"
 import panelLauncher from "./panel-launcher"
 import panelLauncherRenderer from "./panel-launcher/renderer"
+import composerAttachments from "./composer-attachments"
+import composerAttachmentsRenderer from "./composer-attachments/renderer"
+import composerModel from "./composer-model"
+import composerModelRenderer from "./composer-model/renderer"
 import context from "./context"
 import sessionManagement from "./session-management"
 import sessionManagementRenderer from "./session-management/renderer"
@@ -39,6 +43,18 @@ import wsl from "./wsl"
 import wslRenderer from "./wsl/renderer"
 import microsoftOffice from "./microsoft-office"
 import microsoftOfficeRenderer from "./microsoft-office/renderer"
+import toolResults from "./tool-results"
+import toolResultsRenderer from "./tool-results/renderer"
+import workWorkbench from "./work-workbench"
+import workWorkbenchRenderer from "./work-workbench/renderer"
+import assistantNotebook from "./assistant-notebook"
+import assistantNotebookRenderer from "./assistant-notebook/renderer"
+import sessionNavigation from "./session-navigation"
+import sessionNavigationRenderer from "./session-navigation/renderer"
+import assetPrompts from "./asset-prompts"
+import assetPromptsRenderer from "./asset-prompts/renderer"
+import assetSkills from "./asset-skills"
+import assetSkillsRenderer from "./asset-skills/renderer"
 
 // The window renders once every built-in is active, so the small renderer entries load with the app, like the
 // features they replaced. Heavy UI stays behind `lazy()` inside them.
@@ -52,6 +68,8 @@ const eager = (setup: Awaited<ReturnType<NonNullable<Definition["renderer"]>>>["
 export const builtins = Extension.compose(
   { ...panelLauncher, renderer: eager(panelLauncherRenderer) },
   { ...sessionManagement, renderer: eager(sessionManagementRenderer) },
+  { ...composerAttachments, renderer: eager(composerAttachmentsRenderer) },
+  { ...composerModel, renderer: eager(composerModelRenderer) },
   { ...context, renderer: eager(contextRenderer) },
   { ...skillProposals, renderer: eager(skillProposalsRenderer) },
   { ...assistantCitations, renderer: eager(assistantCitationsRenderer) },
@@ -70,4 +88,10 @@ export const builtins = Extension.compose(
   { ...ssh, renderer: eager(sshRenderer) },
   { ...wsl, renderer: eager(wslRenderer) },
   { ...microsoftOffice, renderer: eager(microsoftOfficeRenderer) },
+  { ...toolResults, renderer: eager(toolResultsRenderer) },
+  { ...workWorkbench, renderer: eager(workWorkbenchRenderer) },
+  { ...assistantNotebook, renderer: eager(assistantNotebookRenderer) },
+  { ...sessionNavigation, renderer: eager(sessionNavigationRenderer) },
+  { ...assetPrompts, renderer: eager(assetPromptsRenderer) },
+  { ...assetSkills, renderer: eager(assetSkillsRenderer) },
 )

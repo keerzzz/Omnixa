@@ -39,6 +39,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { ID, RuntimeInfo } from "./model.js"
 import { Provider } from "./provider.js"
 import { State } from "./state.js"
+import { PluginHooks } from "./plugin/hooks.js"
+import { packageFor } from "./composition/provider-sdk-source.js"
 
 type SDK = any
 type UserContent = Extract<LanguageModelV3Message, { role: "user" }>["content"]
@@ -262,10 +264,8 @@ export class Service extends Context.Service<Service, Interface>()("@omnixa/AISD
 export const locationLayer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    let sdkHooks: ((event: SDKEvent) => Effect.Effect<void> | void)[] = []
-    let languageHooks: ((event: LanguageEvent) => Effect.Effect<void> | void)[] = []
-    const languages = new Map<string, LanguageModelV3>()
-    const sdks = new Map<string, SDK>()
+    const hooks = yield* PluginHooks.Service
+    const generations = new WeakMap<object, { languages: Map<string, LanguageModelV3>; sdks: Map<string, SDK> }>()
     const functionIDs = new WeakMap<object, number>()
     let nextFunctionID = 0
     const cacheKey = (input: unknown) =>
@@ -278,60 +278,48 @@ export const locationLayer = Layer.effect(
         return `function:${id}`
       }) ?? ""
 
-    const register = <Event>(
-      hooks: () => ((event: Event) => Effect.Effect<void> | void)[],
-      update: (hooks: ((event: Event) => Effect.Effect<void> | void)[]) => void,
-    ) =>
-      Effect.fn("AISDK.hook")(function* (callback: (event: Event) => Effect.Effect<void> | void) {
-        const scope = yield* Scope.Scope
-        let active = true
-        update([...hooks(), callback])
-        const dispose = Effect.sync(() => {
-          if (!active) return
-          active = false
-          update(hooks().filter((item) => item !== callback))
-        })
-        yield* Scope.addFinalizer(scope, dispose)
-        return { dispose }
-      })
-
-    const run = Effect.fnUntraced(function* <Event>(
-      hooks: readonly ((event: Event) => Effect.Effect<void> | void)[],
-      event: Event,
-    ) {
-      for (const hook of hooks) {
-        const result = hook(event)
-        if (Effect.isEffect(result)) yield* result
-      }
-      return event
-    })
-
     const service = Service.of({
       hook: {
-        sdk: register(
-          () => sdkHooks,
-          (next) => (sdkHooks = next),
-        ),
-        language: register(
-          () => languageHooks,
-          (next) => (languageHooks = next),
-        ),
+        sdk: (callback) =>
+          hooks.register("aisdk", "sdk", (event) =>
+            Effect.suspend(() => {
+              const result = callback(event)
+              return Effect.isEffect(result) ? result : Effect.void
+            }),
+          ),
+        language: (callback) =>
+          hooks.register("aisdk", "language", (event) =>
+            Effect.suspend(() => {
+              const result = callback(event)
+              return Effect.isEffect(result) ? result : Effect.void
+            }),
+          ),
       },
-      runSDK: (event) => run(sdkHooks, event),
-      runLanguage: (event) => run(languageHooks, event),
+      runSDK: (event) => hooks.trigger("aisdk", "sdk", event).pipe(Effect.as(event)),
+      runLanguage: (event) => hooks.trigger("aisdk", "language", event).pipe(Effect.as(event)),
       language: Effect.fn("AISDK.language")(function* (model) {
+        const captured = yield* hooks.snapshot()
+        const packageName = Provider.packageName(model.package) ?? model.package ?? ""
+        const sdkSource = yield* packageFor(model, packageName)
+        const sourceIdentity = sdkSource === packageName ? undefined : sdkSource
+        const cache = generations.get(captured.revision) ?? {
+          languages: new Map<string, LanguageModelV3>(),
+          sdks: new Map<string, SDK>(),
+        }
+        generations.set(captured.revision, cache)
         const key = cacheKey({
           providerID: model.providerID,
           canonical: model.canonical,
           id: model.id,
           modelID: model.modelID,
           package: model.package,
+          sdkSource: sourceIdentity,
           settings: model.settings,
           headers: model.headers,
           body: model.body,
           limit: model.limit,
         })
-        const existing = languages.get(key)
+        const existing = cache.languages.get(key)
         if (existing) return existing
         if (!Provider.isAISDK(model.package))
           return yield* new InitError({
@@ -339,30 +327,34 @@ export const locationLayer = Layer.effect(
             cause: new Error(`Unsupported package ${model.package}`),
           })
 
-        const packageName = Provider.packageName(model.package)
         const options = prepareOptions(model, packageName)
         const sdkKey = cacheKey({
           providerID: model.providerID,
           canonical: model.canonical,
           package: packageName,
+          sdkSource: sourceIdentity,
           settings: model.settings,
           headers: model.headers,
           body: model.body,
         })
         const sdk =
-          sdks.get(sdkKey) ??
-          (yield* service.runSDK({ model, package: packageName, options }).pipe(initError(model.providerID))).sdk
+          cache.sdks.get(sdkKey) ??
+          (yield* captured.hooks
+            .trigger("aisdk", "sdk", { model, package: packageName, options })
+            .pipe(initError(model.providerID))).sdk
         if (!sdk)
           return yield* new InitError({
             providerID: model.providerID,
             cause: new Error("No AISDK provider plugin returned an SDK"),
           })
-        sdks.set(sdkKey, sdk)
-        const result = yield* service.runLanguage({ model, sdk, options }).pipe(initError(model.providerID))
+        cache.sdks.set(sdkKey, sdk)
+        const result = yield* captured.hooks
+          .trigger("aisdk", "language", { model, sdk, options })
+          .pipe(initError(model.providerID))
         const language = yield* Effect.sync(() => result.language ?? sdk.languageModel(model.modelID ?? model.id)).pipe(
           initError(model.providerID),
         )
-        languages.set(key, language)
+        cache.languages.set(key, language)
         return language
       }),
       model: Effect.fn("AISDK.model")(function* (model) {
@@ -1087,4 +1079,4 @@ function providerErrorMessage(error: APICallError) {
   return error.message.trim() !== "" ? error.message : (message ?? (code === undefined ? prefix : `${prefix}: ${code}`))
 }
 
-export const node = makeLocationNode({ service: Service, layer: locationLayer, deps: [] })
+export const node = makeLocationNode({ service: Service, layer: locationLayer, deps: [PluginHooks.node] })

@@ -263,10 +263,13 @@ const validateWorkWorkflow = Effect.fn("SessionPrompt.validateWorkWorkflow")(fun
   runsOpt: Option.Option<WorkflowRun.Interface>,
   dbOpt: Option.Option<Database.Interface>,
 ) {
-  if (session.mode !== "work" || session.agent !== "meta" || session.controller?.kind !== "root") {
+  const workflowBound = SessionWorkSnapshot.isWorkflowBound(session.workContract)
+  const coordinator = SessionWorkSnapshot.coordinator(session.workContract)
+  const selectedCoordinator = workflowBound ? session.agent === coordinator : session.agent === "meta"
+  if (session.mode !== "work" || !selectedCoordinator || session.controller?.kind !== "root") {
     return yield* new WorkWorkflowError({
       field: "workWorkflow",
-      reason: "workWorkflow requires a root Work session running on agent 'meta'",
+      reason: `workWorkflow requires the selected Work coordinator '${workflowBound ? coordinator : "meta"}'`,
     })
   }
   if (request.kind === "run") {

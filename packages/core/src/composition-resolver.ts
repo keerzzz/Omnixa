@@ -25,14 +25,31 @@ import { SERVER_NAME_PATTERN } from "./tool/mcp-registration"
 import { WorkflowAsset } from "./workflow-asset"
 import { Model } from "./model.js"
 import { ModelGroup } from "./model-group.js"
+import { capture } from "./composition/provider-sdk-source.js"
 
 export interface Interface {
-  readonly resolve: (input: Composition.CompositionInput) => Effect.Effect<Composition.Plan>
-  readonly freeze: (input: Composition.FreezeInput) => Effect.Effect<Composition.SnapshotV2, Composition.ResolveError>
+  readonly resolve: (input: Composition.CompositionInput) => Effect.Effect<Composition.Plan, Composition.ResolveError>
+  readonly freeze: (
+    input: Composition.FreezeInput,
+    options?: { readonly managed?: boolean; readonly model?: Model.Selection },
+  ) => Effect.Effect<Composition.SnapshotV2, Composition.ResolveError>
   readonly checkHealth: (profilePath: string) => Effect.Effect<Composition.Health, CustomProfile.NotFoundError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/CompositionResolver") {}
+
+/** Canonical frozen input for adopting one saved Agent as a Coding root. */
+export function agentAdoptionInput(input: { readonly root: Composition.AssetRoot; readonly model?: Model.Selection }) {
+  return new Composition.TemporaryInput({
+    source: "temporary",
+    root: input.root,
+    model: input.model,
+    agents: [],
+    bindings: { orchestrator: new Composition.Binding({ prompts: [], skills: [], commands: [] }) },
+    presentation: "native",
+    requestedCapabilities: [],
+  })
+}
 
 export const layer = Layer.effect(
   Service,
@@ -50,6 +67,7 @@ export const layer = Layer.effect(
     const location = yield* Location.Service
     const app = yield* App.Metadata
     const groups = yield* ModelGroup.Service
+    const models = yield* Model.Service
 
     const resolveInternal = Effect.fn("CompositionResolver.resolveInternal")(function* (
       input: Composition.CompositionInput,
@@ -816,6 +834,12 @@ export const layer = Layer.effect(
         declaredRoot.revision === undefined
           ? new Composition.TemporaryInput({ ...input, root: resolvedRoot })
           : input
+      const selectedOrchestrator =
+        frozenOrchestrator === undefined
+          ? undefined
+          : input.model === undefined
+            ? frozenOrchestrator
+            : Agent.Info.make({ ...frozenOrchestrator, model: input.model })
       const plan = new Composition.Plan({
         version:
           declaredRoot !== undefined ||
@@ -828,7 +852,7 @@ export const layer = Layer.effect(
         digest: CompositionDigest.computeCompositionDigest(normalizedInput),
         valid,
         input: normalizedInput,
-        ...(frozenOrchestrator === undefined ? {} : { orchestrator: frozenOrchestrator }),
+        ...(selectedOrchestrator === undefined ? {} : { orchestrator: selectedOrchestrator }),
         ...(agents[0] === undefined ? {} : { agent: agents[0] }),
         agents,
         ...(workflowInfo === undefined ? {} : { workflow: workflowInfo }),
@@ -864,7 +888,7 @@ export const layer = Layer.effect(
         snapshot,
         bindings,
         executors,
-        orchestrator: frozenOrchestrator,
+        orchestrator: selectedOrchestrator,
         root: resolvedRoot,
         prompts: Array.from(prompts.values(), (prompt) => prompt.data),
         skills: Array.from(frozenSkills.values()),
@@ -874,11 +898,161 @@ export const layer = Layer.effect(
       }
     })
 
+    const snapshotData = Effect.fn("CompositionResolver.snapshotData")(function* (
+      resolved: Effect.Success<ReturnType<typeof resolveInternal>>,
+      managed = false,
+      explicitModel?: Model.Selection,
+    ) {
+      const tools = CompositionDigest.captureTools(
+        resolved.snapshot.catalog,
+        location.workspaceID ? String(location.directory) + "#" + location.workspaceID : String(location.directory),
+        app.version,
+      )
+      const audit = resolved.plan.mcp.effective.flatMap((entry) =>
+        entry.tools.map(
+          (canonicalName) =>
+            new Composition.SnapshotMcpTool({ canonicalName, serverName: entry.serverName, ref: entry.ref }),
+        ),
+      )
+      if (
+        !Composition.mcpAuditMatchesCatalog({
+          catalog: tools.catalog,
+          auditToolNames: audit.map((tool) => tool.canonicalName),
+        }).matches
+      )
+        return yield* new Composition.ResolveError({
+          code: "mcp_catalog_mismatch",
+          message: "Ready MCP connection facts do not match the captured tool catalog",
+        })
+      const normalizedExplicitModel =
+        explicitModel !== undefined && !Model.Selection.isGroup(explicitModel) && explicitModel.variant === "default"
+          ? Model.Ref.make({ providerID: explicitModel.providerID, id: explicitModel.id })
+          : explicitModel
+      const rootModel = managed
+        ? (resolved.orchestrator?.model ?? normalizedExplicitModel ?? (yield* models.selection()))
+        : resolved.orchestrator?.model
+      const orchestrator =
+        !managed || resolved.orchestrator === undefined
+          ? resolved.orchestrator
+          : Agent.Info.make({ ...resolved.orchestrator, model: rootModel })
+      const groupBehavior =
+        rootModel !== undefined && Model.Selection.isGroup(rootModel)
+          ? yield* groups
+              .behavior(rootModel.groupID)
+              .pipe(
+                Effect.mapError(
+                  (error) => new Composition.ResolveError({ code: "root_group_unavailable", message: error.message }),
+                ),
+              )
+          : undefined
+      const executors = yield* Effect.forEach(resolved.executors, (executor) => {
+        const selected = executor.info.model
+        if (selected === undefined || !Model.Selection.isGroup(selected)) return Effect.succeed(executor)
+        return groups.behavior(selected.groupID).pipe(
+          Effect.map((groupBehavior) => new Composition.SnapshotExecutorData({ ...executor, groupBehavior })),
+          Effect.mapError(
+            (error) => new Composition.ResolveError({ code: "executor_group_unavailable", message: error.message }),
+          ),
+        )
+      })
+      const sdkSelections = [
+        ...(rootModel === undefined ? [] : [{ selection: rootModel, groupBehavior }]),
+        ...executors.flatMap((executor) =>
+          executor.info.model === undefined
+            ? []
+            : [{ selection: executor.info.model, groupBehavior: executor.groupBehavior }],
+        ),
+      ]
+      const sdkRefs = sdkSelections
+        .flatMap(({ selection, groupBehavior }) =>
+          Model.Selection.isGroup(selection)
+            ? (groupBehavior?.members ?? []).map((member) => ({
+                providerID: member.providerID,
+                id: member.id,
+                variant: member.variant,
+              }))
+            : [selection],
+        )
+        .filter(
+          (ref, index, refs) =>
+            refs.findIndex(
+              (other) => other.providerID === ref.providerID && other.id === ref.id && other.variant === ref.variant,
+            ) === index,
+        )
+      const sdkSources = managed
+        ? (yield* Effect.forEach(sdkRefs, (ref) =>
+            Effect.gen(function* () {
+              const candidateModel = yield* models.get(ref.providerID, ref.id)
+              if (candidateModel === undefined) return undefined
+              return yield* capture(
+                candidateModel,
+                Model.Ref.make({
+                  providerID: ref.providerID,
+                  id: ref.id,
+                  ...(ref.variant === undefined ? {} : { variant: ref.variant }),
+                }),
+              ).pipe(
+                Effect.mapError(
+                  (error) =>
+                    new Composition.ResolveError({
+                      code: "provider_sdk_source_unproven",
+                      message: error.message,
+                      diagnostics: [
+                        new Composition.Diagnostic({
+                          severity: "blocking",
+                          code: "provider_sdk_source_unproven",
+                          message: error.message,
+                        }),
+                      ],
+                    }),
+                ),
+              )
+            }),
+          )).flatMap((source) => source ?? [])
+        : undefined
+      return new Composition.SnapshotDataV2({
+        sourceLocation: Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
+        ...(resolved.root === undefined ? {} : { root: resolved.root }),
+        agents: resolved.plan.agents ?? [],
+        orchestrator,
+        groupBehavior,
+        executors,
+        bindings: resolved.bindings,
+        workflow: resolved.plan.workflow,
+        maxConcurrency: resolved.plan.costPreview?.maxConcurrency ?? 1,
+        commands: resolved.plan.commands,
+        instructions: resolved.plan.instructions,
+        prompts: resolved.prompts,
+        skills: resolved.skills,
+        tools,
+        ...(sdkSources === undefined ? {} : { sdkSources }),
+        mcp: new Composition.SnapshotMcpInfo({
+          bindings: resolved.plan.mcp.effective.map((entry) => {
+            const binding = resolved.declaredMcp.find((candidate) => candidate.serverName === entry.serverName)
+            return new Composition.SnapshotMcpBinding({
+              serverName: entry.serverName,
+              ref: entry.ref,
+              ...(entry.credentialRef === undefined ? {} : { credentialRef: entry.credentialRef }),
+              ...(binding === undefined ? {} : { transportFingerprint: McpConnection.transportFingerprint(binding) }),
+            })
+          }),
+          tools: audit,
+        }),
+      })
+    })
+
     return Service.of({
       resolve: Effect.fn("CompositionResolver.resolve")(function* (input) {
-        return (yield* resolveInternal(input)).plan
+        const resolved = yield* resolveInternal(input)
+        if (!resolved.plan.valid || resolved.orchestrator === undefined) return resolved.plan
+        const data = yield* snapshotData(resolved, true)
+        if (data.orchestrator?.model === undefined) return resolved.plan
+        return new Composition.Plan({
+          ...resolved.plan,
+          executionDigest: CompositionDigest.computeExecutionDigest(data),
+        })
       }),
-      freeze: Effect.fn("CompositionResolver.freeze")(function* (input) {
+      freeze: Effect.fn("CompositionResolver.freeze")(function* (input, options) {
         if (
           input.input.source === "temporary" &&
           input.input.root?.source === "builtin" &&
@@ -900,78 +1074,7 @@ export const layer = Layer.effect(
             code: "orchestrator_unavailable",
             message: "Custom composition requires a frozen root agent",
           })
-        const tools = CompositionDigest.captureTools(
-          resolved.snapshot.catalog,
-          location.workspaceID ? `${location.directory}#${location.workspaceID}` : String(location.directory),
-          app.version,
-        )
-        const audit = resolved.plan.mcp.effective.flatMap((entry) =>
-          entry.tools.map(
-            (canonicalName) =>
-              new Composition.SnapshotMcpTool({ canonicalName, serverName: entry.serverName, ref: entry.ref }),
-          ),
-        )
-        if (
-          !Composition.mcpAuditMatchesCatalog({
-            catalog: tools.catalog,
-            auditToolNames: audit.map((tool) => tool.canonicalName),
-          }).matches
-        )
-          return yield* new Composition.ResolveError({
-            code: "mcp_catalog_mismatch",
-            message: "Ready MCP connection facts do not match the captured tool catalog",
-          })
-        const rootModel = resolved.orchestrator.model
-        const groupBehavior =
-          rootModel !== undefined && Model.Selection.isGroup(rootModel)
-            ? yield* groups
-                .behavior(rootModel.groupID)
-                .pipe(
-                  Effect.mapError(
-                    (error) => new Composition.ResolveError({ code: "root_group_unavailable", message: error.message }),
-                  ),
-                )
-            : undefined
-        const executors = yield* Effect.forEach(resolved.executors, (executor) => {
-          const selected = executor.info.model
-          if (selected === undefined || !Model.Selection.isGroup(selected)) return Effect.succeed(executor)
-          return groups.behavior(selected.groupID).pipe(
-            Effect.map((groupBehavior) => new Composition.SnapshotExecutorData({ ...executor, groupBehavior })),
-            Effect.mapError(
-              (error) => new Composition.ResolveError({ code: "executor_group_unavailable", message: error.message }),
-            ),
-          )
-        })
-        // New freezes use the complete scoped shape even for a single agent.
-        // V1 remains a historical read contract and lacks executor configuration.
-        const data = new Composition.SnapshotDataV2({
-          sourceLocation: Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
-          ...(resolved.root === undefined ? {} : { root: resolved.root }),
-          agents: resolved.plan.agents ?? [],
-          orchestrator: resolved.orchestrator,
-          groupBehavior,
-          executors,
-          bindings: resolved.bindings,
-          workflow: resolved.plan.workflow,
-          maxConcurrency: resolved.plan.costPreview?.maxConcurrency ?? 1,
-          commands: resolved.plan.commands,
-          instructions: resolved.plan.instructions,
-          prompts: resolved.prompts,
-          skills: resolved.skills,
-          tools,
-          mcp: new Composition.SnapshotMcpInfo({
-            bindings: resolved.plan.mcp.effective.map((entry) => {
-              const binding = resolved.declaredMcp.find((candidate) => candidate.serverName === entry.serverName)
-              return new Composition.SnapshotMcpBinding({
-                serverName: entry.serverName,
-                ref: entry.ref,
-                ...(entry.credentialRef === undefined ? {} : { credentialRef: entry.credentialRef }),
-                ...(binding === undefined ? {} : { transportFingerprint: McpConnection.transportFingerprint(binding) }),
-              })
-            }),
-            tools: audit,
-          }),
-        })
+        const data = yield* snapshotData(resolved, options?.managed, options?.model)
         return new Composition.SnapshotV2({
           version: 2,
           digest: resolved.plan.digest,
@@ -1036,6 +1139,7 @@ export const node = makeLocationNode({
     Location.node,
     App.node,
     ModelGroup.node,
+    Model.node,
   ],
 })
 

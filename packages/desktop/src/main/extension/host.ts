@@ -54,7 +54,6 @@ import { getLastFocusedWindow, getMainWindows, onMainWindow } from "../windows"
 import { ExtensionError } from "./error"
 import { createLifecycle, type ErrorLog, type Instance, type Revision } from "./lifecycle"
 import { createManager } from "./manager"
-import { evaluateMain } from "./module"
 import { getStore } from "../storage/store"
 import { createStorage, namespace } from "./storage"
 import { createEmbeds } from "./embeds"
@@ -129,6 +128,7 @@ export function createHost(input: {
     input.db,
     (id) => id.startsWith("omnixa") || definitions.some((definition) => definition.id === id),
     definitions,
+    { packaged: app.isPackaged },
   )
 
   const embeds = createEmbeds()
@@ -292,18 +292,11 @@ export function createHost(input: {
         )
     }
 
-    const manifest = manager.installed().find((item) => item.id === id)?.manifest
-    const entry = manifest?.main
+    const entry = manager.loadMain(id)
 
-    if (!manifest || !entry) return undefined
+    if (!entry) return undefined
 
-    return () => {
-      const source = manager.file(id, entry)
-
-      if (!source) return Promise.reject(new ExtensionError("invalidManifest"))
-
-      return evaluateMain(source.toString("utf8"), manifest.imports.main ?? []).then((loaded) => prepare(id, loaded))
-    }
+    return () => entry().then((loaded) => prepare(id, loaded))
   }
 
   const resolveMessages = async (catalog?: Catalog): Promise<Messages> => {
@@ -540,15 +533,7 @@ export function createHost(input: {
       ...revision(reloads.get(definition.id)?.toString()),
       ...failure(lifecycle.failure(definition.id)),
     })),
-    ...manager.installed().map((item) => ({
-      id: item.id,
-      name: item.manifest?.name ?? item.id,
-      version: item.manifest?.version ?? "",
-      builtin: false,
-      enabled: item.enabled,
-      ...revision(item.revision),
-      ...failure(item.manifest ? lifecycle.failure(item.id) : "invalidManifest"),
-    })),
+    ...manager.listInstalled((id) => lifecycle.failure(id)),
   ]
 
   const wire = (win: BrowserWindow) => {
@@ -690,6 +675,7 @@ export function createHost(input: {
       await lifecycle.reload(id)
       changed()
     },
+    preview: (source: Uint8Array) => manager.preview(source),
     async install(source: Uint8Array | string) {
       const manifest = await manager.install(source)
       lifecycle.forget(manifest.id)
@@ -709,16 +695,7 @@ export function createHost(input: {
       })
       changed()
     },
-    source(id: string) {
-      const manifest = manager.installed().find((item) => item.id === id)?.manifest
-
-      if (!manifest) throw new ExtensionError("notFound")
-      const file = manager.file(id, manifest.renderer)
-
-      if (!file) throw new ExtensionError("notFound")
-
-      return file.toString("utf8")
-    },
+    source: (id: string) => manager.source(id),
     /** Disposes every main extension but one a restart handoff keeps; quitting awaits their async cleanups. */
     async dispose() {
       status.disposed = true

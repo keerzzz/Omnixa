@@ -68,6 +68,11 @@ export const PendingTaskStart = Schema.Struct({
   createdSessionID: Schema.optional(Schema.String),
   composition: Schema.optional(Composition.CompositionInput),
   expectedPlanDigest: Schema.optional(Composition.Digest),
+  /**
+   * The Server-issued confirmation token for the plan this start adopts, kept as the opaque string the Server
+   * signed. Storing the token rather than the grant class keeps the persisted pending attempt a plain value.
+   */
+  adoptionToken: Schema.optional(Schema.String),
   model: Schema.optional(Model.Selection),
 })
 export type PendingTaskStart = typeof PendingTaskStart.Type

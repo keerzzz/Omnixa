@@ -24,6 +24,8 @@ import { Composition } from "@omnixa/schema/composition"
 import { Location } from "@omnixa/core/location"
 import { HttpApiBuilder } from "effect/http-api"
 import { Effect, Schema } from "effect"
+import { Hash } from "@omnixa/util/hash"
+import { AdoptionGrant } from "../adoption-grant"
 import { Api } from "../api"
 import { locationRefForRoute } from "../middleware/workspace-routing"
 import { missingSession } from "./session-error"
@@ -72,6 +74,35 @@ export const CustomCompositionHandler = HttpApiBuilder.group(Api, "custom-compos
         )
         return yield* Plugin.awaitActivation.pipe(Effect.andThen(effect), Effect.provideContext(context))
       })
+    const createCustom = (
+      payload: Composition.StartInput | Composition.AdoptInput,
+      location: Location.Ref,
+      verify?: (planDigest: Composition.Digest, executionDigest: Composition.Digest) => string | undefined,
+      confirmationDigest?: Composition.Digest,
+    ) =>
+      sessions
+        .createCustom({
+          id: payload.sessionID === undefined ? undefined : Session.ID.make(payload.sessionID),
+          location,
+          composition: payload.composition,
+          expectedPlanDigest: payload.expectedPlanDigest,
+          ...(verify === undefined ? {} : { adoption: { verify, confirmationDigest } }),
+          title: payload.title,
+          model: payload.model,
+          executorPreference: payload.executorPreference,
+        })
+        .pipe(
+          Effect.catchTags(lifecycleErrorHandlers),
+          Effect.catchTag(
+            "FileSystem.DirectoryNotFoundError",
+            (error) =>
+              new InvalidRequestError({ field: "directory", message: `Directory not found: ${error.directory}` }),
+          ),
+          Effect.catchTag(
+            "Session.NotFoundError",
+            () => new InvalidRequestError({ message: "Custom session parent is unavailable" }),
+          ),
+        )
 
     return handlers
       .handle("custom-composition.plan", ({ payload }) =>
@@ -83,7 +114,37 @@ export const CustomCompositionHandler = HttpApiBuilder.group(Api, "custom-compos
                 message: ProductModePolicy.CUSTOM_MODE_DISABLED_MESSAGE,
               })
             const resolver = yield* CompositionResolver.Service
-            return yield* resolver.resolve(payload)
+            const plan = yield* resolver.resolve(payload).pipe(
+              Effect.catchTag(
+                "Composition.ResolveError",
+                (error) =>
+                  new CompositionResolveError({
+                    code: error.code,
+                    message: error.message,
+                    diagnostics: error.diagnostics,
+                  }),
+              ),
+            )
+            const route = yield* WorkspaceRouteContext
+
+            // A managed adoption starts from a confirmation this Server issued for this target and this plan. The
+            // token is opaque to the client; only this Server can mint or verify it.
+            if (!plan.valid || plan.executionDigest === undefined) return plan
+
+            const secret = yield* AdoptionGrant.Secret
+
+            // Without a per-router secret there is nothing to sign with, so no managed confirmation is issued.
+            if (secret === undefined) return plan
+
+            return new Composition.Plan({
+              ...plan,
+              adoption: AdoptionGrant.issue({
+                secret,
+                location: locationRefForRoute(route),
+                planDigest: plan.digest,
+                executionDigest: plan.executionDigest,
+              }),
+            })
           }),
         ),
       )
@@ -91,28 +152,39 @@ export const CustomCompositionHandler = HttpApiBuilder.group(Api, "custom-compos
         atLocation(
           Effect.gen(function* () {
             const route = yield* WorkspaceRouteContext
-            return yield* sessions
-              .createCustom({
-                id: payload.sessionID === undefined ? undefined : Session.ID.make(payload.sessionID),
-                location: locationRefForRoute(route),
-                composition: payload.composition,
-                expectedPlanDigest: payload.expectedPlanDigest,
-                title: payload.title,
-                model: payload.model,
-                executorPreference: payload.executorPreference,
+            return yield* createCustom(payload, locationRefForRoute(route))
+          }),
+        ),
+      )
+      .handle("custom-composition.adopt", ({ payload }) =>
+        atLocation(
+          Effect.gen(function* () {
+            const route = yield* WorkspaceRouteContext
+            const location = locationRefForRoute(route)
+            const secret = yield* AdoptionGrant.Secret
+            const token = payload.adoption?.token
+            if (token !== undefined && payload.expectedPlanDigest === undefined)
+              return yield* new CompositionResolveError({
+                code: "invalid_composition_plan",
+                message: "Managed adoption requires the digest from its confirmed preview",
+                diagnostics: [
+                  {
+                    severity: "blocking",
+                    code: "expected_plan_digest_required",
+                    message: "expectedPlanDigest is required with an adoption confirmation",
+                  },
+                ],
               })
-              .pipe(
-                Effect.catchTags(lifecycleErrorHandlers),
-                Effect.catchTag(
-                  "FileSystem.DirectoryNotFoundError",
-                  (error) =>
-                    new InvalidRequestError({ field: "directory", message: `Directory not found: ${error.directory}` }),
-                ),
-                Effect.catchTag(
-                  "Session.NotFoundError",
-                  () => new InvalidRequestError({ message: "Custom session parent is unavailable" }),
-                ),
-              )
+
+            return yield* createCustom(
+              payload,
+              location,
+              (planDigest, executionDigest) =>
+                secret === undefined || token === undefined
+                  ? "adoption_confirmation_required"
+                  : AdoptionGrant.verify({ secret, token, location, planDigest, executionDigest }),
+              token === undefined ? undefined : Composition.Digest.make(Hash.sha256(token)),
+            )
           }),
         ),
       )

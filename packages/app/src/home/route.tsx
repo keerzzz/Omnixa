@@ -9,6 +9,7 @@ import type { ServerCtx } from "@/runtime/server/runtime"
 import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useWorkspaceView } from "@/runtime/extension/render"
 import type { KnowledgeShelf } from "./kb-workbench"
 import { AgentHub } from "./agent-hub"
 import { CustomComposition } from "./custom-composition"
@@ -61,6 +62,7 @@ export function Home() {
   const search = createHomeSessionSearchController(home, sessions)
   const scroll = createHomeScrollController(sessions.data.groups)
   const language = useLanguage()
+  const workbench = useWorkspaceView("work")
   const [consumers, setConsumers] = createStore({ memory: false, hub: false })
 
   const personalLocal = () => {
@@ -143,15 +145,19 @@ export function Home() {
               <CustomComposition home={home} />
             </Show>
             <Show when={home.mode.workspace() === "work"}>
-              <Suspense
-                fallback={
-                  <p role="status" class="py-3 text-[12px] text-v2-text-text-muted">
-                    {language.t("common.loading")}
-                  </p>
-                }
-              >
-                <WorkWorkbench home={home} />
-              </Suspense>
+              <workbench.Content>
+                {() => (
+                  <Suspense
+                    fallback={
+                      <p role="status" class="py-3 text-[12px] text-v2-text-text-muted">
+                        {language.t("common.loading")}
+                      </p>
+                    }
+                  >
+                    <WorkWorkbench home={home} />
+                  </Suspense>
+                )}
+              </workbench.Content>
             </Show>
             <Show
               when={home.mode.current() === "assistant"}
@@ -313,6 +319,7 @@ function AssistantLocalHome(props: {
   children: JSX.Element
 }) {
   const language = useLanguage()
+  const notebook = useWorkspaceView("notebook")
   const id = createUniqueId()
   const [tools, setTools] = createStore({ memory: false, notebook: false, knowledge: false, schedule: false })
   let knowledge: KnowledgeShelf | undefined
@@ -339,7 +346,11 @@ function AssistantLocalHome(props: {
             <div data-component="assistant-home-tools">
               <For each={assistantToolKeys}>
                 {(tool) => (
-                  <Show when={tool !== "schedule" || !props.scheduleFirst}>
+                  <Show
+                    when={
+                      (tool !== "schedule" || !props.scheduleFirst) && (tool !== "notebook" || notebook.available())
+                    }
+                  >
                     <Button
                       type="button"
                       size="small"
@@ -367,19 +378,23 @@ function AssistantLocalHome(props: {
             </div>
             <div id={`${id}-notebook`}>
               <Show when={tools.notebook}>
-                <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
-                  <NotebookWorkbench
-                    context={props.context}
-                    directory={props.directory}
-                    active
-                    onCopied={() => knowledge?.refresh()}
-                    onView={(entry) => {
-                      if (knowledge) return knowledge.view(entry)
-                      pendingEntry = entry
-                      setTools("knowledge", true)
-                    }}
-                  />
-                </Suspense>
+                <notebook.Content>
+                  {() => (
+                    <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                      <NotebookWorkbench
+                        context={props.context}
+                        directory={props.directory}
+                        active
+                        onCopied={() => knowledge?.refresh()}
+                        onView={(entry) => {
+                          if (knowledge) return knowledge.view(entry)
+                          pendingEntry = entry
+                          setTools("knowledge", true)
+                        }}
+                      />
+                    </Suspense>
+                  )}
+                </notebook.Content>
               </Show>
             </div>
             <div id={`${id}-knowledge`}>

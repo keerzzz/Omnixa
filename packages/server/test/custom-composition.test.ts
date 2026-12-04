@@ -218,20 +218,23 @@ const setup = (
         headers?: Record<string, string>
       } = {},
     ) =>
-      Effect.promise(() => {
+      Effect.gen(function* () {
         const url = new URL(route, "http://omnixa.local")
         url.searchParams.set("directory", input.directory ?? directory)
         if (input.workspace !== undefined) url.searchParams.set("workspace", input.workspace)
-        return handler(
-          new Request(url, {
-            method: input.body === undefined ? "GET" : "POST",
-            headers: {
-              "content-type": "application/json",
-              ...(input.authenticated === false ? {} : { authorization: `Basic ${btoa("omnixa:secret")}` }),
-              ...input.headers,
-            },
-            body: input.body === undefined ? undefined : JSON.stringify(input.body),
-          }),
+        const body = input.body
+        return yield* Effect.promise(() =>
+          handler(
+            new Request(url, {
+              method: body === undefined ? "GET" : "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(input.authenticated === false ? {} : { authorization: `Basic ${btoa("omnixa:secret")}` }),
+                ...input.headers,
+              },
+              body: body === undefined ? undefined : JSON.stringify(body),
+            }),
+          ),
         )
       })
     return { request, directory, other, context, location, locations, readyLocation, llm, defaultModel }

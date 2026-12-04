@@ -37,6 +37,7 @@ import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "./hooks.js"
+import type { Producer } from "./service.js"
 import type { Interface } from "../plugin.js"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 
@@ -53,7 +54,6 @@ export const make = Effect.fn("PluginHost.make")(function* (
 ) {
   const app = yield* App.Metadata
   const agents = yield* Agent.Service
-  const aisdk = yield* AISDK.Service
   const providers = yield* Provider.Service
   const models = yield* Model.Service
   const commands = yield* Command.Service
@@ -166,36 +166,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
         }),
     },
     aisdk: {
-      hook: (name, callback, options) => {
-        if (name === "sdk") {
-          return aisdk.hook.sdk((event) => {
-            if (options?.providerID !== undefined && options.providerID !== event.model.providerID) return Effect.void
-            const output = {
-              model: mutable(event.model),
-              package: event.package,
-              options: event.options,
-              sdk: event.sdk,
-            }
-            // oxlint-disable-next-line no-restricted-globals -- The generic hook callback remains a union after narrowing by hook name.
-            return Reflect.apply(callback, undefined, [output]).pipe(
-              Effect.tap(() => Effect.sync(() => (event.sdk = output.sdk))),
-            )
-          })
-        }
-        return aisdk.hook.language((event) => {
-          if (options?.providerID !== undefined && options.providerID !== event.model.providerID) return Effect.void
-          const output = {
-            model: mutable(event.model),
-            options: event.options,
-            sdk: event.sdk,
-            language: event.language,
-          }
-          // oxlint-disable-next-line no-restricted-globals -- The generic hook callback remains a union after narrowing by hook name.
-          return Reflect.apply(callback, undefined, [output]).pipe(
-            Effect.tap(() => Effect.sync(() => (event.language = output.language))),
-          )
-        })
-      },
+      hook: (name, callback, options) => hooks.register("aisdk", name, callback, options),
     },
     provider: {
       list: () => response(providers.available()),
@@ -688,7 +659,33 @@ export const make = Effect.fn("PluginHost.make")(function* (
       context: (input) => sessions.context(input.sessionID),
     },
   }
-  return context
+  return {
+    ...context,
+    forPlugin: (pluginID: string, producer?: Producer): Plugin.Context => ({
+      ...context,
+      storage: storage(kv, pluginID),
+      aisdk: {
+        hook: (name, callback, options) => hooks.register("aisdk", name, callback, options, producer),
+      },
+      permission: {
+        ...context.permission,
+        hook: (name, callback) => hooks.register("permission", name, callback, undefined, producer),
+      },
+      shell: {
+        ...context.shell,
+        hook: (name, callback) => hooks.register("shell", name, callback, undefined, producer),
+      },
+      tool: {
+        ...context.tool,
+        transform: (callback) => tools.transform(callback, producer),
+        hook: (name, callback) => hooks.register("tool", name, callback, undefined, producer),
+      },
+      session: {
+        ...context.session,
+        hook: (name, callback, options) => hooks.register("session", name, callback, options, producer),
+      },
+    }),
+  }
 })
 
 export const requirements = LayerNode.group([

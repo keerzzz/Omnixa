@@ -4,7 +4,8 @@ import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
 import { TabStorage, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useSettingsServers } from "@/settings/servers/inventory"
 import { useSearchParams } from "@solidjs/router"
-import { createEffect, createMemo, createResource, on, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, on, untrack } from "solid-js"
+import type { ComposerTarget } from "@omnixa/gui-extensions/sdk"
 import { createComposerModel } from "@/composer/model"
 import { useComposerCommands } from "@/composer/commands"
 import { createNewSessionComposerAdapter } from "./composer-adapter"
@@ -12,12 +13,11 @@ import { NewSessionView } from "./view"
 import { createNewSessionWorkspaceController } from "./workspace/controller"
 import { useNewSessionCommands } from "./commands"
 import { createDraftMcpControls } from "./mcp"
+import type { NewSessionAgentAdoption } from "./composer-adapter"
 
 function assetTargetScope(item: WorkDraftLinkedAsset) {
-  if (item.kind === "prompt" || item.kind === "skill" || item.kind === "command") {
+  if (item.kind === "prompt" || item.kind === "skill" || item.kind === "command")
     return item.target?.scope ?? "location"
-  }
-
   return "location"
 }
 
@@ -60,6 +60,7 @@ export default function NewSessionPage(props: { draftId: string }) {
   })
 
   const mcp = createDraftMcpControls({ draftID: props.draftId, worktree: workspace.selection.value })
+  const [agentAdoption, setAgentAdoption] = createSignal<NewSessionAgentAdoption>()
 
   const composer = createNewSessionComposerAdapter({
     draftID: props.draftId,
@@ -68,10 +69,20 @@ export default function NewSessionPage(props: { draftId: string }) {
     branch: workspace.bar.branch,
     submitted: workspace.selection.remember,
     mcp,
+    agentAdoption,
   })
 
   const model = createComposerModel(composer.adapter)
   useComposerCommands({ model: composer.model })
+
+  // A draft is not a Session: it carries its own id and the server and Location its Session would use, never a
+  // Session id it has not created.
+  const target = createMemo<ComposerTarget>(() => ({
+    kind: "draft",
+    draftID: props.draftId,
+    server: draftTab()?.server,
+    location: draftTab()?.location,
+  }))
 
   const project = createPromptProjectController({
     controls: composer.project,
@@ -119,6 +130,8 @@ export default function NewSessionPage(props: { draftId: string }) {
       <div class="flex-1 min-h-0 flex flex-col gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
         <NewSessionView
           composer={model}
+          target={target()}
+          onAgentAdoption={setAgentAdoption}
           project={project}
           workspace={workspace}
           mode={{
@@ -129,9 +142,8 @@ export default function NewSessionPage(props: { draftId: string }) {
           }}
           work={{
             draft: () => draftTab()?.work,
-            removeMount: (target: WorkDraftLinkedAsset) => {
+            removeMount: (target) => {
               const current = draftTab()?.work
-
               if (!search.draftId || !current) return
               const nextAssets = (current.linkedAssets ?? []).filter(
                 (item) =>
@@ -141,20 +153,19 @@ export default function NewSessionPage(props: { draftId: string }) {
                     assetTargetScope(item) === assetTargetScope(target)
                   ),
               )
-              const nextWork: WorkDraft = { ...current, linkedAssets: nextAssets }
-              tabs.updateDraft(search.draftId, { work: nextWork })
+              const next: WorkDraft = { ...current, linkedAssets: nextAssets }
+              tabs.updateDraft(search.draftId, { work: next })
             },
             clearMounts: () => {
               const current = draftTab()?.work
-
               if (!search.draftId || !current) return
-              const nextAssets =
+              const linkedAssets =
                 current.source === "workflow" && current.workflowRelativePath
                   ? (current.linkedAssets ?? []).filter(
                       (item) => item.kind === "workflow" && item.relativePath === current.workflowRelativePath,
                     )
                   : []
-              tabs.updateDraft(search.draftId, { work: { ...current, linkedAssets: nextAssets } })
+              tabs.updateDraft(search.draftId, { work: { ...current, linkedAssets } })
             },
           }}
         />

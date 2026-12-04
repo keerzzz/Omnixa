@@ -33,6 +33,7 @@ import { SessionHistory } from "./history.js"
 import { SessionGoal } from "./goal.js"
 import type { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
+import { PluginHooks } from "../plugin/hooks.js"
 import { SessionProviderContext } from "./provider-context.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
@@ -217,9 +218,10 @@ export const layer = Layer.effect(
       const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
       const model =
         (agent?.model &&
-          (yield* models
-            .resolve({ ...context.session, model: agent.model }, catalog.available)
-            .pipe(Effect.orElseSucceed(() => undefined)))) ??
+          (yield* models.resolve({ ...context.session, model: agent.model }, catalog.available).pipe(
+            PluginHooks.withSnapshot(context.tools.hooks),
+            Effect.orElseSucceed(() => undefined),
+          ))) ??
         context.model
       const ceiling = calculateCeiling(model.limit, settings.buffer)
       // An unknown window never triggers auto compaction, but the compaction request still needs a size to aim for.

@@ -190,9 +190,11 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
   }
 
   async function openCompose(draft?: ComposeDraft) {
-    if (draft && !(await confirmDraftReplacement())) return
-    if (!current()) return
+    if (draft && !(await confirmDraftReplacement())) return false
+    if (!current()) return false
     patchWorkspace(draft ? { compose: draft, activeTab: "compose" } : { activeTab: "compose" })
+
+    return true
   }
 
   const location = useLocation()
@@ -223,7 +225,11 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
     untrack(() => {
       lifetime.handoffNonce = staged.nonce
       void openCompose(staged.draft).then(() => {
-        if (current()) clearStagedComposeDraft(staged.nonce)
+        // This handoff is consumed either way, including when the workspace was destroyed while the dialog was open:
+        // `clearStagedComposeDraft` matches the nonce, so a newer handoff is never cleared. The draft itself carries
+        // the Profile path and revision, so the existing Compose controls load and preview that saved Profile; a user
+        // who keeps the old draft never sees it.
+        clearStagedComposeDraft(staged.nonce)
       })
     })
   })

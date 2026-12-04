@@ -24,6 +24,7 @@ import { Button } from "@omnixa/ui/button"
 import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useWorkspaceView } from "@/runtime/extension/render"
 import { ServerConnection } from "@/runtime/server/registry"
 import { errorMessage } from "@/shell/layout/helpers"
 import { type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
@@ -111,6 +112,18 @@ const MAX_QUESTIONS = 5
 
 function pickOption<T extends string>(options: readonly T[], value: string): T | undefined {
   return options.find((item) => item === value)
+}
+
+function InventoryOptions(props: { items: readonly ScopedInventoryItem[] }) {
+  return (
+    <For each={props.items}>
+      {(item) => (
+        <option value={item.relativePath}>
+          {item.name} ({item.relativePath})
+        </option>
+      )}
+    </For>
+  )
 }
 
 function emptyForm(): PlaybookFormState {
@@ -281,6 +294,8 @@ export function WorkWorkbench(props: { home: HomeController }) {
 function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; current: () => boolean }) {
   const language = useLanguage()
   const tabs = useTabs()
+  const promptAssets = useWorkspaceView("prompt-assets")
+  const skillAssets = useWorkspaceView("skill-assets")
 
   const lifetime = {
     active: true,
@@ -354,6 +369,9 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
 
   const isCurrentLoad = (generation: number, signal: AbortSignal) =>
     lifetime.active && props.current() && generation === lifetime.loadGeneration && !signal.aborted
+  const assetAvailable = (kind: MountableKind) =>
+    kind === "prompt" ? promptAssets.available() : kind === "skill" ? skillAssets.available() : true
+  const mountableKinds = () => MOUNTABLE_KINDS.filter((kind) => assetAvailable(kind))
 
   const isCurrentMutate = (generation: number, signal: AbortSignal) =>
     lifetime.active && props.current() && generation === lifetime.mutateGeneration && !signal.aborted
@@ -378,6 +396,8 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     const directory = props.owner.directory
 
     if (!props.current() || !context || !client || !directory || props.owner.status !== "connected") return
+    const promptIdentity = promptAssets.identity()
+    const skillIdentity = skillAssets.identity()
 
     lifetime.loadAbort.abort()
     const controller = new AbortController()
@@ -401,15 +421,24 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
         client["workflow-asset"].list({ directory }, { signal: controller.signal }),
         client["agent-asset"].list({ directory }, { signal: controller.signal }),
         client["custom-profile"].list({ directory }, { signal: controller.signal }),
-        client["prompt-asset"].list({ directory }, { signal: controller.signal }),
-        client["skill-asset"].list({ directory }, { signal: controller.signal }),
+        promptAssets.available()
+          ? client["prompt-asset"].list({ directory }, { signal: controller.signal })
+          : Promise.resolve({ assets: [] as PromptAssetSummary[] }),
+        skillAssets.available()
+          ? client["skill-asset"].list({ directory }, { signal: controller.signal })
+          : Promise.resolve({ assets: [] as SkillAssetSummary[] }),
         client["command-asset"].list({ directory }, { signal: controller.signal }),
         client["mcp-asset"].list({ directory }, { signal: controller.signal }),
       ])
 
       void context.data.location.agent.sync({ directory }).catch(() => undefined)
 
-      if (!isCurrentLoad(generation, controller.signal)) return
+      if (
+        !isCurrentLoad(generation, controller.signal) ||
+        promptAssets.identity() !== promptIdentity ||
+        skillAssets.identity() !== skillIdentity
+      )
+        return
 
       const detailEntries = await Promise.allSettled(
         workflowResult.assets.map((wf) =>
@@ -472,6 +501,18 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     const directory = props.owner.directory
     const status = props.owner.status
     const attempt = props.owner.attempt
+    void promptAssets.identity()
+    void skillAssets.identity()
+
+    const mountKind = untrack(() => state.mountKind)
+    const manageKind = untrack(() => state.manageKind)
+
+    if (!promptAssets.available() && mountKind === "prompt") setState({ mountKind: "command", mountSelection: "" })
+    if (!skillAssets.available() && mountKind === "skill") setState({ mountKind: "command", mountSelection: "" })
+    if (!promptAssets.available() && manageKind === "prompt")
+      setState({ manageKind: "command", manageAssetSelection: "" })
+    if (!skillAssets.available() && manageKind === "skill")
+      setState({ manageKind: "command", manageAssetSelection: "" })
 
     if (!directory || status !== "connected" || attempt === undefined) {
       untrack(() => {
@@ -502,12 +543,16 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     }
 
     untrack(() => {
+      lifetime.loadGeneration += 1
+      lifetime.loadAbort.abort()
+      lifetime.loadAbort = new AbortController()
       void loadAll()
     })
   })
 
   const inventoryByKind = (kind: MountableKind): ScopedInventoryItem[] => {
     if (kind === "prompt") {
+      if (!promptAssets.available()) return []
       return state.prompts.map((item) => ({
         kind,
         name: item.name,
@@ -518,6 +563,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
     }
 
     if (kind === "skill") {
+      if (!skillAssets.available()) return []
       return state.skills.map((item) => ({
         kind,
         name: item.name,
@@ -734,6 +780,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
   }
 
   const addTempMount = () => {
+    if (!assetAvailable(state.mountKind)) return
     const items = inventoryByKind(state.mountKind)
     const selected = items.find((item) => item.relativePath === state.mountSelection) ?? items[0]
 
@@ -752,6 +799,7 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
   }
 
   const addFormLinkedAsset = () => {
+    if (!assetAvailable(state.manageKind)) return
     const items = inventoryByKind(state.manageKind)
     const selected = items.find((item) => item.relativePath === state.manageAssetSelection) ?? items[0]
 
@@ -1343,8 +1391,14 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                 setState({ mountKind: nextKind, mountSelection: first })
               }}
             >
-              <For each={MOUNTABLE_KINDS}>
-                {(kind) => <option value={kind}>{language.t(`home.work.kinds.${kind}`)}</option>}
+              <For each={mountableKinds()}>
+                {(kind) => {
+                  const option = <option value={kind}>{language.t(`home.work.kinds.${kind}`)}</option>
+
+                  if (kind === "prompt") return <promptAssets.Content>{() => option}</promptAssets.Content>
+                  if (kind === "skill") return <skillAssets.Content>{() => option}</skillAssets.Content>
+                  return option
+                }}
               </For>
             </select>
             <select
@@ -1354,13 +1408,23 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
               value={state.mountSelection || (inventoryByKind(state.mountKind)[0]?.relativePath ?? "")}
               onChange={(event) => setState("mountSelection", event.currentTarget.value)}
             >
-              <For each={inventoryByKind(state.mountKind)}>
-                {(item) => (
-                  <option value={item.relativePath}>
-                    {item.name} ({item.relativePath})
-                  </option>
-                )}
-              </For>
+              <Show
+                when={state.mountKind === "prompt"}
+                fallback={
+                  <Show
+                    when={state.mountKind === "skill"}
+                    fallback={<InventoryOptions items={inventoryByKind(state.mountKind)} />}
+                  >
+                    <skillAssets.Content>
+                      {() => <InventoryOptions items={inventoryByKind(state.mountKind)} />}
+                    </skillAssets.Content>
+                  </Show>
+                }
+              >
+                <promptAssets.Content>
+                  {() => <InventoryOptions items={inventoryByKind(state.mountKind)} />}
+                </promptAssets.Content>
+              </Show>
             </select>
             <Button
               type="button"
@@ -1785,8 +1849,14 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                     setState({ manageKind: nextKind, manageAssetSelection: first })
                   }}
                 >
-                  <For each={MOUNTABLE_KINDS}>
-                    {(kind) => <option value={kind}>{language.t(`home.work.kinds.${kind}`)}</option>}
+                  <For each={mountableKinds()}>
+                    {(kind) => {
+                      const option = <option value={kind}>{language.t(`home.work.kinds.${kind}`)}</option>
+
+                      if (kind === "prompt") return <promptAssets.Content>{() => option}</promptAssets.Content>
+                      if (kind === "skill") return <skillAssets.Content>{() => option}</skillAssets.Content>
+                      return option
+                    }}
                   </For>
                 </select>
                 <select
@@ -1796,13 +1866,23 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                   value={state.manageAssetSelection || (inventoryByKind(state.manageKind)[0]?.relativePath ?? "")}
                   onChange={(event) => setState("manageAssetSelection", event.currentTarget.value)}
                 >
-                  <For each={inventoryByKind(state.manageKind)}>
-                    {(item) => (
-                      <option value={item.relativePath}>
-                        {item.name} ({item.relativePath})
-                      </option>
-                    )}
-                  </For>
+                  <Show
+                    when={state.manageKind === "prompt"}
+                    fallback={
+                      <Show
+                        when={state.manageKind === "skill"}
+                        fallback={<InventoryOptions items={inventoryByKind(state.manageKind)} />}
+                      >
+                        <skillAssets.Content>
+                          {() => <InventoryOptions items={inventoryByKind(state.manageKind)} />}
+                        </skillAssets.Content>
+                      </Show>
+                    }
+                  >
+                    <promptAssets.Content>
+                      {() => <InventoryOptions items={inventoryByKind(state.manageKind)} />}
+                    </promptAssets.Content>
+                  </Show>
                 </select>
                 <Button
                   type="button"
@@ -1827,9 +1907,13 @@ function WorkWorkbenchContent(props: { home: HomeController; owner: WorkOwner; c
                         <span data-slot="work-chip">
                           <span>{language.t(`home.work.kinds.${asset.kind}`)}</span>
                           <bdi dir="ltr">{asset.relativePath}</bdi>
-                          <Badge>
-                            {language.t(healthy() ? "home.work.manage.assetHealthy" : "home.work.manage.assetMissing")}
-                          </Badge>
+                          <Show when={assetAvailable(asset.kind)}>
+                            <Badge>
+                              {language.t(
+                                healthy() ? "home.work.manage.assetHealthy" : "home.work.manage.assetMissing",
+                              )}
+                            </Badge>
+                          </Show>
                           <button
                             type="button"
                             aria-label={language.t("home.work.mounts.removeAsset", { path: asset.relativePath })}

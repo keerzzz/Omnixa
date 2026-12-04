@@ -350,7 +350,7 @@ export const Plugin = define({
           { action: "edit", resource: "*", effect: "deny" },
           { action: "write", resource: "*", effect: "deny" },
           { action: "shell", resource: "*", effect: "deny" },
-          { action: "task", resource: "*", effect: "deny" },
+          { action: "task", resource: "*", effect: "allow" },
           { action: "subagent", resource: "*", effect: "deny" },
         ]
       })

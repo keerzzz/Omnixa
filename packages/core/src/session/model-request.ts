@@ -259,6 +259,7 @@ export const layer = Layer.effect(
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
+      const capturedHooks = input.tools?.hooks ?? (yield* hooks.snapshot())
       const session = input.session
       const model = input.model
       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, connection: model.connection, kind }
@@ -291,7 +292,7 @@ export const layer = Layer.effect(
               : {},
         },
         Object.fromEntries(Array.from(given, ([d, t]) => [t.name, d])),
-      )
+      ).pipe(PluginHooks.withSnapshot(capturedHooks))
       // Match by identity first, then by key. Entries matching neither were invented by a
       // hook and are dropped. `t.name` stays the real name so execution can map renames back.
       const byName = new Map(tools.definitions.map((t) => [t.name, t]))
@@ -353,7 +354,7 @@ export const layer = Layer.effect(
       })
 
       const baseURL = base.model.route.endpoint.baseURL
-      const modelHook = yield* hooks.trigger("session", "model.request", {
+      const modelHook = yield* capturedHooks.hooks.trigger("session", "model.request", {
         ...scope,
         baseURL: typeof baseURL === "string" ? baseURL : undefined,
         headers: { ...base.http?.headers },
@@ -421,8 +422,8 @@ export const layer = Layer.effect(
 
       let observedGatewayURL: string | undefined
       const hasHttpHooks =
-        (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
-        (yield* hooks.has("session", "http.response", model.ref.providerID))
+        (yield* capturedHooks.hooks.has("session", "http.request", model.ref.providerID)) ||
+        (yield* capturedHooks.hooks.has("session", "http.response", model.ref.providerID))
       const optionsForAttempt = (
         observe?: (observation: SessionAttempt.Observation) => Effect.Effect<void>,
         context?: { readonly attemptID: string },
@@ -455,7 +456,7 @@ export const layer = Layer.effect(
             ? (req, handler) =>
                 Effect.gen(function* () {
                   const before = hasHttpHooks
-                    ? yield* hooks.trigger("session", "http.request", {
+                    ? yield* capturedHooks.hooks.trigger("session", "http.request", {
                         ...scope,
                         request: yield* HttpClientRequest.toWeb(req),
                       })
@@ -521,7 +522,7 @@ export const layer = Layer.effect(
                       }),
                     )
                   if (before === undefined) return res
-                  const after = yield* hooks.trigger("session", "http.response", {
+                  const after = yield* capturedHooks.hooks.trigger("session", "http.response", {
                     ...scope,
                     request: before.request,
                     response: new Response(
@@ -544,7 +545,7 @@ export const layer = Layer.effect(
                       url,
                     ),
                   handshake: (connect) =>
-                    hooks
+                    capturedHooks.hooks
                       .trigger("session", "experimental.ws.handshake", {
                         ...scope,
                         url: connect.url,
@@ -575,12 +576,12 @@ export const layer = Layer.effect(
                         ),
                       ),
                   send: (frame) =>
-                    hooks
+                    capturedHooks.hooks
                       .trigger("session", "experimental.ws.send", { ...scope, frame })
                       .pipe(Effect.map((event) => event.frame)),
                   sent: (url) => recordTransport(url, "websocket", "ambiguous"),
                   receive: (frame) =>
-                    hooks
+                    capturedHooks.hooks
                       .trigger("session", "experimental.ws.receive", { ...scope, frame })
                       .pipe(Effect.map((event) => event.frame)),
                 },
@@ -657,7 +658,10 @@ export const layer = Layer.effect(
         attributeGatewayAttempts,
         retry: (event: Parameters<Prepared["retry"]>[0]) =>
           Effect.gen(function* () {
-            const updated = yield* hooks.trigger("session", "retry", { ...event, connection: model.connection })
+            const updated = yield* capturedHooks.hooks.trigger("session", "retry", {
+              ...event,
+              connection: model.connection,
+            })
             event.decision = updated.decision
           }),
         // Permission.assert and the question tool throw declines as defects so tools cannot

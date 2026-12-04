@@ -11,6 +11,11 @@ import { WorkPreset } from "./work-preset.js"
 export const ContractVersion = Schema.Literal(1).annotate({ identifier: "WorkContract.Version" })
 export type ContractVersion = typeof ContractVersion.Type
 
+export const Coordinator = Schema.Literals(["meta", "work-orchestrator"]).annotate({
+  identifier: "WorkContract.Coordinator",
+})
+export type Coordinator = typeof Coordinator.Type
+
 export const Output = Schema.Struct({
   outputType: WorkPreset.OutputType,
   artifact: WorkPreset.ArtifactSpec,
@@ -19,6 +24,7 @@ export type Output = typeof Output.Type
 
 const ContractExtensionFields = {
   recommendedAgent: WorkPreset.RecommendedAgent.pipe(optional),
+  coordinator: Coordinator.pipe(optional),
   requireReview: Schema.Boolean.pipe(optional),
   linkedAssets: Schema.Array(AssetRef).pipe(optional),
 }

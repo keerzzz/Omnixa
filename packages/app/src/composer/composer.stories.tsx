@@ -12,7 +12,8 @@ import { SessionPreview } from "@/session/story-model"
 import { Skill } from "@omnixa/schema/skill"
 import { resolveSessionComposerSelection } from "@/session/composer/selection"
 
-const selectedModel = {
+/** The model option the Composer stories and the extension-host fixture present as the current selection. */
+export const selectedModel = {
   id: STORY_MODEL.id,
   providerID: STORY_MODEL.providerID,
   api: { id: STORY_MODEL.id, url: "https://api.anthropic.com", npm: "@ai-sdk/anthropic" },
@@ -232,7 +233,12 @@ function ComposerStory(props: {
       <output class="text-12-regular text-text-weak" aria-live="polite">
         {story.activity}
       </output>
-      <Composer model={model} borderUnderlay suggestionBoundary={props.suggestionBoundary} />
+      <Composer
+        model={model}
+        target={{ kind: "draft", draftID: "story-draft" }}
+        borderUnderlay
+        suggestionBoundary={props.suggestionBoundary}
+      />
     </div>
   )
 }

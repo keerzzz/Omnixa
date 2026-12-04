@@ -1472,6 +1472,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "CompositionResolveError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompositionResolveErrorEncoded"
+                }
+              }
+            }
           }
         },
         "description": "Create a session at the requested location. A parentID creates a linked child session at its parent's location.",
@@ -1566,6 +1576,16 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/Permission.Ruleset"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "agentAdoption": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Composition.AgentAdoptionInputEncoded"
                       },
                       {
                         "type": "null"
@@ -1788,6 +1808,112 @@
         },
         "description": "Aggregate local session activity, usage, and tool reliability for a time range.",
         "summary": "Get session statistics"
+      }
+    },
+    "/api/session/plan-agent": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.planAgent",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Composition.PlanEncoded_1"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError | UnsupportedProductModeError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnsupportedProductModeErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CompositionResolveError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompositionResolveErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Resolve a saved Agent for explicit adoption as a frozen Coding Session root.",
+        "summary": "Preview a saved Agent for Coding",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "location": {
+                    "$ref": "#/components/schemas/Location.PublicRef"
+                  },
+                  "root": {
+                    "$ref": "#/components/schemas/Composition.AssetRootEncoded"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Model.Selection"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["location", "root"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/session/{sessionID}/consultation": {
@@ -21518,7 +21644,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Composition.PlanEncoded"
+                  "$ref": "#/components/schemas/Composition.PlanEncoded_1"
                 }
               }
             }
@@ -21556,6 +21682,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CompositionResolveError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompositionResolveErrorEncoded"
                 }
               }
             }
@@ -21625,7 +21761,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Composition.StartResponseEncoded_1"
+                  "$ref": "#/components/schemas/Composition.StartResponseEncoded_2"
                 }
               }
             }
@@ -21702,6 +21838,126 @@
         }
       }
     },
+    "/custom-composition/adopt": {
+      "post": {
+        "tags": ["custom-composition"],
+        "operationId": "custom-composition.adopt",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Started confirmed custom adoption and snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Composition.StartResponseEncoded_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UnsupportedProductModeError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UnsupportedProductModeErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CompositionResolveError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompositionResolveErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Freeze the previewed composition and create a session only when the Server-issued adoption confirmation matches the target and execution snapshot.",
+        "summary": "Start confirmed custom adoption",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Composition.AdoptInputEncoded"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/custom-composition/upgrade": {
       "post": {
         "tags": ["custom-composition"],
@@ -21745,7 +22001,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Composition.StartResponseEncoded_1"
+                  "$ref": "#/components/schemas/Composition.StartResponseEncoded_2"
                 }
               }
             }
@@ -44048,6 +44304,99 @@
         "required": ["_tag", "command", "message"],
         "additionalProperties": false
       },
+      "Composition.AdoptInputEncoded": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "composition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Composition.TemporaryInputEncoded"
+              },
+              {
+                "$ref": "#/components/schemas/Composition.ProfileInputEncoded"
+              }
+            ]
+          },
+          "expectedPlanDigest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Composition.Digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executorPreference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Session.ExecutorPreference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adoption": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            },
+            "required": ["token"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["composition"],
+        "additionalProperties": false
+      },
+      "Composition.AgentAdoptionInputEncoded": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "$ref": "#/components/schemas/Composition.AssetRootEncoded"
+          },
+          "expectedPlanDigest": {
+            "$ref": "#/components/schemas/Composition.Digest"
+          },
+          "adoption": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            },
+            "required": ["token"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["root", "expectedPlanDigest"],
+        "additionalProperties": false
+      },
       "Composition.AgentInfoEncoded": {
         "type": "object",
         "properties": {
@@ -44614,7 +44963,7 @@
         "required": ["kind", "relativePath", "revision"],
         "additionalProperties": false
       },
-      "Composition.PlanEncoded": {
+      "Composition.PlanEncoded_1": {
         "type": "object",
         "properties": {
           "version": {
@@ -44622,6 +44971,9 @@
             "enum": [1, 2]
           },
           "digest": {
+            "$ref": "#/components/schemas/Composition.Digest"
+          },
+          "executionDigest": {
             "$ref": "#/components/schemas/Composition.Digest"
           },
           "valid": {
@@ -44797,6 +45149,16 @@
             "items": {
               "$ref": "#/components/schemas/Composition.DiagnosticEncoded"
             }
+          },
+          "adoption": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string"
+              }
+            },
+            "required": ["token"],
+            "additionalProperties": false
           }
         },
         "required": ["version", "digest", "valid", "input", "instructions", "skills", "capabilities", "diagnostics"],
@@ -44808,6 +45170,9 @@
           "source": {
             "type": "string",
             "enum": ["profile"]
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Selection"
           },
           "profilePath": {
             "type": "string"
@@ -44970,6 +45335,19 @@
           "sourceLocation": {
             "$ref": "#/components/schemas/Location.Ref"
           },
+          "adoptionReceipt": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "confirmationDigest": {
+                "$ref": "#/components/schemas/Composition.Digest"
+              }
+            },
+            "required": ["sessionID", "confirmationDigest"],
+            "additionalProperties": false
+          },
           "root": {
             "anyOf": [
               {
@@ -45126,6 +45504,12 @@
           },
           "tools": {
             "$ref": "#/components/schemas/Composition.SnapshotToolInfoEncoded"
+          },
+          "sdkSources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Composition.SnapshotProviderSDKSourceEncoded"
+            }
           },
           "mcp": {
             "$ref": "#/components/schemas/Composition.SnapshotMcpInfoEncoded"
@@ -45293,6 +45677,29 @@
           }
         },
         "required": ["relativePath", "revision", "content"],
+        "additionalProperties": false
+      },
+      "Composition.SnapshotProviderSDKSourceEncoded": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "package": {
+            "type": "string"
+          },
+          "extension": {
+            "type": "string",
+            "enum": [".js", ".mjs"]
+          },
+          "contentDigest": {
+            "$ref": "#/components/schemas/Composition.Digest"
+          },
+          "generation": {
+            "$ref": "#/components/schemas/Composition.Digest"
+          }
+        },
+        "required": ["model", "package", "extension", "contentDigest", "generation"],
         "additionalProperties": false
       },
       "Composition.SnapshotReferenceEncoded": {
@@ -45533,7 +45940,7 @@
         "required": ["composition"],
         "additionalProperties": false
       },
-      "Composition.StartResponseEncoded_1": {
+      "Composition.StartResponseEncoded_2": {
         "type": "object",
         "properties": {
           "session": {
@@ -45559,6 +45966,9 @@
           "source": {
             "type": "string",
             "enum": ["temporary"]
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Selection"
           },
           "profilePath": {
             "anyOf": [
@@ -76368,6 +76778,9 @@
           "recommendedAgent": {
             "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
           },
+          "coordinator": {
+            "$ref": "#/components/schemas/WorkContract.Coordinator"
+          },
           "requireReview": {
             "type": "boolean"
           },
@@ -76539,6 +76952,10 @@
         "required": ["source", "workflow"],
         "additionalProperties": false
       },
+      "WorkContract.Coordinator": {
+        "type": "string",
+        "enum": ["meta", "work-orchestrator"]
+      },
       "WorkContract.Output": {
         "type": "object",
         "properties": {
@@ -76612,6 +77029,9 @@
           },
           "recommendedAgent": {
             "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "coordinator": {
+            "$ref": "#/components/schemas/WorkContract.Coordinator"
           },
           "requireReview": {
             "type": "boolean"
@@ -76703,6 +77123,9 @@
           },
           "recommendedAgent": {
             "$ref": "#/components/schemas/WorkPreset.RecommendedAgent"
+          },
+          "coordinator": {
+            "$ref": "#/components/schemas/WorkContract.Coordinator"
           },
           "requireReview": {
             "type": "boolean"

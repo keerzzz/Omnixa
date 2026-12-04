@@ -264,7 +264,7 @@ export interface MockServerConfig {
   }) => MockAnswer | Promise<MockAnswer>
   onCompositionStart?: (input: {
     directory: string
-    body: Composition.StartInput
+    body: Composition.StartInput | Composition.AdoptInput
   }) => (MockAnswer & { disconnect?: boolean }) | Promise<MockAnswer & { disconnect?: boolean }>
   onSessionFork?: (input: SessionForkInput) => void | Promise<void>
   // Mutable persisted Task rows shared with the scenario; reads and single-row writes retain other Sessions' rows.
@@ -481,6 +481,7 @@ export interface MockServerConfig {
   onWorktreeRemove?: (input: Worktree.RemoveInput) => void | Promise<void>
   // POST /api/session keeps the client-reserved `id` and `location`. Return an answer to fail the attempt (1-based).
   onSessionCreate?: (body: Schema.JsonObject, attempt: number) => void | MockAnswer
+  onSessionPlanAgent?: (body: Schema.JsonObject) => MockAnswer | Promise<MockAnswer>
   // Controlled SC04 creation/first-question responses, including a held ACK or a stage-B failure.
   onConsultation?: (
     input: { sourceSessionID: string; body: Schema.Schema.Type<typeof SessionConsultation.Input> },
@@ -2348,6 +2349,60 @@ function mockHandlers(
             status: answer.status,
             headers: answer.disconnect ? { "x-omnixa-mock-disconnect": "true" } : undefined,
           })
+        }),
+      )
+      .handleRaw("compositionAdopt", (ctx) =>
+        Effect.gen(function* () {
+          const handler = config.onCompositionStart
+
+          if (!handler)
+            return HttpServerResponse.jsonUnsafe(
+              { name: "MockUnsupported", message: "No composition start configured" },
+              { status: 501 },
+            )
+
+          const body = yield* Effect.orDie(
+            ctx.request.json.pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(Schema.toCodecJson(Composition.AdoptInput))),
+            ),
+          )
+          const directory =
+            new URL(ctx.request.url, "http://localhost").searchParams.get("directory") ?? config.directory
+          const answer = yield* Effect.promise(() => Promise.resolve(handler({ directory, body })))
+
+          if (answer.status === 200) {
+            const started = Schema.decodeUnknownSync(Schema.toCodecJson(Composition.StartResponse))(answer.body)
+
+            if (!config.sessions.some((session) => session.id === started.session.id))
+              config.sessions.push(Schema.encodeSync(Composition.StartResponse)(started).session)
+
+            config.compositions ??= {}
+            config.compositions[started.session.id] = started.snapshot
+          }
+
+          return HttpServerResponse.jsonUnsafe(answer.body, {
+            status: answer.status,
+            headers: answer.disconnect ? { "x-omnixa-mock-disconnect": "true" } : undefined,
+          })
+        }),
+      )
+      .handleRaw("sessionPlanAgent", (ctx) =>
+        Effect.gen(function* () {
+          const handler = config.onSessionPlanAgent
+
+          if (!handler)
+            return HttpServerResponse.jsonUnsafe(
+              { name: "MockUnsupported", message: "No Agent preview configured" },
+              { status: 501 },
+            )
+
+          const input = Option.getOrElse(
+            decodeJsonObject(yield* Effect.orDie(ctx.request.json)),
+            (): Schema.JsonObject => ({}),
+          )
+          const answer = yield* Effect.promise(() => Promise.resolve(handler(input)))
+
+          return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
         }),
       )
       .handleRaw("sessionCreate", (ctx) =>

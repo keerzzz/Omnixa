@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { Transferable } from "effect/workers"
+import { GuiExtension } from "@omnixa/schema/gui-extension"
 
 const text = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum))
 
@@ -103,6 +104,11 @@ export const ExtensionRpcs = RpcGroup.make(
   Rpc.make("ExtensionMenubarItems", { success: Schema.Array(ExtensionMenubarItem) }),
   Rpc.make("ExtensionConfigure", { payload: { servers: Schema.Array(ExtensionEndpoint) } }),
   Rpc.make("ExtensionList", { success: Schema.Array(ExtensionInstalled) }),
+  Rpc.make("ExtensionPreview", {
+    payload: { source: Transferable.Uint8Array },
+    success: GuiExtension.Preview,
+    error: ExtensionFailure,
+  }),
   Rpc.make("ExtensionEnable", { payload: { id }, error: ExtensionFailure }),
   Rpc.make("ExtensionDisable", { payload: { id }, error: ExtensionFailure }),
   Rpc.make("ExtensionReload", { payload: { id }, error: ExtensionFailure }),

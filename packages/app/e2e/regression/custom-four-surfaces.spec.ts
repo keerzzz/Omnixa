@@ -542,6 +542,7 @@ test("Surface 2: Compose Workspace wires real role bindings, workflow diagnostic
   const reviewer = reviewerAgent()
   const workflow = reviewWorkflow()
   const prompt = promptFixture("project", directory)
+  const skill = skillFixture(directory)
   const mcp = mcpFixture()
 
   await mockWorkspace(page, {
@@ -552,7 +553,7 @@ test("Surface 2: Compose Workspace wires real role bindings, workflow diagnostic
     profiles: () => savedProfiles,
     agentAssets: [reviewer],
     promptAssets: [prompt],
-    skillAssets: [skillFixture(directory)],
+    skillAssets: [skill],
     commandAssets: [commandFixture(directory)],
     workflowAssets: [workflow],
     mcpAssets: [mcp],
@@ -615,6 +616,12 @@ test("Surface 2: Compose Workspace wires real role bindings, workflow diagnostic
   await expect(
     bindingsSection.locator("li").filter({ hasText: "Unmount" }).getByText("shared/review.md", { exact: true }),
   ).toBeVisible()
+  await bindingsSection.getByRole("button", { name: "Skills", exact: true }).click()
+  await bindingsSection.getByRole("button", { name: "Location", exact: true }).click()
+  await bindingsSection.getByRole("button", { name: "Mount to role", exact: true }).click()
+  await expect(
+    bindingsSection.locator("li").filter({ hasText: "Unmount" }).getByText(skill.relativePath, { exact: true }),
+  ).toBeVisible()
 
   // Preview sends REAL bindings (never hardcoded `{}`) and workflow ref!
   await compose.getByRole("button", { name: "Preview composition", exact: true }).click()
@@ -630,6 +637,14 @@ test("Surface 2: Compose Workspace wires real role bindings, workflow diagnostic
             relativePath: "shared/review.md",
             revision: revB,
             target: { scope: "project", root: `${directory}/.omnixa/prompts` },
+          },
+        ],
+        skills: [
+          {
+            kind: "skill",
+            relativePath: skill.relativePath,
+            revision: skill.revision,
+            target: skill.target,
           },
         ],
       },

@@ -5,14 +5,217 @@ import type {
   DialogHandle,
   Dialogs,
   Live,
+  WorkspaceView,
   PanelTab,
   SessionRef,
   SessionScreen,
 } from "@omnixa/gui-extensions/sdk"
 import type { Bridge, BridgeMessage, EnableState, Installed } from "@omnixa/gui-extensions/sdk/bridge"
+import type { ToolProps } from "@omnixa/session-ui/tool-renderer"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
+
+story("Workspace views withdraw, replace and restore within their own window", async ({ page }) => {
+  const hosts = await page.evaluateHandle(async (fixture) => {
+    const { mountExtensions, workspaceViewDefinitions, WorkspaceView, onCleanup } = await import(fixture)
+    const state = { a: [] as string[], b: [] as string[], replacement: [] as string[] }
+    const replacement = {
+      id: "fixture.home-replacement",
+      renderer: async () => ({
+        default: (ctx: Context) => {
+          for (const kind of [
+            "work",
+            "notebook",
+            "home-sessions",
+            "session-projects",
+            "prompt-assets",
+            "skill-assets",
+          ] as const)
+            ctx.add(WorkspaceView, {
+              kind,
+              render: (() => {
+                const result = document.createElement("p")
+                result.textContent = "Replacement " + kind
+                onCleanup(() => state.replacement.push(kind))
+                return result
+              }) satisfies WorkspaceView["render"],
+            })
+        },
+      }),
+    }
+    const definitions = [...workspaceViewDefinitions, replacement]
+    const a = mountExtensions({
+      definitions,
+      disabled: [replacement.id],
+      workspaceViews: { label: "A", disposed: state.a },
+    })
+    const b = mountExtensions({
+      definitions,
+      disabled: [replacement.id],
+      workspaceViews: { label: "B", disposed: state.b },
+    })
+    a.release()
+    b.release()
+    return { a, b, state }
+  }, fixture)
+  const a = page.locator('[data-fixture-workspace-views="A"]')
+  const b = page.locator('[data-fixture-workspace-views="B"]')
+  try {
+    for (const [target, label] of [
+      [a, "A"],
+      [b, "B"],
+    ] as const) {
+      await expect(target.getByText(label + " work", { exact: true })).toBeVisible()
+      await expect(target.getByText(label + " notebook", { exact: true })).toBeVisible()
+      await expect(target.getByText(label + " home-sessions", { exact: true })).toBeVisible()
+      await expect(target.getByText(label + " session-projects", { exact: true })).toBeVisible()
+      await expect(target.getByText(label + " prompt-assets", { exact: true })).toBeVisible()
+      await expect(target.getByText(label + " skill-assets", { exact: true })).toBeVisible()
+      await expect(target.getByRole("button", { name: label + " notebook entry" })).toBeVisible()
+    }
+    await hosts.evaluate(({ a }) => a.disable(["assistant-notebook", "fixture.home-replacement"]))
+    await expect(a.getByRole("button", { name: "A notebook entry" })).toHaveCount(0)
+    await expect(a.getByText("A notebook", { exact: true })).toHaveCount(0)
+    await expect(a.getByText("A work", { exact: true })).toBeVisible()
+    expect(await hosts.evaluate(({ state }) => state.a)).toEqual(["notebook"])
+    expect(await hosts.evaluate(({ state }) => state.b)).toEqual([])
+    await hosts.evaluate(({ a }) => a.disable(["work-workbench", "assistant-notebook", "fixture.home-replacement"]))
+    await expect(a.getByText("A work", { exact: true })).toHaveCount(0)
+    expect(await hosts.evaluate(({ state }) => state.a)).toEqual(["notebook", "work"])
+    await expect(a.getByText("A home-sessions", { exact: true })).toBeVisible()
+    await hosts.evaluate(({ a }) =>
+      a.disable([
+        "work-workbench",
+        "assistant-notebook",
+        "session-navigation",
+        "asset-prompts",
+        "asset-skills",
+        "fixture.home-replacement",
+      ]),
+    )
+    await expect(a.getByText("A home-sessions", { exact: true })).toHaveCount(0)
+    await expect(a.getByText("A session-projects", { exact: true })).toHaveCount(0)
+    await expect(a.getByText("A prompt-assets", { exact: true })).toHaveCount(0)
+    await expect(a.getByText("A skill-assets", { exact: true })).toHaveCount(0)
+    expect(await hosts.evaluate(({ state }) => state.a.toSorted())).toEqual([
+      "home-sessions",
+      "notebook",
+      "prompt-assets",
+      "session-projects",
+      "skill-assets",
+      "work",
+    ])
+    await hosts.evaluate(({ a }) => a.disable(["fixture.home-replacement"]))
+    await expect(a.getByText("A work", { exact: true })).toBeVisible()
+    await expect(a.getByText("A notebook", { exact: true })).toBeVisible()
+    await expect(a.getByText("A home-sessions", { exact: true })).toBeVisible()
+    await expect(a.getByText("A session-projects", { exact: true })).toBeVisible()
+    await expect(a.getByText("A prompt-assets", { exact: true })).toBeVisible()
+    await expect(a.getByText("A skill-assets", { exact: true })).toBeVisible()
+    await hosts.evaluate(({ a }) => a.disable([]))
+    await expect(a.getByText("Replacement work", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement notebook", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement home-sessions", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement session-projects", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement prompt-assets", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement skill-assets", { exact: true })).toBeVisible()
+    await expect(b.getByText("B work", { exact: true })).toBeVisible()
+    await expect(b.getByText("B notebook", { exact: true })).toBeVisible()
+    await expect(b.getByText("B home-sessions", { exact: true })).toBeVisible()
+    await expect(b.getByText("B session-projects", { exact: true })).toBeVisible()
+    await expect(b.getByText("B prompt-assets", { exact: true })).toBeVisible()
+    await expect(b.getByText("B skill-assets", { exact: true })).toBeVisible()
+    await hosts.evaluate(({ a }) => a.disable(["fixture.home-replacement"]))
+    await expect(a.getByText("A work", { exact: true })).toBeVisible()
+    await expect(a.getByText("A notebook", { exact: true })).toBeVisible()
+    await expect(a.getByText("A home-sessions", { exact: true })).toBeVisible()
+    await expect(a.getByText("A session-projects", { exact: true })).toBeVisible()
+    await expect(a.getByText("A prompt-assets", { exact: true })).toBeVisible()
+    await expect(a.getByText("A skill-assets", { exact: true })).toBeVisible()
+    expect(await hosts.evaluate(({ state }) => state.replacement.toSorted())).toEqual([
+      "home-sessions",
+      "notebook",
+      "prompt-assets",
+      "session-projects",
+      "skill-assets",
+      "work",
+    ])
+    expect(await hosts.evaluate(({ state }) => state.b)).toEqual([])
+  } finally {
+    await hosts.evaluate(({ a, b }) => {
+      a.unmount()
+      b.unmount()
+    })
+    await hosts.dispose()
+  }
+})
+
+story("read and patch renderers withdraw, replace and restore within their own window", async ({ page }) => {
+  const hosts = await page.evaluateHandle(async (fixture) => {
+    const { mountExtensions, ToolRenderer, toolResults, toolResultsSetup, onCleanup } = await import(fixture)
+    const state = { disposed: [] as string[] }
+    const replacement = {
+      id: "fixture.result-replacement",
+      renderer: async () => ({
+        default: (ctx: Context) => {
+          for (const tool of ["read", "patch"] as const) {
+            ctx.add(ToolRenderer, {
+              tool,
+              render: (props: ToolProps) => {
+                const result = document.createElement("p")
+                result.textContent = "Replacement " + props.tool + ": " + props.output
+                onCleanup(() => state.disposed.push(props.tool))
+                return result
+              },
+            })
+          }
+        },
+      }),
+    }
+    const definitions = [{ ...toolResults, renderer: async () => ({ default: toolResultsSetup }) }, replacement]
+    const a = mountExtensions({ definitions, disabled: [replacement.id], toolResults: { label: "A", directory: "/a" } })
+    const b = mountExtensions({ definitions, disabled: [replacement.id], toolResults: { label: "B", directory: "/b" } })
+    a.release()
+    b.release()
+    return { a, b, state }
+  }, fixture)
+  const a = page.locator('[data-fixture-results="A"]')
+  const b = page.locator('[data-fixture-results="B"]')
+  try {
+    for (const target of [a, b]) {
+      await expect(target.locator('[data-component="read-tool-group"]')).toHaveCount(1)
+      await expect(target.locator('[data-component="apply-patch-tool"]')).toHaveCount(1)
+    }
+    await hosts.evaluate(({ a }) => a.disable(["tool-results", "fixture.result-replacement"]))
+    await expect(a.locator('[data-component="read-tool-group"]')).toHaveCount(0)
+    await expect(a.locator('[data-component="apply-patch-tool"]')).toHaveCount(0)
+    for (const name of ["read", "patch"]) {
+      const trigger = a.getByRole("button", { name: new RegExp("Called ." + name + ".") })
+      await trigger.click()
+      await expect(a.getByText("Recorded " + name + " result", { exact: true })).toBeVisible()
+    }
+    await expect(b.locator('[data-component="read-tool-group"]')).toHaveCount(1)
+    await expect(b.locator('[data-component="apply-patch-tool"]')).toHaveCount(1)
+    await hosts.evaluate(({ a }) => a.disable(["fixture.result-replacement"]))
+    await expect(a.locator('[data-component="read-tool-group"]')).toHaveCount(1)
+    await expect(a.locator('[data-component="apply-patch-tool"]')).toHaveCount(1)
+    await hosts.evaluate(({ a }) => a.disable([]))
+    await expect(a.getByText("Replacement read: Recorded read result", { exact: true })).toBeVisible()
+    await expect(a.getByText("Replacement patch: Recorded patch result", { exact: true })).toBeVisible()
+    await expect(b.getByText(/Replacement/)).toHaveCount(0)
+    await hosts.evaluate(({ a }) => a.disable(["fixture.result-replacement"]))
+    await expect(a.locator('[data-component="read-tool-group"]')).toHaveCount(1)
+    await expect(a.locator('[data-component="apply-patch-tool"]')).toHaveCount(1)
+    expect(await hosts.evaluate(({ state }) => state.disposed.toSorted())).toEqual(["patch", "read"])
+  } finally {
+    await hosts.evaluate(({ a, b }) => {
+      a.unmount()
+      b.unmount()
+    })
+    await hosts.dispose()
+  }
+})
 
 /** What the scoped-registration case keeps from inside its extension. */
 type Scope = { owner?: Owner | null; end: () => void; ctx?: Context }
@@ -734,6 +937,109 @@ story("developer settings show a blocked hard dependency instead of loading fore
   await settings.screenshot({ path: info.outputPath("requires-status.png") })
   await expect(settings.getByText("Blocked", { exact: true })).toBeVisible()
   await expect(settings.getByText("Loading", { exact: true })).toHaveCount(0)
+})
+
+story("packaged extension center previews selected bytes only on submit and can retry inspection", async ({ page }) => {
+  await page.evaluate(async (fixture) => {
+    const { mountExtensions } = await import(fixture)
+    const calls = document.createElement("output")
+    calls.id = "package-inspection-calls"
+    document.body.append(calls)
+    const observed = { previews: 0, mutations: 0, bytes: [] as number[] }
+    const publish = () => {
+      calls.textContent = JSON.stringify(observed)
+    }
+    const mutation = async () => {
+      observed.mutations++
+      publish()
+    }
+    publish()
+    const bridge: Bridge = {
+      packaged: true,
+      call: async () => undefined,
+      subscribe: async () => ({ available: false }),
+      on: () => () => {},
+      embed() {},
+      capture: async () => undefined,
+      runMenubarItem() {},
+      configure() {},
+      manager: {
+        initial: Promise.resolve([]),
+        list: async () => [
+          { id: "sample", name: "Sample", version: "1", builtin: true, enabled: true },
+          {
+            id: "legacy-main-ext",
+            name: "Legacy Main",
+            version: "0.9.0",
+            builtin: false,
+            enabled: true,
+            revision: "rev-legacy-1",
+            error: "Third-party extensions are blocked in packaged builds.",
+          },
+        ],
+        preview: async (bytes) => {
+          observed.previews++
+          observed.bytes = Array.from(bytes)
+          publish()
+          if (observed.previews === 1) throw new Error("Invalid archive")
+          return {
+            manifest: {
+              schema: "omnixa.gui-extension/1",
+              id: "sample",
+              name: "Sample",
+              version: "2",
+              renderer: "renderer.js",
+              main: "main.js",
+              imports: { renderer: [], main: [] },
+            },
+            contentDigest: "a".repeat(64),
+            files: [{ path: "renderer.js", byteLength: 4, digest: "b".repeat(64) }],
+          }
+        },
+        enable: mutation,
+        disable: mutation,
+        reload: mutation,
+        install: mutation,
+        remove: mutation,
+        source: async () => "",
+        asset: () => "",
+      },
+    }
+    mountExtensions({
+      settings: true,
+      bridge,
+      definitions: [{ id: "sample", renderer: async () => ({ default() {} }) }],
+    })
+  }, fixture)
+
+  const calls = page.locator("#package-inspection-calls")
+  const form = page.getByRole("form", { name: "Preview package", exact: true })
+  await expect(form).toBeVisible()
+  await form.getByLabel("Local extension package", { exact: true }).setInputFiles({
+    name: "sample.ocdx",
+    mimeType: "application/zip",
+    buffer: Buffer.from([80, 75, 3, 4]),
+  })
+  await expect(calls).toHaveText(JSON.stringify({ previews: 0, mutations: 0, bytes: [] }))
+  await form.getByRole("button", { name: "Preview package", exact: true }).click()
+  await expect(form.getByText("The package could not be inspected. Check the archive and try again.")).toBeVisible()
+  await expect(form.getByLabel("Local extension package", { exact: true })).toHaveAttribute("aria-invalid", "true")
+  await form.getByRole("button", { name: "Preview package", exact: true }).click()
+  const result = page.getByRole("region", { name: "Package preview", exact: true })
+  await expect(result.getByText("a".repeat(64), { exact: true })).toBeVisible()
+  await expect(result.getByText("Third-party main-process code is blocked.")).toBeVisible()
+  await result.getByText("Files and SHA-256 hashes", { exact: true }).click()
+  await expect(result.getByText("b".repeat(64), { exact: true })).toBeVisible()
+  await expect(calls).toHaveText(JSON.stringify({ previews: 2, mutations: 0, bytes: [80, 75, 3, 4] }))
+  const installed = page.getByRole("region", { name: "Extensions", exact: true })
+  await expect(installed.getByText("sample", { exact: true })).toBeVisible()
+  await expect(installed.getByText("legacy-main-ext", { exact: true })).toBeVisible()
+  await expect(installed.getByText("Blocked", { exact: true })).toBeVisible()
+  await expect(
+    installed.getByText("Third-party extensions are blocked in packaged builds.", { exact: true }),
+  ).toBeVisible()
+  await expect(installed.getByRole("switch")).toHaveCount(0)
+  await expect(installed.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0)
 })
 
 story("blocked chains expose their own reason and recover regardless of definition order", async ({ page }) => {

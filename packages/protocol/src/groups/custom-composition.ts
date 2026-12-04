@@ -44,7 +44,7 @@ export const CustomCompositionGroup = HttpApiGroup.make("custom-composition")
       query: Schema.Struct(WorkspaceRoutingQueryFields),
       payload: Composition.CompositionInput,
       success: described(Composition.Plan, "Composition plan"),
-      error: [UnsupportedProductModeError, InvalidRequestError],
+      error: [UnsupportedProductModeError, InvalidRequestError, CompositionResolveError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "custom-composition.plan",
@@ -64,6 +64,21 @@ export const CustomCompositionGroup = HttpApiGroup.make("custom-composition")
         identifier: "custom-composition.start",
         summary: "Start atomic custom composition session",
         description: "Freeze latest facts, create atomic custom session and snapshot.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("custom-composition.adopt", `${root}/adopt`, {
+      query: Schema.Struct(WorkspaceRoutingQueryFields),
+      payload: Composition.AdoptInput,
+      success: described(Composition.StartResponse, "Started confirmed custom adoption and snapshot"),
+      error: [UnsupportedProductModeError, InvalidRequestError, ConflictError, CompositionResolveError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "custom-composition.adopt",
+        summary: "Start confirmed custom adoption",
+        description:
+          "Freeze the previewed composition and create a session only when the Server-issued adoption confirmation matches the target and execution snapshot.",
       }),
     ),
   )

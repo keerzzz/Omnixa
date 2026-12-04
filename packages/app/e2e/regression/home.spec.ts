@@ -20,6 +20,7 @@ import type {
   NotebookStudioArtifact,
   PersonalMemoryInfo,
   PromptAssetInfo,
+  SkillAssetInfo,
   WorkflowAssetInfo,
   WorkPresetInvalidEntry,
   WorkPresetPreset,
@@ -29,6 +30,7 @@ import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Composition } from "@omnixa/schema/composition"
+import { Model } from "@omnixa/schema/model"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { MockNotFound } from "../utils/mock-api"
 import {
@@ -1223,7 +1225,8 @@ test("B06 exposes explicit builtin roots on Custom and requires a selected proje
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname
 
-    if (/\/custom-composition\/(?:plan|start)$/.test(path) || /\/session\/[^/]+\/prompt$/.test(path)) calls.push(path)
+    if (/\/custom-composition\/(?:plan|start|adopt)$/.test(path) || /\/session\/[^/]+\/prompt$/.test(path))
+      calls.push(path)
   })
   await openHome(page, {
     sessions: [],
@@ -1702,6 +1705,112 @@ for (const entry of [
     ).toHaveAttribute("aria-current", "page")
   })
 }
+
+test("Home Coding adopts a saved Agent only after preview confirmation", async ({ page }) => {
+  const creates: Schema.JsonObject[] = []
+  const plans: Schema.JsonObject[] = []
+  const asset: AgentAssetSummary & AgentAssetInfo = {
+    kind: "agent",
+    name: "release-reviewer",
+    description: "Reviews a release diff",
+    relativePath: "agents/release-reviewer.md",
+    revision: WK_REV_C,
+    mode: "primary",
+    hidden: false,
+    disabled: false,
+    config: "{}",
+    source: "Review the release diff.",
+  }
+  const grant = new Composition.AdoptionGrant({ token: "coding-agent-confirmation" })
+
+  await openHome(page, {
+    sessions: homeModeSessions(1),
+    provider: provider({ id: "home-coding-agent-model", name: "Coding Agent Model" }),
+    agentAssets: [asset],
+    onSessionPlanAgent: (body) => {
+      plans.push(body)
+      const input = new Composition.TemporaryInput({
+        source: "temporary",
+        root: Schema.decodeUnknownSync(Composition.AssetRoot)(body.root),
+        model: body.model === undefined ? undefined : Schema.decodeUnknownSync(Model.Selection)(body.model),
+        agents: [],
+        bindings: { orchestrator: new Composition.Binding({ prompts: [], skills: [], commands: [] }) },
+        presentation: "native",
+        requestedCapabilities: [],
+      })
+      const plan = new Composition.Plan({
+        version: 2,
+        digest: Composition.Digest.make(WK_REV_B),
+        executionDigest: Composition.Digest.make(WK_REV_A),
+        valid: true,
+        input,
+        agents: [],
+        commands: [],
+        instructions: [],
+        skills: [],
+        capabilities: [],
+        mcp: { requested: [], effective: [], denied: [] },
+        diagnostics: [],
+        adoption: grant,
+      })
+
+      return { status: 200, body: { data: Schema.encodeSync(Schema.toCodecJson(Composition.Plan))(plan) } }
+    },
+    onSessionCreate: (body) => {
+      creates.push(body)
+    },
+  })
+  await selectHomeSessionMode(page, "Coding")
+  await expect(page.locator('[data-action="home-new-session"]')).toHaveText("New Coding session")
+  await page.locator('[data-action="home-new-session"]').click()
+
+  const draft = page.locator('[data-component="new-session"]')
+  await expect(draft.locator('[data-component="composer-editor"]')).toBeEditable({ timeout: 30_000 })
+  const adoption = draft.getByRole("region", { name: "Saved Coding agents", exact: true })
+  const agentSelect = adoption.getByRole("button", { name: /^Saved Agent(?: |$)/ })
+  await expect(agentSelect).toHaveText("Choose a saved Agent")
+  await agentSelect.click()
+  await page.getByRole("option", { name: "release-reviewer", exact: true }).click()
+  await draft.locator('[data-component="composer-editor"]').fill("Review this release diff.")
+  await page.locator('[data-action="composer-submit"]').click()
+  await expect(page.getByText("Preview and confirm the saved Agent before starting this session.")).toBeVisible()
+  expect(creates).toEqual([])
+
+  await adoption.getByRole("button", { name: "Preview Agent", exact: true }).click()
+  await expect(adoption.getByText(asset.relativePath)).toBeVisible()
+  expect(plans).toHaveLength(1)
+  expect(plans[0]).toMatchObject({
+    location: { directory: fixture.directory },
+    root: {
+      source: "asset",
+      id: asset.name,
+      relativePath: asset.relativePath,
+      revision: asset.revision,
+    },
+  })
+  expect(creates).toEqual([])
+
+  await adoption.getByRole("button", { name: "Confirm and use this Agent", exact: true }).click()
+  await draft.locator('[data-component="composer-editor"]').fill("Review this release diff.")
+  await page.locator('[data-action="composer-submit"]').click()
+  await expect.poll(() => creates.length).toBe(1)
+  expect(creates[0]).toMatchObject({
+    mode: "coding",
+    agent: asset.name,
+    location: { directory: fixture.directory },
+    agentAdoption: {
+      root: {
+        source: "asset",
+        kind: "agent",
+        id: asset.name,
+        relativePath: asset.relativePath,
+        revision: asset.revision,
+      },
+      expectedPlanDigest: WK_REV_B,
+      adoption: { token: grant.token },
+    },
+  })
+})
 
 test("Home Custom selection opens the composition through list and titlebar New", async ({ page }) => {
   await openHome(page, { sessions: homeModeSessions(2) })
@@ -2766,6 +2875,21 @@ test("WK01 Work Home hides git branch, requires explicit directory, renders fail
       relativePath: "prompts/style.md",
       revision: WK_REV_B,
       template: "Keep paragraphs concise.",
+      target: { scope: "location", root: `${directory}/.omnixa/prompts` },
+    },
+  ]
+  const skillAssets: SkillAssetInfo[] = [
+    {
+      kind: "skill",
+      name: "verify-diffs",
+      description: "Verify every diff hunk",
+      relativePath: "skills/verify-diffs/SKILL.md",
+      revision: WK_REV_C,
+      slash: false,
+      content: "Verify every diff hunk.",
+      triggers: [],
+      tags: [],
+      target: { scope: "location", root: `${directory}/.omnixa/skills` },
     },
   ]
 
@@ -2791,6 +2915,7 @@ test("WK01 Work Home hides git branch, requires explicit directory, renders fail
     agentAssetInvalid,
     profiles,
     promptAssets,
+    skillAssets,
   })
   await seed(page, {
     projects: { local: [{ worktree: directory, expanded: true }] },
@@ -2846,6 +2971,10 @@ test("WK01 Work Home hides git branch, requires explicit directory, renders fail
   await mountSelects.nth(1).selectOption("prompts/style.md")
   await workbench.getByRole("button", { name: "Mount asset", exact: true }).click()
   await expect(workbench.locator('[data-component="work-adhoc-mounts"]')).toContainText("prompts/style.md")
+  await mountSelects.nth(0).selectOption("skill")
+  await mountSelects.nth(1).selectOption("skills/verify-diffs/SKILL.md")
+  await workbench.getByRole("button", { name: "Mount asset", exact: true }).click()
+  await expect(workbench.locator('[data-component="work-adhoc-mounts"]')).toContainText("skills/verify-diffs/SKILL.md")
 
   // Launching a Playbook opens a Draft preview only (zero mutations).
   await playbookCards.first().getByRole("button", { name: "Start Draft", exact: true }).click()
@@ -2854,6 +2983,7 @@ test("WK01 Work Home hides git branch, requires explicit directory, renders fail
   await expect(preview).toBeVisible()
   await expect(preview).toContainText("Storyboard Video")
   await expect(preview).toContainText("prompts/style.md")
+  await expect(preview).toContainText("skills/verify-diffs/SKILL.md")
   expect(mutations.filter((entry) => entry !== "POST /api/worktree/refresh")).toEqual([])
 
   // Return to Work Home and launch a healthy Workflow SOP into Meta.

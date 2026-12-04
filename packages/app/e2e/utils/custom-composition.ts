@@ -44,7 +44,12 @@ export function plan(
 }
 
 export function planAnswer(value: Composition.Plan) {
-  return { status: 200, body: Schema.encodeSync(Schema.toCodecJson(Composition.Plan))(value) }
+  const body = Schema.encodeSync(Schema.toCodecJson(Composition.Plan))(value)
+
+  return {
+    status: 200,
+    body: value.valid ? Object.assign({}, body, { adoption: { token: "mock-adoption-grant" } }) : body,
+  }
 }
 
 export function staleAnswer(root: Composition.BuiltinRoot["id"], expected: string, actual: string) {
@@ -67,7 +72,7 @@ export function staleAnswer(root: Composition.BuiltinRoot["id"], expected: strin
 }
 
 export function startAnswer(
-  input: Composition.StartInput,
+  input: Composition.AdoptInput,
   directory: string,
   value: Composition.Plan,
   projectID = "proj_custom_composition",

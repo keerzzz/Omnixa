@@ -16,6 +16,13 @@ import { CompositionDigest } from "../composition/digest.js"
 import { Config } from "../config.js"
 import { ManagedPolicy } from "../managed-policy.js"
 import { Watcher } from "../filesystem/watcher.js"
+import { createHash } from "node:crypto"
+import { createReadStream } from "node:fs"
+import { lstat, readdir, realpath, readlink } from "node:fs/promises"
+
+// Native imports outlive Location/PluginModule scopes. Keep their byte identity for the same lifetime so a changed
+// generation cannot relabel cached code; Npm updates publish a new generation path instead of editing one in place.
+const installedModules = new Map<string, { sourceDigest: string; module: Promise<unknown> }>()
 
 export const make = Effect.fn("PluginModule.make")(function* () {
   const config = yield* Config.Service
@@ -121,7 +128,23 @@ const load = Effect.fn("PluginModule.load")(function* (
   yield* Effect.log({ msg: "loading plugin", id: operation.target, entrypoint })
   const loaded = yield* Effect.promise(async () => {
     if (local) return await sources.read(entrypoint)
-    return { module: await Host.load(entrypoint), version: installed?.revision, sourceDigest: undefined }
+    if (!installed) throw new Error(`Installed plugin source is unavailable: ${operation.target}`)
+    // Include the installed dependency tree because plugin tools can close over transitive package code.
+    const sourceRoot = installedSourceRoot(installed.directory)
+    const sourceDigest = await digestInstalledSources(sourceRoot)
+    const previous = installedModules.get(entrypoint)
+    if (previous && previous.sourceDigest !== sourceDigest)
+      throw new Error(`Installed plugin generation changed after import: ${operation.target}`)
+    const module =
+      previous?.module ??
+      (async () => {
+        const loaded = await Host.load(entrypoint)
+        if (sourceDigest !== (await digestInstalledSources(sourceRoot)))
+          throw new Error(`Installed plugin source changed while loading: ${operation.target}`)
+        return loaded
+      })()
+    if (!previous) installedModules.set(entrypoint, { sourceDigest, module })
+    return { module: await module, version: installed.revision, sourceDigest }
   })
   const value = (yield* Schema.decodeUnknownEffect(Module)(loaded.module).pipe(
     Effect.mapError(
@@ -139,7 +162,7 @@ const load = Effect.fn("PluginModule.load")(function* (
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoints.rpc ? { rpc: true as const } : {}),
     },
-    revision: JSON.stringify([operation, loaded.version]),
+    revision: JSON.stringify([operation, loaded.version, loaded.sourceDigest]),
     ...(loaded.sourceDigest === undefined
       ? {}
       : {
@@ -158,3 +181,61 @@ const load = Effect.fn("PluginModule.load")(function* (
     effect: (host) => plugin.effect({ ...host, options: operation.options }),
   } satisfies Generation
 })
+
+async function digestInstalledSources(root: string) {
+  const sourceRoot = await realpath(root)
+  const entries: Array<readonly [string, string, number, number, string?]> = []
+  const rootInfo = await lstat(sourceRoot)
+  entries.push([".", "directory", rootInfo.mode & 0o7777, 0])
+  const visit = async (directory: string): Promise<void> => {
+    for (const entry of (await readdir(directory, { withFileTypes: true })).toSorted((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    )) {
+      const file = path.join(directory, entry.name)
+      const relative = path.relative(sourceRoot, file).replaceAll("\\", "/")
+      const info = await lstat(file)
+      const mode = info.mode & 0o7777
+      if (info.isSymbolicLink()) {
+        const target = await realpath(file)
+        const targetRelative = path.relative(sourceRoot, target)
+        // A link outside this installation tree can execute bytes that the producer digest cannot bind.
+        if (
+          !targetRelative ||
+          targetRelative === ".." ||
+          targetRelative.startsWith(`..${path.sep}`) ||
+          path.isAbsolute(targetRelative)
+        )
+          throw new Error(`Installed plugin source links outside its package tree: ${relative}`)
+        entries.push([relative, "link", mode, 0, await readlink(file)])
+        continue
+      }
+      if (info.isDirectory()) {
+        entries.push([relative, "directory", mode, 0])
+        await visit(file)
+        continue
+      }
+      if (!info.isFile()) {
+        entries.push([relative, "other", mode, 0])
+        continue
+      }
+      const content = createHash("sha256")
+      for await (const chunk of createReadStream(file)) content.update(chunk)
+      const after = await lstat(file)
+      if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || after.mode !== info.mode)
+        throw new Error(`Installed plugin source changed while reading: ${relative}`)
+      entries.push([relative, "file", mode, info.size, content.digest("hex")])
+    }
+  }
+  await visit(sourceRoot)
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex")
+}
+
+function installedSourceRoot(directory: string) {
+  let current = path.resolve(directory)
+  while (path.basename(current) !== "node_modules") {
+    const parent = path.dirname(current)
+    if (parent === current) throw new Error(`Installed plugin is not under node_modules: ${directory}`)
+    current = parent
+  }
+  return current
+}

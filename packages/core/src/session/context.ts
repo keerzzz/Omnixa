@@ -31,6 +31,7 @@ import { SkillInstructions } from "../skill/instructions.js"
 import { Skill } from "../skill.js"
 import { CompositionCatalog } from "../skill/composition-catalog.js"
 import { AgentPlugin } from "../plugin/agent.js"
+import { PluginHooks } from "../plugin/hooks.js"
 import { Tool } from "../tool.js"
 import { AgentNotFoundError, ControllerConflictError, SessionErrors } from "./error.js"
 import { MetaAgentService } from "../meta-agent/service.js"
@@ -43,6 +44,9 @@ import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { SessionComposition } from "./composition.js"
+import { verifyGeneration, withPackages } from "../composition/provider-sdk-source.js"
+import { Global } from "@omnixa/util/global"
+import { Provider } from "../provider.js"
 import { SessionWorkSnapshot } from "./work-snapshot.js"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import type { ModelGroup } from "../model-group.js"
@@ -65,6 +69,7 @@ export interface Selection {
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
   readonly groupBehavior?: ModelGroup.BehaviorSnapshot
+  readonly snapshot?: Composition.SnapshotV2
 }
 
 export interface Loaded {
@@ -89,7 +94,10 @@ export interface Interface {
   readonly load: (
     selection: Selection,
     binding?: SessionRunnerModel.Binding,
-  ) => Effect.Effect<Loaded, SessionRunnerModel.Error | ProductModePolicy.UnsupportedProductModeError>
+  ) => Effect.Effect<
+    Loaded,
+    SessionRunnerModel.Error | SessionComposition.Error | ProductModePolicy.UnsupportedProductModeError
+  >
   readonly resolveModel: (
     session: SessionSchema.Info,
     options?: Omit<SessionRunnerModel.Options, "groupBehavior">,
@@ -137,6 +145,7 @@ const layer = Layer.effect(
     const personalMemories = yield* Effect.serviceOption(PersonalMemory.Service)
     const registry = yield* Tool.Service
     const permission = yield* Permission.Service
+    const global = yield* Global.Service
 
     const groupBehaviorFor = Effect.fnUntraced(function* (
       session: SessionSchema.Info,
@@ -161,6 +170,74 @@ const layer = Layer.effect(
       return binding
     })
 
+    const providerSDKPackages = Effect.fn("SessionContext.providerSDKPackages")(function* (
+      session: SessionSchema.Info,
+      agent: Agent.Info,
+      snapshot: Composition.SnapshotV2 | undefined,
+      groupBehavior: ModelGroup.BehaviorSnapshot | undefined,
+    ) {
+      const sources = snapshot?.data.sdkSources ?? []
+      const selection = session.model ?? agent.model
+      const refs =
+        selection === undefined
+          ? []
+          : Model.Selection.isGroup(selection)
+            ? (groupBehavior?.members ?? []).map((member) =>
+                Model.Ref.make({
+                  providerID: member.providerID,
+                  id: member.id,
+                  ...(member.variant === undefined ? {} : { variant: member.variant }),
+                }),
+              )
+            : [selection]
+      if (snapshot?.data.adoptionReceipt !== undefined) {
+        const available = yield* model.available()
+        const missing = refs.find((ref) => {
+          const candidate = available.find((item) => item.providerID === ref.providerID && item.id === ref.id)
+          return (
+            Provider.isAISDK(candidate?.package) &&
+            !sources.some((source) => source.model.providerID === ref.providerID && source.model.id === ref.id)
+          )
+        })
+        if (missing !== undefined)
+          return yield* new SessionComposition.DependencyMissingError({
+            sessionID: session.id,
+            reason: "provider_sdk_source_missing",
+            details: "The selected provider SDK has no captured execution source",
+          })
+        const changed = refs.find((ref) => {
+          const source = sources.find((entry) => entry.model.providerID === ref.providerID && entry.model.id === ref.id)
+          if (source === undefined) return false
+          const candidate = available.find((item) => item.providerID === ref.providerID && item.id === ref.id)
+          return Provider.packageName(candidate?.package) !== source.package
+        })
+        if (changed !== undefined)
+          return yield* new SessionComposition.DependencyMissingError({
+            sessionID: session.id,
+            reason: "provider_sdk_source_changed",
+            details: "The selected model package no longer matches the confirmed provider SDK source",
+          })
+      }
+      const packages = new Map<string, string>()
+      yield* Effect.forEach(
+        sources,
+        (source) =>
+          verifyGeneration(global, source).pipe(
+            Effect.map((packageName) => packages.set(source.model.providerID + "/" + source.model.id, packageName)),
+            Effect.mapError(
+              (error) =>
+                new SessionComposition.DependencyMissingError({
+                  sessionID: session.id,
+                  reason: "provider_sdk_source_unavailable",
+                  details: error.message,
+                }),
+            ),
+          ),
+        { discard: true },
+      )
+      return packages
+    })
+
     const resolveModel = Effect.fn("SessionContext.resolveModel")(function* (
       session: SessionSchema.Info,
       options?: Omit<SessionRunnerModel.Options, "groupBehavior">,
@@ -168,17 +245,22 @@ const layer = Layer.effect(
       yield* ProductModePolicy.assertRuntimeSupported(session.mode)
       if (
         session.mode !== "custom" &&
-        !(session.controller?.kind === "child" && session.controller.source.kind === "workflow")
+        !(session.controller?.kind === "child" && session.controller.source.kind === "workflow") &&
+        !(session.mode === "coding" && session.parentID === undefined && (yield* compositions.exists(session.id)))
       )
         return yield* models.resolve(session, model.available, {
           ...options,
           groupBehavior: yield* groupBehaviorFor(session),
         })
       const selection = yield* SessionComposition.selectSessionAgent(compositions, session)
-      return yield* models.resolve({ ...session, model: session.model ?? selection.info.model }, model.available, {
-        ...options,
-        groupBehavior: yield* groupBehaviorFor(session, selection),
-      })
+      const groupBehavior = yield* groupBehaviorFor(session, selection)
+      const sdkPackages = yield* providerSDKPackages(session, selection.info, selection.snapshot, groupBehavior)
+      return yield* models
+        .resolve({ ...session, model: session.model ?? selection.info.model }, model.available, {
+          ...options,
+          groupBehavior,
+        })
+        .pipe(withPackages(sdkPackages))
     })
 
     const selectTitle = Effect.fn("SessionContext.selectTitle")(function* (session: SessionSchema.Info) {
@@ -225,11 +307,9 @@ const layer = Layer.effect(
         return yield* Effect.interrupt
 
       yield* mcpTools.flush
-      const frozen =
-        session.mode === "custom" ||
-        (session.controller?.kind === "child" && session.controller.source.kind === "workflow")
-          ? yield* SessionComposition.selectSessionAgent(compositions, session)
-          : undefined
+      const frozen = (yield* SessionComposition.hasFrozenSelection(compositions, session))
+        ? yield* SessionComposition.selectSessionAgent(compositions, session)
+        : undefined
       const agent = frozen
         ? { id: frozen.info.id, info: frozen.info }
         : yield* agents.select(session.agent, session.mode)
@@ -243,9 +323,15 @@ const layer = Layer.effect(
         session.controller?.kind === "child" ? yield* store.get(session.controller.rootSessionID) : undefined
       const communication = parent ? yield* metas.coordination(parent.id, { tool: "share" }) : coordination
       const registered = yield* registry.list()
+      const workSnapshot = session.mode === "work" ? yield* SessionWorkSnapshot.read(db, sessionID) : undefined
+      const workflowCoordinator =
+        workSnapshot !== undefined &&
+        SessionWorkSnapshot.isWorkflowBound(workSnapshot.contract) &&
+        SessionWorkSnapshot.coordinator(workSnapshot.contract) === agent.info.id
       const membership = (name: string) => frozen === undefined || frozen.snapshot.data.tools.catalog.includes(name)
       const include = (name: string) =>
         membership(name) &&
+        (name !== "task" || agent.info.id !== "work-orchestrator" || workflowCoordinator) &&
         (name !== "share" || communication.available) &&
         (session.controller?.kind !== "child" ||
           (name !== "task" &&
@@ -306,7 +392,6 @@ const layer = Layer.effect(
               CompositionConsumerView.getSkills(frozen.snapshot, frozen.scope),
             )
       if (frozenSkills !== undefined && Result.isFailure(frozenSkills)) return yield* frozenSkills.failure
-      const workSnapshot = session.mode === "work" ? yield* SessionWorkSnapshot.read(db, sessionID) : undefined
       const workFrozenSkills =
         workSnapshot !== undefined && workSnapshot.skills.length > 0
           ? CompositionCatalog.frozenSkills(location.directory, workSnapshot.skills)
@@ -387,6 +472,7 @@ const layer = Layer.effect(
       return {
         session,
         groupBehavior: yield* groupBehaviorFor(session, frozen),
+        snapshot: frozen?.snapshot,
         agent: {
           ...agent,
           info:
@@ -466,20 +552,29 @@ const layer = Layer.effect(
       binding?: SessionRunnerModel.Binding,
     ) {
       yield* ProductModePolicy.assertRuntimeSupported(selection.session.mode)
-      const resolved = yield* models.resolve(
-        {
-          ...selection.session,
-          agent: selection.agent.id,
-          model:
-            selection.session.model ??
-            (selection.session.mode === "custom" ||
-            (selection.session.controller?.kind === "child" && selection.session.controller.source.kind === "workflow")
-              ? selection.agent.info.model
-              : undefined),
-        },
-        model.available,
-        { binding, groupBehavior: selection.groupBehavior },
+      const sdkPackages = yield* providerSDKPackages(
+        selection.session,
+        selection.agent.info,
+        selection.snapshot,
+        selection.groupBehavior,
       )
+      const resolved = yield* models
+        .resolve(
+          {
+            ...selection.session,
+            agent: selection.agent.id,
+            model:
+              selection.session.model ??
+              ((yield* SessionComposition.hasFrozenSelection(compositions, selection.session)) ||
+              (selection.session.controller?.kind === "child" &&
+                selection.session.controller.source.kind === "workflow")
+                ? selection.agent.info.model
+                : undefined),
+          },
+          model.available,
+          { binding, groupBehavior: selection.groupBehavior },
+        )
+        .pipe(PluginHooks.withSnapshot(selection.tools.hooks), withPackages(sdkPackages))
       const history = yield* SessionHistory.entriesForRunner(
         db,
         selection.session.id,
@@ -529,6 +624,7 @@ export const node = makeLocationNode({
     Tool.node,
     Permission.node,
     PersonalMemory.node,
+    Global.node,
   ],
 })
 
@@ -589,6 +685,34 @@ function workContractInstructions(snapshot: WorkContract.FrozenSnapshot) {
       sections.push(
         `### Bound Workflow: ${value.workflowInfo.name} (${value.workflowInfo.relativePath})\n${stepLines.join("\n")}`,
       )
+      if (value.contract.coordinator === "work-orchestrator" && value.workflow && value.workflowSnapshot) {
+        const frozen = Schema.decodeUnknownOption(Composition.SnapshotV2)(value.workflowSnapshot)
+        if (Option.isSome(frozen)) {
+          const workflow = new Composition.TemporaryInput({
+            source: "temporary",
+            agents: frozen.value.data.agents.map(
+              (agent) =>
+                new Composition.AgentRef({
+                  kind: "agent",
+                  relativePath: agent.relativePath,
+                  revision: agent.revision,
+                }),
+            ),
+            workflow: value.workflow,
+            bindings: {},
+            presentation: "native",
+            requestedCapabilities: [],
+          })
+          sections.push(
+            [
+              "### Workflow Coordinator Rules",
+              "Run this adopted, frozen workflow with the foreground task tool when the user asks for its work. Pass the exact workflow payload below. Do not create dynamic Tasks or Subagents, change steps, branches, agents, or permissions, or select a different workflow.",
+              `- description: Run workflow ${value.workflowInfo.name}`,
+              `- workflow: ${JSON.stringify(Schema.encodeSync(Composition.TemporaryInput)(workflow))}`,
+            ].join("\n"),
+          )
+        }
+      }
     }
     const text = sections.join("\n\n")
     return text.length === 0 ? undefined : text

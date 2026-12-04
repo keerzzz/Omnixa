@@ -214,6 +214,8 @@ export type Presentation = typeof Presentation.Type
 
 export class TemporaryInput extends Schema.Class<TemporaryInput>("Composition.TemporaryInput")({
   source: Schema.Literal("temporary"),
+  // An explicit model choice is previewed and frozen with this adoption, independently of the saved Agent.
+  model: Model.Selection.pipe(optional),
   profilePath: Schema.optional(Schema.String),
   profileRevision: Schema.optional(Revision),
   // No default: adding a root while decoding would change historical input digests.
@@ -227,6 +229,7 @@ export class TemporaryInput extends Schema.Class<TemporaryInput>("Composition.Te
 
 export class ProfileInput extends Schema.Class<ProfileInput>("Composition.ProfileInput")({
   source: Schema.Literal("profile"),
+  model: Model.Selection.pipe(optional),
   profilePath: Schema.String,
   profileRevision: Revision,
 }) {}
@@ -340,9 +343,24 @@ export class McpPlan extends Schema.Class<McpPlan>("Composition.McpPlan")({
   denied: Schema.Array(McpDeniedInfo),
 }) {}
 
+/**
+ * The Server's own record of one managed adoption confirmation. The Server issues this when a user previews a plan
+ * for a target; it names the Location, the plan, and the exact execution content the plan froze, so a Start can prove
+ * it adopts what the user saw rather than a same-interface composition from elsewhere.
+ *
+ * The token is opaque to clients: only the Server can mint or verify it. Carrying it back is what makes a managed
+ * Start confirmed; without one, a managed Start is refused.
+ */
+export class AdoptionGrant extends Schema.Class<AdoptionGrant>("Composition.AdoptionGrant")({
+  /** The opaque, Server-signed confirmation the client carries back unchanged. */
+  token: Schema.String,
+}) {}
+
 export class Plan extends Schema.Class<Plan>("Composition.Plan")({
   version: Schema.Union([Schema.Literal(1), Schema.Literal(2)]),
   digest: Digest,
+  /** Digest of the complete frozen execution snapshot shown by this preview. */
+  executionDigest: Digest.pipe(optional),
   valid: Schema.Boolean,
   input: CompositionInput,
   agent: Schema.optional(AgentInfo),
@@ -365,6 +383,11 @@ export class Plan extends Schema.Class<Plan>("Composition.Plan")({
     Schema.withConstructorDefault(Effect.succeed(new McpPlan({ requested: [], effective: [], denied: [] }))),
   ),
   diagnostics: Schema.Array(Diagnostic),
+  /**
+   * The Server's confirmation for adopting this exact plan in this exact target. Present when the Server can issue
+   * one; a managed Start carries it back unchanged, and the Server verifies it before creating anything.
+   */
+  adoption: AdoptionGrant.pipe(optional),
 }) {}
 
 export class SnapshotToolInfo extends Schema.Class<SnapshotToolInfo>("Composition.SnapshotToolInfo")({
@@ -423,6 +446,17 @@ export class SnapshotMcpTool extends Schema.Class<SnapshotMcpTool>("Composition.
   ref: McpRef,
 }) {}
 
+/** Content-addressed, self-contained dynamic SDK module captured for one model selection. */
+export class SnapshotProviderSDKSource extends Schema.Class<SnapshotProviderSDKSource>(
+  "Composition.SnapshotProviderSDKSource",
+)({
+  model: Model.Ref,
+  package: Schema.String,
+  extension: Schema.Literals([".js", ".mjs"]),
+  contentDigest: Digest,
+  generation: Digest,
+}) {}
+
 export class SnapshotMcpInfo extends Schema.Class<SnapshotMcpInfo>("Composition.SnapshotMcpInfo")({
   bindings: Schema.Array(SnapshotMcpBinding),
   tools: Schema.Array(SnapshotMcpTool),
@@ -441,6 +475,9 @@ export class SnapshotDataV1 extends Schema.Class<SnapshotDataV1>("Composition.Sn
 export class SnapshotDataV2 extends Schema.Class<SnapshotDataV2>("Composition.SnapshotDataV2")({
   // Copied unchanged when a Session moves or forks; asset paths remain relative to this source.
   sourceLocation: Location.Ref.pipe(optional),
+  // A committed confirmation receipt permits exact retries after expiry/restart. It is not executable content.
+  // The original Session identity prevents a fork/copy from becoming a second confirmed adoption.
+  adoptionReceipt: Schema.Struct({ sessionID: Session.ID, confirmationDigest: Digest }).pipe(optional),
   root: Root.pipe(optional),
   agents: Schema.Array(AgentInfo),
   // Root configuration is independent of the user Agent pool. Historical
@@ -464,6 +501,8 @@ export class SnapshotDataV2 extends Schema.Class<SnapshotDataV2>("Composition.Sn
   prompts: Schema.Array(SnapshotPromptData),
   skills: Schema.Array(SnapshotSkillData),
   tools: SnapshotToolInfo,
+  // Historical snapshots have no source identity; managed execution rejects missing dynamic SDK bindings.
+  sdkSources: Schema.Array(SnapshotProviderSDKSource).pipe(optional),
   mcp: SnapshotMcpInfo.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(new SnapshotMcpInfo({ bindings: [], tools: [] }))),
     Schema.withConstructorDefault(Effect.succeed(new SnapshotMcpInfo({ bindings: [], tools: [] }))),
@@ -511,6 +550,19 @@ export class StartInput extends Schema.Class<StartInput>("Composition.StartInput
   title: Schema.optional(Schema.String),
   model: Model.Selection.pipe(optional),
   executorPreference: Schema.optional(Session.ExecutorPreference),
+}) {}
+
+/** A managed adoption is a separate operation so existing unconfirmed Start callers keep their contract. */
+export class AdoptInput extends Schema.Class<AdoptInput>("Composition.AdoptInput")({
+  ...StartInput.fields,
+  /** The Server-issued confirmation; absence is rejected by the managed adoption handler. */
+  adoption: AdoptionGrant.pipe(optional),
+}) {}
+
+export class AgentAdoptionInput extends Schema.Class<AgentAdoptionInput>("Composition.AgentAdoptionInput")({
+  root: AssetRoot,
+  expectedPlanDigest: Digest,
+  adoption: AdoptionGrant.pipe(optional),
 }) {}
 
 export class UpgradeInput extends Schema.Class<UpgradeInput>("Composition.UpgradeInput")({

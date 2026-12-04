@@ -12,6 +12,12 @@ import updater from "./updater"
 import ssh from "./ssh"
 import wsl from "./wsl"
 import microsoftOffice from "./microsoft-office"
+import toolResults from "./tool-results"
+import workWorkbench from "./work-workbench"
+import assistantNotebook from "./assistant-notebook"
+import sessionNavigation from "./session-navigation"
+import assetPrompts from "./asset-prompts"
+import assetSkills from "./asset-skills"
 
 /**
  * Built-in extensions with their main entries. Lists every built-in so their ids stay reserved. `builtins.typecheck.ts`
@@ -31,4 +37,10 @@ export const builtins = Extension.compose(
   { ...ssh, main: () => import("./ssh/main") },
   { ...wsl, main: () => import("./wsl/main") },
   microsoftOffice,
+  toolResults,
+  workWorkbench,
+  assistantNotebook,
+  sessionNavigation,
+  assetPrompts,
+  assetSkills,
 )

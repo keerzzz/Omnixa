@@ -10,7 +10,7 @@ import { useI18n } from "@omnixa/ui/context/i18n"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { useQuery } from "@tanstack/solid-query"
 import { useExtensionHost } from "@/runtime/extension/host"
-import { ExtensionSlot } from "@/runtime/extension/render"
+import { ExtensionSlot, useWorkspaceView } from "@/runtime/extension/render"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
 import { formatServerError, sessionNotFoundError } from "@/runtime/server/errors"
@@ -28,11 +28,12 @@ import { pathKey } from "@/workspaces/path-key"
 
 export function ProjectSidebar(props: { onNavigate?: () => void } = {}) {
   const host = useExtensionHost()
+  const view = useWorkspaceView("session-projects")
 
   return (
     <Show
       when={host.items(Slot).some((item) => item.value.at === "window.sidebar")}
-      fallback={<BuiltinProjectSidebar onNavigate={props.onNavigate} />}
+      fallback={<view.Content>{() => <BuiltinProjectSidebar onNavigate={props.onNavigate} />}</view.Content>}
     >
       <ExtensionSlot at="window.sidebar" input={{}} />
     </Show>

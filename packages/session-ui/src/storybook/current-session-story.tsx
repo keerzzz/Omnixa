@@ -8,17 +8,21 @@ import { FileComponentProvider } from "@omnixa/ui/context/file"
 import { Button } from "@omnixa/ui/button"
 import { Show, createMemo, createSignal, type JSX } from "solid-js"
 import { CURRENT_SESSION_ID, STORY_TIME } from "./current-session-fixtures"
+import type { ToolComponent } from "../tools/tool-renderer"
 
 export function CurrentSessionProviders(props: {
   document: SessionDocument
   toolMotion?: (id?: string) => boolean
+  toolRenderer?: (name: string) => ToolComponent | null | undefined
+  directory?: string
   children: JSX.Element
 }) {
   return (
     <DataProvider
-      directory="C:/workspaces/omnixa"
+      directory={props.directory ?? "C:/workspaces/omnixa"}
       sessionID={props.document.sessionID}
       toolMotion={props.toolMotion}
+      toolRenderer={props.toolRenderer}
       data={{
         agent: [
           { name: "build", color: "blue" },

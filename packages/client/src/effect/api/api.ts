@@ -13,10 +13,10 @@ import type { SessionsCursor } from "@omnixa/protocol/groups/session"
 import type { Money } from "@omnixa/schema/money"
 import type { Model } from "@omnixa/schema/model"
 import type { DateTime } from "effect"
+import type { Composition } from "@omnixa/schema/composition"
 import type { MetaAgent } from "@omnixa/schema/meta-agent"
 import type { WorkPreset } from "@omnixa/schema/work-preset"
 import type { WorkContract } from "@omnixa/schema/work-contract"
-import type { Composition } from "@omnixa/schema/composition"
 import type { SessionMessage } from "@omnixa/schema/session-message"
 import type { Event } from "@omnixa/schema/event"
 import type { FileAttachment } from "@omnixa/schema/prompt"
@@ -307,6 +307,7 @@ export type SessionCreateInput = {
   readonly location?: Location.PublicRef | undefined
   readonly metadata?: Session.Metadata | undefined
   readonly permissions?: Permission.Ruleset | undefined
+  readonly agentAdoption?: Composition.AgentAdoptionInput | undefined
   readonly control?: "meta" | undefined
   readonly executorPreference?: MetaAgent.ExecutorPreference | undefined
   readonly presetCategoryId?: WorkPreset.Category | undefined
@@ -325,6 +326,16 @@ export type SessionCreateInput = {
 }
 export type SessionCreateOutput = Session.Info
 export type SessionCreateOperation<E = never> = (input?: SessionCreateInput) => Effect.Effect<SessionCreateOutput, E>
+
+export type SessionPlanAgentInput = {
+  readonly location: Location.PublicRef
+  readonly root: Composition.AssetRoot
+  readonly model?: Model.Selection | undefined
+}
+export type SessionPlanAgentOutput = Composition.Plan
+export type SessionPlanAgentOperation<E = never> = (
+  input: SessionPlanAgentInput,
+) => Effect.Effect<SessionPlanAgentOutput, E>
 
 export type SessionGetConsultationInput = { readonly sessionID: Session.ID }
 export type SessionGetConsultationOutput = {
@@ -730,6 +741,7 @@ export interface SessionApi<E = never> {
   readonly list: SessionListOperation<E>
   readonly stats: SessionStatsOperation<E>
   readonly create: SessionCreateOperation<E>
+  readonly planAgent: SessionPlanAgentOperation<E>
   readonly getConsultation: SessionGetConsultationOperation<E>
   readonly createConsultation: SessionCreateConsultationOperation<E>
   readonly import: SessionImportOperation<E>
@@ -2600,6 +2612,16 @@ export type CustomCompositionStartOperation<E = never> = (
   input: CustomCompositionStartInput,
 ) => Effect.Effect<CustomCompositionStartOutput, E>
 
+export type CustomCompositionAdoptInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly payload: Composition.AdoptInput
+}
+export type CustomCompositionAdoptOutput = Composition.StartResponse
+export type CustomCompositionAdoptOperation<E = never> = (
+  input: CustomCompositionAdoptInput,
+) => Effect.Effect<CustomCompositionAdoptOutput, E>
+
 export type CustomCompositionUpgradeInput = {
   readonly directory?: string | undefined
   readonly workspace?: string | undefined
@@ -2640,6 +2662,7 @@ export type CustomCompositionReferencesOperation<E = never> = (
 export interface CustomCompositionApi<E = never> {
   readonly plan: CustomCompositionPlanOperation<E>
   readonly start: CustomCompositionStartOperation<E>
+  readonly adopt: CustomCompositionAdoptOperation<E>
   readonly upgrade: CustomCompositionUpgradeOperation<E>
   readonly health: CustomCompositionHealthOperation<E>
   readonly references: CustomCompositionReferencesOperation<E>

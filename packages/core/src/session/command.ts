@@ -93,9 +93,9 @@ export const execute = Effect.fn("SessionCommand.execute")(function* (input: {
       }
     }
   }
-  if (input.session.mode === "custom") {
+  const compositions = yield* SessionComposition.Service
+  if (yield* SessionComposition.hasFrozenSelection(compositions, input.session)) {
     yield* Effect.gen(function* () {
-      const compositions = yield* SessionComposition.Service
       const selected = yield* SessionComposition.selectSessionAgent(compositions, input.session)
       const matches = CompositionConsumerView.getCommands(selected.snapshot, selected.scope).filter(
         (command) => command.name === input.command || command.invocation === input.command,

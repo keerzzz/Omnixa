@@ -79,6 +79,8 @@ export type WorkPresetArtifactSpec = { title: string; filename: string; relative
 
 export type WorkPresetRecommendedAgent = "work-orchestrator" | "meta"
 
+export type WorkContractCoordinator = "meta" | "work-orchestrator"
+
 export type CompositionAgentRef = { kind: "agent"; relativePath: string; revision: string; target?: never }
 
 export type AssetPlacementScope = "project" | "global" | "location"
@@ -153,6 +155,73 @@ export type SessionStatsToolUsage = {
 }
 
 export type SessionStatsActivity = { date: string; steps: number }
+
+export type CompositionDigest = string
+
+export type CompositionBuiltinRoot = { source: "builtin"; id: "build" | "plan" | "meta"; revision?: string }
+
+export type CompositionAgentInfo = {
+  id: string
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  consumerKey?: string | null
+}
+
+export type WorkflowAssetStepDef = {
+  id: string
+  name: string
+  agent: string
+  input?: { [x: string]: JsonValue } | null
+  next?: string | null
+  branches?: { [x: string]: string } | null
+  parallel?: Array<string> | null
+  failurePolicy?: "abort" | "continue" | "retry" | null
+  maxAttempts?: number | null
+  timeoutSeconds?: number | null
+}
+
+export type CompositionInstruction = { source: string; content: string }
+
+export type CompositionCapabilityInfo = {
+  id: string
+  status: "effective" | "denied" | "unsupported"
+  reason?: string | null
+}
+
+export type CompositionCostPreview = {
+  estimatedTokens: number
+  maxConcurrency: number
+  effectiveToolCount: number
+  agentCount: number
+}
+
+export type CompositionMcpPlan = {
+  requested: Array<{
+    serverName: string
+    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
+    credentialRef?: string | null
+  }>
+  effective: Array<{
+    serverName: string
+    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
+    credentialRef?: string | null
+    credentialStatus: "not-required" | "available" | "missing" | "expired" | "revoked"
+    health: "connecting" | "ready" | "degraded" | "offline" | "auth-required" | "revoked"
+    tools: Array<string>
+  }>
+  denied: Array<{
+    serverName: string
+    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
+    credentialRef?: string | null
+    reason: string
+    health?: "connecting" | "ready" | "degraded" | "offline" | "auth-required" | "revoked" | null
+    credentialStatus?: "not-required" | "available" | "missing" | "expired" | "revoked" | null
+  }>
+}
+
+export type CompositionAdoptionGrant = { token: string }
 
 export type EventSeq = number
 
@@ -233,8 +302,6 @@ export type SessionMessageToolStateRunning1 = {
   input: { [x: string]: any }
   metadata: { [x: string]: JsonValue }
 }
-
-export type CompositionDigest = string
 
 export type SessionTaskOperationPhase =
   | "waiting"
@@ -718,19 +785,6 @@ export type WorkflowAssetInvalidEntry = {
   errorTag: "parse_error" | "bad_frontmatter" | "name_conflict"
 }
 
-export type WorkflowAssetStepDef = {
-  id: string
-  name: string
-  agent: string
-  input?: { [x: string]: JsonValue } | null
-  next?: string | null
-  branches?: { [x: string]: string } | null
-  parallel?: Array<string> | null
-  failurePolicy?: "abort" | "continue" | "retry" | null
-  maxAttempts?: number | null
-  timeoutSeconds?: number | null
-}
-
 export type CustomProfileSummary = {
   kind: "custom-profile"
   name: string
@@ -744,8 +798,6 @@ export type CustomProfileInvalidEntry = {
   errorTag: "parse_error" | "bad_yaml" | "name_conflict" | "invalid_cardinality" | "disallowed_kind"
 }
 
-export type CompositionBuiltinRoot = { source: "builtin"; id: "build" | "plan" | "meta"; revision?: string }
-
 export type McpScopeMcpServerBinding = {
   serverName: string
   ref: { relativePath: string; revision: string }
@@ -753,56 +805,6 @@ export type McpScopeMcpServerBinding = {
   command?: Array<string> | null
   url?: string | null
   credentialRef?: string | null
-}
-
-export type CompositionProfileInput = { source: "profile"; profilePath: string; profileRevision: string }
-
-export type CompositionAgentInfo = {
-  id: string
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  consumerKey?: string | null
-}
-
-export type CompositionInstruction = { source: string; content: string }
-
-export type CompositionCapabilityInfo = {
-  id: string
-  status: "effective" | "denied" | "unsupported"
-  reason?: string | null
-}
-
-export type CompositionCostPreview = {
-  estimatedTokens: number
-  maxConcurrency: number
-  effectiveToolCount: number
-  agentCount: number
-}
-
-export type CompositionMcpPlan = {
-  requested: Array<{
-    serverName: string
-    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
-    credentialRef?: string | null
-  }>
-  effective: Array<{
-    serverName: string
-    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
-    credentialRef?: string | null
-    credentialStatus: "not-required" | "available" | "missing" | "expired" | "revoked"
-    health: "connecting" | "ready" | "degraded" | "offline" | "auth-required" | "revoked"
-    tools: Array<string>
-  }>
-  denied: Array<{
-    serverName: string
-    ref: { kind: "mcp"; relativePath: string; revision: string; target?: never }
-    credentialRef?: string | null
-    reason: string
-    health?: "connecting" | "ready" | "degraded" | "offline" | "auth-required" | "revoked" | null
-    credentialStatus?: "not-required" | "available" | "missing" | "expired" | "revoked" | null
-  }>
 }
 
 export type CompositionSnapshotMcpInfo = {
@@ -1657,6 +1659,31 @@ export type SessionStatsTools =
   | { mode: "summary"; totals: SessionStatsToolTotals }
   | { mode: "detail"; totals: SessionStatsToolTotals; usage: Array<SessionStatsToolUsage> }
 
+export type CompositionSnapshotToolInfo = {
+  fingerprints: Array<{ placement: string; name: string; digest: CompositionDigest; installationVersion: string }>
+  catalogDigest: CompositionDigest
+  catalog: Array<string>
+  capture?: Array<JsonValue>
+}
+
+export type CompositionSnapshotReference = {
+  sessionID: SessionID
+  digest: CompositionDigest
+  profilePath?: string
+  title?: string
+  createdAt: number
+}
+
+export type SessionIdentitySnapshotRef = { digest: CompositionDigest }
+
+export type CompositionWorkflowInfo = {
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  steps: Array<WorkflowAssetStepDef>
+}
+
 export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: EventSeq }
 
 export type PromptFileAttachment = {
@@ -1690,12 +1717,25 @@ export type SessionMessageProducedOrigin = {
   seq: EventSeq
 }
 
+export type SessionIdentityCoordinationSelection = {
+  agent?: AgentID
+  event?: { id: EventID; seq: EventSeq }
+  compositionDigest?: CompositionDigest
+}
+
 export type SyncHistoryEvent = {
   id: EventID
   aggregate_id: string
   seq: number
   type: string
   data: { [x: string]: any }
+}
+
+export type SessionTaskOperationSelection = {
+  agent: AgentID
+  eventID?: EventID
+  seq: EventSeq
+  compositionDigest?: CompositionDigest
 }
 
 export type SessionTaskOperationAdmission = { eventID: EventID; seq: EventSeq }
@@ -1943,36 +1983,6 @@ export type SessionMessageAssistantReasoning1 = {
 }
 
 export type ToolContent1 = ToolTextContent | ToolFileContent1
-
-export type SessionIdentityCoordinationSelection = {
-  agent?: AgentID
-  event?: { id: EventID; seq: EventSeq }
-  compositionDigest?: CompositionDigest
-}
-
-export type CompositionSnapshotToolInfo = {
-  fingerprints: Array<{ placement: string; name: string; digest: CompositionDigest; installationVersion: string }>
-  catalogDigest: CompositionDigest
-  catalog: Array<string>
-  capture?: Array<JsonValue>
-}
-
-export type CompositionSnapshotReference = {
-  sessionID: SessionID
-  digest: CompositionDigest
-  profilePath?: string
-  title?: string
-  createdAt: number
-}
-
-export type SessionIdentitySnapshotRef = { digest: CompositionDigest }
-
-export type SessionTaskOperationSelection = {
-  agent: AgentID
-  eventID?: EventID
-  seq: EventSeq
-  compositionDigest?: CompositionDigest
-}
 
 export type SessionTaskOperationResultRef = {
   sessionID: SessionID
@@ -2505,14 +2515,6 @@ export type WorkflowAssetInfo = {
   content: string
   version: string
   triggers: Array<string>
-  steps: Array<WorkflowAssetStepDef>
-}
-
-export type CompositionWorkflowInfo = {
-  name: string
-  description: string
-  relativePath: string
-  revision: string
   steps: Array<WorkflowAssetStepDef>
 }
 
@@ -3062,6 +3064,14 @@ export type SessionStatsModelUsage = { model: ModelRef; steps: number; tokens: T
 
 export type ModelSelection2 = ModelRef | { type: "group"; groupID: ModelGroupID }
 
+export type CompositionSnapshotProviderSDKSource = {
+  model: ModelRef
+  package: string
+  extension: ".js" | ".mjs"
+  contentDigest: CompositionDigest
+  generation: CompositionDigest
+}
+
 export type ModelSelection = ModelRef | ModelGroupRef
 
 export type SessionIdentityModelRefReady = { status: "ready"; value: SessionIdentityModel | ModelGroupRef }
@@ -3159,6 +3169,14 @@ export type CompositionCommandRef = {
   target?: AssetPlacementTarget
 }
 
+export type CompositionSkillInfo = {
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  target?: AssetPlacementTarget
+}
+
 export type PromptAssetInfo = {
   kind: "prompt"
   name: PromptAssetName
@@ -3219,14 +3237,6 @@ export type CommandAssetInspection = {
   nameConflict: boolean
   pathConflict: boolean
   target: AssetPlacementTarget
-}
-
-export type CompositionSkillInfo = {
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  target?: AssetPlacementTarget
 }
 
 export type CompositionSnapshotPromptData = {
@@ -3362,6 +3372,12 @@ export type SessionControllerSource =
   | SessionControllerSourceSubagent
   | SessionControllerSourceWorkflow
 
+export type CustomCompositionReferencesResponse = {
+  profiles: Array<CustomProfileSummary>
+  snapshots: Array<CompositionSnapshotReference>
+  snapshotsComplete: boolean
+}
+
 export type SessionConsultationReference = {
   sourceSessionID: SessionID
   boundary: SessionForkBoundary
@@ -3389,6 +3405,19 @@ export type SessionInboxUserPayload1 = {
 }
 
 export type SessionMessageOrigin = SessionMessageProducedOrigin | { kind: "historical" }
+
+export type SessionGoalRound = {
+  goalID: SessionGoalID
+  sessionID: SessionID
+  revision: number
+  roundID: string
+  inputID: SessionMessageID
+  selection: SessionIdentityCoordinationSelection
+  trigger: string
+  createdAt: number
+  settledAt?: number
+  outcome?: "completed" | "failed" | "interrupted" | "unverified"
+}
 
 export type SessionGoalCommandEvidence1 = {
   id: string
@@ -4872,6 +4901,7 @@ export type WorkContractPreset1 = {
   revision: WorkPresetRevision
   output: WorkContractOutput1
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | { kind: "agent"; relativePath: string; revision: string; target?: never }
@@ -4890,6 +4920,7 @@ export type WorkContractWorkflow1 = {
   revision: WorkflowAssetRevision
   output?: WorkContractOutput1 | undefined
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | { kind: "agent"; relativePath: string; revision: string; target?: never }
@@ -4906,6 +4937,7 @@ export type WorkContractAdHoc1 = {
   contractVersion: WorkContractVersion
   output?: WorkContractOutput1 | undefined
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | { kind: "agent"; relativePath: string; revision: string; target?: never }
@@ -5099,25 +5131,6 @@ export type SessionMessageToolStateError1 = {
   error: SessionStructuredError
   content?: [ToolContent1, ...Array<ToolContent1>]
   metadata?: { [x: string]: JsonValue }
-}
-
-export type SessionGoalRound = {
-  goalID: SessionGoalID
-  sessionID: SessionID
-  revision: number
-  roundID: string
-  inputID: SessionMessageID
-  selection: SessionIdentityCoordinationSelection
-  trigger: string
-  createdAt: number
-  settledAt?: number
-  outcome?: "completed" | "failed" | "interrupted" | "unverified"
-}
-
-export type CustomCompositionReferencesResponse = {
-  profiles: Array<CustomProfileSummary>
-  snapshots: Array<CompositionSnapshotReference>
-  snapshotsComplete: boolean
 }
 
 export type FormField =
@@ -5440,6 +5453,13 @@ export type SessionAgentSelected = {
 
 export type SessionExecutorPreference = { agent: AgentID; model?: ModelSelection }
 
+export type CompositionProfileInput = {
+  source: "profile"
+  model?: ModelSelection
+  profilePath: string
+  profileRevision: string
+}
+
 export type SessionIdentityModelRef =
   | SessionIdentityModelRefReady
   | SessionIdentityModelRefMissing
@@ -5534,6 +5554,7 @@ export type WorkContractPreset = {
   revision: WorkPresetRevision
   output: WorkContractOutput
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | CompositionAgentRef
@@ -5552,6 +5573,7 @@ export type WorkContractWorkflow = {
   revision: WorkflowAssetRevision
   output?: WorkContractOutput | null
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | CompositionAgentRef
@@ -5568,6 +5590,7 @@ export type WorkContractAdHoc = {
   contractVersion: WorkContractVersion
   output?: WorkContractOutput | null
   recommendedAgent?: WorkPresetRecommendedAgent
+  coordinator?: WorkContractCoordinator
   requireReview?: boolean
   linkedAssets?: Array<
     | CompositionAgentRef
@@ -6805,6 +6828,7 @@ export type SessionTaskOperationTarget =
       composition?:
         | {
             source: "temporary"
+            model?: ModelSelection2
             profilePath?: string | undefined
             profileRevision?: string | undefined
             root?:
@@ -6832,7 +6856,7 @@ export type SessionTaskOperationTarget =
             presentation: "native"
             requestedCapabilities: Array<string>
           }
-        | { source: "profile"; profilePath: string; profileRevision: string }
+        | { source: "profile"; model?: ModelSelection2; profilePath: string; profileRevision: string }
       expectedPlanDigest?: CompositionDigest
       title?: string
     }
@@ -6852,6 +6876,7 @@ export type ScheduleTarget =
         composition?:
           | {
               source: "temporary"
+              model?: ModelSelection2
               profilePath?: string | undefined
               profileRevision?: string | undefined
               root?:
@@ -6891,7 +6916,7 @@ export type ScheduleTarget =
               presentation: "native"
               requestedCapabilities: Array<string>
             }
-          | { source: "profile"; profilePath: string; profileRevision: string }
+          | { source: "profile"; model?: ModelSelection2; profilePath: string; profileRevision: string }
         expectedPlanDigest?: CompositionDigest
         title?: string
       }
@@ -6908,6 +6933,7 @@ export type ScheduleTarget =
         composition?:
           | {
               source: "temporary"
+              model?: ModelSelection2
               profilePath?: string | undefined
               profileRevision?: string | undefined
               root?:
@@ -6947,7 +6973,7 @@ export type ScheduleTarget =
               presentation: "native"
               requestedCapabilities: Array<string>
             }
-          | { source: "profile"; profilePath: string; profileRevision: string }
+          | { source: "profile"; model?: ModelSelection2; profilePath: string; profileRevision: string }
         expectedPlanDigest?: CompositionDigest
         title?: string
       }
@@ -6970,6 +6996,19 @@ export type SessionIdentityWorkContract =
   | SessionIdentityWorkContractPreset
   | SessionIdentityWorkContractAdHoc
 
+export type CompositionTemporaryInput = {
+  source: "temporary"
+  model?: ModelSelection
+  profilePath?: string | null
+  profileRevision?: string | null
+  root?: CompositionBuiltinRoot | CompositionAssetRoot
+  agents: Array<CompositionAgentRef>
+  workflow?: CompositionWorkflowRef | null
+  bindings: { [x: string]: CompositionBinding }
+  presentation: "native"
+  requestedCapabilities: Array<string>
+}
+
 export type CustomProfileProfile = {
   kind: "custom-profile"
   name: string
@@ -6981,18 +7020,6 @@ export type CustomProfileProfile = {
   presentation: "native"
   requestedCapabilities: Array<string>
   mcpBindings?: Array<McpScopeMcpServerBinding>
-}
-
-export type CompositionTemporaryInput = {
-  source: "temporary"
-  profilePath?: string | null
-  profileRevision?: string | null
-  root?: CompositionBuiltinRoot | CompositionAssetRoot
-  agents: Array<CompositionAgentRef>
-  workflow?: CompositionWorkflowRef | null
-  bindings: { [x: string]: CompositionBinding }
-  presentation: "native"
-  requestedCapabilities: Array<string>
 }
 
 export type WorkContractSnapshot = WorkContractPreset | WorkContractWorkflow | WorkContractAdHoc
@@ -7657,19 +7684,10 @@ export type SessionIdentityModeDetailWork = {
   artifact: SessionIdentityWorkArtifact
 }
 
-export type CustomProfileInfo = {
-  kind: "custom-profile"
-  name: string
-  description: string
-  relativePath: string
-  revision: string
-  profile: CustomProfileProfile
-  rawYaml?: string | null
-}
-
 export type CompositionPlan = {
   version: 1 | 2
   digest: CompositionDigest
+  executionDigest?: CompositionDigest
   valid: boolean
   input: CompositionTemporaryInput | CompositionProfileInput
   agent?: CompositionAgentInfo | null
@@ -7699,6 +7717,17 @@ export type CompositionPlan = {
   costPreview?: CompositionCostPreview | null
   mcp?: CompositionMcpPlan
   diagnostics: Array<CompositionDiagnostic>
+  adoption?: CompositionAdoptionGrant
+}
+
+export type CustomProfileInfo = {
+  kind: "custom-profile"
+  name: string
+  description: string
+  relativePath: string
+  revision: string
+  profile: CustomProfileProfile
+  rawYaml?: string | null
 }
 
 export type SessionTaskOperationNewRootTarget = {
@@ -7723,6 +7752,7 @@ export type SessionControllerChild = {
 
 export type CompositionSnapshotDataV2 = {
   sourceLocation?: LocationRef
+  adoptionReceipt?: { sessionID: SessionID; confirmationDigest: CompositionDigest }
   root?: CompositionBuiltinRoot | CompositionAssetRoot
   agents: Array<CompositionAgentInfo>
   orchestrator?: AgentInfo
@@ -7745,6 +7775,7 @@ export type CompositionSnapshotDataV2 = {
   prompts: Array<CompositionSnapshotPromptData>
   skills: Array<CompositionSnapshotSkillData>
   tools: CompositionSnapshotToolInfo
+  sdkSources?: Array<CompositionSnapshotProviderSDKSource>
   mcp?: CompositionSnapshotMcpInfo
 }
 
@@ -8740,6 +8771,55 @@ export type UnsupportedProductModeError = {
 export const isUnsupportedProductModeError = (value: unknown): value is UnsupportedProductModeError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "UnsupportedProductModeError"
 
+export type CompositionResolveError = {
+  readonly _tag: "CompositionResolveError"
+  readonly code: string
+  readonly message: string
+  readonly diagnostics?:
+    | ReadonlyArray<{
+        readonly severity: "info" | "warning" | "error" | "blocking"
+        readonly code: string
+        readonly message: string
+        readonly path?: string | undefined
+        readonly asset?:
+          | {
+              readonly kind: "agent"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+          | {
+              readonly kind: "prompt"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+            }
+          | {
+              readonly kind: "skill"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+            }
+          | {
+              readonly kind: "workflow"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: never
+            }
+          | {
+              readonly kind: "command"
+              readonly relativePath: string
+              readonly revision: string
+              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+            }
+          | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+          | undefined
+      }>
+    | undefined
+}
+export const isCompositionResolveError = (value: unknown): value is CompositionResolveError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "CompositionResolveError"
+
 export type MessageNotFoundError = {
   readonly _tag: "MessageNotFoundError"
   readonly sessionID: string
@@ -8928,55 +9008,6 @@ export type NotFoundError = {
 }
 export const isNotFoundError = (value: unknown): value is NotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "NotFoundError"
-
-export type CompositionResolveError = {
-  readonly _tag: "CompositionResolveError"
-  readonly code: string
-  readonly message: string
-  readonly diagnostics?:
-    | ReadonlyArray<{
-        readonly severity: "info" | "warning" | "error" | "blocking"
-        readonly code: string
-        readonly message: string
-        readonly path?: string | undefined
-        readonly asset?:
-          | {
-              readonly kind: "agent"
-              readonly relativePath: string
-              readonly revision: string
-              readonly target?: never
-            }
-          | {
-              readonly kind: "prompt"
-              readonly relativePath: string
-              readonly revision: string
-              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
-            }
-          | {
-              readonly kind: "skill"
-              readonly relativePath: string
-              readonly revision: string
-              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
-            }
-          | {
-              readonly kind: "workflow"
-              readonly relativePath: string
-              readonly revision: string
-              readonly target?: never
-            }
-          | {
-              readonly kind: "command"
-              readonly relativePath: string
-              readonly revision: string
-              readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
-            }
-          | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
-          | undefined
-      }>
-    | undefined
-}
-export const isCompositionResolveError = (value: unknown): value is CompositionResolveError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "CompositionResolveError"
 
 export type MoveSessionError = {
   readonly _tag: "MoveSessionError"
@@ -9293,6 +9324,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -9317,6 +9360,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -9371,6 +9415,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -9423,6 +9468,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -9667,6 +9713,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -9691,6 +9749,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -9745,6 +9804,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -9797,6 +9857,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10041,6 +10102,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -10065,6 +10138,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10119,6 +10193,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10171,6 +10246,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10415,6 +10491,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -10439,6 +10527,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10493,6 +10582,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10545,6 +10635,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10789,6 +10880,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -10813,6 +10916,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10867,6 +10971,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -10919,6 +11024,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11163,6 +11269,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -11187,6 +11305,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11241,6 +11360,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11293,6 +11413,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11537,6 +11658,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -11561,6 +11694,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11615,6 +11749,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11667,6 +11802,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11911,6 +12047,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -11935,6 +12083,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -11989,6 +12138,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12041,6 +12191,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12285,6 +12436,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -12309,6 +12472,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12363,6 +12527,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12415,6 +12580,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12640,7 +12806,7 @@ export type SessionCreateInput = {
       | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
     > | null
   }["permissions"]
-  readonly control?: {
+  readonly agentAdoption?: {
     readonly id?: string | null
     readonly parentID?: string | null
     readonly title?: string | null
@@ -12659,6 +12825,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -12683,6 +12861,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12737,6 +12916,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -12789,6 +12969,396 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["agentAdoption"]
+  readonly control?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13033,6 +13603,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -13057,6 +13639,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13111,6 +13694,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13163,6 +13747,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13407,6 +13992,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -13431,6 +14028,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13485,6 +14083,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13537,6 +14136,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13781,6 +14381,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -13805,6 +14417,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13859,6 +14472,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -13911,6 +14525,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14155,6 +14770,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -14179,6 +14806,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14233,6 +14861,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14285,6 +14914,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14529,6 +15159,18 @@ export type SessionCreateInput = {
       readonly resource: string
       readonly effect: "allow" | "deny" | "ask"
     }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
     readonly control?: "meta" | null
     readonly executorPreference?: {
       readonly agent: string
@@ -14553,6 +15195,7 @@ export type SessionCreateInput = {
                 }
               }
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14607,6 +15250,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14659,6 +15303,7 @@ export type SessionCreateInput = {
                 }
               } | null
               readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
               readonly requireReview?: boolean
               readonly linkedAssets?: ReadonlyArray<
                 | {
@@ -14887,6 +15532,62 @@ export type SessionCreateInput = {
 }
 
 export type SessionCreateOutput = { data: SessionInfo }["data"]
+
+export type SessionPlanAgentInput = {
+  readonly location: {
+    readonly location: { readonly directory: string }
+    readonly root: {
+      readonly kind: "agent"
+      readonly relativePath: string
+      readonly revision: string
+      readonly target?: never
+      readonly source: "asset"
+      readonly id: string
+    }
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+  }["location"]
+  readonly root: {
+    readonly location: { readonly directory: string }
+    readonly root: {
+      readonly kind: "agent"
+      readonly relativePath: string
+      readonly revision: string
+      readonly target?: never
+      readonly source: "asset"
+      readonly id: string
+    }
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+  }["root"]
+  readonly model?: {
+    readonly location: { readonly directory: string }
+    readonly root: {
+      readonly kind: "agent"
+      readonly relativePath: string
+      readonly revision: string
+      readonly target?: never
+      readonly source: "asset"
+      readonly id: string
+    }
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+  }["model"]
+}
+
+export type SessionPlanAgentOutput = { data: CompositionPlan }["data"]
 
 export type SessionGetConsultationInput = { readonly sessionID: { readonly sessionID: string }["sessionID"] }
 
@@ -15286,6 +15987,7 @@ export type SessionImportInput = {
               }
             }
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -15340,6 +16042,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -15392,6 +16095,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -16217,6 +16921,7 @@ export type SessionImportInput = {
               }
             }
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -16271,6 +16976,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -16323,6 +17029,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -17148,6 +17855,7 @@ export type SessionImportInput = {
               }
             }
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -17202,6 +17910,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -17254,6 +17963,7 @@ export type SessionImportInput = {
               }
             } | null
             readonly recommendedAgent?: "work-orchestrator" | "meta"
+            readonly coordinator?: "meta" | "work-orchestrator"
             readonly requireReview?: boolean
             readonly linkedAssets?: ReadonlyArray<
               | {
@@ -26745,6 +27455,9 @@ export type CustomCompositionPlanInput = {
   readonly payload:
     | {
         readonly source: "temporary"
+        readonly model?:
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
         readonly profilePath?: string | null
         readonly profileRevision?: string | null
         readonly root?:
@@ -26794,7 +27507,14 @@ export type CustomCompositionPlanInput = {
         readonly presentation: "native"
         readonly requestedCapabilities: ReadonlyArray<string>
       }
-    | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+    | {
+        readonly source: "profile"
+        readonly model?:
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        readonly profilePath: string
+        readonly profileRevision: string
+      }
 }
 
 export type CustomCompositionPlanOutput = CompositionPlan
@@ -26807,6 +27527,9 @@ export type CustomCompositionStartInput = {
     readonly composition:
       | {
           readonly source: "temporary"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
           readonly profilePath?: string | null
           readonly profileRevision?: string | null
           readonly root?:
@@ -26856,7 +27579,14 @@ export type CustomCompositionStartInput = {
           readonly presentation: "native"
           readonly requestedCapabilities: ReadonlyArray<string>
         }
-      | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+      | {
+          readonly source: "profile"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
+          readonly profilePath: string
+          readonly profileRevision: string
+        }
     readonly expectedPlanDigest?: string | null
     readonly title?: string | null
     readonly model?:
@@ -26873,14 +27603,17 @@ export type CustomCompositionStartInput = {
 
 export type CustomCompositionStartOutput = CompositionStartResponse
 
-export type CustomCompositionUpgradeInput = {
+export type CustomCompositionAdoptInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
   readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
   readonly payload: {
-    readonly sessionID: string
+    readonly sessionID?: string | null
     readonly composition:
       | {
           readonly source: "temporary"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
           readonly profilePath?: string | null
           readonly profileRevision?: string | null
           readonly root?:
@@ -26930,7 +27663,99 @@ export type CustomCompositionUpgradeInput = {
           readonly presentation: "native"
           readonly requestedCapabilities: ReadonlyArray<string>
         }
-      | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+      | {
+          readonly source: "profile"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
+          readonly profilePath: string
+          readonly profileRevision: string
+        }
+    readonly expectedPlanDigest?: string | null
+    readonly title?: string | null
+    readonly model?:
+      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | { readonly type: "group"; readonly groupID: string }
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly adoption?: { readonly token: string }
+  }
+}
+
+export type CustomCompositionAdoptOutput = CompositionStartResponse
+
+export type CustomCompositionUpgradeInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly payload: {
+    readonly sessionID: string
+    readonly composition:
+      | {
+          readonly source: "temporary"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
+          readonly profilePath?: string | null
+          readonly profileRevision?: string | null
+          readonly root?:
+            | { readonly source: "builtin"; readonly id: "build" | "plan" | "meta"; readonly revision?: string }
+            | {
+                readonly kind: "agent"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+                readonly source: "asset"
+                readonly id: string
+              }
+          readonly agents: ReadonlyArray<{
+            readonly kind: "agent"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          }>
+          readonly workflow?: {
+            readonly kind: "workflow"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: never
+          } | null
+          readonly bindings: {
+            readonly [x: string]: {
+              readonly prompts: ReadonlyArray<{
+                readonly kind: "prompt"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+              }>
+              readonly skills: ReadonlyArray<{
+                readonly kind: "skill"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+              }>
+              readonly commands?: ReadonlyArray<{
+                readonly kind: "command"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+              }>
+            }
+          }
+          readonly presentation: "native"
+          readonly requestedCapabilities: ReadonlyArray<string>
+        }
+      | {
+          readonly source: "profile"
+          readonly model?:
+            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | { readonly type: "group"; readonly groupID: string }
+          readonly profilePath: string
+          readonly profileRevision: string
+        }
     readonly expectedPlanDigest?: string | null
     readonly title?: string | null
     readonly model?:
@@ -27563,6 +28388,9 @@ export type ScheduleCreateInput = {
             readonly composition?:
               | {
                   readonly source: "temporary"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
                   readonly profilePath?: string | null
                   readonly profileRevision?: string | null
                   readonly root?:
@@ -27612,7 +28440,14 @@ export type ScheduleCreateInput = {
                   readonly presentation: "native"
                   readonly requestedCapabilities: ReadonlyArray<string>
                 }
-              | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+              | {
+                  readonly source: "profile"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
+                  readonly profilePath: string
+                  readonly profileRevision: string
+                }
             readonly expectedPlanDigest?: string
             readonly title?: string
           }
@@ -27636,6 +28471,9 @@ export type ScheduleCreateInput = {
             readonly composition?:
               | {
                   readonly source: "temporary"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
                   readonly profilePath?: string | null
                   readonly profileRevision?: string | null
                   readonly root?:
@@ -27685,7 +28523,14 @@ export type ScheduleCreateInput = {
                   readonly presentation: "native"
                   readonly requestedCapabilities: ReadonlyArray<string>
                 }
-              | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+              | {
+                  readonly source: "profile"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
+                  readonly profilePath: string
+                  readonly profileRevision: string
+                }
             readonly expectedPlanDigest?: string
             readonly title?: string
           }
@@ -27749,6 +28594,9 @@ export type ScheduleEditInput = {
             readonly composition?:
               | {
                   readonly source: "temporary"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
                   readonly profilePath?: string | null
                   readonly profileRevision?: string | null
                   readonly root?:
@@ -27798,7 +28646,14 @@ export type ScheduleEditInput = {
                   readonly presentation: "native"
                   readonly requestedCapabilities: ReadonlyArray<string>
                 }
-              | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+              | {
+                  readonly source: "profile"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
+                  readonly profilePath: string
+                  readonly profileRevision: string
+                }
             readonly expectedPlanDigest?: string
             readonly title?: string
           }
@@ -27822,6 +28677,9 @@ export type ScheduleEditInput = {
             readonly composition?:
               | {
                   readonly source: "temporary"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
                   readonly profilePath?: string | null
                   readonly profileRevision?: string | null
                   readonly root?:
@@ -27871,7 +28729,14 @@ export type ScheduleEditInput = {
                   readonly presentation: "native"
                   readonly requestedCapabilities: ReadonlyArray<string>
                 }
-              | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+              | {
+                  readonly source: "profile"
+                  readonly model?:
+                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | { readonly type: "group"; readonly groupID: string }
+                  readonly profilePath: string
+                  readonly profileRevision: string
+                }
             readonly expectedPlanDigest?: string
             readonly title?: string
           }
@@ -54640,6 +55505,9 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
           readonly composition?:
             | {
                 readonly source: "temporary"
+                readonly model?:
+                  | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                  | { readonly type: "group"; readonly groupID: string }
                 readonly profilePath?: string | null
                 readonly profileRevision?: string | null
                 readonly root?:
@@ -54689,7 +55557,14 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
                 readonly presentation: "native"
                 readonly requestedCapabilities: ReadonlyArray<string>
               }
-            | { readonly source: "profile"; readonly profilePath: string; readonly profileRevision: string }
+            | {
+                readonly source: "profile"
+                readonly model?:
+                  | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                  | { readonly type: "group"; readonly groupID: string }
+                readonly profilePath: string
+                readonly profileRevision: string
+              }
           readonly expectedPlanDigest?: string
           readonly title?: string
         }

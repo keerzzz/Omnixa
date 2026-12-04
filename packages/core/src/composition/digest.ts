@@ -43,6 +43,11 @@ export function computeCompositionDigest(input: Composition.CompositionInput): C
   return computeDigest(input)
 }
 
+/** Hash encoded execution data; the receipt records confirmation of these bytes and is not part of the execution. */
+export function computeExecutionDigest(data: Composition.SnapshotDataV2): Composition.Digest {
+  return computeDigest({ ...Schema.encodeSync(Composition.SnapshotDataV2)(data), adoptionReceipt: undefined })
+}
+
 /** The same ordered capture must determine stored names and fingerprints. */
 export function captureTools(catalog: Tool.Snapshot["catalog"], placement: string, hostVersion: string) {
   const capture = structuredClone(catalog).toSorted(compareCapturedTools)
@@ -66,8 +71,8 @@ export function captureTools(catalog: Tool.Snapshot["catalog"], placement: strin
   return snapshot
 }
 
-/** Validate stored ordering and identity without repairing or rehashing the stored data. */
-export function validateCapturedTools(tools: Composition.SnapshotToolInfo) {
+/** Validate stored identity; new managed adoption also requires every execution source to be identified. */
+export function validateCapturedTools(tools: Composition.SnapshotToolInfo, requireProducer = false) {
   const missing = (reason: string, details: string) => Result.fail({ reason, details })
   if (tools.capture === undefined) {
     return missing("missing_tool_capture", "snapshot has no captured tool definitions")
@@ -144,6 +149,15 @@ export function validateCapturedTools(tools: Composition.SnapshotToolInfo) {
   }
   if (computeDigest(tools.fingerprints) !== tools.catalogDigest) {
     return missing("tool_catalog_digest_mismatch", "tool catalog digest does not match the stored fingerprints")
+  }
+  if (requireProducer) {
+    const unproven = capture.success.find((tool) => !tool.producer?.id.trim() || !tool.producer.revision.trim())
+    if (unproven) {
+      return missing(
+        "tool_execution_source_unproven",
+        `Tool '${unproven.name}' has no complete implementation source identity; restore an identified provider`,
+      )
+    }
   }
   return Result.succeed(capture.success)
 }

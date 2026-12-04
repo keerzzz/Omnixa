@@ -1,7 +1,7 @@
 export * as Session from "./session.js"
 export * from "./session/schema.js"
 
-import { Cause, Effect, Layer, Schema, Context, Stream, Option } from "effect"
+import { Cause, Effect, Layer, Schema, Context, Stream, Option, Result } from "effect"
 import { LLMClient } from "@omnixa/ai"
 import { ListAnchor } from "@omnixa/schema/session"
 import { and, desc, eq } from "drizzle-orm"
@@ -104,6 +104,9 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkPreset } from "@omnixa/schema/work-preset"
 import { SessionWorkSnapshot } from "./session/work-snapshot.js"
+import { Hash } from "@omnixa/util/hash"
+import { Global } from "@omnixa/util/global"
+import { materialize } from "./composition/provider-sdk-source.js"
 
 // get project -> project.locations
 //
@@ -234,6 +237,9 @@ type CreateBaseInput = {
   control?: "meta"
   executorPreference?: SessionSchema.ExecutorPreference
   consultation?: NonNullable<SessionEvent.Created["data"]["consultation"]>
+  agentAdoption?: Composition.AgentAdoptionInput & {
+    verify: (planDigest: Composition.Digest, executionDigest: Composition.Digest) => string | undefined
+  }
 }
 type CreateInput = CreateBaseInput &
   (
@@ -269,6 +275,15 @@ type CreateCustomInput = {
   location: Location.Ref
   composition: Composition.CompositionInput
   expectedPlanDigest?: Composition.Digest
+  /**
+   * The managed adoption's confirmation check. Core calls it with the frozen composition and execution-snapshot
+   * digests after resolution has produced its own diagnostics, so an invalid composition still reports its own reasons
+   * first. Returning a reason refuses the Start before anything is written.
+   */
+  adoption?: {
+    confirmationDigest?: Composition.Digest
+    verify: (planDigest: Composition.Digest, executionDigest: Composition.Digest) => string | undefined
+  }
   title?: string
   model?: Model.Selection
   executorPreference?: SessionSchema.ExecutorPreference
@@ -314,6 +329,7 @@ type CreateError =
   | CompositionConflictError
   | SessionComposition.Error
   | ProductModePolicy.UnsupportedProductModeError
+  | Composition.ResolveError
   | ControllerConflictError
   | FileSystem.DirectoryNotFoundError
   | SessionWorkSnapshot.WorkAdoptionError
@@ -1400,7 +1416,7 @@ const layer = Layer.effect(
       session: SessionSchema.Info,
       input: CreateCustomInput,
     ) {
-      if (session.mode !== "custom" || session.parentID !== undefined)
+      if (session.mode !== "custom" || session.parentID !== undefined || session.fork !== undefined)
         return yield* new CompositionConflictError({ sessionID: session.id, reason: "custom_identity_mismatch" })
       // Retry identity belongs to the frozen input, so deleted profiles do not
       // force another resolution and current tool capture does not replace it.
@@ -1421,6 +1437,23 @@ const layer = Layer.effect(
           code: "plan_digest_mismatch",
           message: `Composition plan digest mismatch: expected ${input.expectedPlanDigest}, got ${snapshot.digest}`,
         })
+      if (input.adoption !== undefined) {
+        const receipt = snapshot.version === 2 ? snapshot.data.adoptionReceipt : undefined
+        const rejection =
+          input.adoption.confirmationDigest === undefined
+            ? "adoption_confirmation_required"
+            : receipt === undefined || receipt.sessionID !== session.id
+              ? "adoption_receipt_missing"
+              : receipt.confirmationDigest !== input.adoption.confirmationDigest
+                ? "adoption_grant_invalid"
+                : undefined
+        if (rejection !== undefined)
+          return yield* new Composition.ResolveError({
+            code: "invalid_composition_plan",
+            message: "The retry does not identify this Session's committed adoption",
+            diagnostics: [{ severity: "blocking", code: rejection, message: "adoption receipt rejected" }],
+          })
+      }
       return new Composition.StartResponse({ session, snapshot })
     })
 
@@ -1452,14 +1485,16 @@ const layer = Layer.effect(
       const frozen = yield* Effect.gen(function* () {
         yield* Plugin.awaitActivation
         const resolver = yield* CompositionResolver.Service
-        return yield* resolver.freeze(new Composition.FreezeInput({ input: input.composition, sessionID }))
+        return yield* resolver.freeze(new Composition.FreezeInput({ input: input.composition, sessionID }), {
+          managed: input.adoption !== undefined,
+          model: input.model,
+        })
       }).pipe(Effect.provide(locations.get(input.location)))
       if (input.expectedPlanDigest !== undefined && input.expectedPlanDigest !== frozen.digest)
         return yield* new Composition.ResolveError({
           code: "plan_digest_mismatch",
           message: `Composition plan digest mismatch: expected ${input.expectedPlanDigest}, got ${frozen.digest}`,
         })
-      const project = yield* projects.resolve(input.location.directory)
       const root = frozen.data.orchestrator
       if (root === undefined)
         return yield* new Composition.ResolveError({
@@ -1484,13 +1519,110 @@ const layer = Layer.effect(
             }
           : undefined
       const selected = meta?.model ?? input.model ?? root.model
+      if (input.adoption !== undefined && input.executorPreference !== undefined) {
+        const executor = frozen.data.executors?.find((item) => item.info.id === input.executorPreference?.agent)
+        if (
+          root.id !== "meta" ||
+          executor === undefined ||
+          (input.executorPreference.model !== undefined &&
+            !sameModel(input.executorPreference.model, executor.info.model ?? selected))
+        )
+          return yield* new Composition.ResolveError({
+            code: "invalid_composition_plan",
+            message: "Preview the executor's model before adopting this composition",
+            diagnostics: [
+              {
+                severity: "blocking",
+                code: "adoption_executor_model_mismatch",
+                message: "The executor preference does not match its frozen model",
+              },
+            ],
+          })
+      }
+      if (input.adoption !== undefined && selected === undefined)
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "Preview an explicit model before adopting this composition",
+          diagnostics: [
+            { severity: "blocking", code: "adoption_model_required", message: "Select a model and preview again" },
+          ],
+        })
       const groupBehavior =
         selected && Model.Selection.isGroup(selected)
           ? input.model === undefined && frozen.data.groupBehavior?.groupID === selected.groupID
             ? frozen.data.groupBehavior
             : yield* captureGroupBehavior(sessionID, input.location, selected)
           : undefined
-      const snapshot = SessionComposition.bindGroupBehavior(frozen, root.id, groupBehavior)
+      const grouped = SessionComposition.bindGroupBehavior(frozen, root.id, groupBehavior)
+      const executionSnapshot =
+        input.adoption === undefined
+          ? grouped
+          : new Composition.SnapshotV2({
+              ...grouped,
+              data: new Composition.SnapshotDataV2({
+                ...grouped.data,
+                orchestrator: Agent.Info.make({
+                  ...root,
+                  model: sameModel(root.model, selected) ? root.model : selected,
+                }),
+              }),
+            })
+      // Model selection can replace a group's frozen behavior. Verify the last execution snapshot before commit,
+      // rather than verifying an earlier freeze and then changing the bytes the user confirmed.
+      const rejection =
+        input.adoption === undefined
+          ? undefined
+          : input.adoption.confirmationDigest === undefined
+            ? "adoption_confirmation_required"
+            : input.adoption.verify(frozen.digest, CompositionDigest.computeExecutionDigest(executionSnapshot.data))
+      if (rejection !== undefined)
+        return yield* new Composition.ResolveError({
+          code: rejection === "adoption_confirmation_required" ? "invalid_composition_plan" : "plan_digest_mismatch",
+          message: "The adoption confirmation does not match this target or plan",
+          diagnostics: [{ severity: "blocking", code: rejection, message: "adoption confirmation rejected" }],
+        })
+      if (input.adoption !== undefined) {
+        const sources = CompositionDigest.validateCapturedTools(executionSnapshot.data.tools, true)
+        if (Result.isFailure(sources))
+          return yield* new Composition.ResolveError({
+            code: "invalid_composition_plan",
+            message: "Managed adoption requires identified execution sources",
+            diagnostics: [{ severity: "blocking", code: sources.failure.reason, message: sources.failure.details }],
+          })
+        const global = yield* Global.Service
+        yield* Effect.forEach(
+          executionSnapshot.data.sdkSources ?? [],
+          (source) =>
+            materialize(global, source).pipe(
+              Effect.mapError(
+                (error) =>
+                  new Composition.ResolveError({
+                    code: "provider_sdk_source_unavailable",
+                    message: error.message,
+                    diagnostics: [
+                      new Composition.Diagnostic({
+                        severity: "blocking",
+                        code: "provider_sdk_source_unavailable",
+                        message: error.message,
+                      }),
+                    ],
+                  }),
+              ),
+            ),
+          { discard: true },
+        )
+      }
+      const snapshot =
+        input.adoption?.confirmationDigest === undefined
+          ? executionSnapshot
+          : new Composition.SnapshotV2({
+              ...executionSnapshot,
+              data: new Composition.SnapshotDataV2({
+                ...executionSnapshot.data,
+                adoptionReceipt: { sessionID, confirmationDigest: input.adoption.confirmationDigest },
+              }),
+            })
+      const project = yield* projects.resolve(input.location.directory)
       yield* bus
         .publish(
           SessionEvent.Created,
@@ -1509,7 +1641,12 @@ const layer = Layer.effect(
             model: meta?.model ?? input.model,
             groupBehavior,
             controller: meta?.controller,
-            executorPreference: meta ? input.executorPreference : undefined,
+            // Managed preferences may select a frozen executor, but its model remains owned by that snapshot.
+            executorPreference: !meta
+              ? undefined
+              : input.adoption !== undefined && input.executorPreference !== undefined
+                ? new SessionSchema.ExecutorPreference({ agent: input.executorPreference.agent })
+                : input.executorPreference,
           },
           {
             location: input.location,
@@ -1544,6 +1681,174 @@ const layer = Layer.effect(
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Custom session was not projected: ${sessionID}`))
       return new Composition.StartResponse({ session, snapshot: yield* compositions.get(sessionID) })
+    })
+
+    const startAgentAdoption = Effect.fn("Session.startAgentAdoption")(function* (
+      input: CreateBaseInput & {
+        location: Location.Ref
+        agentAdoption: NonNullable<CreateBaseInput["agentAdoption"]>
+      },
+    ) {
+      const sessionID = input.id ?? SessionSchema.ID.create()
+      const root = input.agentAdoption.root
+      const confirmationDigest = input.agentAdoption.adoption?.token
+        ? Composition.Digest.make(Hash.sha256(input.agentAdoption.adoption.token))
+        : undefined
+      const recorded = yield* store.get(sessionID)
+      if (recorded) {
+        if (
+          recorded.mode !== "coding" ||
+          recorded.parentID !== undefined ||
+          recorded.fork !== undefined ||
+          recorded.agent !== root.id ||
+          recorded.location.directory !== input.location.directory ||
+          recorded.location.workspaceID !== input.location.workspaceID
+        )
+          return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_identity_mismatch" })
+        const snapshot = yield* compositions.get(sessionID)
+        const receipt = snapshot.version === 2 ? snapshot.data.adoptionReceipt : undefined
+        const frozenRoot = snapshot.version === 2 ? snapshot.data.root : undefined
+        if (
+          !receipt ||
+          !confirmationDigest ||
+          receipt.sessionID !== sessionID ||
+          receipt.confirmationDigest !== confirmationDigest ||
+          snapshot.digest !== input.agentAdoption.expectedPlanDigest ||
+          frozenRoot?.source !== "asset" ||
+          frozenRoot.id !== root.id ||
+          frozenRoot.relativePath !== root.relativePath ||
+          frozenRoot.revision !== root.revision
+        )
+          return yield* new Composition.ResolveError({
+            code: "invalid_composition_plan",
+            message: "The retry does not identify this Session's committed Agent adoption",
+            diagnostics: [
+              { severity: "blocking", code: "adoption_receipt_missing", message: "adoption receipt rejected" },
+            ],
+          })
+        return recorded
+      }
+
+      const frozen = yield* Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const resolver = yield* CompositionResolver.Service
+        return yield* resolver.freeze(
+          new Composition.FreezeInput({
+            input: CompositionResolver.agentAdoptionInput({ root, model: input.model }),
+            sessionID,
+          }),
+          { managed: true, model: input.model },
+        )
+      }).pipe(Effect.provide(locations.get(input.location)))
+      if (input.agentAdoption.expectedPlanDigest !== frozen.digest)
+        return yield* new Composition.ResolveError({
+          code: "plan_digest_mismatch",
+          message: `Composition plan digest mismatch: expected ${input.agentAdoption.expectedPlanDigest}, got ${frozen.digest}`,
+        })
+
+      const agent = frozen.data.orchestrator
+      if (!agent || agent.id !== root.id || frozen.data.root?.revision !== root.revision)
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "The selected Agent is unavailable in the confirmed Location",
+          diagnostics: [
+            { severity: "blocking", code: "asset_root_unavailable", message: "Agent root could not be frozen" },
+          ],
+        })
+      const model = input.model ?? agent.model
+      if (model === undefined)
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "Select a model and preview the Agent adoption again",
+          diagnostics: [{ severity: "blocking", code: "adoption_model_required", message: "A model is required" }],
+        })
+      const groupBehavior = Model.Selection.isGroup(model)
+        ? input.model === undefined && frozen.data.groupBehavior?.groupID === model.groupID
+          ? frozen.data.groupBehavior
+          : yield* captureGroupBehavior(sessionID, input.location, model)
+        : undefined
+      const grouped = SessionComposition.bindGroupBehavior(frozen, root.id, groupBehavior)
+      const executionSnapshot = sameModel(agent.model, model)
+        ? grouped
+        : new Composition.SnapshotV2({
+            ...grouped,
+            data: new Composition.SnapshotDataV2({
+              ...grouped.data,
+              orchestrator: Agent.Info.make({ ...agent, model }),
+            }),
+          })
+      const rejection =
+        confirmationDigest === undefined
+          ? "adoption_confirmation_required"
+          : input.agentAdoption.verify(frozen.digest, CompositionDigest.computeExecutionDigest(executionSnapshot.data))
+      if (rejection !== undefined)
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "The adoption confirmation does not match this target or plan",
+          diagnostics: [{ severity: "blocking", code: rejection, message: "adoption confirmation rejected" }],
+        })
+      const sources = CompositionDigest.validateCapturedTools(executionSnapshot.data.tools, true)
+      if (Result.isFailure(sources))
+        return yield* new Composition.ResolveError({
+          code: "invalid_composition_plan",
+          message: "Managed adoption requires identified execution sources",
+          diagnostics: [{ severity: "blocking", code: sources.failure.reason, message: sources.failure.details }],
+        })
+      const global = yield* Global.Service
+      yield* Effect.forEach(
+        executionSnapshot.data.sdkSources ?? [],
+        (source) =>
+          materialize(global, source).pipe(
+            Effect.mapError(
+              (error) =>
+                new Composition.ResolveError({
+                  code: "provider_sdk_source_unavailable",
+                  message: error.message,
+                  diagnostics: [
+                    new Composition.Diagnostic({
+                      severity: "blocking",
+                      code: "provider_sdk_source_unavailable",
+                      message: error.message,
+                    }),
+                  ],
+                }),
+            ),
+          ),
+        { discard: true },
+      )
+      const snapshot = new Composition.SnapshotV2({
+        ...executionSnapshot,
+        data: new Composition.SnapshotDataV2({
+          ...executionSnapshot.data,
+          adoptionReceipt: { sessionID, confirmationDigest },
+        }),
+      })
+      const project = yield* projects.resolve(input.location.directory)
+      yield* bus.publish(
+        SessionEvent.Created,
+        {
+          sessionID,
+          slug: Slug.create(),
+          version: app.version,
+          projectID: project.id,
+          mode: "coding",
+          location: input.location,
+          subpath: RelativePath.make(path.relative(project.directory, input.location.directory).replaceAll("\\", "/")),
+          title: input.title,
+          agent: root.id,
+          model,
+          groupBehavior,
+          permissions: input.permissions,
+          metadata: input.metadata,
+        },
+        {
+          location: input.location,
+          commit: () => SessionComposition.insertSnapshot(db, sessionID, snapshot),
+        },
+      )
+      const session = yield* store.get(sessionID)
+      if (!session) return yield* Effect.die(new Error(`Coding Session was not projected: ${sessionID}`))
+      return session
     })
 
     const result: Interface = Service.of({
@@ -1863,6 +2168,13 @@ const layer = Layer.effect(
       ),
       create: Effect.fn("Session.create")(function* (input) {
         const sessionID = input.id ?? SessionSchema.ID.create()
+        if (input.agentAdoption !== undefined) {
+          if (input.parentID !== undefined || (input.mode !== undefined && input.mode !== "coding"))
+            return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_requires_coding_root" })
+          if (!("location" in input))
+            return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_requires_location" })
+          return yield* startAgentAdoption({ ...input, mode: "coding", location: input.location })
+        }
         const recorded = yield* store.get(sessionID)
         if (recorded && recorded.mode !== "custom" && input.frozenSnapshot === undefined) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
@@ -1956,7 +2268,7 @@ const layer = Layer.effect(
           (workPrepared?.workContract
             ? Agent.ID.make(
                 SessionWorkSnapshot.isWorkflowBound(workPrepared.workContract)
-                  ? "meta"
+                  ? SessionWorkSnapshot.coordinator(workPrepared.workContract)
                   : (workPrepared.workContract.recommendedAgent ?? "meta"),
               )
             : undefined)
@@ -1979,18 +2291,24 @@ const layer = Layer.effect(
               }).pipe(Effect.provide(locations.get(location)))
             : undefined
         const metaSelected = !parent && agent === "meta"
+        const workflowCoordinatorSelected =
+          !parent &&
+          workPrepared?.workContract !== undefined &&
+          SessionWorkSnapshot.isWorkflowBound(workPrepared.workContract) &&
+          agent === SessionWorkSnapshot.coordinator(workPrepared.workContract)
         const model = metaSelected
           ? yield* resolveMetaModel(sessionID, location, input.model, input.executorPreference, undefined, mode)
           : childController
             ? childController.executor.model
             : (input.model ?? (parent ? (selection?.info.model ?? ordinaryAgent?.model ?? parent.model) : undefined))
-        const controller = metaSelected
-          ? new SessionSchema.RootController({
-              kind: "root",
-              metaAgentID: MetaAgent.ID.descending(),
-              rootSessionID: sessionID,
-            })
-          : childController
+        const controller =
+          metaSelected || workflowCoordinatorSelected
+            ? new SessionSchema.RootController({
+                kind: "root",
+                metaAgentID: MetaAgent.ID.descending(),
+                rootSessionID: sessionID,
+              })
+            : childController
         if (
           controller?.kind === "child" &&
           (input.agent !== controller.executor.agent ||
@@ -2204,25 +2522,27 @@ const layer = Layer.effect(
           })
         const sourceSnapshot = (source: SessionSchema.Info) =>
           Effect.gen(function* () {
+            const frozen = yield* SessionComposition.hasFrozenSelection(compositions, source)
             return new SessionSchema.ForkExpectedSource({
               sourceSessionID: source.id,
               mode: source.mode,
               agent: source.agent,
               controller: source.controller,
               model: source.model,
-              compositionDigest: source.mode === "custom" ? (yield* compositions.get(source.id)).digest : undefined,
+              compositionDigest: frozen ? (yield* compositions.get(source.id)).digest : undefined,
             })
           })
         const captured = yield* sourceSnapshot(parent)
         const sourceMatches = (expected: SessionSchema.ForkExpectedSource, actual: SessionSchema.ForkExpectedSource) =>
           CompositionDigest.computeDigest(expected) === CompositionDigest.computeDigest(actual)
+        const parentFrozen = yield* SessionComposition.hasFrozenSelection(compositions, parent)
         const selection =
-          parent.mode === "custom"
+          parent.mode === "custom" || (parent.mode === "coding" && parentFrozen && !input.child)
             ? yield* Effect.gen(function* () {
                 if (!input.child) {
                   const snapshot = yield* compositions.get(parent.id)
                   const rootID = snapshot.version === 2 ? (snapshot.data.root?.id ?? "meta") : "meta"
-                  // A Custom fork inherits its frozen root, including controller ownership.
+                  // A frozen fork inherits its frozen root, including controller ownership.
                   if (metaControlled && rootID !== "meta")
                     return yield* new ControllerConflictError({
                       sessionID: parent.id,
@@ -2300,10 +2620,15 @@ const layer = Layer.effect(
                 parentID: input.child ? parent.id : undefined,
                 agent: selection.info.id,
                 snapshot: selection.snapshot,
+                mode: parent.mode,
                 parent,
                 model: input.model,
               })
-            if (existing.mode === "custom" || (agent !== undefined && existing.agent !== agent))
+            if (
+              existing.mode === "custom" ||
+              (yield* SessionComposition.hasFrozenSelection(compositions, existing)) ||
+              (agent !== undefined && existing.agent !== agent)
+            )
               return yield* new ForkConflictError({ sessionID: input.id, parentID: parent.id })
             return existing
           }
@@ -2419,15 +2744,18 @@ const layer = Layer.effect(
             message: "The frozen fork source does not contain this model group's behavior",
           })
         const snapshot = selection
-          ? SessionComposition.bindGroupBehavior(
-              selection.snapshot,
-              selection.info.id,
-              controller?.kind === "child"
-                ? controller.executor.groupBehavior
-                : selectedModel && Model.Selection.isGroup(selectedModel)
-                  ? (inheritedBehavior ?? (yield* captureGroupBehavior(sessionID, parent.location, selectedModel)))
-                  : undefined,
-            )
+          ? new Composition.SnapshotV2({
+              ...SessionComposition.bindGroupBehavior(
+                selection.snapshot,
+                selection.info.id,
+                controller?.kind === "child"
+                  ? controller.executor.groupBehavior
+                  : selectedModel && Model.Selection.isGroup(selectedModel)
+                    ? (inheritedBehavior ?? (yield* captureGroupBehavior(sessionID, parent.location, selectedModel)))
+                    : undefined,
+              ),
+              sessionID,
+            })
           : undefined
         const groupBehavior =
           controller?.kind === "child"
@@ -2595,7 +2923,18 @@ const layer = Layer.effect(
       skill: (input) => sessions.forSession(input.sessionID).skill(input),
       switchAgent: Effect.fn("Session.switchAgent")(function* (input) {
         const session = yield* result.get(input.sessionID)
-        if (session.mode !== "custom" && session.controller?.kind !== "child")
+        if (
+          SessionWorkSnapshot.isWorkflowBound(session.workContract) &&
+          input.agent !== SessionWorkSnapshot.coordinator(session.workContract)
+        )
+          return yield* new ControllerConflictError({
+            sessionID: session.id,
+            field: "agent",
+            kind: "work_workflow_agent_locked",
+            message: `Workflow-bound Work sessions are locked to '${SessionWorkSnapshot.coordinator(session.workContract)}'`,
+          })
+        const frozen = yield* SessionComposition.hasFrozenSelection(compositions, session)
+        if (!frozen && session.controller?.kind !== "child")
           yield* Effect.gen(function* () {
             const agents = yield* Agent.Service
             const agent = yield* agents.get(input.agent)
@@ -2639,7 +2978,9 @@ const layer = Layer.effect(
             ? yield* resolveMetaModel(session.id, session.location, input.model)
             : input.model
         const groupBehavior =
-          session.mode === "custom" && session.controller?.kind !== "child" && !sameModel(session.model, model)
+          (yield* SessionComposition.hasFrozenSelection(compositions, session)) &&
+          session.controller?.kind !== "child" &&
+          !sameModel(session.model, model)
             ? yield* captureGroupBehavior(session.id, session.location, model)
             : undefined
         return yield* sessions.forSession(input.sessionID).switchModel({ ...input, model, groupBehavior })
@@ -2750,5 +3091,6 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     LocationServiceMap.node,
     FSUtil.node,
     App.node,
+    Global.node,
   ],
 })

@@ -117,13 +117,13 @@ export const make = Effect.fn("Session.make")(function* () {
           if (
             session.mode === "work" &&
             SessionWorkSnapshot.isWorkflowBound(session.workContract) &&
-            input.agent !== "meta"
+            input.agent !== SessionWorkSnapshot.coordinator(session.workContract)
           ) {
             return yield* new ControllerConflictError({
               sessionID,
               field: "agent",
               kind: "work_workflow_agent_locked",
-              message: "Work sessions bound to a formal workflow must use agent 'meta'",
+              message: `Work sessions bound to a formal workflow must use agent '${SessionWorkSnapshot.coordinator(session.workContract)}'`,
             })
           }
           if (session.controller?.kind === "child") {
@@ -140,14 +140,14 @@ export const make = Effect.fn("Session.make")(function* () {
               })
             return
           }
-          const agent =
-            session.mode === "custom"
-              ? (yield* SessionComposition.selectSessionAgent(compositions, session, input.agent)).info.id
-              : input.agent
+          const frozen = yield* SessionComposition.hasFrozenSelection(compositions, session)
+          const agent = frozen
+            ? (yield* SessionComposition.selectSessionAgent(compositions, session, input.agent)).info.id
+            : input.agent
           if (
             session.agent === agent &&
             !input.controller &&
-            ((session.mode === "custom" && input.model === undefined) ||
+            ((frozen && input.model === undefined) ||
               (session.controller?.kind === "root" && sameModel(input.model ?? session.model, session.model)))
           )
             return
@@ -173,7 +173,8 @@ export const make = Effect.fn("Session.make")(function* () {
   ) {
     const session = yield* get(sessionID)
     yield* ProductModePolicy.assertRuntimeSupported(session.mode)
-    if (session.mode === "custom") yield* SessionComposition.selectSessionAgent(compositions, session)
+    if (yield* SessionComposition.hasFrozenSelection(compositions, session))
+      yield* SessionComposition.selectSessionAgent(compositions, session)
     if (session.controller?.kind === "child") {
       if (!bindingMatches(session) || !sameModel(input.model, session.controller.executor.model))
         return yield* new ControllerConflictError({
