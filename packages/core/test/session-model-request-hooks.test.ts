@@ -77,8 +77,6 @@ for (const codemode of [false, true]) {
           execute: () => Effect.die(new Error("Discovery must not execute a tool")),
         }),
       )
-      const tools = yield* registry.snapshot()
-      const input = { session, agent: Agent.ID.make("build"), model, tools, system: [], messages: [] }
       const carrier = codemode ? "execute" : "skill"
       for (const change of ["rename", "remove", "unchanged"]) {
         const hook = yield* hooks.register("session", "context", (event) =>
@@ -88,6 +86,14 @@ for (const codemode of [false, true]) {
             delete event.tools[carrier]
           }),
         )
+        const input = {
+          session,
+          agent: Agent.ID.make("build"),
+          model,
+          tools: yield* registry.snapshot(),
+          system: [],
+          messages: [],
+        }
         const prepared = yield* requests.primary(input)
         const note = prepared.request.system.find((part) => part.text.startsWith("Skill loading for this request:"))
         expect(prepared.request.tools.some((tool) => tool.name === carrier)).toBe(change === "unchanged")
@@ -107,6 +113,55 @@ for (const codemode of [false, true]) {
 }
 
 describe("SessionModelRequest HTTP hooks", () => {
+  it.effect("request preparation and lazy HTTP callbacks retain the tool snapshot hook generation", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const tools = yield* Tool.Service
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
+      )
+      const seen: string[] = []
+      const register = (label: string) =>
+        Effect.forEach(["context", "model.request", "http.request", "http.response"] as const, (name) =>
+          hooks.register("session", name, () =>
+            Effect.sync(() => {
+              seen.push(`${label}:${name}`)
+            }),
+          ),
+        )
+      const registrations = yield* register("first")
+      const first = yield* tools.snapshot()
+      yield* Effect.forEach(registrations, (item) => item.dispose)
+      yield* register("second")
+      const second = yield* tools.snapshot()
+      for (const captured of [first, second]) {
+        const prepared = yield* requests.primary({
+          session,
+          agent: Agent.ID.make("build"),
+          model,
+          tools: captured,
+          system: [],
+          messages: [],
+        })
+        const http = prepared.options.http
+        if (!http) throw new Error("Expected captured HTTP hooks")
+        yield* http(HttpClientRequest.post("https://example.test/snapshot"), (sent) =>
+          Effect.succeed(HttpClientResponse.fromWeb(sent, new Response("{}", { status: 200 }))),
+        )
+      }
+      expect(seen).toEqual([
+        "first:context",
+        "first:model.request",
+        "first:http.request",
+        "first:http.response",
+        "second:context",
+        "second:model.request",
+        "second:http.request",
+        "second:http.response",
+      ])
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
   for (const kind of ["primary", "compaction"] as const) {
     for (const allowed of [true, false]) {
       it.effect(
@@ -156,126 +211,142 @@ describe("SessionModelRequest HTTP hooks", () => {
     }
   }
 
-  for (const boundary of ["accepted", "rejected", "fallback"] as const) {
-    it.effect(`P3 records actual lazy WebSocket ${boundary} delivery with the original transport`, () =>
-      Effect.gen(function* () {
-        const hooks = yield* PluginHooks.Service
-        const url = "wss://selected-ws.test/responses?token=private-ws-query"
-        yield* hooks.register("session", "experimental.ws.handshake", (event) =>
-          Effect.sync(() => {
-            event.url = url
-            event.headers.authorization = "Bearer private-ws-header"
-          }),
-        )
-        const frames = yield* Queue.unbounded<string | Uint8Array, AIError>()
-        const connector: WebSocketConnector = {
-          open: () =>
-            boundary === "fallback"
-              ? Effect.fail(
-                  new AIError({
-                    reason: new TransportError({
-                      message: "Upgrade refused",
-                      transport: "websocket",
-                      operation: "request",
-                      delivery: "not-sent",
-                    }),
-                  }),
-                )
-              : Effect.succeed({
-                  sendText: () => Queue.offer(frames, "provider-frame").pipe(Effect.asVoid),
-                  messages: Stream.fromQueue(frames),
-                  close: Queue.shutdown(frames).pipe(Effect.asVoid),
-                }),
-        }
-        const transport = Context.get(
-          yield* Layer.build(SessionModelTransport.makeLayer(connector)),
-          SessionModelTransport.Service,
-        )
-        const requests = yield* SessionModelRequest.Service.pipe(
-          Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
-          Effect.provideService(SessionModelTransport.Service, transport),
-        )
-        const prepared = yield* requests.primary({
-          session,
-          agent: Agent.ID.make("build"),
-          model: SessionRunnerModel.resolved(OpenAIResponses.route.model({ id: "ws-model", provider: "test" }), {
-            capabilities: { tools: true, input: ["text"], output: ["text"] },
-            cost: [],
-            limit: { context: 200_000, output: 32_000 },
-            transport: "websocket",
-          }),
-          system: [],
-          messages: [],
-          webSocket: "session",
-        })
-        const observations: SessionAttempt.Observation[] = []
-        const options = prepared.optionsForAttempt?.((observation) =>
-          Effect.sync(() => {
-            observations.push(observation)
-          }),
-        )
-        if (options?.webSocket === undefined || options.http === undefined)
-          return yield* Effect.die(new Error("Attempt observation omitted a transport boundary"))
-        const http = options.http
-        const exchange: WebSocketChannelExchange = {
-          id: "ws-observation",
-          connect: { url: "wss://base-ws.test/responses", headers: Headers.empty },
-          fallback: () =>
-            Stream.fromEffect(
-              http(HttpClientRequest.post("https://fallback.test/responses"), (sent) =>
-                Effect.succeed(HttpClientResponse.fromWeb(sent, new Response("{}", { status: 200 }))),
-              ).pipe(Effect.orDie, Effect.as("http-frame")),
-            ),
-          driver: {
-            create: () => Effect.succeed({ message: '{"private-ws-body":true}', mode: "full" }),
-            observe: (_create, frame): Effect.Effect<ChannelObservation, AIError> =>
-              boundary === "rejected"
-                ? Effect.succeed({
-                    type: "rejected",
-                    recovery: "retry-full",
-                    error: new AIError({
+  for (const kind of ["primary", "compaction"] as const)
+    for (const boundary of ["accepted", "rejected", "fallback"] as const) {
+      it.effect(`P3 records actual lazy ${kind} WebSocket ${boundary} delivery with the original transport`, () =>
+        Effect.gen(function* () {
+          const hooks = yield* PluginHooks.Service
+          const url = "wss://selected-ws.test/responses?token=private-ws-query"
+          const seen: string[] = []
+          const handshake = yield* hooks.register("session", "experimental.ws.handshake", (event) =>
+            Effect.sync(() => {
+              expect(event.kind).toBe(kind)
+              seen.push("captured-handshake")
+              event.url = url
+              event.headers.authorization = "Bearer private-ws-header"
+            }),
+          )
+          const registry = yield* Tool.Service
+          const tools = yield* registry.snapshot()
+          const frames = yield* Queue.unbounded<string | Uint8Array, AIError>()
+          const connector: WebSocketConnector = {
+            open: () =>
+              boundary === "fallback"
+                ? Effect.fail(
+                    new AIError({
                       reason: new TransportError({
-                        message: "Provider rejected the response",
+                        message: "Upgrade refused",
                         transport: "websocket",
-                        operation: "read",
-                        phase: "receive",
-                        delivery: "rejected",
-                        recovery: "retry-full",
+                        operation: "request",
+                        delivery: "not-sent",
                       }),
                     }),
-                  })
-                : Effect.succeed({ type: "completed", frame }),
-          },
-        }
-        const execution = yield* options.webSocket.execute(exchange)
-        expect(observations).toEqual([])
-        const result = yield* Stream.runCollect(execution.frames).pipe(Effect.result)
-        if (boundary === "rejected")
-          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: { delivery: "rejected" } } })
-        if (boundary !== "rejected") expect(result._tag).toBe("Success")
-        expect(observations.map((observation) => [observation.transport, observation.delivery])).toEqual(
-          boundary === "fallback"
-            ? [
-                ["http", "unknown"],
-                ["http", "accepted"],
-              ]
-            : [
-                ["websocket", "ambiguous"],
-                ["websocket", boundary],
-              ],
-        )
-        if (boundary !== "fallback")
-          expect(observations[0].deployment?.endpoint).toBe(
-            Hash.sha256("https://selected-ws.test/responses?token=private-ws-query"),
+                  )
+                : Effect.succeed({
+                    sendText: () => Queue.offer(frames, "provider-frame").pipe(Effect.asVoid),
+                    messages: Stream.fromQueue(frames),
+                    close: Queue.shutdown(frames).pipe(Effect.asVoid),
+                  }),
+          }
+          const transport = Context.get(
+            yield* Layer.build(SessionModelTransport.makeLayer(connector)),
+            SessionModelTransport.Service,
           )
-        const encoded = JSON.stringify(observations)
-        expect(encoded).not.toContain("private-ws-query")
-        expect(encoded).not.toContain("private-ws-header")
-        expect(encoded).not.toContain("private-ws-body")
-        return undefined
-      }),
-    )
-  }
+          const requests = yield* SessionModelRequest.Service.pipe(
+            Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
+            Effect.provideService(SessionModelTransport.Service, transport),
+          )
+          const prepared = yield* requests[kind]({
+            session,
+            tools,
+            agent: Agent.ID.make("build"),
+            model: SessionRunnerModel.resolved(OpenAIResponses.route.model({ id: "ws-model", provider: "test" }), {
+              capabilities: { tools: true, input: ["text"], output: ["text"] },
+              cost: [],
+              limit: { context: 200_000, output: 32_000 },
+              transport: "websocket",
+            }),
+            system: [],
+            messages: [],
+            webSocket: "session",
+          })
+          const observations: SessionAttempt.Observation[] = []
+          const options = prepared.optionsForAttempt?.((observation) =>
+            Effect.sync(() => {
+              observations.push(observation)
+            }),
+          )
+          if (options?.webSocket === undefined || options.http === undefined)
+            return yield* Effect.die(new Error("Attempt observation omitted a transport boundary"))
+          const http = options.http
+          const exchange: WebSocketChannelExchange = {
+            id: "ws-observation",
+            connect: { url: "wss://base-ws.test/responses", headers: Headers.empty },
+            fallback: () =>
+              Stream.fromEffect(
+                http(HttpClientRequest.post("https://fallback.test/responses"), (sent) =>
+                  Effect.succeed(HttpClientResponse.fromWeb(sent, new Response("{}", { status: 200 }))),
+                ).pipe(Effect.orDie, Effect.as("http-frame")),
+              ),
+            driver: {
+              create: () => Effect.succeed({ message: '{"private-ws-body":true}', mode: "full" }),
+              observe: (_create, frame): Effect.Effect<ChannelObservation, AIError> =>
+                boundary === "rejected"
+                  ? Effect.succeed({
+                      type: "rejected",
+                      recovery: "retry-full",
+                      error: new AIError({
+                        reason: new TransportError({
+                          message: "Provider rejected the response",
+                          transport: "websocket",
+                          operation: "read",
+                          phase: "receive",
+                          delivery: "rejected",
+                          recovery: "retry-full",
+                        }),
+                      }),
+                    })
+                  : Effect.succeed({ type: "completed", frame }),
+            },
+          }
+          const execution = yield* options.webSocket.execute(exchange)
+          expect(observations).toEqual([])
+          expect(seen).toEqual([])
+          yield* handshake.dispose
+          for (const name of ["experimental.ws.handshake", "experimental.ws.send", "experimental.ws.receive"] as const)
+            yield* hooks.register("session", name, () =>
+              Effect.sync(() => {
+                seen.push("replacement-hook")
+              }),
+            )
+          const result = yield* Stream.runCollect(execution.frames).pipe(Effect.result)
+          expect(seen).toEqual(["captured-handshake"])
+          if (boundary === "rejected")
+            expect(result).toMatchObject({ _tag: "Failure", failure: { reason: { delivery: "rejected" } } })
+          if (boundary !== "rejected") expect(result._tag).toBe("Success")
+          expect(observations.map((observation) => [observation.transport, observation.delivery])).toEqual(
+            boundary === "fallback"
+              ? [
+                  ["http", "unknown"],
+                  ["http", "accepted"],
+                ]
+              : [
+                  ["websocket", "ambiguous"],
+                  ["websocket", boundary],
+                ],
+          )
+          if (boundary !== "fallback")
+            expect(observations[0].deployment?.endpoint).toBe(
+              Hash.sha256("https://selected-ws.test/responses?token=private-ws-query"),
+            )
+          const encoded = JSON.stringify(observations)
+          expect(encoded).not.toContain("private-ws-query")
+          expect(encoded).not.toContain("private-ws-header")
+          expect(encoded).not.toContain("private-ws-body")
+          return undefined
+        }),
+      )
+    }
 
   it.effect("P3 observes the final HTTP dispatch without hooks and preserves auxiliary options", () =>
     Effect.gen(function* () {

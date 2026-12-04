@@ -2,6 +2,7 @@ import { createMemo, lazy, onCleanup, Show, Suspense, type ParentProps } from "s
 import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
 import type { Definition } from "@omnixa/gui-extensions/sdk"
 import { builtins } from "./builtins"
+import { pilotExtensions } from "./pilot"
 import { createInstalled } from "./installed"
 import { createMenubarItems, MenubarItemsProvider } from "./menubar-items"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -39,7 +40,8 @@ export function ExtensionRoot(props: ParentProps) {
   const os = platform.platform === "desktop" ? platform.os : undefined
 
   // Built-ins only: installed `.ocdx` archives run their main entry until that format ships renderer bundles.
-  const definitions = builtins.filter(
+  // The pilot list is empty in ordinary assembly, so this appends nothing there.
+  const definitions = [...builtins, ...pilotExtensions].filter(
     (definition: Definition) => !definition.os || (!!os && definition.os.includes(os)),
   )
 

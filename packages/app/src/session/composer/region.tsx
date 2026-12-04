@@ -5,6 +5,7 @@ import { isScrollKeyTarget, scrollKey, scrollKeyOwner } from "@omnixa/ui/scroll-
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, on, onMount, Show, type Accessor, type JSX } from "solid-js"
+import type { ComposerTarget } from "@omnixa/gui-extensions/sdk"
 import { Composer } from "@/composer/composer"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls } from "@/composer/selection"
@@ -317,6 +318,7 @@ export function ActiveSessionComposerRegion(props: {
   session: SessionModel
   model: SessionComposerController
   suggestionBoundary: () => HTMLElement | undefined
+  target: ComposerTarget
   onOpenTaskSource?: Parameters<typeof SessionTodoDock>[0]["onOpenSource"]
   onOpenTask?: (taskID: string) => void
   tools?: JSX.Element
@@ -341,9 +343,6 @@ export function ActiveSessionComposerRegion(props: {
           {(sessionID) => (
             <SessionTodoDock
               sessionID={sessionID}
-              readonly={
-                props.model.region.child() || props.model.region.readonly?.() || props.model.region.state.blocked()
-              }
               onOpenSource={props.onOpenTaskSource}
               onOpenTask={props.onOpenTask}
             />
@@ -371,6 +370,7 @@ export function ActiveSessionComposerRegion(props: {
               <div class="relative z-10">
                 <Composer
                   model={props.model.composer}
+                  target={props.target}
                   borderUnderlay
                   readOnly={props.model.queue.undoing()}
                   suggestionBoundary={props.suggestionBoundary}

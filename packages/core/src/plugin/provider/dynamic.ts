@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { define } from "@omnixa/plugin/effect/plugin"
 import { Npm } from "@omnixa/util/npm"
 import { loadSDKFactory } from "./sdk-factory.js"
+import { packageFor } from "../../composition/provider-sdk-source.js"
 
 export const DynamicProviderPlugin = define({
   id: "omnixa.provider.dynamic",
@@ -12,7 +13,14 @@ export const DynamicProviderPlugin = define({
       Effect.fn(function* (evt) {
         if (evt.sdk) return
 
-        evt.sdk = ((yield* loadSDKFactory(npm, evt.package)) as (options: any) => any)(evt.options)
+        const packageName = yield* packageFor(evt.model, evt.package)
+        const factory = yield* loadSDKFactory(npm, packageName)
+        if (typeof factory !== "function") {
+          yield* Effect.die(new Error(`Package ${packageName} provider factory export is not callable`))
+          return
+        }
+
+        evt.sdk = factory(evt.options)
       }),
     )
   }),

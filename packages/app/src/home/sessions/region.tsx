@@ -3,6 +3,7 @@ import type { HomeSessionSearchController } from "./search"
 import type { HomeSessionsController } from "./controller"
 import { HomeSessionsView } from "./view"
 import { Show } from "solid-js"
+import { useWorkspaceView } from "@/runtime/extension/render"
 
 export function HomeSessions(props: {
   sessions: HomeSessionsController
@@ -10,6 +11,12 @@ export function HomeSessions(props: {
   scroll: HomeScrollController
   embedded?: boolean
 }) {
+  const view = useWorkspaceView("home-sessions")
+
+  return <view.Content>{() => <HomeSessionsContent {...props} />}</view.Content>
+}
+
+function HomeSessionsContent(props: Parameters<typeof HomeSessions>[0]) {
   return (
     <Show when={props.sessions.session.server()}>
       {(server) => (

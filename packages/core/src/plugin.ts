@@ -7,11 +7,11 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import type { PersistentPty } from "./persistent-pty.js"
 import { Cause, Context, Effect, Exit, Latch, Layer, Logger, Queue, References, Scope, Semaphore } from "effect"
 import { Bus } from "./bus.js"
-import { KV } from "./kv.js"
+import { App } from "./app.js"
+import { CompositionDigest } from "./composition/digest.js"
 import { PluginHost } from "./plugin/host.js"
-import { type Failure, type Generation, Service } from "./plugin/service.js"
+import { type Failure, type Generation, Producer, Service } from "./plugin/service.js"
 import { State } from "./state.js"
-import { Tool } from "./tool.js"
 
 export { awaitActivation, type Generation, type Interface, Producer, Service } from "./plugin/service.js"
 
@@ -19,8 +19,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
-    const kv = yield* KV.Service
-    const tools = yield* Tool.Service
+    const app = yield* App.Metadata
     const scope = yield* Scope.make()
     // One slot per requested definition in activation order, including ones whose setup failed, so
     // the prefix diff below stays index-aligned and a failed revision is not retried until it changes.
@@ -45,9 +44,19 @@ const layer = Layer.effect(
     const list = Effect.fn("Plugin.list")(function* () {
       return inventory
     })
+    // Service handles belong to this layer, not the context that later calls activate().
     const host = yield* PluginHost.make({ list })
     const load = Effect.fnUntraced(function* (plugin: Generation) {
       const activation: Activation = { plugin, scope: yield* Scope.fork(scope) }
+      // Only host-owned definitions may use the host build as their implementation identity.
+      const producer =
+        plugin.producer ??
+        (plugin.source?.type === "builtin"
+          ? new Producer({
+              id: plugin.id,
+              revision: CompositionDigest.computeDigest({ host: app.version, plugin: plugin.id }),
+            })
+          : undefined)
       const inherit = yield* State.inherit()
       const grouped = State.group((failure, refresh) => {
         activation.failure = {
@@ -63,16 +72,7 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const exit = yield* Effect.suspend(() =>
-        plugin.effect({
-          ...host,
-          storage: PluginHost.storage(kv, plugin.id),
-          tool: {
-            ...host.tool,
-            transform: (callback) => tools.transform(callback, plugin.producer),
-          },
-        }),
-      ).pipe(
+      const exit = yield* Effect.suspend(() => plugin.effect(host.forPlugin(plugin.id, producer))).pipe(
         grouped,
         inherit,
         Effect.updateContext((context: Context.Context<never>) =>

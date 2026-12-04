@@ -1,34 +1,91 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { and, eq, isNotNull } from "drizzle-orm"
 import { Option, Predicate } from "effect"
 import type { Definition } from "@omnixa/gui-extensions/sdk/main"
 import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
+import type { ExtensionInstalled } from "../../shared/ipc-rpc/extensions"
 import type { Database } from "../storage/database"
 import { extension, extensionFile } from "../storage/schema"
 import { ExtensionError } from "./error"
-import { decodeManifest } from "./manifest"
+import { archiveLimit, decodeManifest } from "./manifest"
+import { evaluateMain } from "./module"
 import { readEnableState } from "./enable-state"
+
+export const PACKAGED_EXTENSION_BLOCKED = "Third-party extensions are blocked in packaged builds."
 
 /**
  * Enable state and installed archives, committed together in the desktop database. Archive installs are groundwork for
  * `.ocdx` extensions: an installed archive runs its main entry only, the renderer loads built-ins until that format
  * ships renderer bundles, and packaged builds refuse the manager until installs have a trust model.
  */
-export function createManager(db: Database, reserved: (id: string) => boolean, definitions: readonly Definition[]) {
+export function createManager(
+  db: Database,
+  reserved: (id: string) => boolean,
+  definitions: readonly Definition[],
+  options?: { readonly packaged?: boolean },
+) {
+  const installed = () =>
+    db
+      .select()
+      .from(extension)
+      .where(isNotNull(extension.manifest))
+      .all()
+      .map((item) => ({
+        id: item.id,
+        enabled: item.enabled,
+        revision: item.revision ?? undefined,
+        manifest: Option.getOrUndefined(decodeManifest(item.manifest)),
+      }))
+
+  const file = (id: string, path: string) =>
+    db
+      .select({ data: extensionFile.data })
+      .from(extensionFile)
+      .where(and(eq(extensionFile.extension_id, id), eq(extensionFile.path, path)))
+      .get()?.data
+
+  const packaged = options?.packaged === true
+
   return {
     /** Every installed archive. A manifest that no longer decodes is reported, not dropped. */
-    installed() {
-      return db
-        .select()
-        .from(extension)
-        .where(isNotNull(extension.manifest))
-        .all()
-        .map((item) => ({
+    installed,
+    listInstalled(failure: (id: string) => string | undefined): ExtensionInstalled[] {
+      return installed().map((item) => {
+        const error =
+          failure(item.id) ??
+          (!item.manifest ? "invalidManifest" : packaged && item.enabled ? PACKAGED_EXTENSION_BLOCKED : undefined)
+        return {
           id: item.id,
+          name: item.manifest?.name ?? item.id,
+          version: item.manifest?.version ?? "",
+          builtin: false,
           enabled: item.enabled,
-          revision: item.revision ?? undefined,
-          manifest: Option.getOrUndefined(decodeManifest(item.manifest)),
-        }))
+          ...(item.revision === undefined ? {} : { revision: item.revision }),
+          ...(error === undefined ? {} : { error }),
+        }
+      })
+    },
+    loadMain(id: string) {
+      const item = installed().find((candidate) => candidate.id === id)
+      if (!item) return undefined
+      if (packaged)
+        return () => Promise.reject(new ExtensionError("unavailable", { message: PACKAGED_EXTENSION_BLOCKED }))
+      const manifest = item.manifest
+      const entry = manifest?.main
+      if (!manifest || !entry) return undefined
+      return () => {
+        const source = file(id, entry)
+        if (!source) return Promise.reject(new ExtensionError("invalidManifest"))
+        return evaluateMain(source.toString("utf8"), manifest.imports.main ?? [])
+      }
+    },
+    source(id: string) {
+      if (packaged) throw new ExtensionError("unavailable", { message: PACKAGED_EXTENSION_BLOCKED })
+      const manifest = installed().find((item) => item.id === id)?.manifest
+      if (!manifest) throw new ExtensionError("notFound")
+      const bytes = file(id, manifest.renderer)
+      if (!bytes) throw new ExtensionError("notFound")
+      return bytes.toString("utf8")
     },
     /** The current id wins, then declared legacy ids newest first; no setting means enabled. */
     enabled(id: string) {
@@ -44,12 +101,24 @@ export function createManager(db: Database, reserved: (id: string) => boolean, d
     bump(id: string) {
       db.update(extension).set({ revision: randomUUID() }).where(eq(extension.id, id)).run()
     },
-    file(id: string, path: string) {
-      return db
-        .select({ data: extensionFile.data })
-        .from(extensionFile)
-        .where(and(eq(extensionFile.extension_id, id), eq(extensionFile.path, path)))
-        .get()?.data
+    file,
+    /** A read-only local-file preview. It neither registers an installation nor evaluates either entrypoint. */
+    async preview(source: Uint8Array) {
+      if (source.byteLength > archiveLimit) throw new ExtensionError("tooLarge")
+      // Snapshot caller-owned bytes before the lazy parser import yields to another event-loop task.
+      const bytes = new Uint8Array(source)
+      const { readArchive } = await import("./archive")
+      const archive = await readArchive(bytes)
+      if (reserved(archive.manifest.id)) throw new ExtensionError("reserved")
+      return {
+        manifest: archive.manifest,
+        contentDigest: archive.contentDigest,
+        files: archive.files.map((file) => ({
+          path: file.path,
+          byteLength: file.data.byteLength,
+          digest: createHash("sha256").update(file.data).digest("hex"),
+        })),
+      }
     },
     async install(source: Uint8Array | string) {
       const { readArchive } = await import("./archive")

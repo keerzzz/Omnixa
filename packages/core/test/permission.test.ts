@@ -120,6 +120,33 @@ function waitForRequest() {
 }
 
 describe("Permission", () => {
+  it.effect("always replies re-evaluate each pending request with its original hook and current saved rules", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const hooks = yield* PluginHooks.Service
+      const permission = yield* Permission.Service
+      const first = yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          if (event.resources.includes("stays-pending")) event.effect = "ask"
+        }),
+      )
+      const grant = assertion({ resources: ["grant"], save: ["*"] })
+      const stays = assertion({ id: Permission.ID.create(), resources: ["stays-pending"] })
+      const follows = assertion({ id: Permission.ID.create(), resources: ["follows-current-rules"] })
+      for (const input of [grant, stays, follows]) expect((yield* permission.ask(input)).effect).toBe("ask")
+      yield* first.dispose
+      yield* hooks.register("permission", "evaluate", (event) =>
+        Effect.sync(() => {
+          event.effect = "allow"
+        }),
+      )
+      yield* permission.reply({ requestID: grant.id, reply: "always" })
+      expect((yield* permission.list()).map((item) => item.id)).toEqual([stays.id])
+      expect(yield* permission.get(follows.id)).toBeUndefined()
+      expect((yield* permission.ask(assertion({ resources: ["new-request"] }))).effect).toBe("allow")
+    }),
+  )
+
   it.effect("returns the evaluated effect and only queues prompts", () =>
     Effect.gen(function* () {
       yield* setup([{ action: "read", resource: "*", effect: "allow" }])

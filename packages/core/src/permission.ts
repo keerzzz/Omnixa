@@ -149,6 +149,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Permission") {}
 
 interface Pending {
+  readonly hooks: PluginHooks.Snapshot
   readonly request: Request
   readonly agent?: Agent.ID
   readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError | RejectedError>
@@ -201,8 +202,8 @@ const layer = Layer.effect(
     const configured = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, agentID?: Agent.ID) {
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
-      const agent = yield* session.mode === "custom" ||
-      (session.controller?.kind === "child" && session.controller.source.kind === "workflow")
+      const frozen = yield* SessionComposition.hasFrozenSelection(compositions, session)
+      const agent = yield* frozen
         ? compositions.selectAgent(sessionID, agentID ?? session.agent ?? "").pipe(
             Effect.map((selection) => selection.info),
             Effect.mapError(
@@ -336,11 +337,11 @@ const layer = Layer.effect(
       }
     }
 
-    const create = (request: Request, agent?: Agent.ID) =>
+    const create = (request: Request, agent: Agent.ID | undefined, captured: PluginHooks.Snapshot) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError | RejectedError>()
-          const item = { request, agent, deferred }
+          const item = { request, agent, deferred, hooks: captured }
           if (closed) {
             yield* Deferred.fail(deferred, new RejectedError())
             return item
@@ -357,7 +358,9 @@ const layer = Layer.effect(
 
     const ask = Effect.fn("Permission.ask")(function* (input: AssertInput) {
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
+      const captured = yield* hooks.snapshot()
       const result = yield* evaluateInput(input).pipe(
+        PluginHooks.withSnapshot(captured),
         Effect.catchTag("Permission.BlockedError", () =>
           Effect.succeed({ effect: "deny" as const, message: "Custom composition is unavailable", rules: [] }),
         ),
@@ -366,7 +369,7 @@ const layer = Layer.effect(
       if (result.effect === "ask") {
         const granted = yield* consultGrant(input)
         const effect = granted ? ("allow" as const) : result.effect
-        if (!granted) yield* create(value, input.agent)
+        if (!granted) yield* create(value, input.agent, captured)
         return { id: value.id, effect }
       }
       return { id: value.id, effect: result.effect }
@@ -375,7 +378,8 @@ const layer = Layer.effect(
     const assert = Effect.fn("Permission.assert")((input: AssertInput) =>
       Effect.gen(function* () {
         if (closed) return yield* Effect.die(new DeclinedError())
-        const result = yield* evaluateInput(input)
+        const captured = yield* hooks.snapshot()
+        const result = yield* evaluateInput(input).pipe(PluginHooks.withSnapshot(captured))
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             if (result.effect === "deny") {
@@ -391,7 +395,7 @@ const layer = Layer.effect(
             // A legacy SSE client cannot observe custom asks, so it cannot
             // keep a custom prompt parked (ADR-20 §2.7).
             yield* requireResponder(input.sessionID)
-            const item = yield* create(request(input, result.message), input.agent)
+            const item = yield* create(request(input, result.message), input.agent, captured)
             return yield* restore(
               Deferred.await(item.deferred).pipe(
                 // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
@@ -478,6 +482,7 @@ const layer = Layer.effect(
 
           for (const [id, item] of pending) {
             const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
+              PluginHooks.withSnapshot(item.hooks),
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
               Effect.catchTag("Permission.BlockedError", () => Effect.undefined),
             )

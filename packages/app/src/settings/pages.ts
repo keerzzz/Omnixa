@@ -30,6 +30,6 @@ export const pageLabels = {
   extensions: "settings.tab.extensions",
   servers: "settings.section.server",
   experimental: "settings.tab.experimental",
-  "gui-extensions": "settings.guiExtensions.title",
+  "gui-extensions": "settings.extensionCenter.title",
   about: "settings.tab.about",
 } as const satisfies Record<SettingsRootTab, Parameters<ReturnType<typeof useLanguage>["t"]>[0]>

@@ -731,6 +731,28 @@ test("keeps a narrow session composer contained when invoking a built-in", async
   await expect(editor).toBeEmpty()
 })
 
+test("keeps an IME composition from submitting the prompt", async ({ page }) => {
+  const { editor } = await openSession(page, { name: "ComposerIme", provider: NO_PROVIDER })
+
+  await editor.fill("ni")
+  // A composition Enter arrives while `isComposing` is true; the Composer must not treat it as a submit.
+  const composing = await editor.evaluate((element) => {
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+
+    Object.defineProperty(event, "isComposing", { value: true })
+    element.dispatchEvent(event)
+
+    return event.defaultPrevented
+  })
+
+  expect(composing).toBe(false)
+  await expect(editor).toHaveText("ni")
+
+  // The same key without a composition submits.
+  await page.keyboard.press("Enter")
+  await expect(editor).toBeEmpty()
+})
+
 test("lists slash commands in their built-in order", async ({ page }) => {
   const { editor } = await openSession(page, {
     name: "ComposerSlash",
@@ -860,4 +882,88 @@ test("shows thinking on hover or a non-default selection while preserving keyboa
   await expect(control).toBeFocused()
   await page.keyboard.press("Tab")
   await expect(control).toHaveCSS("opacity", "0")
+})
+
+/**
+ * A side chat selects its own model through the host's real chooser. The main session and the side chat start on
+ * different models, so a control that reached a window-level command, or a chooser bound to the wrong selection,
+ * would change the main session here.
+ */
+test("a side chat selects its own model and keeps the main session and focus separate", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const sourceID = "ses_contrib_main"
+  const sideID = "ses_contrib_side"
+
+  await mockWorkspace(page, {
+    name: "Contributions side chat",
+    sessions: [
+      { id: sourceID, title: "Main session", model: { providerID: "omnixa", id: "main-model" } },
+      { id: sideID, title: "Side chat", model: { providerID: "omnixa", id: "side-model" } },
+    ],
+    provider: {
+      all: [
+        {
+          id: "omnixa",
+          name: "Omnixa",
+          models: {
+            "main-model": { id: "main-model", name: "Main model", limit: { context: 200_000 } },
+            "side-model": { id: "side-model", name: "Side model", limit: { context: 200_000 } },
+            "third-model": { id: "third-model", name: "Third model", limit: { context: 200_000 } },
+          },
+        },
+      ],
+      connected: ["omnixa"],
+      default: { providerID: "omnixa", modelID: "main-model" },
+    },
+    pageMessages: () => ({ items: [] }),
+  })
+
+  // The chooser lists models the user has made visible, so seed that preference before the app loads.
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "omnixa.global.dat:model",
+      JSON.stringify({
+        user: ["main-model", "side-model", "third-model"].map((modelID) => ({
+          providerID: "omnixa",
+          modelID,
+          visibility: "show",
+        })),
+        recent: [],
+        variant: {},
+      }),
+    )
+  })
+
+  await page.goto(sessionHref(sourceID))
+  await expectSessionTitle(page, "Main session")
+
+  const main = page.locator('[data-slot="session-chat-panel"]')
+  const mainModel = main.locator('[data-action="composer-model"]')
+
+  await expect(mainModel).toHaveText("Main model")
+  await attachSession(page, { server: SERVER, sessionID: sideID, title: "Side chat" })
+
+  const side = page.locator('[data-component="session-content-panel"]')
+  const sideEditor = side.locator('[data-component="composer-editor"]')
+
+  await expect(sideEditor).toBeEditable()
+
+  const sideModel = side.locator('[data-action="composer-model"]')
+
+  await expect(sideModel).toHaveText("Side model")
+
+  // The side chat opens its own chooser and takes the third model.
+  await sideModel.click()
+  const search = page.getByPlaceholder("Search models", { exact: true })
+
+  await expect(search).toBeFocused()
+
+  // Model rows carry the option key the chooser selects by.
+  await page.locator("[data-option-key]").filter({ hasText: "Third model" }).click()
+
+  await expect(sideModel).toHaveText("Third model")
+  // The host restores focus to the editor the chooser belongs to, not to the button.
+  await expect(sideEditor).toBeFocused()
+  // The main session kept its own model.
+  await expect(mainModel).toHaveText("Main model")
 })

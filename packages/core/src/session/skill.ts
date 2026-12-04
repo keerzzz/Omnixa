@@ -27,19 +27,21 @@ export const select = Effect.fn("SessionSkill.select")(function* (input: { sessi
         return frozen.find((skill) => skill.id === input.skill)
       }
     }
-    if (input.session?.mode !== "custom") {
-      const skills = yield* Skill.Service
-      return yield* skills.get(input.skill)
+    if (input.session) {
+      const compositions = yield* SessionComposition.Service
+      if (yield* SessionComposition.hasFrozenSelection(compositions, input.session)) {
+        const selected = yield* SessionComposition.selectSessionAgent(compositions, input.session)
+        const skills = yield* Effect.fromResult(
+          CompositionCatalog.frozenSkills(
+            input.session.location.directory,
+            CompositionConsumerView.getSkills(selected.snapshot, selected.scope),
+          ),
+        )
+        return skills.find((skill) => skill.id === input.skill)
+      }
     }
-    const compositions = yield* SessionComposition.Service
-    const selected = yield* SessionComposition.selectSessionAgent(compositions, input.session)
-    const skills = yield* Effect.fromResult(
-      CompositionCatalog.frozenSkills(
-        input.session.location.directory,
-        CompositionConsumerView.getSkills(selected.snapshot, selected.scope),
-      ),
-    )
-    return skills.find((skill) => skill.id === input.skill)
+    const skills = yield* Skill.Service
+    return yield* skills.get(input.skill)
   })
   if (!skill) return yield* new SkillNotFoundError({ skill: input.skill })
   return skill

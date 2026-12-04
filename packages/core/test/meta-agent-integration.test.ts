@@ -4,6 +4,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { $ } from "bun"
 import { createHash, randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { mkdir } from "node:fs/promises"
 import { Readable, Writable } from "node:stream"
 import type { HookCallback, Query, SDKResultSuccess, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk"
 import os from "node:os"
@@ -59,6 +60,7 @@ import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionExecution } from "@omnixa/core/session/execution"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionInbox } from "@omnixa/core/session/inbox"
+import { WorkArtifact } from "@omnixa/core/session/artifact"
 import { SessionMessageTable, SessionTable } from "@omnixa/core/session/sql"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionTask } from "@omnixa/core/session/task"
@@ -68,7 +70,10 @@ import { WorkflowAsset } from "@omnixa/core/workflow-asset"
 import { WorkflowExecution } from "@omnixa/core/workflow/execution"
 import { WorkflowRun } from "@omnixa/core/workflow/workflow-run"
 import { WorkflowRunTable } from "@omnixa/core/workflow/sql"
+import { Hash } from "@omnixa/util/hash"
 import { Composition } from "@omnixa/schema/composition"
+import { Revision } from "@omnixa/schema/workflow-asset"
+import { WorkPreset } from "@omnixa/schema/work-preset"
 import { ConfigMeta } from "@omnixa/core/config/meta"
 import { Config } from "@omnixa/core/config"
 import { Verifier } from "@omnixa/core/session/verifier"
@@ -2201,6 +2206,200 @@ effectTest.live("WK15 typed Work selection admits one Workflow with the exact Ta
       parentID: fixture.root.id,
       controller: { kind: "child", source: { kind: "workflow", runID: run.id, stepRunID: steps[0].id } },
     })
+  }),
+)
+
+effectTest.live("A2 runs the same frozen Work Workflow under Meta and Work Orchestrator", () =>
+  Effect.gen(function* () {
+    const fixture = yield* metaSetup(undefined, false, Agent.ID.make("meta"), undefined, undefined, "", "work")
+    const location = fixture.root.location
+    const locations = yield* LocationServiceMap.Service
+    const local = locations.get(location)
+    const worker =
+      '---\nkind: agent\nname: a2-worker\ndescription: Frozen Work step worker\nconfig: |\n  model: meta-keeper/keeper-worker\n  mode: subagent\n  permissions:\n    - { action: read, resource: "*", effect: deny }\n---\nA2_WORKER_SYSTEM\n'
+    const definition = [
+      "kind: workflow",
+      "name: a2-selected",
+      "description: A2 coordinator comparison",
+      'version: "1"',
+      "triggers: []",
+      "steps:",
+      "  - id: draft",
+      "    name: Draft",
+      "    agent: a2-worker",
+      "    input:",
+      "      prompt: Use the frozen step input",
+      "",
+    ].join("\n")
+    yield* Effect.promise(async () => {
+      await mkdir(`${location.directory}/.omnixa/agents`, { recursive: true })
+      await mkdir(`${location.directory}/.omnixa/workflows`, { recursive: true })
+      await Bun.write(`${location.directory}/.omnixa/agents/a2-worker.md`, worker)
+      await Bun.write(`${location.directory}/.omnixa/workflows/a2-selected.yaml`, definition)
+    })
+    const adoptedWorkflow = yield* WorkflowAsset.Service.use((assets) =>
+      Effect.gen(function* () {
+        yield* assets.reload()
+        return yield* assets.getByPath("a2-selected.yaml")
+      }),
+    ).pipe(Effect.provide(local))
+    const workflow = new Composition.WorkflowRef({
+      kind: "workflow",
+      relativePath: adoptedWorkflow.relativePath,
+      revision: Composition.Revision.make(adoptedWorkflow.revision),
+    })
+    const coordinators = ["meta", "work-orchestrator"] as const
+    const sessions = yield* Effect.forEach(coordinators, (coordinator) =>
+      fixture.sessions.create({
+        location,
+        mode: "work",
+        agent: Agent.ID.make(coordinator),
+        model: fixture.metaModel,
+        title: `A2 ${coordinator}`,
+        workContract: {
+          source: "workflow",
+          contractVersion: 1,
+          workflowID: adoptedWorkflow.name,
+          revision: WorkPreset.Revision.make(adoptedWorkflow.revision),
+          coordinator,
+          requireReview: true,
+        },
+      }),
+    )
+    const [metaSession, workSession] = sessions
+    if (!metaSession || !workSession) throw new Error("A2 Work coordinators were not created")
+    expect(metaSession.workContract?.coordinator).toBe("meta")
+    expect(workSession.workContract?.coordinator).toBe("work-orchestrator")
+    expect(metaSession.workContract?.requireReview).toBe(true)
+    expect(workSession.workContract?.requireReview).toBe(true)
+    for (const session of sessions) {
+      const error = yield* fixture.sessions
+        .switchAgent({
+          sessionID: session.id,
+          agent: Agent.ID.make(session.agent === "meta" ? "work-orchestrator" : "meta"),
+        })
+        .pipe(Effect.flip)
+      expect(error._tag).toBe("Session.ControllerConflictError")
+      if (error._tag === "Session.ControllerConflictError") expect(error.kind).toBe("work_workflow_agent_locked")
+    }
+
+    const workflowTask = {
+      description: "Run the adopted workflow",
+      prompt: "Follow its frozen step inputs.",
+      workflow: {
+        source: "temporary",
+        agents: [
+          {
+            kind: "agent",
+            relativePath: "a2-worker.md",
+            revision: createHash("sha256").update(worker).digest("hex"),
+          },
+        ],
+        workflow,
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+      },
+    }
+    yield* fixture.llm.push(
+      TestLLM.tool("a2-meta-task", TaskTool.name, workflowTask),
+      TestLLM.text("Meta step result", "a2-meta-step"),
+      TestLLM.text("Meta consumed the durable result", "a2-meta-root"),
+      TestLLM.tool("a2-dynamic-task", TaskTool.name, {
+        description: "Try dynamic delegation",
+        prompt: "This must be rejected.",
+        subagent_type: "keeper-worker",
+      }),
+      TestLLM.tool("a2-work-orchestrator-task", TaskTool.name, workflowTask),
+      TestLLM.text("Work Orchestrator step result", "a2-work-step"),
+      TestLLM.text("Work Orchestrator consumed the durable result", "a2-work-root"),
+    )
+    for (const session of sessions) {
+      yield* fixture.sessions.prompt({
+        sessionID: session.id,
+        text: "Execute the selected workflow.",
+        workWorkflow: { kind: "run", workflow },
+      })
+      yield* awaitWithTimeout(
+        fixture.runs.awaitIdle(session.id),
+        `A2 ${session.agent} Workflow did not settle`,
+        "10 seconds",
+      )
+    }
+
+    const metaRun = yield* WorkflowRun.Service.use((runs) => runs.getBySession(metaSession.id))
+    const workRun = yield* WorkflowRun.Service.use((runs) => runs.getBySession(workSession.id))
+    expect(metaRun).toMatchObject({ status: "completed", workflowRevision: adoptedWorkflow.revision })
+    expect(workRun).toMatchObject({ status: "completed", workflowRevision: adoptedWorkflow.revision })
+    const database = yield* Database.Service
+    expect(yield* database.db.select().from(WorkflowRunTable).all()).toHaveLength(2)
+    const metaSteps = yield* WorkflowRun.Service.use((runs) => runs.getSteps(metaRun!.id))
+    const workSteps = yield* WorkflowRun.Service.use((runs) => runs.getSteps(workRun!.id))
+    expect(metaSteps.map((step) => step.stepId)).toEqual(["draft"])
+    expect(workSteps.map((step) => step.stepId)).toEqual(["draft"])
+    if (!metaSteps[0]?.childSessionId || !workSteps[0]?.childSessionId)
+      throw new Error("A2 workflow child Session is missing")
+    const children = yield* Effect.forEach([metaSteps[0].childSessionId, workSteps[0].childSessionId], (id) =>
+      fixture.sessions.get(Session.ID.make(id)),
+    )
+    expect(children.map((child) => child.agent)).toEqual([Agent.ID.make("a2-worker"), Agent.ID.make("a2-worker")])
+    const artifacts = yield* WorkArtifact.Service.pipe(Effect.provide(local))
+    for (const session of sessions) {
+      const messages = yield* fixture.sessions.messages({ sessionID: session.id, order: "asc" })
+      const candidate = messages.findLast(
+        (message) =>
+          message.type === "assistant" &&
+          message.time.completed !== undefined &&
+          message.content.some((part) => part.type === "text" && part.text.length > 0),
+      )
+      if (!candidate || candidate.type !== "assistant")
+        throw new Error(`A2 ${session.agent} did not produce a reviewable candidate`)
+      const digest = Revision.make(
+        Hash.sha256(
+          Buffer.from(candidate.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")),
+        ),
+      )
+      const apply = (clientIntentID: string) =>
+        artifacts.apply({
+          sessionID: session.id,
+          messageID: candidate.id,
+          expectedContentDigest: digest,
+          title: `A2 ${session.agent}`,
+          relativePath: `a2-${session.agent}.md`,
+          overwrite: false,
+          clientIntentID,
+        })
+      const blocked = yield* apply(`a2-before-review-${session.agent}`).pipe(Effect.flip)
+      expect(blocked._tag).toBe("WorkArtifact.ReviewBlocked")
+      expect(
+        (yield* artifacts.review({
+          sessionID: session.id,
+          transition: { action: "submit", messageID: candidate.id },
+        })).state,
+      ).toBe("open")
+      expect(
+        (yield* artifacts.review({
+          sessionID: session.id,
+          transition: { action: "approve", messageID: candidate.id },
+        })).state,
+      ).toBe("resolved")
+      expect((yield* apply(`a2-after-review-${session.agent}`)).artifact.status).toBe("available")
+    }
+
+    const workMessages = yield* fixture.sessions.messages({ sessionID: workSession.id, order: "asc" })
+    const workToolCalls = workMessages.flatMap((message) =>
+      message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
+    )
+    const dynamicCall = workToolCalls.find((part) => part.id === "a2-dynamic-task")
+    const workflowCall = workToolCalls.find((part) => part.id === "a2-work-orchestrator-task")
+    expect(dynamicCall?.type === "tool" && dynamicCall.state.status).toBe("error")
+    expect(workflowCall?.type === "tool" && workflowCall.state.status).toBe("completed")
+    const requests = yield* fixture.llm.requests()
+    const workerRequests = requests.filter((request) =>
+      request.system.some((part) => part.text.includes("A2_WORKER_SYSTEM")),
+    )
+    expect(workerRequests).toHaveLength(2)
+    expect(workerRequests.map((request) => request.tools.some((tool) => tool.name === "read"))).toEqual([false, false])
   }),
 )
 

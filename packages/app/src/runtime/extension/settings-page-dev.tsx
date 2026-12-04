@@ -8,8 +8,9 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { useExtensionHost } from "./host"
+import { ExtensionPackagePreview } from "./package-preview"
 
-/** Development builds: every built-in GUI extension of this window, with enable and reload controls. */
+/** Built-in settings project this window's state; mutation controls remain in the existing development manager. */
 export function GuiExtensionsSettings() {
   const language = useLanguage()
   const host = useExtensionHost()
@@ -26,6 +27,18 @@ export function GuiExtensionsSettings() {
   }
 
   const enabled = (id: string) => installed.list.find((item) => item.id === id)?.enabled ?? true
+
+  const external = () =>
+    installed.list.filter(
+      (item) => !item.builtin && !host.definitions().some((definition) => definition.id === item.id),
+    )
+
+  const externalStatus = (item: Installed) => {
+    if (!item.enabled) return language.t("settings.guiExtensions.status.disabled")
+    if (bridge?.packaged) return language.t("settings.guiExtensions.status.blocked")
+    if (item.error) return language.t("settings.guiExtensions.status.failed")
+    return language.t("settings.guiExtensions.status.active")
+  }
 
   const status = (id: string) => {
     const value = host.state.status[id] ?? "loading"
@@ -54,14 +67,15 @@ export function GuiExtensionsSettings() {
       <div class="settings-tab-header">
         <div class="settings-tab-header-row">
           <div class="flex flex-col gap-1">
-            <h2 class="settings-tab-title">{language.t("settings.guiExtensions.title")}</h2>
+            <h2 class="settings-tab-title">{language.t("settings.extensionCenter.title")}</h2>
             <span class="text-11-regular text-v2-text-text-muted">
-              {language.t("settings.guiExtensions.description")}
+              {language.t("settings.extensionCenter.description")}
             </span>
           </div>
         </div>
       </div>
       <div class="settings-tab-body settings-tab-body--sectioned">
+        <ExtensionPackagePreview />
         <section class="settings-section" aria-label={language.t("settings.guiExtensions.title")}>
           <SettingsList>
             <For each={host.definitions()}>
@@ -70,21 +84,53 @@ export function GuiExtensionsSettings() {
                   title={<bdi dir="ltr">{definition.id}</bdi>}
                   description={
                     <>
-                      {status(definition.id)}
+                      <span>{status(definition.id)}</span>
                       <Show when={host.state.failures[definition.id]?.error}>
                         {(error) => <pre class="mt-1 whitespace-pre-wrap text-text-danger-base">{error()}</pre>}
                       </Show>
                     </>
                   }
                 >
-                  <div class="flex items-center gap-3">
-                    <Button size="small" variant="ghost" onClick={() => reload(definition.id)}>
-                      {language.t("settings.guiExtensions.reload")}
-                    </Button>
-                    <Switch hideLabel checked={enabled(definition.id)} onChange={(next) => toggle(definition.id, next)}>
-                      {definition.id}
-                    </Switch>
-                  </div>
+                  <Show when={import.meta.env.DEV && bridge && !bridge.packaged}>
+                    <div class="flex items-center gap-3">
+                      <Button size="small" variant="ghost" onClick={() => reload(definition.id)}>
+                        {language.t("settings.guiExtensions.reload")}
+                      </Button>
+                      <Switch
+                        hideLabel
+                        checked={enabled(definition.id)}
+                        onChange={(next) => toggle(definition.id, next)}
+                      >
+                        {definition.id}
+                      </Switch>
+                    </div>
+                  </Show>
+                </SettingsRow>
+              )}
+            </For>
+            <For each={external()}>
+              {(item) => (
+                <SettingsRow
+                  title={<bdi dir="ltr">{item.id}</bdi>}
+                  description={
+                    <>
+                      <span>{externalStatus(item)}</span>
+                      <Show when={item.error}>
+                        {(error) => <pre class="mt-1 whitespace-pre-wrap text-text-danger-base">{error()}</pre>}
+                      </Show>
+                    </>
+                  }
+                >
+                  <Show when={import.meta.env.DEV && bridge && !bridge.packaged}>
+                    <div class="flex items-center gap-3">
+                      <Button size="small" variant="ghost" onClick={() => void bridge?.manager.reload(item.id)}>
+                        {language.t("settings.guiExtensions.reload")}
+                      </Button>
+                      <Switch hideLabel checked={item.enabled} onChange={(next) => toggle(item.id, next)}>
+                        {item.id}
+                      </Switch>
+                    </div>
+                  </Show>
                 </SettingsRow>
               )}
             </For>

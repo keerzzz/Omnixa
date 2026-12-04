@@ -269,6 +269,7 @@ const workflowLeaf = Effect.fnUntraced(function* (
   steps: readonly StepDef[] = [
     new StepDef({ id: "A", name: "A", agent: "workflow-worker", input: { value: "published" }, next: "END" }),
   ],
+  coordinator: "meta" | "work-orchestrator" = "meta",
 ) {
   const fixture = yield* metaLeaf("work")
   expect(fixture.root.mode).toBe("work")
@@ -290,12 +291,29 @@ const workflowLeaf = Effect.fnUntraced(function* (
   )
   yield* AgentAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(fixture.local))
   yield* WorkflowAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(fixture.local))
+  const workflowRef = new Composition.WorkflowRef({
+    kind: "workflow",
+    relativePath: "task-keeper.yaml",
+    revision: Composition.Revision.make(Hash.sha256(Buffer.from(workflow))),
+  })
+  const root =
+    coordinator === "meta"
+      ? fixture.root
+      : yield* fixture.sessions.create({
+          location: fixture.root.location,
+          mode: "work",
+          agent: Agent.ID.make(coordinator),
+          model: fixture.metaModel,
+          title: "Work Orchestrator workflow root",
+          workAdoption: { source: "workflow", workflow: workflowRef },
+        })
   yield* fixture.sessions.setPermissions({
-    sessionID: fixture.root.id,
+    sessionID: root.id,
     permissions: [{ action: "*", resource: "*", effect: "allow" }],
   })
   return {
     ...fixture,
+    root,
     llm: yield* TestLLM.Test,
     db: (yield* Database.Service).db,
     tasks: yield* SessionTask.Service,
@@ -314,11 +332,7 @@ const workflowLeaf = Effect.fnUntraced(function* (
             revision: Composition.Revision.make(Hash.sha256(Buffer.from(agent))),
           }),
         ],
-        workflow: new Composition.WorkflowRef({
-          kind: "workflow",
-          relativePath: "task-keeper.yaml",
-          revision: Composition.Revision.make(Hash.sha256(Buffer.from(workflow))),
-        }),
+        workflow: workflowRef,
         bindings: {},
         presentation: "native",
         requestedCapabilities: [],
@@ -2386,7 +2400,7 @@ for (const actor of ["build", "plan"] as const) {
       })
       expect(result).toMatchObject({
         status: "error",
-        error: { message: "Workflow Task requires the selected Meta in Work" },
+        error: { message: "Workflow Task requires the selected Work coordinator" },
       })
       expect(yield* f.sessions.get(parent.id)).toEqual(parent)
       expect(parent.mode).toBe("work")
@@ -2722,147 +2736,167 @@ leafIt.live(
   30_000,
 )
 
-leafIt.live(
-  "MC08 W2 cancels foreground work, preserves completed bodies, and retries with a new actual Tool binding",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* workflowLeaf([
-        new StepDef({ id: "A", name: "A", agent: "workflow-worker", input: { value: "A published" }, next: "B" }),
-        new StepDef({ id: "B", name: "B", agent: "workflow-worker", input: { value: "B published" }, next: "END" }),
-      ])
-      yield* f.llm.push(TestLLM.text("Preserved completed A body", "cancel-A"), Stream.never)
-      const call = {
-        sessionID: f.root.id,
-        agent: Agent.ID.make("meta"),
-        messageID: toolIdentity.messageID,
-        call: { type: "tool-call" as const, id: "cancel-workflow", name: TaskTool.name, input: f.input },
-      }
-      const scope = yield* Scope.Scope
-      const pending = yield* executeTool(f.registry, call).pipe(Effect.forkIn(scope))
-      yield* awaitWithTimeout(f.llm.wait(2), "MC08 W2 second child did not start", "10 seconds")
-      const run = yield* f.workflows.getBySession(f.root.id)
-      if (!run) return yield* Effect.die(new Error("Missing owning cancellation run"))
-      yield* awaitWithTimeout(Fiber.interrupt(pending), "MC08 W2 Task cancellation stayed locked", "10 seconds")
-      const cancelled = yield* f.workflows.get(run.id)
-      expect(cancelled.status).toBe("cancelled")
-      const steps = yield* f.workflows.getSteps(run.id)
-      expect(steps.map((step) => step.status)).toEqual(["completed", "cancelled"])
-      const children = yield* Effect.forEach(steps, (step) =>
-        Effect.gen(function* () {
-          if (!step.childSessionId) return yield* Effect.die(new Error("Missing frozen Work child"))
-          const child = yield* f.sessions.get(Session.ID.make(step.childSessionId))
-          expect(child).toMatchObject({ parentID: f.root.id, mode: "work" })
-          expect(child.controller).toMatchObject({
-            kind: "child",
-            rootSessionID: f.root.id,
-            source: { kind: "workflow", runID: run.id, stepRunID: step.id },
-          })
-          expect(child.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
-          return child
-        }),
-      )
-      yield* f.sessions.setPermissions({
-        sessionID: f.root.id,
-        permissions: [
-          { action: "*", resource: "*", effect: "allow" },
-          { action: "write", resource: "*", effect: "deny" },
-        ],
-      })
-      const permission = yield* Permission.Service.pipe(Effect.provide(f.local))
-      yield* Effect.forEach(children, (child) =>
-        Effect.gen(function* () {
-          yield* permission.assert({ sessionID: child.id, action: "read", resources: ["src/result.txt"] })
-          expect(
-            yield* permission
-              .assert({ sessionID: child.id, action: "write", resources: ["src/result.txt"] })
-              .pipe(Effect.flip),
-          ).toBeInstanceOf(Permission.BlockedError)
-        }),
-      )
-      const binding = (yield* f.workflows.admission(f.root.id, run.id)).taskBinding
-      if (!binding) return yield* Effect.die(new Error("Missing actual cancellation Task binding"))
-      expect((yield* f.tasks.get(f.root.id)).find((task) => task.id === binding.parentTaskID)).toMatchObject({
-        status: "cancelled",
-        revision: 2,
-      })
-      yield* Effect.promise(() =>
-        Bun.file(path.join(f.root.location.directory, ".omnixa/agents/workflow-worker.md")).delete(),
-      )
-      yield* Effect.promise(() =>
-        Bun.file(path.join(f.root.location.directory, ".omnixa/workflows/task-keeper.yaml")).delete(),
-      )
-      yield* AgentAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(f.local))
-      yield* WorkflowAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(f.local))
-      yield* f.workflowExecution.resume({ sessionID: f.root.id, runID: run.id })
-      expect(yield* f.workflowExecution.reconcilePending).toEqual([])
-      const repeated = yield* executeTool(f.registry, call)
-      expect(repeated.status).toBe("completed")
-      const text = repeated.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("") ?? ""
-      expect(text).toContain('"status":"cancelled"')
-      expect(text).toContain("Preserved completed A body")
-      expect(text).toContain('"quality":"complete"')
-      expect(text).toContain('"id":"cancel-workflow"')
-      expect((yield* f.sessions.inbox(f.root.id)).filter((item) => item.type === "synthetic")).toEqual([])
-      expect((yield* f.llm.requests()).length).toBe(2)
-      const target = steps[1]
-      if (!target) return yield* Effect.die(new Error("Missing cancelled retry target"))
-      yield* f.llm.push(TestLLM.text("Recovered frozen B body", "retry-B"))
-      const retryInput = {
-        description: "Retry the frozen B step",
-        prompt: "Use its published input",
-        workflow_retry: new WorkflowExecution.TaskRetry({
-          runID: run.id,
-          stepRunID: target.id,
-          expectedRunRevision: cancelled.revision,
-          expectedStepRevision: target.revision,
-        }),
-      }
-      const retried = yield* executeTool(f.registry, {
-        ...call,
-        call: { type: "tool-call", id: "new-retry-binding", name: TaskTool.name, input: retryInput },
-      })
-      expect(retried.status).toBe("completed")
-      const retryText = retried.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("") ?? ""
-      expect(retryText).toContain("Preserved completed A body")
-      expect(retryText).toContain("Recovered frozen B body")
-      expect(retryText).toContain('"id":"new-retry-binding"')
-      const next = yield* f.workflows.getBySession(f.root.id)
-      if (!next || next.id === run.id) return yield* Effect.die(new Error("Missing new retry lineage"))
-      const inherited = yield* f.workflows.admission(f.root.id, next.id)
-      expect(inherited.taskBinding?.parentTaskID).not.toBe(binding.parentTaskID)
-      expect(inherited.taskBinding?.source).toEqual({
-        type: "tool",
-        messageID: toolIdentity.messageID,
-        id: "new-retry-binding",
-      })
-      expect(inherited.snapshot?.data).toEqual((yield* f.workflows.admission(f.root.id, run.id)).snapshot?.data)
-      const nextSteps = yield* f.workflows.getSteps(next.id)
-      expect(nextSteps[0]).toMatchObject({
-        childSessionId: steps[0]?.childSessionId,
-        status: "completed",
-      })
-      const retryChildID = nextSteps[1]?.childSessionId
-      if (!retryChildID) return yield* Effect.die(new Error("Missing retried frozen Work child"))
-      const retryChild = yield* f.sessions.get(Session.ID.make(retryChildID))
-      expect(retryChild).toMatchObject({ parentID: f.root.id, mode: "work" })
-      expect(retryChild.permissions).toEqual((yield* f.sessions.get(f.root.id)).permissions)
-      expect(
-        yield* permission
-          .assert({ sessionID: retryChild.id, action: "write", resources: ["src/result.txt"] })
-          .pipe(Effect.flip),
-      ).toBeInstanceOf(Permission.BlockedError)
-      expect((yield* f.llm.requests()).length).toBe(3)
-      const before = yield* f.tasks.get(f.root.id)
-      const exact = yield* executeTool(f.registry, {
-        ...call,
-        call: { type: "tool-call", id: "new-retry-binding", name: TaskTool.name, input: retryInput },
-      })
-      expect(exact.content).toEqual(retried.content)
-      expect(yield* f.tasks.get(f.root.id)).toEqual(before)
-      expect((yield* f.llm.requests()).length).toBe(3)
-      expect((yield* f.sessions.inbox(f.root.id)).filter((item) => item.type === "synthetic")).toEqual([])
-    }),
-)
+for (const coordinator of ["meta", "work-orchestrator"] as const) {
+  leafIt.live(
+    `MC08 W2 (${coordinator}) cancels foreground work, preserves completed bodies, and retries with a new actual Tool binding`,
+    () =>
+      Effect.gen(function* () {
+        const f = yield* workflowLeaf(
+          [
+            new StepDef({ id: "A", name: "A", agent: "workflow-worker", input: { value: "A published" }, next: "B" }),
+            new StepDef({ id: "B", name: "B", agent: "workflow-worker", input: { value: "B published" }, next: "END" }),
+          ],
+          coordinator,
+        )
+        yield* f.llm.push(TestLLM.text("Preserved completed A body", "cancel-A"), Stream.never)
+        const call = {
+          sessionID: f.root.id,
+          agent: Agent.ID.make(coordinator),
+          messageID: toolIdentity.messageID,
+          call: { type: "tool-call" as const, id: "cancel-workflow", name: TaskTool.name, input: f.input },
+        }
+        const scope = yield* Scope.Scope
+        const pending = yield* executeTool(f.registry, call).pipe(Effect.forkIn(scope))
+        yield* awaitWithTimeout(f.llm.wait(2), "MC08 W2 second child did not start", "10 seconds")
+        const run = yield* f.workflows.getBySession(f.root.id)
+        if (!run) {
+          yield* Effect.die(new Error("Missing owning cancellation run"))
+          return
+        }
+        yield* awaitWithTimeout(Fiber.interrupt(pending), "MC08 W2 Task cancellation stayed locked", "10 seconds")
+        const cancelled = yield* f.workflows.get(run.id)
+        expect(cancelled.status).toBe("cancelled")
+        const steps = yield* f.workflows.getSteps(run.id)
+        expect(steps.map((step) => step.status)).toEqual(["completed", "cancelled"])
+        const children = yield* Effect.forEach(steps, (step) =>
+          Effect.gen(function* () {
+            if (!step.childSessionId) return yield* Effect.die(new Error("Missing frozen Work child"))
+            const child = yield* f.sessions.get(Session.ID.make(step.childSessionId))
+            expect(child).toMatchObject({ parentID: f.root.id, mode: "work" })
+            expect(child.controller).toMatchObject({
+              kind: "child",
+              rootSessionID: f.root.id,
+              source: { kind: "workflow", runID: run.id, stepRunID: step.id },
+            })
+            expect(child.permissions).toEqual([{ action: "*", resource: "*", effect: "allow" }])
+            return child
+          }),
+        )
+        yield* f.sessions.setPermissions({
+          sessionID: f.root.id,
+          permissions: [
+            { action: "*", resource: "*", effect: "allow" },
+            { action: "write", resource: "*", effect: "deny" },
+          ],
+        })
+        const permission = yield* Permission.Service.pipe(Effect.provide(f.local))
+        yield* Effect.forEach(children, (child) =>
+          Effect.gen(function* () {
+            yield* permission.assert({ sessionID: child.id, action: "read", resources: ["src/result.txt"] })
+            expect(
+              yield* permission
+                .assert({ sessionID: child.id, action: "write", resources: ["src/result.txt"] })
+                .pipe(Effect.flip),
+            ).toBeInstanceOf(Permission.BlockedError)
+          }),
+        )
+        const binding = (yield* f.workflows.admission(f.root.id, run.id)).taskBinding
+        if (!binding) {
+          yield* Effect.die(new Error("Missing actual cancellation Task binding"))
+          return
+        }
+        expect((yield* f.tasks.get(f.root.id)).find((task) => task.id === binding.parentTaskID)).toMatchObject({
+          status: "cancelled",
+          revision: 2,
+        })
+        yield* Effect.promise(() =>
+          Bun.file(path.join(f.root.location.directory, ".omnixa/agents/workflow-worker.md")).delete(),
+        )
+        yield* Effect.promise(() =>
+          Bun.file(path.join(f.root.location.directory, ".omnixa/workflows/task-keeper.yaml")).delete(),
+        )
+        yield* AgentAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(f.local))
+        yield* WorkflowAsset.Service.use((assets) => assets.reload()).pipe(Effect.provide(f.local))
+        yield* f.workflowExecution.resume({ sessionID: f.root.id, runID: run.id })
+        expect(yield* f.workflowExecution.reconcilePending).toEqual([])
+        const repeated = yield* executeTool(f.registry, call)
+        expect(repeated.status).toBe("completed")
+        const text = repeated.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("") ?? ""
+        expect(text).toContain('"status":"cancelled"')
+        expect(text).toContain("Preserved completed A body")
+        expect(text).toContain('"quality":"complete"')
+        expect(text).toContain('"id":"cancel-workflow"')
+        expect((yield* f.sessions.inbox(f.root.id)).filter((item) => item.type === "synthetic")).toEqual([])
+        expect((yield* f.llm.requests()).length).toBe(2)
+        const target = steps[1]
+        if (!target) {
+          yield* Effect.die(new Error("Missing cancelled retry target"))
+          return
+        }
+        yield* f.llm.push(TestLLM.text("Recovered frozen B body", "retry-B"))
+        const retryInput = {
+          description: "Retry the frozen B step",
+          prompt: "Use its published input",
+          workflow_retry: new WorkflowExecution.TaskRetry({
+            runID: run.id,
+            stepRunID: target.id,
+            expectedRunRevision: cancelled.revision,
+            expectedStepRevision: target.revision,
+          }),
+        }
+        const retried = yield* executeTool(f.registry, {
+          ...call,
+          call: { type: "tool-call", id: "new-retry-binding", name: TaskTool.name, input: retryInput },
+        })
+        expect(retried.status).toBe("completed")
+        const retryText = retried.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("") ?? ""
+        expect(retryText).toContain("Preserved completed A body")
+        expect(retryText).toContain("Recovered frozen B body")
+        expect(retryText).toContain('"id":"new-retry-binding"')
+        const next = yield* f.workflows.getBySession(f.root.id)
+        if (!next || next.id === run.id) {
+          yield* Effect.die(new Error("Missing new retry lineage"))
+          return
+        }
+        const inherited = yield* f.workflows.admission(f.root.id, next.id)
+        expect(inherited.taskBinding?.parentTaskID).not.toBe(binding.parentTaskID)
+        expect(inherited.taskBinding?.source).toEqual({
+          type: "tool",
+          messageID: toolIdentity.messageID,
+          id: "new-retry-binding",
+        })
+        expect(inherited.snapshot?.data).toEqual((yield* f.workflows.admission(f.root.id, run.id)).snapshot?.data)
+        const nextSteps = yield* f.workflows.getSteps(next.id)
+        expect(nextSteps[0]).toMatchObject({
+          childSessionId: steps[0]?.childSessionId,
+          status: "completed",
+        })
+        const retryChildID = nextSteps[1]?.childSessionId
+        if (!retryChildID) {
+          yield* Effect.die(new Error("Missing retried frozen Work child"))
+          return
+        }
+        const retryChild = yield* f.sessions.get(Session.ID.make(retryChildID))
+        expect(retryChild).toMatchObject({ parentID: f.root.id, mode: "work" })
+        expect(retryChild.permissions).toEqual((yield* f.sessions.get(f.root.id)).permissions)
+        expect(
+          yield* permission
+            .assert({ sessionID: retryChild.id, action: "write", resources: ["src/result.txt"] })
+            .pipe(Effect.flip),
+        ).toBeInstanceOf(Permission.BlockedError)
+        expect((yield* f.llm.requests()).length).toBe(3)
+        const before = yield* f.tasks.get(f.root.id)
+        const exact = yield* executeTool(f.registry, {
+          ...call,
+          call: { type: "tool-call", id: "new-retry-binding", name: TaskTool.name, input: retryInput },
+        })
+        expect(exact.content).toEqual(retried.content)
+        expect(yield* f.tasks.get(f.root.id)).toEqual(before)
+        expect((yield* f.llm.requests()).length).toBe(3)
+        expect((yield* f.sessions.inbox(f.root.id)).filter((item) => item.type === "synthetic")).toEqual([])
+      }),
+  )
+}
 
 leafIt.live("MC08 W2 keeps partial_success and its completed body in the foreground Tool envelope", () =>
   Effect.gen(function* () {
@@ -3275,6 +3309,7 @@ describe("TaskTool persistent delegation", () => {
       const seed = yield* setup()
       yield* seed.llm.push(TestLLM.text("initial result", "initial"))
       const first = result((yield* seed.execute()).output)
+      yield* seed.sessions.wait(first.sessionID)
       const state = yield* seed.delegations.foldState(first.delegationID)
       const tasks = yield* seed.tasks.get(seed.parent.id)
       const history = yield* seed.sessions.context(first.sessionID)
@@ -3306,6 +3341,7 @@ describe("TaskTool persistent delegation", () => {
       )
       const first = result((yield* seed.execute({ prompt: "Original retry task" })).output)
       expect(first.status).toBe("failed")
+      yield* seed.sessions.wait(first.sessionID)
       const before = yield* seed.delegations.foldState(first.delegationID)
       expect(before?.participants.get(first.participantID)?.phase).toBe("failed")
       expect(before?.turns.size).toBe(1)

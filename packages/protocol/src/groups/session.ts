@@ -23,6 +23,7 @@ import { Base64Url } from "effect/encoding"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
 import {
   ConflictError,
+  CompositionResolveError,
   LocationNotFoundError,
   CommandExecutionError,
   CommandNotFoundError,
@@ -202,6 +203,7 @@ export const SessionCreatePayload = Schema.Struct({
   location: Location.PublicRef.pipe(Schema.optional),
   metadata: Session.Metadata.pipe(Schema.optional),
   permissions: Permission.Ruleset.pipe(Schema.optional),
+  agentAdoption: Composition.AgentAdoptionInput.pipe(Schema.optional),
   control: Schema.Literal("meta").pipe(Schema.optional),
   executorPreference: Session.ExecutorPreference.pipe(Schema.optional),
   presetCategoryId: WorkPreset.Category.pipe(Schema.optional),
@@ -257,13 +259,36 @@ export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
       HttpApiEndpoint.post("session.create", "/api/session", {
         payload: SessionCreatePayload,
         success: Schema.Struct({ data: PublicSessionInfo }),
-        error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError, LocationNotFoundError],
+        error: [
+          SessionNotFoundError,
+          InvalidRequestError,
+          CompositionResolveError,
+          UnsupportedProductModeError,
+          LocationNotFoundError,
+        ],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.create",
           summary: "Create session",
           description:
             "Create a session at the requested location. A parentID creates a linked child session at its parent's location.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.planAgent", "/api/session/plan-agent", {
+        payload: Schema.Struct({
+          location: Location.PublicRef,
+          root: Composition.AssetRoot,
+          model: Model.Selection.pipe(Schema.optional),
+        }),
+        success: Schema.Struct({ data: Composition.Plan }),
+        error: [InvalidRequestError, CompositionResolveError, UnsupportedProductModeError, LocationNotFoundError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "session.planAgent",
+          summary: "Preview a saved Agent for Coding",
+          description: "Resolve a saved Agent for explicit adoption as a frozen Coding Session root.",
         }),
       ),
     )

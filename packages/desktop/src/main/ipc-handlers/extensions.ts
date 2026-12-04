@@ -52,6 +52,14 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       ExtensionMenubarItems: () => Effect.sync(() => extensions.loaded()?.listMenubarItems() ?? []),
       ExtensionConfigure: ({ servers }, context) => Effect.sync(() => extensions.configure(caller(context), servers)),
       ExtensionList: () => Effect.promise(() => extensions.host().then((host) => host.list())),
+      ExtensionPreview: ({ source }, context) =>
+        Effect.tryPromise({
+          try: () => {
+            caller(context)
+            return extensions.host().then((host) => host.preview(source))
+          },
+          catch: extensionFailure,
+        }),
       ExtensionEnable: ({ id }) => manage((host) => host.enable(id)),
       ExtensionDisable: ({ id }) => manage((host) => host.disable(id)),
       ExtensionReload: ({ id }) => manage((host) => host.reload(id)),

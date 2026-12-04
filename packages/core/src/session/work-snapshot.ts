@@ -38,6 +38,10 @@ export function isWorkflowBound(contract?: WorkContract.Snapshot) {
   return contract.linkedAssets?.some((asset) => asset.kind === "workflow") ?? false
 }
 
+export function coordinator(contract?: WorkContract.Snapshot) {
+  return contract?.coordinator ?? "meta"
+}
+
 export interface PrepareInput {
   readonly mode: ProductMode.ID
   readonly agent?: Agent.ID
@@ -145,16 +149,17 @@ export const prepare = Effect.fn("SessionWorkSnapshot.prepare")(function* (input
     seenAssets.add(key)
   }
 
-  const effectiveAgent = input.agent ?? "meta"
   const workflowRefs: Composition.WorkflowRef[] = [
     ...(adoption.source === "workflow" ? [adoption.workflow] : []),
     ...decodedLinkedAssets.filter((ref): ref is Composition.WorkflowRef => ref.kind === "workflow"),
   ]
-  if (workflowRefs.length > 0 && effectiveAgent !== "meta") {
+  const effectiveAgent =
+    input.agent ?? (workflowRefs.length > 0 ? input.workContract?.coordinator : undefined) ?? "meta"
+  if (workflowRefs.length > 0 && effectiveAgent !== "meta" && effectiveAgent !== "work-orchestrator") {
     return yield* failAdoption(
       "agent",
-      "work_workflow_requires_meta",
-      "Work sessions binding a formal workflow must use agent 'meta'",
+      "work_workflow_coordinator_invalid",
+      "Work sessions binding a formal workflow must use 'meta' or 'work-orchestrator'",
     )
   }
 
@@ -391,8 +396,11 @@ export const prepare = Effect.fn("SessionWorkSnapshot.prepare")(function* (input
     }
   }
 
+  const selectedCoordinator =
+    effectiveAgent === "work-orchestrator" ? ("work-orchestrator" as const) : ("meta" as const)
   const sharedContractFields = {
     ...(recommendedAgent !== undefined ? { recommendedAgent } : {}),
+    ...(workflowRefs.length > 0 ? { coordinator: selectedCoordinator } : {}),
     requireReview,
     linkedAssets: decodedLinkedAssets,
   }

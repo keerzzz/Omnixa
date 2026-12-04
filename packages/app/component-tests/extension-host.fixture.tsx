@@ -3,6 +3,7 @@ import {
   Panel,
   type Appearance,
   type Build,
+  type ComposerTarget,
   type Definition,
   type Keybinds,
   type Layout,
@@ -11,6 +12,7 @@ import {
   type Router,
   type Servers,
   type SessionScreen,
+  type SessionTargetRef,
   type Setup,
   type Storage,
   type StoreOptions,
@@ -37,12 +39,38 @@ import { createHostApis } from "../src/runtime/extension/host-apis"
 import { createInstalled } from "../src/runtime/extension/installed"
 import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
 import { createRegion, RegionContent } from "../src/runtime/extension/panels"
-import { ExtensionSlot } from "../src/runtime/extension/render"
+import { ExtensionSlot, useWorkspaceView, useToolRenderers } from "../src/runtime/extension/render"
+import toolResults from "@omnixa/gui-extensions/tool-results"
+import toolResultsSetup from "@omnixa/gui-extensions/tool-results/renderer"
+import { builtins } from "@omnixa/gui-extensions/renderer"
+import { CurrentSessionProviders, storyDocument, storyPatchFile, storyTool } from "@omnixa/session-ui/storybook"
+import { CurrentContextToolGroup } from "@omnixa/session-ui/tool-renderer"
+import { createComposerEditor } from "../src/composer/editor/interaction"
+import { Composer } from "../src/composer/composer"
+import type { ComposerModel } from "../src/composer/model"
+import type { ComposerPersistedState } from "../src/composer/types"
+import { selectedModel } from "../src/composer/composer.stories"
 import { persistedHandle } from "../src/runtime/extension/stores"
 import { LanguageProvider } from "../src/runtime/i18n/language"
 import { GuiExtensionsSettings } from "../src/runtime/extension/settings-page-dev"
 
-export { bindExtension, useExtension, Contract, createKeyed, Panel, Slot, Store } from "@omnixa/gui-extensions/sdk"
+export {
+  bindExtension,
+  useExtension,
+  Contract,
+  createKeyed,
+  Panel,
+  Slot,
+  Store,
+  ToolRenderer,
+  WorkspaceView,
+} from "@omnixa/gui-extensions/sdk"
+export { toolResults, toolResultsSetup }
+export const workspaceViewDefinitions: readonly Definition[] = builtins.filter((definition) =>
+  ["work-workbench", "assistant-notebook", "session-navigation", "asset-prompts", "asset-skills"].includes(
+    definition.id,
+  ),
+)
 
 export { Schema }
 
@@ -218,11 +246,39 @@ export function mountExtensions(input: {
   disabled?: readonly string[]
   bridge?: Parameters<typeof createInstalled>[0]
   stored?: Readonly<Record<string, Json>>
-  /** Shows the production developer settings page for status-label contracts. */
+  /** Shows the production extension center for package preview and status-label contracts. */
   settings?: boolean
+  toolResults?: { label: string; directory: string }
+  workspaceViews?: { label: string; disposed: string[] }
   responseActions?: () => Parameters<typeof ExtensionSlot<"session.response.actions">>[0]["input"]
+  /** Mounts the production Composer with the supplied state and target. */
+  composer?: Parameters<typeof FixtureComposer>[0]["state"]
+  /**
+   * Renders the Composer action row for this target. The fixture supplies the slot's own structural fields, so a
+   * test states only the target and the action it wants to observe.
+   */
+  composerActions?: {
+    session: SessionTargetRef
+    active?: boolean
+    draftAgent?: string
+    openProfileInCompose?: (profilePath: string) => Promise<boolean>
+  }
 }) {
   const held = Promise.withResolvers<void>()
+
+  /** The Composer slot's structural fields; a test supplies only the target and the action it observes. */
+  const composerActionsInput = (position: NonNullable<typeof input.composerActions>) => ({
+    // SAFETY: the pilot contribution reads only `session`, `active`, and the action; the screen and source are
+    // never dereferenced, and the fixture supplies them because the slot contract requires the fields.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see SAFETY above
+    screen: { route: "session" } as unknown as SessionScreen,
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see SAFETY above
+    source: { target: position.session } as unknown as MountedSession,
+    session: position.session,
+    active: position.active ?? true,
+    draftAgent: position.draftAgent,
+    openProfileInCompose: position.openProfileInCompose,
+  })
   const [disabled, setDisabled] = createSignal<ReadonlySet<string>>(new Set(input.disabled ?? []))
   const hosts: ExtensionHost[] = []
   const container = document.createElement("div")
@@ -231,6 +287,7 @@ export function mountExtensions(input: {
   const platform: Platform = {
     platform: "desktop",
     windowID: "extension-host-fixture",
+    extensions: input.bridge,
     openExternal: () => undefined,
     openDirectoryPickerDialog: async () => null,
     restart: async () => undefined,
@@ -296,12 +353,28 @@ export function mountExtensions(input: {
         <Show when={input.settings}>
           <GuiExtensionsSettings />
         </Show>
+        <Show when={input.toolResults} keyed>
+          {(target) => <FixtureToolResults target={target} />}
+        </Show>
+        <Show when={input.workspaceViews} keyed>
+          {(state) => <FixtureWorkspaceViews state={state} />}
+        </Show>
         <Show when={input.responseActions}>
           {(getInput) => (
             <div data-fixture-response-actions="">
               <ExtensionSlot at="session.response.actions" input={getInput()()} />
             </div>
           )}
+        </Show>
+        <Show when={input.composerActions} keyed>
+          {(position) => (
+            <div data-fixture-composer-actions="">
+              <ExtensionSlot at="session.composer.actions" input={composerActionsInput(position)} />
+            </div>
+          )}
+        </Show>
+        <Show when={input.composer} keyed>
+          {(state) => <FixtureComposer state={state} />}
         </Show>
         <ExtensionSlot at="window.bottom" input={{}} />
       </Show>
@@ -311,9 +384,11 @@ export function mountExtensions(input: {
   const dispose = render(
     () => (
       <LanguageProvider locale="en">
-        <DialogProvider>
-          <MountedHost />
-        </DialogProvider>
+        <PlatformProvider value={platform}>
+          <DialogProvider>
+            <MountedHost />
+          </DialogProvider>
+        </PlatformProvider>
       </LanguageProvider>
     ),
     container,
@@ -334,6 +409,63 @@ export function mountExtensions(input: {
     failure: (id: string) => hosts[0]?.state.failures[id],
     entries: (registry: string) => hosts[0]?.state.entries[registry]?.length ?? 0,
   }
+}
+
+function FixtureWorkspaceViews(props: { state: { label: string; disposed: string[] } }) {
+  const work = useWorkspaceView("work")
+  const notebook = useWorkspaceView("notebook")
+  const sessions = useWorkspaceView("home-sessions")
+  const projects = useWorkspaceView("session-projects")
+  const prompts = useWorkspaceView("prompt-assets")
+  const skills = useWorkspaceView("skill-assets")
+  function Content(props: { kind: string }) {
+    onCleanup(() => state.disposed.push(props.kind))
+    return <p>{state.label + " " + props.kind}</p>
+  }
+  const state = props.state
+
+  return (
+    <section data-fixture-workspace-views={state.label}>
+      <work.Content>{() => <Content kind="work" />}</work.Content>
+      <Show when={notebook.available()}>
+        <button type="button">{state.label + " notebook entry"}</button>
+      </Show>
+      <notebook.Content>{() => <Content kind="notebook" />}</notebook.Content>
+      <sessions.Content>{() => <Content kind="home-sessions" />}</sessions.Content>
+      <projects.Content>{() => <Content kind="session-projects" />}</projects.Content>
+      <prompts.Content>{() => <Content kind="prompt-assets" />}</prompts.Content>
+      <skills.Content>{() => <Content kind="skill-assets" />}</skills.Content>
+    </section>
+  )
+}
+
+function FixtureToolResults(props: { target: { label: string; directory: string } }) {
+  const toolRenderer = useToolRenderers()
+  const tools = [
+    storyTool("recorded-read", "read", "completed", { path: "notes/readme.md" }, { output: "Recorded read result" }),
+    storyTool(
+      "recorded-patch",
+      "patch",
+      "completed",
+      {},
+      {
+        metadata: { files: [storyPatchFile("src/result.ts")] },
+        output: "Recorded patch result",
+      },
+    ),
+  ]
+
+  return (
+    <section data-fixture-results={props.target.label}>
+      <CurrentSessionProviders
+        document={storyDocument(tools)}
+        directory={props.target.directory}
+        toolRenderer={toolRenderer}
+      >
+        <CurrentContextToolGroup parts={tools} busy={false} open onOpenChange={() => undefined} />
+      </CurrentSessionProviders>
+    </section>
+  )
 }
 
 const web: Platform = {
@@ -579,4 +711,99 @@ export function mountHostApis(input: { definitions: readonly Definition[] }) {
       container.remove()
     },
   }
+}
+
+/**
+ * The real Composer over a draft the test seeds: the editor controller owns the prompt, the attachments, and the
+ * model, and the Composer renders its own toolbar entries through the extension host. Withdrawing a contribution
+ * therefore exercises the product's own state, not a stand-in.
+ */
+function FixtureComposer(props: {
+  state: { draft: string; attachments: readonly string[]; model: string; target: ComposerTarget }
+}) {
+  const [draft, setDraft] = createStore<ComposerPersistedState>({
+    prompt: [
+      { type: "text", content: props.state.draft, start: 0, end: props.state.draft.length },
+      ...props.state.attachments.map((name, index) => ({
+        type: "path" as const,
+        id: `attachment-${index}`,
+        filename: name,
+        mime: "text/plain",
+        path: `/repo/${name}`,
+      })),
+    ],
+    cursor: props.state.draft.length,
+    model: { providerID: "omnixa", modelID: "fixture-model", variant: "balanced" },
+    context: { items: [] },
+  })
+
+  const editor = createComposerEditor({
+    store: [draft, setDraft],
+    commands: () => [],
+    context: () => [],
+    searchContextFiles: () => [],
+    view: {
+      placeholder: () => "Prompt",
+      agent: { options: () => [], current: () => "", onSelect: () => undefined },
+      variant: { options: () => [], current: () => "", onSelect: () => undefined },
+      submit: {
+        stopping: () => false,
+        working: () => false,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      },
+    },
+  })
+
+  // The selection reads the draft store, so clearing the model there is visible here and the assertion can fail.
+  const option = () => {
+    const model = draft.model
+
+    // A group reference selects a model group, not a model, so this Composer then has no current model.
+    if (!model || !("modelID" in model)) return undefined
+
+    return { ...selectedModel, name: props.state.model, id: model.modelID, providerID: model.providerID }
+  }
+
+  const modelKey = () => {
+    const selected = option()
+
+    return selected ? `${selected.providerID}:${selected.id}` : "none"
+  }
+
+  const model = {
+    ...editor,
+    model: {
+      selection: {
+        ready: Object.assign(() => true, { promise: undefined }),
+        current: option,
+        key: () => ({ providerID: "omnixa", modelID: "fixture-model" }),
+        groups: () => [],
+        recent: () => [option()].flatMap((item) => (item ? [item] : [])),
+        list: () => [option()].flatMap((item) => (item ? [item] : [])),
+        cycle() {},
+        set() {},
+        visible: () => true,
+        setVisibility() {},
+        variant: {
+          configured: () => "balanced",
+          selected: () => "balanced",
+          current: () => "balanced",
+          list: () => ["balanced"],
+          set() {},
+          cycle() {},
+        },
+      },
+      paid: true,
+      loading: false,
+    },
+  } satisfies ComposerModel
+
+  return (
+    <div>
+      {/* The Composer's own selection, read from the draft store while its contribution entry is withdrawn. */}
+      <span data-fixture-composer-model-value="">{modelKey()}</span>
+      <Composer model={model} target={props.state.target} borderUnderlay />
+    </div>
+  )
 }

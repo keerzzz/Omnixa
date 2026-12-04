@@ -36,6 +36,8 @@ import type {
   SessionStatsOutput,
   SessionCreateInput,
   SessionCreateOutput,
+  SessionPlanAgentInput,
+  SessionPlanAgentOutput,
   SessionGetConsultationInput,
   SessionGetConsultationOutput,
   SessionCreateConsultationInput,
@@ -417,6 +419,8 @@ import type {
   CustomCompositionPlanOutput,
   CustomCompositionStartInput,
   CustomCompositionStartOutput,
+  CustomCompositionAdoptInput,
+  CustomCompositionAdoptOutput,
   CustomCompositionUpgradeInput,
   CustomCompositionUpgradeOutput,
   CustomCompositionHealthInput,
@@ -1042,6 +1046,7 @@ const EndpointSessionCreate = (raw: RawClient["server.session"]) => (input?: Ses
           location: input?.["location"],
           metadata: input?.["metadata"],
           permissions: input?.["permissions"],
+          agentAdoption: input?.["agentAdoption"],
           control: input?.["control"],
           executorPreference: input?.["executorPreference"],
           presetCategoryId: input?.["presetCategoryId"],
@@ -1058,6 +1063,36 @@ const EndpointSessionCreate = (raw: RawClient["server.session"]) => (input?: Ses
         },
       ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
       return yield* raw["session.create"]({ payload }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      )
+    }),
+  )
+
+type SessionPlanAgentRequest = Parameters<RawClient["server.session"]["session.planAgent"]>[0]
+const EndpointSessionPlanAgentPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<SessionPlanAgentRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["server.session"].endpoints["session.planAgent"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
+const EndpointSessionPlanAgent = (raw: RawClient["server.session"]) => (input: SessionPlanAgentInput) =>
+  preserveEffect<SessionPlanAgentOutput>()(
+    Effect.gen(function* () {
+      const payload = yield* EndpointSessionPlanAgentPayload(
+        { location: input["location"], root: input["root"], model: input["model"] },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["server.session"].endpoints["session.planAgent"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["session.planAgent"]({ payload }).pipe(
         Effect.mapError(mapClientError),
         Effect.map((value) => value.data),
       )
@@ -1644,6 +1679,7 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   list: EndpointSessionList(raw),
   stats: EndpointSessionStats(raw),
   create: EndpointSessionCreate(raw),
+  planAgent: EndpointSessionPlanAgent(raw),
   getConsultation: EndpointSessionGetConsultation(raw),
   createConsultation: EndpointSessionCreateConsultation(raw),
   import: EndpointSessionImport(raw),
@@ -3834,6 +3870,33 @@ const EndpointCustomCompositionStart = (raw: RawClient["custom-composition"]) =>
     }),
   )
 
+type CustomCompositionAdoptRequest = Parameters<RawClient["custom-composition"]["custom-composition.adopt"]>[0]
+const EndpointCustomCompositionAdoptPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<CustomCompositionAdoptRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["custom-composition"].endpoints["custom-composition.adopt"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
+const EndpointCustomCompositionAdopt = (raw: RawClient["custom-composition"]) => (input: CustomCompositionAdoptInput) =>
+  preserveEffect<CustomCompositionAdoptOutput>()(
+    Effect.gen(function* () {
+      const payload = yield* EndpointCustomCompositionAdoptPayload(input["payload"], {
+        parseOptions: Context.getOrElse(
+          ClientApi.groups["custom-composition"].endpoints["custom-composition.adopt"].annotations,
+          HttpApi.PayloadParseOptions,
+          () => ({}),
+        ),
+      }).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["custom-composition.adopt"]({
+        query: { directory: input["directory"], workspace: input["workspace"] },
+        payload,
+      }).pipe(Effect.mapError(mapClientError))
+    }),
+  )
+
 type CustomCompositionUpgradeRequest = Parameters<RawClient["custom-composition"]["custom-composition.upgrade"]>[0]
 const EndpointCustomCompositionUpgradePayload = SchemaParser.makeEffect(
   Schema.make<Schema.ConstraintDecoder<CustomCompositionUpgradeRequest["payload"]>>(
@@ -3888,6 +3951,7 @@ const EndpointCustomCompositionReferences =
 const adaptGroupCustomComposition = (raw: RawClient["custom-composition"]) => ({
   plan: EndpointCustomCompositionPlan(raw),
   start: EndpointCustomCompositionStart(raw),
+  adopt: EndpointCustomCompositionAdopt(raw),
   upgrade: EndpointCustomCompositionUpgrade(raw),
   health: EndpointCustomCompositionHealth(raw),
   references: EndpointCustomCompositionReferences(raw),

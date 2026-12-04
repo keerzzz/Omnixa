@@ -16,6 +16,7 @@ import { createMediaQuery } from "@solid-primitives/media"
 import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useWorkspaceView } from "@/runtime/extension/render"
 import { errorMessage } from "@/shell/layout/helpers"
 import {
   ASSET_KINDS,
@@ -65,6 +66,8 @@ export function AssetLibrary(props: {
   openChatDraft: (prompt: string) => void
 }) {
   const language = useLanguage()
+  const promptAssets = useWorkspaceView("prompt-assets")
+  const skillAssets = useWorkspaceView("skill-assets")
   const mobile = createMediaQuery("(max-width: 767px)")
 
   const lifetime = {
@@ -134,7 +137,16 @@ export function AssetLibrary(props: {
   const ready = () =>
     current() && props.storageReady() && connected() && !!props.owner.directory && !!props.owner.client
 
-  const selectedItem = createMemo(() => state.items.find((item) => item.relativePath === state.selectedPath))
+  const available = (kind: AssetKind) =>
+    kind === "prompt" ? promptAssets.available() : kind === "skill" ? skillAssets.available() : true
+  const identity = (kind: AssetKind) =>
+    kind === "prompt" ? promptAssets.identity() : kind === "skill" ? skillAssets.identity() : undefined
+  const selectedItem = createMemo(() => {
+    const item = state.items.find((item) => item.relativePath === state.selectedPath)
+
+    return item && available(item.kind) ? item : undefined
+  })
+  const visibleKinds = () => ASSET_KINDS.filter((kind) => available(kind))
 
   const selectedAgentColor = createMemo(() => {
     const item = selectedItem()
@@ -190,6 +202,29 @@ export function AssetLibrary(props: {
     const attempt = props.owner.context?.sdk.connection.attempt()
     const kind = state.kind
     const scope = state.scope
+    const viewIdentity = identity(kind)
+
+    if (!available(kind)) {
+      lifetime.listRev += 1
+      lifetime.detailRev += 1
+      lifetime.refsRev += 1
+      lifetime.listAbort.abort()
+      lifetime.detailAbort.abort()
+      lifetime.refsAbort.abort()
+      setState({
+        loading: false,
+        detailLoading: false,
+        refsLoading: false,
+        items: [],
+        target: undefined,
+        selectedPath: undefined,
+        detail: undefined,
+        refs: undefined,
+      })
+      setState("kind", visibleKinds()[0] ?? "agent")
+
+      return
+    }
 
     if (!active || !hydrated || !isConnected || attempt === undefined) {
       untrack(() => {
@@ -212,17 +247,24 @@ export function AssetLibrary(props: {
     }
 
     untrack(() => {
-      void loadCategory(kind, scope)
+      lifetime.detailRev += 1
+      lifetime.refsRev += 1
+      lifetime.detailAbort.abort()
+      lifetime.detailAbort = new AbortController()
+      lifetime.refsAbort.abort()
+      lifetime.refsAbort = new AbortController()
+      void loadCategory(kind, scope, viewIdentity)
 
       if (kind === "plugin") void loadRuntimePlugins()
     })
   })
 
-  async function loadCategory(kind: AssetKind, scope: AssetPlacement.Scope) {
+  async function loadCategory(kind: AssetKind, scope: AssetPlacement.Scope, expectedIdentity = identity(kind)) {
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!ready() || !client || !directory) return
+    if (!ready() || !client || !directory || !available(kind)) return
+    const viewIdentity = expectedIdentity
     lifetime.listAbort.abort()
     const controller = new AbortController()
     lifetime.listAbort = controller
@@ -251,7 +293,7 @@ export function AssetLibrary(props: {
           props.owner.context?.data.location.agent.sync({ directory }),
         ])
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         if (assets.status === "rejected") throw assets.reason
         setState({
           items: assets.value.assets.map((asset) => ({
@@ -272,7 +314,7 @@ export function AssetLibrary(props: {
       if (kind === "prompt") {
         const res = await client["prompt-asset"].list({ directory, scope }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         setState({
           items: res.assets.map((asset) => ({
             kind,
@@ -292,7 +334,7 @@ export function AssetLibrary(props: {
       if (kind === "skill") {
         const res = await client["skill-asset"].list({ directory, scope }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         setState({
           items: res.assets.map((asset) => ({
             kind,
@@ -312,7 +354,7 @@ export function AssetLibrary(props: {
       if (kind === "command") {
         const res = await client["command-asset"].list({ directory, scope }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         setState({
           items: res.assets.map((asset) => ({
             kind,
@@ -332,7 +374,7 @@ export function AssetLibrary(props: {
       if (kind === "workflow") {
         const res = await client["workflow-asset"].list({ directory }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         setState({
           items: res.assets.map((asset) => ({
             kind,
@@ -351,7 +393,7 @@ export function AssetLibrary(props: {
       if (kind === "mcp") {
         const res = await client["mcp-asset"].list({ directory }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.listRev) return
+        if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
         setState({
           items: res.assets.map((asset) => ({
             kind,
@@ -369,7 +411,7 @@ export function AssetLibrary(props: {
 
       const res = await client["plugin-asset"].list({ directory }, { signal: controller.signal })
 
-      if (!current() || rev !== lifetime.listRev) return
+      if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
       setState({
         items: res.assets.map((asset) => ({
           kind,
@@ -384,7 +426,7 @@ export function AssetLibrary(props: {
         loading: false,
       })
     } catch (error) {
-      if (!current() || rev !== lifetime.listRev) return
+      if (!current() || rev !== lifetime.listRev || identity(kind) !== viewIdentity) return
       setState({ loading: false, error: errorMessage(error, language.t("home.custom.assets.error")) })
     }
   }
@@ -416,7 +458,8 @@ export function AssetLibrary(props: {
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!ready() || !client || !directory) return
+    if (!ready() || !client || !directory || !available(item.kind)) return
+    const viewIdentity = identity(item.kind)
     lifetime.detailAbort.abort()
     const controller = new AbortController()
     lifetime.detailAbort = controller
@@ -440,7 +483,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: {
@@ -460,7 +503,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: { relativePath: info.relativePath, title: info.name, revision: info.revision, body: info.template },
@@ -475,7 +518,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: { relativePath: info.relativePath, title: info.name, revision: info.revision, body: info.content },
@@ -490,7 +533,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: {
@@ -510,7 +553,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: {
@@ -530,7 +573,7 @@ export function AssetLibrary(props: {
           { signal: controller.signal },
         )
 
-        if (!current() || rev !== lifetime.detailRev) return
+        if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
         setState({
           detailLoading: false,
           detail: {
@@ -550,7 +593,7 @@ export function AssetLibrary(props: {
         { signal: controller.signal },
       )
 
-      if (!current() || rev !== lifetime.detailRev) return
+      if (!current() || rev !== lifetime.detailRev || identity(item.kind) !== viewIdentity) return
       setState({
         detailLoading: false,
         detail: { relativePath: info.relativePath, title: info.name, revision: info.revision, body: info.content },
@@ -568,7 +611,8 @@ export function AssetLibrary(props: {
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!ready() || !client || !directory || item.kind === "plugin") return
+    if (!ready() || !client || !directory || item.kind === "plugin" || !available(item.kind)) return
+    const viewIdentity = identity(item.kind)
     lifetime.refsAbort.abort()
     const controller = new AbortController()
     lifetime.refsAbort = controller
@@ -588,7 +632,7 @@ export function AssetLibrary(props: {
         { signal: controller.signal },
       )
 
-      if (!current() || rev !== lifetime.refsRev) return
+      if (!current() || rev !== lifetime.refsRev || identity(item.kind) !== viewIdentity) return
       setState({ refs: response, refsLoading: false })
     } catch (error) {
       if (!current() || rev !== lifetime.refsRev) return
@@ -600,7 +644,7 @@ export function AssetLibrary(props: {
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!ready() || !client || !directory || state.deleting) return
+    if (!ready() || !client || !directory || state.deleting || !available(item.kind)) return
     setState({ deleting: true, deleteError: "", deleteConfirm: false })
 
     try {
@@ -654,6 +698,7 @@ export function AssetLibrary(props: {
   }
 
   function mountScopedAsset(kind: ScopedAssetKind, item: AssetListItem) {
+    if (!available(kind)) return
     const role = composeRoles().some((entry) => entry.key === state.mountRole) ? state.mountRole : "orchestrator"
     const target = state.target ? { scope: state.target.scope, root: state.target.root } : undefined
 
@@ -762,18 +807,24 @@ export function AssetLibrary(props: {
 
       {/* 7-Kind Category Tabs (CustomProfile intentionally excluded) */}
       <div role="tablist" aria-label={language.t("home.custom.assets.title")} data-slot="custom-tablist">
-        <For each={ASSET_KINDS}>
-          {(kind) => (
-            <button
-              type="button"
-              role="tab"
-              data-slot="custom-tab"
-              aria-selected={state.kind === kind}
-              onClick={() => setState("kind", kind)}
-            >
-              {language.t(`home.custom.assets.kind.${kind}`)}
-            </button>
-          )}
+        <For each={visibleKinds()}>
+          {(kind) => {
+            const tab = (
+              <button
+                type="button"
+                role="tab"
+                data-slot="custom-tab"
+                aria-selected={state.kind === kind}
+                onClick={() => setState("kind", kind)}
+              >
+                {language.t(`home.custom.assets.kind.${kind}`)}
+              </button>
+            )
+
+            if (kind === "prompt") return <promptAssets.Content>{() => tab}</promptAssets.Content>
+            if (kind === "skill") return <skillAssets.Content>{() => tab}</skillAssets.Content>
+            return tab
+          }}
         </For>
       </div>
 
@@ -840,33 +891,41 @@ export function AssetLibrary(props: {
                 </Show>
               }
             >
-              <ul class="flex flex-col gap-1.5">
-                <For each={filteredItems()}>
-                  {(item) => (
-                    <li>
-                      <button
-                        type="button"
-                        data-slot="custom-pick-item"
-                        class="w-full"
-                        aria-pressed={state.selectedPath === item.relativePath}
-                        onClick={() => void selectAsset(item)}
-                      >
-                        <div class="flex w-full min-w-0 items-center justify-between gap-2">
-                          <bdi class="truncate font-medium">{item.name}</bdi>
-                          <Show when={item.agentMeta?.mode}>{(mode) => <Badge>{mode()}</Badge>}</Show>
-                          <Show when={item.sourceTag}>{(src) => <Badge>{src()}</Badge>}</Show>
-                        </div>
-                        <Show when={item.description}>
-                          <span class="line-clamp-2 break-words text-[12px] text-v2-text-text-muted">
-                            {item.description}
-                          </span>
-                        </Show>
-                        <code class="max-w-full truncate text-[11px] text-v2-text-text-muted">{item.relativePath}</code>
-                      </button>
-                    </li>
+              <Show
+                when={state.kind === "prompt"}
+                fallback={
+                  <Show
+                    when={state.kind === "skill"}
+                    fallback={
+                      <AssetDirectory
+                        items={filteredItems()}
+                        selectedPath={state.selectedPath}
+                        onSelect={(item) => void selectAsset(item)}
+                      />
+                    }
+                  >
+                    <skillAssets.Content>
+                      {() => (
+                        <AssetDirectory
+                          items={filteredItems()}
+                          selectedPath={state.selectedPath}
+                          onSelect={(item) => void selectAsset(item)}
+                        />
+                      )}
+                    </skillAssets.Content>
+                  </Show>
+                }
+              >
+                <promptAssets.Content>
+                  {() => (
+                    <AssetDirectory
+                      items={filteredItems()}
+                      selectedPath={state.selectedPath}
+                      onSelect={(item) => void selectAsset(item)}
+                    />
                   )}
-                </For>
-              </ul>
+                </promptAssets.Content>
+              </Show>
             </Show>
 
             <Show when={state.invalid.length > 0}>
@@ -1273,6 +1332,40 @@ export function AssetLibrary(props: {
         </div>
       </Show>
     </section>
+  )
+}
+
+function AssetDirectory(props: {
+  items: readonly AssetListItem[]
+  selectedPath: string | undefined
+  onSelect: (item: AssetListItem) => void
+}) {
+  return (
+    <ul class="flex flex-col gap-1.5">
+      <For each={props.items}>
+        {(item) => (
+          <li>
+            <button
+              type="button"
+              data-slot="custom-pick-item"
+              class="w-full"
+              aria-pressed={props.selectedPath === item.relativePath}
+              onClick={() => props.onSelect(item)}
+            >
+              <div class="flex w-full min-w-0 items-center justify-between gap-2">
+                <bdi class="truncate font-medium">{item.name}</bdi>
+                <Show when={item.agentMeta?.mode}>{(mode) => <Badge>{mode()}</Badge>}</Show>
+                <Show when={item.sourceTag}>{(src) => <Badge>{src()}</Badge>}</Show>
+              </div>
+              <Show when={item.description}>
+                <span class="line-clamp-2 break-words text-[12px] text-v2-text-text-muted">{item.description}</span>
+              </Show>
+              <code class="max-w-full truncate text-[11px] text-v2-text-text-muted">{item.relativePath}</code>
+            </button>
+          </li>
+        )}
+      </For>
+    </ul>
   )
 }
 

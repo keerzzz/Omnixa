@@ -2002,7 +2002,10 @@ for (const row of [
     await expectBackground(send, "icon-button-contrast")
     await send.hover()
     await expectBackground(send, "icon-button-contrast")
-    await composer.locator('[data-action="composer-model"]').press("Tab")
+    // Extension controls can add tab stops before Send.
+    await send.press("Shift+Tab")
+    await expect(send).not.toBeFocused()
+    await page.keyboard.press("Tab")
     await expect(send).toBeFocused()
     await expectBackground(send, "icon-button-contrast")
     const message = page.locator('[data-slot="user-message-text"]')
@@ -2367,7 +2370,7 @@ test("WK06 Workflow-bound Work draft locks agent to Meta and blocks switching aw
   await expect(preview).toContainText("Agent locked to meta (workflow bound)")
 
   // Composer agent selector is locked to meta and disabled against cycling/clicking.
-  const agentSelectTrigger = page.locator('[data-component="composer"] [data-slot="composer-controls"] button').first()
+  const agentSelectTrigger = page.getByRole("button", { name: "Choose agent", exact: true })
   await expect(agentSelectTrigger).toContainText("meta")
   await expect(agentSelectTrigger).toBeDisabled()
 

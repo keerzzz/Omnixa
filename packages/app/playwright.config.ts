@@ -51,6 +51,8 @@ export default defineConfig({
         timeout: 120_000,
         env: {
           VITE_OMNIXA_TEST_FIXTURES: "1",
+          // The pilot sample and its Composer action exist only in this explicit assembly.
+          VITE_P2A_PILOT: "1",
           VITE_OMNIXA_SERVER_HOST: serverHost,
           VITE_OMNIXA_SERVER_PORT: serverPort,
         },

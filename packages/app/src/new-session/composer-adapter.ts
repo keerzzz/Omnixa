@@ -1,6 +1,11 @@
 import { Predicate } from "effect"
 import { base64Encode } from "@omnixa/util/encode"
-import { ClientError, type SessionMessageUser } from "@omnixa/client/promise"
+import {
+  ClientError,
+  type ModelSelection,
+  type SessionCreateInput,
+  type SessionMessageUser,
+} from "@omnixa/client/promise"
 import { Session } from "@omnixa/schema/session"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { createEffect, onCleanup, startTransition } from "solid-js"
@@ -22,6 +27,15 @@ import { clearSessionMessageHandoff, setSessionMessageHandoff } from "@/session/
 import type { DraftMcpControls } from "./mcp"
 import { toSelection } from "@/providers/models/key"
 
+export type NewSessionAgentAdoption =
+  | { status: "pending" }
+  | {
+      status: "adopted"
+      input: NonNullable<SessionCreateInput["agentAdoption"]>
+      directory: string
+      model: ModelSelection
+    }
+
 export function createNewSessionComposerAdapter(props: {
   draftID: string
   mode: () => ProductMode.GenericSessionMode | undefined
@@ -29,6 +43,7 @@ export function createNewSessionComposerAdapter(props: {
   branch: () => string | undefined
   submitted: () => void
   mcp: DraftMcpControls
+  agentAdoption?: () => NewSessionAgentAdoption | undefined
 }) {
   const prompt = useComposerState()
   const state = prompt.capture()
@@ -57,6 +72,21 @@ export function createNewSessionComposerAdapter(props: {
 
   const controls = () => {
     const value = baseControls()
+    const adoption = props.agentAdoption?.()
+
+    if (adoption?.status === "adopted")
+      return {
+        ...value,
+        agents: {
+          ...value.agents,
+          options: value.agents.options.includes(adoption.input.root.id)
+            ? value.agents.options
+            : [...value.agents.options, adoption.input.root.id],
+          current: adoption.input.root.id,
+          visible: true,
+          locked: true,
+        },
+      }
 
     if (props.mode() !== "work" || !isWorkDraftWorkflowBound(tabs.draft(props.draftID).work)) return value
 
@@ -108,7 +138,6 @@ export function createNewSessionComposerAdapter(props: {
       const savedLocation = draftLocation ? { ...draftLocation } : undefined
       const workDraft = mode === "work" ? draft.work : undefined
       const workflowLocked = mode === "work" && isWorkDraftWorkflowBound(workDraft)
-      const effectiveAgent = workflowLocked ? "meta" : selection.agent
       const currentDirectory = location().directory
 
       const projectDirectory =
@@ -116,6 +145,34 @@ export function createNewSessionComposerAdapter(props: {
 
       const worktree = workDraft ? "main" : props.worktree()
       const branch = workDraft ? undefined : props.branch()
+      const adoption = props.agentAdoption?.()
+
+      if (adoption?.status === "pending") {
+        showToast({ title: language.t("newSession.agent.confirmBeforeStart") })
+
+        return
+      }
+
+      const adopted = adoption?.status === "adopted" ? adoption : undefined
+      const adoptionDirectory =
+        savedLocation?.directory ??
+        (worktree === "main" ? projectDirectory : worktree === "create" ? undefined : worktree)
+      const selectionModel = toSelection(selection.model, selection.variant)
+
+      if (
+        adopted &&
+        (mode !== "coding" ||
+          workflowLocked ||
+          !adoptionDirectory ||
+          adoptionDirectory !== adopted.directory ||
+          JSON.stringify(selectionModel) !== JSON.stringify(adopted.model))
+      ) {
+        showToast({ title: language.t("newSession.agent.previewAgain") })
+
+        return
+      }
+
+      const effectiveAgent = adopted?.input.root.id ?? (workflowLocked ? "meta" : selection.agent)
       const mcp = props.mcp.capture()
       const id = Session.ID.create()
 
@@ -182,7 +239,8 @@ export function createNewSessionComposerAdapter(props: {
         ...(workPayload ?? {}),
         agent: effectiveAgent,
         executorPreference: selection.executorPreference,
-        model: toSelection(selection.model, selection.variant),
+        model: selectionModel,
+        ...(adopted === undefined ? {} : { agentAdoption: adopted.input }),
         location: savedLocation ?? { directory: sessionDirectory },
       })
 

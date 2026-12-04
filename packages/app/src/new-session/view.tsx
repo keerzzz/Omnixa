@@ -6,12 +6,15 @@ import { Button } from "@omnixa/ui/button"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Select } from "@omnixa/ui/select"
 import { ProductMode } from "@omnixa/schema/product-mode"
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createResource, createSignal, on } from "solid-js"
+import { createStore } from "solid-js/store"
 import { Schema } from "effect"
 import createPresence from "solid-presence"
 import { Composer } from "@/composer/composer"
 import { ComposerDropzone } from "@/composer/dropzone"
 import type { ComposerModel } from "@/composer/model"
+import type { ComposerTarget } from "@omnixa/gui-extensions/sdk"
+import type { CompositionPlan } from "@omnixa/client/promise"
 import { PromptGitStatus, PromptWorkspaceSelector } from "@/new-session/workspace/selector"
 import {
   PromptProjectAddButton,
@@ -27,6 +30,9 @@ import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import type { NewSessionWorkspaceController } from "./workspace/controller"
 import { NewSessionWordmark } from "./wordmark"
+import { useServerSDK } from "@/runtime/server/client"
+import type { NewSessionAgentAdoption } from "./composer-adapter"
+import { toSelection } from "@/providers/models/key"
 
 const providerTipDismissalDuration = 30 * 24 * 60 * 60 * 1000
 
@@ -42,6 +48,8 @@ export const WorkspaceTipSchema = ProviderTipSchema
 
 export function NewSessionView(props: {
   composer: ComposerModel
+  target: ComposerTarget
+  onAgentAdoption: (adoption: NewSessionAgentAdoption | undefined) => void
   project: PromptProjectController
   workspace: NewSessionWorkspaceController
   mode: {
@@ -55,7 +63,155 @@ export function NewSessionView(props: {
   }
 }) {
   const language = useLanguage()
+  const serverSDK = useServerSDK()
   const modes = ProductMode.ID.literals.filter(ProductMode.isGenericSessionMode)
+  const [agentState, setAgentState] = createStore<{
+    path: string
+    plan: CompositionPlan | undefined
+    error: string
+    loading: boolean
+    adopted: boolean
+  }>({ path: "", plan: undefined, error: "", loading: false, adopted: false })
+  let agentPlanGeneration = 0
+
+  const agentDirectory = createMemo(() => {
+    const selected = props.workspace.selection.value()
+
+    if (selected === "create") return undefined
+
+    return selected === "main" ? props.workspace.project.root() : selected
+  })
+  const agentModel = createMemo(() => {
+    const key = props.composer.model.selection.key()
+
+    if (!key) return undefined
+
+    return toSelection(key, props.composer.model.selection.variant.current())
+  })
+  const agentModelLabel = () => {
+    const model = agentModel()
+
+    if (!model) return ""
+
+    return "type" in model
+      ? language.t("newSession.agent.modelGroup") + " " + model.groupID
+      : model.providerID + "/" + model.id
+  }
+  const agentAssetRequest = createMemo(() => {
+    const directory = agentDirectory()
+
+    if (props.mode.current() !== "coding" || !directory) return undefined
+
+    return { directory, api: serverSDK.api }
+  })
+  // A disconnected server must not unmount the draft. Keep transport failures local to the picker.
+  const [agentAssets] = createResource(agentAssetRequest, (request) =>
+    request.api["agent-asset"].list({ directory: request.directory }).then(
+      (result) => ({ request, status: "ready" as const, assets: result.assets }),
+      () => ({ request, status: "failed" as const }),
+    ),
+  )
+  const agentInventory = createMemo(() => {
+    if (agentAssets.loading) return undefined
+
+    const result = agentAssets()
+
+    return result?.request === agentAssetRequest() ? result : undefined
+  })
+  const availableAgents = createMemo(() => {
+    const inventory = agentInventory()
+
+    return inventory?.status === "ready"
+      ? inventory.assets.filter(
+          (asset) => asset.disabled !== true && asset.hidden !== true && asset.mode !== "subagent",
+        )
+      : []
+  })
+
+  const clearAgentPreview = () => {
+    agentPlanGeneration += 1
+    setAgentState({ plan: undefined, error: "", loading: false, adopted: false })
+  }
+
+  const agentContextKey = createMemo(() => JSON.stringify([props.mode.current(), agentDirectory(), agentModel()]))
+
+  createEffect(
+    on(
+      agentContextKey,
+      (current, previous) => {
+        if (previous === undefined || current === previous) return
+        clearAgentPreview()
+        setAgentState("path", "")
+        props.onAgentAdoption(undefined)
+      },
+      { defer: true },
+    ),
+  )
+
+  const previewAgent = async () => {
+    const asset = availableAgents().find((item) => item.relativePath === agentState.path)
+    const directory = agentDirectory()
+    const model = agentModel()
+
+    if (!asset || !directory || !model) return
+
+    clearAgentPreview()
+    const generation = ++agentPlanGeneration
+    const root = {
+      source: "asset" as const,
+      kind: "agent" as const,
+      id: asset.name,
+      relativePath: asset.relativePath,
+      revision: asset.revision,
+    }
+    setAgentState("loading", true)
+    props.onAgentAdoption({ status: "pending" })
+
+    try {
+      const plan = await serverSDK.api.session.planAgent({ location: { directory }, root, model })
+
+      if (
+        generation !== agentPlanGeneration ||
+        agentDirectory() !== directory ||
+        JSON.stringify(agentModel()) !== JSON.stringify(model)
+      )
+        return
+
+      setAgentState("plan", plan)
+    } catch {
+      if (generation === agentPlanGeneration) setAgentState("error", language.t("newSession.agent.previewFailed"))
+    } finally {
+      if (generation === agentPlanGeneration) setAgentState("loading", false)
+    }
+  }
+
+  const adoptAgent = () => {
+    const plan = agentState.plan
+    const directory = agentDirectory()
+    const model = agentModel()
+
+    if (
+      !plan?.valid ||
+      !plan.adoption ||
+      plan.input.source !== "temporary" ||
+      plan.input.root?.source !== "asset" ||
+      !directory ||
+      !model
+    )
+      return
+
+    props.onAgentAdoption({
+      status: "adopted",
+      input: {
+        root: plan.input.root,
+        expectedPlanDigest: plan.digest,
+        adoption: plan.adoption,
+      },
+      directory,
+      model,
+    })
+    setAgentState("adopted", true)
+  }
 
   const [onboarding, setOnboarding, , onboardingReady] = persisted(
     Persist.global("workspace-onboarding"),
@@ -73,13 +229,13 @@ export function NewSessionView(props: {
     <div class="@container relative flex flex-col min-h-0 h-full flex-1">
       <div
         data-component="new-session"
-        class="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
+        class="relative flex-1 min-h-0 overflow-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
       >
         <ComposerDropzone
           active={props.composer.state.drag === "active"}
           input={props.composer.model.selection.current()?.capabilities.input}
         />
-        <div class="absolute inset-x-0 top-[25.375%] flex justify-center px-6">
+        <div class="absolute inset-x-0 top-[25.375%] bottom-0 flex justify-center overflow-y-auto px-6">
           <div class={NEW_SESSION_CONTENT_WIDTH}>
             <NewSessionWordmark />
             <div class="mt-8 flex flex-col gap-8">
@@ -92,7 +248,7 @@ export function NewSessionView(props: {
                   />
                 )}
               </Show>
-              <Composer model={props.composer} />
+              <Composer model={props.composer} target={props.target} />
               <Show when={props.project.empty()}>
                 <PromptProjectAddButton controller={props.project} />
               </Show>
@@ -146,6 +302,128 @@ export function NewSessionView(props: {
                     </Show>
                   </Show>
                 </div>
+                <Show when={props.mode.current() === "coding"}>
+                  <section
+                    data-component="coding-agent-adoption"
+                    aria-label={language.t("newSession.agent.section")}
+                    class="mx-auto flex w-full max-w-[520px] flex-col gap-2 rounded-lg border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3 text-[12px] leading-text-compact"
+                  >
+                    <p class="font-medium text-v2-text-text-base">{language.t("newSession.agent.title")}</p>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Select
+                        aria-label={language.t("newSession.agent.selectLabel")}
+                        placeholder={language.t("newSession.agent.selectPlaceholder")}
+                        options={availableAgents().map((asset) => asset.relativePath)}
+                        current={agentState.path || undefined}
+                        label={(path) => availableAgents().find((asset) => asset.relativePath === path)?.name ?? path}
+                        invalid={Boolean(agentState.error)}
+                        placement="bottom"
+                        onSelect={(path) => {
+                          clearAgentPreview()
+                          setAgentState("path", path ?? "")
+                          props.onAgentAdoption(path ? { status: "pending" } : undefined)
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outline"
+                        disabled={
+                          !agentState.path ||
+                          !agentModel() ||
+                          agentInventory()?.status !== "ready" ||
+                          agentState.loading
+                        }
+                        onClick={() => void previewAgent()}
+                      >
+                        {language.t(agentState.loading ? "newSession.agent.previewing" : "newSession.agent.preview")}
+                      </Button>
+                      <Show when={agentState.adopted}>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          onClick={() => {
+                            clearAgentPreview()
+                            setAgentState("path", "")
+                            props.onAgentAdoption(undefined)
+                          }}
+                        >
+                          {language.t("newSession.agent.remove")}
+                        </Button>
+                      </Show>
+                    </div>
+                    <Show when={agentAssets.loading}>
+                      <p>{language.t("newSession.agent.loading")}</p>
+                    </Show>
+                    <Show when={agentInventory()?.status === "failed"}>
+                      <p role="alert">{language.t("newSession.agent.listFailed")}</p>
+                    </Show>
+                    <Show when={agentInventory()?.status === "ready" && availableAgents().length === 0}>
+                      <p>{language.t("newSession.agent.empty")}</p>
+                    </Show>
+                    <Show when={!agentDirectory()}>
+                      <p>{language.t("newSession.agent.locationRequired")}</p>
+                    </Show>
+                    <Show when={agentState.error}>
+                      <p role="alert">{agentState.error}</p>
+                    </Show>
+                    <Show when={agentState.plan} keyed>
+                      {(plan) => {
+                        const asset = availableAgents().find((item) => item.relativePath === agentState.path)
+
+                        return (
+                          <div class="flex flex-col gap-1 rounded border border-v2-border-border-base p-2">
+                            <p>{language.t("newSession.agent.previewDetails")}</p>
+                            <p class="text-v2-text-text-muted">
+                              {asset?.name} · {asset?.relativePath} ·{" "}
+                              {language.t("newSession.agent.revision", { revision: asset?.revision ?? "" })}
+                            </p>
+                            <p class="text-v2-text-text-muted">
+                              {language.t("newSession.agent.target", { directory: agentDirectory() ?? "" })} ·{" "}
+                              {language.t("newSession.agent.model", { model: agentModelLabel() })}
+                            </p>
+                            <Show when={plan.executionDigest}>
+                              {(digest) => (
+                                <p class="text-v2-text-text-muted">
+                                  {language.t("newSession.agent.execution", { digest: digest() })}
+                                </p>
+                              )}
+                            </Show>
+                            <Show when={plan.orchestrator?.system}>
+                              {(system) => (
+                                <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-v2-background-bg-base p-2">
+                                  {system()}
+                                </pre>
+                              )}
+                            </Show>
+                            <Show when={!plan.valid}>
+                              <For each={plan.diagnostics}>
+                                {(diagnostic) => <p role="alert">{diagnostic.message}</p>}
+                              </For>
+                            </Show>
+                            <Show when={plan.valid && !plan.adoption}>
+                              <p role="alert">{language.t("newSession.agent.confirmationUnavailable")}</p>
+                            </Show>
+                            <Show when={plan.valid && plan.adoption}>
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="contrast"
+                                disabled={agentState.adopted}
+                                onClick={adoptAgent}
+                              >
+                                {language.t(
+                                  agentState.adopted ? "newSession.agent.adopted" : "newSession.agent.confirm",
+                                )}
+                              </Button>
+                            </Show>
+                          </div>
+                        )
+                      }}
+                    </Show>
+                  </section>
+                </Show>
                 <Show when={!props.mode.current()}>
                   <p role="alert" class="text-center text-[13px] leading-text-compact text-v2-state-fg-danger">
                     {language.t("newSession.mode.unsupported")}
@@ -179,37 +457,26 @@ function WorkDraftContractPreview(props: {
 }) {
   const language = useLanguage()
   const workflowBound = createMemo(() => isWorkDraftWorkflowBound(props.draft))
-
   const sourceTitle = () => {
-    if (props.draft.source === "preset") {
+    if (props.draft.source === "preset")
       return language.t("newSession.work.source.preset", {
         title: props.draft.presetTitle ?? props.draft.presetID ?? "",
       })
-    }
-
-    if (props.draft.source === "workflow") {
+    if (props.draft.source === "workflow")
       return language.t("newSession.work.source.workflow", {
         title: props.draft.workflowID ?? props.draft.workflowRelativePath ?? "",
       })
-    }
-
     return language.t("newSession.work.source.adHoc")
   }
-
+  const artifact = () => props.draft.output?.artifact
   const outputPath = () => {
-    const artifact = props.draft.output?.artifact
-
-    if (!artifact) return undefined
-
-    return artifact.relativeDir ? `${artifact.relativeDir}/${artifact.filename}` : artifact.filename
+    const value = artifact()
+    return value ? (value.relativeDir ? `${value.relativeDir}/${value.filename}` : value.filename) : undefined
   }
-
   const isPrimaryWorkflow = (asset: WorkDraftLinkedAsset) =>
     props.draft.source === "workflow" &&
     asset.kind === "workflow" &&
     asset.relativePath === props.draft.workflowRelativePath
-
-  const removableCount = () => (props.draft.linkedAssets ?? []).filter((item) => !isPrimaryWorkflow(item)).length
 
   return (
     <section
@@ -241,10 +508,10 @@ function WorkDraftContractPreview(props: {
         </div>
       </div>
       <Show when={outputPath()}>
-        {(path) => (
+        {(value) => (
           <p class="text-v2-text-text-muted">
             {language.t("newSession.work.outputPath", { path: "" })}
-            <bdi dir="ltr">{path()}</bdi>
+            <bdi dir="ltr">{value()}</bdi>
           </p>
         )}
       </Show>
@@ -267,7 +534,7 @@ function WorkDraftContractPreview(props: {
               </span>
             )}
           </For>
-          <Show when={removableCount() > 0}>
+          <Show when={(props.draft.linkedAssets ?? []).some((asset) => !isPrimaryWorkflow(asset))}>
             <Button type="button" size="small" variant="ghost" onClick={() => props.onClearMounts()}>
               {language.t("newSession.work.clearMounts")}
             </Button>

@@ -252,18 +252,30 @@ SDK icon fields use `IconName` from `@omnixa/ui/icons/catalog`, a dependency-fre
 
 ### Registries
 
-| Registry                                | Process | What an item is                                                                                                                                                                                    |
-| --------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`Command`](src/sdk/registries.ts)      | window  | A palette command with an optional keybind and slash command                                                                                                                                       |
-| [`MenuItem`](src/sdk/registries.ts)     | window  | A side-panel launcher entry, Add server item, or server-row action                                                                                                                                 |
-| [`Panel`](src/sdk/registries.ts)        | window  | Tabs in the session's side region, or the dock                                                                                                                                                     |
-| [`SettingsPage`](src/sdk/registries.ts) | window  | A settings page, a section on a host page, or rows in a host section                                                                                                                               |
-| [`Server`](src/sdk/registries.ts)       | window  | A source of servers, such as SSH hosts                                                                                                                                                             |
-| [`LinkHandler`](src/sdk/registries.ts)  | window  | Opens local links, such as file paths in messages, and says whether their target exists                                                                                                            |
-| [`TitlebarItem`](src/sdk/registries.ts) | window  | A titlebar pill, or the dev channel badge as a toggle                                                                                                                                              |
-| [`Slot`](src/sdk/registries.ts)         | window  | Content for `window.sidebar`, `window.bottom`, `session.header`, `session.response.actions`, `session.response.delivery`, `session.composer.actions`, `session.panel.end`, `session.panel.sidebar` |
-| [`Style`](src/sdk/registries.ts)        | window  | CSS imported with `?inline`                                                                                                                                                                        |
-| [`MenubarItem`](src/sdk/main.ts)        | main    | An item of the native app menu                                                                                                                                                                     |
+| Registry                                 | Process | What an item is                                                                                                                                                                                    |
+| ---------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`Command`](src/sdk/registries.ts)       | window  | A palette command with an optional keybind and slash command                                                                                                                                       |
+| [`MenuItem`](src/sdk/registries.ts)      | window  | A side-panel launcher entry, Add server item, or server-row action                                                                                                                                 |
+| [`Panel`](src/sdk/registries.ts)         | window  | Tabs in the session's side region, or the dock                                                                                                                                                     |
+| [`SettingsPage`](src/sdk/registries.ts)  | window  | A settings page, a section on a host page, or rows in a host section                                                                                                                               |
+| [`Server`](src/sdk/registries.ts)        | window  | A source of servers, such as SSH hosts                                                                                                                                                             |
+| [`LinkHandler`](src/sdk/registries.ts)   | window  | Opens local links, such as file paths in messages, and says whether their target exists                                                                                                            |
+| [`TitlebarItem`](src/sdk/registries.ts)  | window  | A titlebar pill, or the dev channel badge as a toggle                                                                                                                                              |
+| [`Slot`](src/sdk/registries.ts)          | window  | Content for `window.sidebar`, `window.bottom`, `session.header`, `session.response.actions`, `session.response.delivery`, `session.composer.actions`, `session.panel.end`, `session.panel.sidebar` |
+| [`Style`](src/sdk/registries.ts)         | window  | CSS imported with `?inline`                                                                                                                                                                        |
+| [`ToolRenderer`](src/sdk/registries.ts)  | window  | Recorded `read` and `patch` presentation, with lifetime owned by the contributing window extension                                                                                                 |
+| [`WorkspaceView`](src/sdk/registries.ts) | window  | Work, Notebook, Home sessions, Session projects, and Prompt/Skill asset pickers, retaining their target and domain owners                                                                          |
+| [`MenubarItem`](src/sdk/main.ts)         | main    | An item of the native app menu                                                                                                                                                                     |
+
+### Recorded tool presentation
+
+The built-in [tool results](src/tool-results/renderer.tsx) contributes `read` and `patch` separately with `ctx.add(ToolRenderer, { tool })`. With no `render` field, each contribution selects the host's existing dedicated renderer. A later contribution for the same tool may supply a `ToolComponent`; withdrawing it restores the previous contribution. Withdrawing every contribution shows the recorded call and text output in `GenericTool`.
+
+The built-in [Work workbench](src/work-workbench/renderer.tsx), [Assistant Notebook](src/assistant-notebook/renderer.tsx) and [session navigation](src/session-navigation/renderer.tsx) register `WorkspaceView` for `work`, `notebook`, `home-sessions` and `session-projects`. The last contribution for each kind renders its view. `input.content()` mounts the existing view with its live target and navigation actions. Withdrawal unmounts that view and its listeners; restoration mounts it against the existing domain data. The registry does not select a Server or Location. The earlier `window.sidebar` slot retains its replacement semantics; without a slot contribution, the Session sidebar now follows its `session-projects` contribution instead of always restoring the built-in view.
+
+The built-in [Prompt assets](src/asset-prompts/renderer.tsx) and [Skill assets](src/asset-skills/renderer.tsx) register the same view contract for their respective pickers in Custom's asset library and role equipment plus Work's launch and playbook selectors. The App keeps asset reads, target and revision binding, and draft state. Withdrawing a picker hides its category, cancels its pending reads, and discards late replies; saved references remain available to their existing domain owners.
+
+Grouped reads and file changes follow the same window-local selection as individual cards. Replacement neither reruns a tool nor changes its permissions, queued input or stored result. A different window keeps its own contribution list. The initial surface covers these two proven consumers; other tool presentations retain their existing owner.
 
 ### Response actions
 
@@ -303,6 +315,8 @@ The built-in `review` consumer shows completed file-edit summaries only when the
 ### Composer actions and Task details
 
 The `session.composer.actions` Slot places lightweight controls in the actual content target's Composer toolbar. The host supplies the source's `screen` and mounted `source`, the actual target as `session`, the view's `active` flag, and optional `draftAgent`. A side view of B inside A supplies A for layout and B for execution. `draftAgent` describes the unsubmitted menu selection; it does not grant a server capability.
+
+The `session.composer.attach` and `session.composer.model` Slots receive the Composer's actual draft or Session target. Withdrawing either contribution removes its attachment menu item or model control without replacing it with a host control. Draft text, already selected attachments, and the model selection stay with the Composer.
 
 The shipping Meta control reads `session.identity.coordination.available` from the shared Client Data owner. It hides active coordination while the pending Agent selection differs from the saved identity. Selecting Meta before adoption offers **Enable Meta coordination**, which calls the existing `session.switchAgent` API and reads back the identity before opening the Meta panel. The Meta button toggles the original side region, and its palette command uses the same opening action. A display preference or unavailable extension withdraws these controls.
 
@@ -742,6 +756,12 @@ export const builtins = Extension.compose(
   { ...ssh, main: () => import("./ssh/main") },
   { ...wsl, main: () => import("./wsl/main") },
   microsoftOffice,
+  toolResults,
+  workWorkbench,
+  assistantNotebook,
+  sessionNavigation,
+  assetPrompts,
+  assetSkills,
 )
 ```
 
@@ -757,6 +777,8 @@ The window list adds each window entry, loaded with the app:
 export const builtins = Extension.compose(
   { ...panelLauncher, renderer: eager(panelLauncherRenderer) },
   { ...sessionManagement, renderer: eager(sessionManagementRenderer) },
+  { ...composerAttachments, renderer: eager(composerAttachmentsRenderer) },
+  { ...composerModel, renderer: eager(composerModelRenderer) },
   { ...context, renderer: eager(contextRenderer) },
   { ...skillProposals, renderer: eager(skillProposalsRenderer) },
   { ...assistantCitations, renderer: eager(assistantCitationsRenderer) },
@@ -775,6 +797,12 @@ export const builtins = Extension.compose(
   { ...ssh, renderer: eager(sshRenderer) },
   { ...wsl, renderer: eager(wslRenderer) },
   { ...microsoftOffice, renderer: eager(microsoftOfficeRenderer) },
+  { ...toolResults, renderer: eager(toolResultsRenderer) },
+  { ...workWorkbench, renderer: eager(workWorkbenchRenderer) },
+  { ...assistantNotebook, renderer: eager(assistantNotebookRenderer) },
+  { ...sessionNavigation, renderer: eager(sessionNavigationRenderer) },
+  { ...assetPrompts, renderer: eager(assetPromptsRenderer) },
+  { ...assetSkills, renderer: eager(assetSkillsRenderer) },
 )
 ```
 

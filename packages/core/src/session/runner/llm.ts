@@ -38,6 +38,7 @@ import { notebookModel } from "../notebook-model.js"
 import { Model } from "../../model.js"
 import { ModelResolver } from "../../model-resolver.js"
 import { Provider } from "../../provider.js"
+import { PluginHooks } from "../../plugin/hooks.js"
 import { Location } from "../../location.js"
 import { runNotebookResearch } from "./notebook.js"
 import { SessionStep } from "./step.js"
@@ -170,7 +171,9 @@ const layer = Layer.effect(
                 const compacted = yield* restore(
                   Effect.gen(function* () {
                     const selected = yield* context.select(sessionID)
-                    const model = yield* context.resolveModel(selected.session)
+                    const model = yield* context
+                      .resolveModel(selected.session)
+                      .pipe(PluginHooks.withSnapshot(selected.tools.hooks))
                     // Preview updates without admitting them after the already-delivered compaction marker.
                     const history = yield* SessionHistory.preview(
                       db,
@@ -405,89 +408,91 @@ const layer = Layer.effect(
             webSocket: "session",
             inputTokens: SessionCompaction.estimatePrompt(loaded),
           })
-          const outcome = yield* steps.attempt({
-            isLocationClosed: lifecycle.isClosed,
-            sessionID,
-            assistantMessageID,
-            resultAnchorInputID,
-            completeStep: corrections.enabled ? corrections.completeStep(sessionID) : undefined,
-            agent: loaded.agent.id,
-            model: loaded.model,
-            selection: loaded.model.selection ?? loaded.session.model ?? loaded.model.ref,
-            behaviorDigest: loaded.model.binding?.behavior.behaviorDigest,
-            boundary,
-            transition,
-            reason,
-            prepared,
-            retry: (cause, error, proposed, outputStarted) =>
-              Effect.gen(function* () {
-                const current = yield* store.get(sessionID)
-                if (current === undefined) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
-                const next =
-                  loaded.model.binding !== undefined &&
-                  SessionRunnerModel.fallbackEligible(cause, loaded.model.binding.behavior.strategy)
-                    ? yield* context
-                        .resolveModel(
-                          { ...current, agent: loaded.agent.id },
-                          {
-                            binding: loaded.model.binding,
-                            advance: { from: loaded.model, cause },
-                          },
-                        )
-                        .pipe(
-                          Effect.catchTag("ModelGroup.Unavailable", (error) =>
-                            error.reason === "no-candidates" &&
-                            !(
-                              cause.reason._tag === "Authentication" ||
-                              cause.reason._tag === "QuotaExceeded" ||
-                              (cause.reason._tag === "InvalidRequest" &&
-                                cause.reason.classification === "model-not-found")
-                            )
-                              ? Effect.undefined
-                              : Effect.fail(error),
-                          ),
-                        )
-                    : undefined
-                const binding = next === undefined ? loaded.model.binding : next.binding
-                const decision = yield* retry.decide({
-                  cause,
-                  error,
-                  agent: loaded.agent.id,
-                  model: loaded.model.ref,
-                  hook: prepared.retry,
-                  retry: proposed || next !== undefined,
-                })
-                if (!decision.retry && binding !== undefined && decision.reason !== "declined")
-                  return yield* new StepFailedError({
-                    error: {
-                      type: "model-group.retry-budget",
-                      message: `Model group "${binding.behavior.groupID}" exhausted the retry allowance`,
-                    },
+          const outcome = yield* steps
+            .attempt({
+              isLocationClosed: lifecycle.isClosed,
+              sessionID,
+              assistantMessageID,
+              resultAnchorInputID,
+              completeStep: corrections.enabled ? corrections.completeStep(sessionID) : undefined,
+              agent: loaded.agent.id,
+              model: loaded.model,
+              selection: loaded.model.selection ?? loaded.session.model ?? loaded.model.ref,
+              behaviorDigest: loaded.model.binding?.behavior.behaviorDigest,
+              boundary,
+              transition,
+              reason,
+              prepared,
+              retry: (cause, error, proposed, outputStarted) =>
+                Effect.gen(function* () {
+                  const current = yield* store.get(sessionID)
+                  if (current === undefined) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
+                  const next =
+                    loaded.model.binding !== undefined &&
+                    SessionRunnerModel.fallbackEligible(cause, loaded.model.binding.behavior.strategy)
+                      ? yield* context
+                          .resolveModel(
+                            { ...current, agent: loaded.agent.id },
+                            {
+                              binding: loaded.model.binding,
+                              advance: { from: loaded.model, cause },
+                            },
+                          )
+                          .pipe(
+                            Effect.catchTag("ModelGroup.Unavailable", (error) =>
+                              error.reason === "no-candidates" &&
+                              !(
+                                cause.reason._tag === "Authentication" ||
+                                cause.reason._tag === "QuotaExceeded" ||
+                                (cause.reason._tag === "InvalidRequest" &&
+                                  cause.reason.classification === "model-not-found")
+                              )
+                                ? Effect.undefined
+                                : Effect.fail(error),
+                            ),
+                          )
+                      : undefined
+                  const binding = next === undefined ? loaded.model.binding : next.binding
+                  const decision = yield* retry.decide({
+                    cause,
+                    error,
+                    agent: loaded.agent.id,
+                    model: loaded.model.ref,
+                    hook: prepared.retry,
+                    retry: proposed || next !== undefined,
                   })
-                if (decision.retry) {
-                  turn.binding = binding
-                  transition = outputStarted ? "continuation" : next === undefined ? "retry" : "fallback"
-                  reason = SessionStep.failureDetails(cause)
-                }
-                return decision
-              }),
-            recoverContinuation,
-            recoverOverflow: Effect.suspend(() =>
-              recoverOverflow
-                ? Effect.gen(function* () {
-                    const selected = yield* context.select(sessionID).pipe(Effect.orDie)
-                    const observed = yield* reloadMemoryContext(loaded, selected)
-                    const appended = yield* syncCorrections(sessionID, observed.messages)
-                    const refreshed = appended ? yield* reloadMemoryContext(observed, selected) : observed
-                    const result = yield* compaction.compact({
-                      reason: "overflow",
-                      context: compactionContext(refreshed),
+                  if (!decision.retry && binding !== undefined && decision.reason !== "declined")
+                    return yield* new StepFailedError({
+                      error: {
+                        type: "model-group.retry-budget",
+                        message: `Model group "${binding.behavior.groupID}" exhausted the retry allowance`,
+                      },
                     })
-                    return result.status === "completed"
-                  })
-                : Effect.succeed(false),
-            ),
-          })
+                  if (decision.retry) {
+                    turn.binding = binding
+                    transition = outputStarted ? "continuation" : next === undefined ? "retry" : "fallback"
+                    reason = SessionStep.failureDetails(cause)
+                  }
+                  return decision
+                }),
+              recoverContinuation,
+              recoverOverflow: Effect.suspend(() =>
+                recoverOverflow
+                  ? Effect.gen(function* () {
+                      const selected = yield* context.select(sessionID).pipe(Effect.orDie)
+                      const observed = yield* reloadMemoryContext(loaded, selected)
+                      const appended = yield* syncCorrections(sessionID, observed.messages)
+                      const refreshed = appended ? yield* reloadMemoryContext(observed, selected) : observed
+                      const result = yield* compaction.compact({
+                        reason: "overflow",
+                        context: compactionContext(refreshed),
+                      })
+                      return result.status === "completed"
+                    })
+                  : Effect.succeed(false),
+              ),
+            })
+            .pipe(PluginHooks.withSnapshot(loaded.tools.hooks))
           const completed = yield* SessionStep.Outcome.$match(outcome, {
             Reprepare: Effect.fnUntraced(function* () {
               turn.binding = (yield* context.resolveModel(

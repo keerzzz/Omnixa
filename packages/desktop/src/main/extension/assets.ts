@@ -28,7 +28,7 @@ const types: Record<string, string> = {
 }
 
 /** Serves `oc://extensions/<id>/<path>` from an enabled installed archive, with byte ranges for media. */
-export function extensionAsset(db: Database, request: Request, url: URL) {
+export function extensionAsset(db: Database, request: Request, url: URL, packaged = false) {
   const [id, ...rest] = url.pathname.slice(1).split("/").map(decodeURIComponent)
   const path = rest.join("/")
 
@@ -38,6 +38,8 @@ export function extensionAsset(db: Database, request: Request, url: URL) {
     "Accept-Ranges": "bytes",
     "Content-Type": types[path.split(".").at(-1)?.toLowerCase() ?? ""] ?? "application/octet-stream",
   })
+
+  if (packaged) return new Response(null, { status: 404, headers })
 
   const where = and(eq(extensionFile.extension_id, id ?? ""), eq(extensionFile.path, path), eq(extension.enabled, true))
 

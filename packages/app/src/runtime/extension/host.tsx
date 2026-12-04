@@ -116,7 +116,7 @@ const inactive = {
   restarting: { status: "inactive", reason: "restarting" },
 } as const satisfies Record<string, Absent>
 
-const HostContext = createContext<ReturnType<typeof createHost>>()
+export const HostContext = createContext<ReturnType<typeof createHost>>()
 
 export function useExtensionHost() {
   const host = useContext(HostContext)

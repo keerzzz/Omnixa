@@ -550,7 +550,7 @@ export function CustomUseHome(props: {
             }
 
       const plan = await client["custom-composition"].plan(
-        { directory, payload },
+        { directory, payload: { ...payload, ...(props.model() ? { model: props.model() } : {}) } },
         { signal: lifetime.previewAbort.signal },
       )
 
@@ -571,7 +571,10 @@ export function CustomUseHome(props: {
 
     try {
       context.data.session.invalidate(session.id)
-      const canonical = await context.data.session.readback(session.id)
+      // A readback is advisory here: the server may publish this new Session's own events while the read is in
+      // flight, which invalidates the request and makes `readback` return nothing even though the read succeeded.
+      // The confirmed Session is already in the store, so fall back to it rather than reporting a failed open.
+      const canonical = (await context.data.session.readback(session.id)) ?? context.data.session.get(session.id)
 
       if (!current()) return
 
@@ -628,6 +631,7 @@ export function CustomUseHome(props: {
       ...preparePendingTaskStart(undefined, props.workspace.taskText, props.workspace.taskMaterials),
       composition: Schema.decodeUnknownSync(Composition.CompositionInput)(plan.input),
       expectedPlanDigest: Schema.decodeUnknownSync(Composition.Digest)(plan.digest),
+      ...(plan.adoption === undefined ? {} : { adoptionToken: plan.adoption.token }),
       ...(props.model() ? { model: Schema.decodeUnknownSync(Model.Selection)(props.model()) } : {}),
     }
     props.setPendingStart(pending)
@@ -650,14 +654,16 @@ export function CustomUseHome(props: {
     )
       return
     setState({ progress: { type: "confirming", confirmation, pending: true }, error: "" })
-
     try {
       const payload = {
         sessionID: confirmation.sessionID,
         composition: confirmation.composition,
         expectedPlanDigest: confirmation.expectedPlanDigest,
+        // The Server issued this confirmation for exactly this plan and target; carrying it back is what makes the
+        // adoption a confirmed one.
+        ...(confirmation.adoptionToken === undefined ? {} : { adoption: { token: confirmation.adoptionToken } }),
       }
-      const response = await client["custom-composition"].start(
+      const response = await client["custom-composition"].adopt(
         {
           directory,
           payload: confirmation.model ? { ...payload, model: confirmation.model } : payload,
@@ -758,7 +764,7 @@ export function CustomUseHome(props: {
     try {
       const sessionID = pending.createdSessionID ?? pending.sessionID
       context.data.session.invalidate(sessionID)
-      const session = await context.data.session.readback(sessionID)
+      const session = (await context.data.session.readback(sessionID)) ?? context.data.session.get(sessionID)
       if (!current()) return
       if (!session) throw new Error(language.t("home.custom.error.readback"))
       setState("recovering", false)

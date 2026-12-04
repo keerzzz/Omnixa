@@ -1,8 +1,17 @@
-import { createMemo, ErrorBoundary, For, onMount, Show, untrack, type JSX, type ParentProps } from "solid-js"
+import { createMemo, ErrorBoundary, For, mapArray, onMount, Show, untrack, type JSX, type ParentProps } from "solid-js"
 import { Portal } from "solid-js/web"
 import { MarkdownProvider, useMarkdown } from "@omnixa/session-ui/context/markdown"
 import { DataProvider, useData } from "@omnixa/session-ui/context"
-import { ExtensionContext, Slot, Style, type MountedSession, type SlotMap } from "@omnixa/gui-extensions/sdk"
+import {
+  ExtensionContext,
+  Slot,
+  Style,
+  ToolRenderer,
+  WorkspaceView,
+  type MountedSession,
+  type SlotMap,
+} from "@omnixa/gui-extensions/sdk"
+import type { ToolProps } from "@omnixa/session-ui/tool-renderer"
 import { useExtensionHost } from "./host"
 import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -67,12 +76,56 @@ export function ExtensionStyles() {
   )
 }
 
+/** Window-local presentation lifetime; no process-global registration changes when a window disables a renderer. */
+export function useToolRenderers() {
+  const host = useExtensionHost()
+  const renderers = mapArray(
+    () => host.items(ToolRenderer),
+    (item) => {
+      const render = item.value.render
+
+      return {
+        tool: item.value.tool,
+        render: render
+          ? (props: ToolProps) => <Contribution extension={item.extension}>{() => render(props)}</Contribution>
+          : undefined,
+      }
+    },
+  )
+
+  return (name: string) => {
+    if (name !== "read" && name !== "patch") return undefined
+    const renderer = renderers().findLast((item) => item.tool === name)
+
+    return renderer ? renderer.render : null
+  }
+}
+
+/** Selection stays with the window host; content and its target stay with the original domain owner. */
+export function useWorkspaceView(kind: WorkspaceView["kind"]) {
+  const host = useExtensionHost()
+  const selected = createMemo(() => host.items(WorkspaceView).findLast((item) => item.value.kind === kind))
+
+  return {
+    available: () => !!selected(),
+    identity: () => selected()?.key,
+    Content: (props: { children: () => JSX.Element }) => (
+      <Show when={selected()} keyed>
+        {(item) => (
+          <Contribution extension={item.extension}>{() => item.value.render({ content: props.children })}</Contribution>
+        )}
+      </Show>
+    ),
+  }
+}
+
 /** Routes local markdown links in the session to extension LinkHandler contributions, keeping image loading. */
 export function ExtensionLinks(props: ParentProps<{ session: MountedSession }>) {
   const host = useExtensionHost()
   const markdown = useMarkdown()
   const data = useData()
   const global = useGlobal()
+  const toolRenderer = useToolRenderers()
 
   return (
     <DataProvider
@@ -80,6 +133,7 @@ export function ExtensionLinks(props: ParentProps<{ session: MountedSession }>) 
       directory={data.directory}
       sessionID={data.sessionID}
       toolMotion={data.toolMotion}
+      toolRenderer={toolRenderer}
       shellRunning={data.shellRunning}
       shellOutput={data.shellOutput}
       onSessionHref={data.sessionHref}

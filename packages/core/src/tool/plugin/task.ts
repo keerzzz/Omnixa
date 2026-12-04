@@ -32,6 +32,7 @@ import { SessionExecution } from "../../session/execution.js"
 import { SessionMessage } from "../../session/message.js"
 import { SessionInputResult } from "../../session/input-result.js"
 import { SessionHistory } from "../../session/history.js"
+import { SessionWorkSnapshot } from "../../session/work-snapshot.js"
 import { SessionInputResultTable } from "../../session/sql.js"
 import { SessionTask } from "../../session/task.js"
 import { WorkflowExecution } from "../../workflow/execution.js"
@@ -118,7 +119,7 @@ export const Input = Schema.Struct({
   }),
   workflow: Schema.optionalKey(Composition.CompositionInput).annotate({
     description:
-      "Run a published Workflow composition in the foreground. Uses its published StepInput; available to the selected Meta in Work.",
+      "Run a published Workflow composition in the foreground. Uses its published StepInput; available to selected Meta and to Work Orchestrator only for its frozen adopted Workflow.",
   }),
   workflow_retry: Schema.optionalKey(WorkflowExecution.TaskRetry).annotate({
     description:
@@ -279,7 +280,7 @@ export const description = [
   "Delegate a complete task to a specialized agent through a persistent delegation and child session.",
   "Foreground execution returns the complete response for this task's input. Include all context for a fresh child.",
   "Selected Meta can set target to new_root or existing_root to dispatch into an independent main session across modes. This path returns the durable operation phase and operationRef as its admission acknowledgement. Put root mode, agent, model, and composition in target; parent_task_id optionally links a source Task. Root delivery defaults to queue and resume defaults to true.",
-  "Selected Meta in Work can pass workflow with a published composition. It runs the frozen steps in the foreground and returns the complete Workflow result. expectedPlanDigest is optional; published step inputs supply the execution input.",
+  "Selected Meta in Work or Work Orchestrator with a frozen adopted Workflow can pass workflow with a published composition. It runs the frozen steps in the foreground and returns the complete Workflow result. expectedPlanDigest is optional; published step inputs supply the execution input. Work Orchestrator cannot create dynamic Tasks or Subagents.",
   "Selected Meta in Work can use execution_type judge and judge_models to send the same complete prompt to distinct actual models through the requested subagent. Judge returns every worker's full result, model and source. arbitration_model requests one arbitration; summary requests one summary using an optional model. Both use fresh children and retain the original results if unavailable or unsuccessful. Omitted arbitration remains none.",
   "verification.source selects a saved mechanical result by messageID and Tool id; sessionID defaults to this Session and may select an owned Task child. Configured verification routes actual failures to Judge and explicit internal artifact/review/management Tasks. verification.intent content_creation uses its complete input when no package check is available. Judge observations cite exact input quotes; completion still requires the original review barrier or an actual passed check.",
   "Use task_id or participant_id to continue the same participant; use delegation_id to select its delegation.",
@@ -907,6 +908,16 @@ export const Plugin = {
                         return yield* new ToolFailure({
                           message: "Task tool cannot be used in child sessions (prevents recursive delegation)",
                         })
+                      if (
+                        parent.agent === "work-orchestrator" &&
+                        (!SessionWorkSnapshot.isWorkflowBound(parent.workContract) ||
+                          SessionWorkSnapshot.coordinator(parent.workContract) !== parent.agent ||
+                          (input.workflow === undefined && input.workflow_retry === undefined))
+                      )
+                        return yield* new ToolFailure({
+                          message:
+                            "Work Orchestrator can only execute its frozen workflow; dynamic Task delegation is unavailable",
+                        })
                       const decoded = Schema.decodeUnknownOption(Locators)(input)
                       if (Option.isNone(decoded))
                         return yield* new ToolFailure({
@@ -920,13 +931,21 @@ export const Plugin = {
                       )
                         return yield* new ToolFailure({ message: "arbitration_model and summary require judge" })
                       if (input.workflow !== undefined || input.workflow_retry !== undefined) {
+                        const workflowCoordinator =
+                          SessionWorkSnapshot.isWorkflowBound(parent.workContract) &&
+                          SessionWorkSnapshot.coordinator(parent.workContract) === parent.agent
+                        const selectedCoordinator =
+                          parent.agent === SessionWorkSnapshot.coordinator(parent.workContract) &&
+                          (workflowCoordinator || parent.agent === "meta")
                         if (
                           parent.mode !== "work" ||
-                          parent.agent !== "meta" ||
-                          context.agent !== "meta" ||
+                          !selectedCoordinator ||
+                          context.agent !== parent.agent ||
                           parent.controller?.kind !== "root"
                         )
-                          return yield* new ToolFailure({ message: "Workflow Task requires the selected Meta in Work" })
+                          return yield* new ToolFailure({
+                            message: "Workflow Task requires the selected Work coordinator",
+                          })
                         if (
                           input.background === true ||
                           input.attended === true ||

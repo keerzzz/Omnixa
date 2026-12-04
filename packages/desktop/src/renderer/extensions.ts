@@ -65,6 +65,7 @@ export function createExtensionBridge(): Bridge {
     manager: {
       initial: window.electron.extensions,
       list: () => invoke("ExtensionList"),
+      preview: (source) => manage(invoke("ExtensionPreview", { source: new Uint8Array(source) })),
       enable: (id) => manage(invoke("ExtensionEnable", { id })),
       disable: (id) => manage(invoke("ExtensionDisable", { id })),
       reload: (id) => manage(invoke("ExtensionReload", { id })),

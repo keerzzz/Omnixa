@@ -365,7 +365,7 @@ export const layer = Layer.effect(
               const source =
                 created.value.parentID !== undefined
                   ? yield* sourceFor(created.value.parentID)
-                  : created.value.mode === "custom"
+                  : created.value.mode === "custom" || (created.value.mode === "coding" && snapshots.has(sessionID))
                     ? created.value.location
                     : undefined
               sources.set(sessionID, source)
@@ -783,6 +783,19 @@ export const selectSessionAgent = Effect.fn("SessionComposition.selectSessionAge
         session.parentID === undefined ? rootID : selection.snapshot.data.agents.map((agent) => agent.id).join(", "),
     })
   return selection
+})
+
+export const hasFrozenSelection = Effect.fn("SessionComposition.hasFrozenSelection")(function* (
+  compositions: Interface,
+  session: Pick<SessionSchema.Info, "id" | "parentID" | "mode" | "controller">,
+) {
+  if (
+    session.mode === "custom" ||
+    (session.controller?.kind === "child" && session.controller.source.kind === "workflow")
+  )
+    return true
+  if (session.mode !== "coding" || session.parentID !== undefined) return false
+  return yield* compositions.exists(session.id)
 })
 
 function matchingAgent(agents: ReadonlyArray<Composition.AgentInfo>, agentID: string) {

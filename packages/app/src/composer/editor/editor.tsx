@@ -86,6 +86,8 @@ export type ComposerEditorProps = {
   borderUnderlay?: boolean
   class?: string
   modelControl?: JSX.Element
+  /** Replaces the built-in add/attach control; the host's control renders while no contribution claims it. */
+  attachControl?: JSX.Element
   tools?: JSX.Element
   modelControlsVisible?: boolean
   attachKeybind?: string[]
@@ -357,20 +359,27 @@ export function ComposerEditor(props: ComposerEditorProps) {
             inert={state.mode === "shell" ? true : undefined}
             style={buttons()}
           >
-            <ComposerEditorAddMenu
-              disabled={view.draftOnly || state.mode === "shell"}
-              title={i18n.t("ui.promptInput.add")}
-              keybind={props.attachKeybind ?? ["Mod", "U"]}
-              attachLabel={i18n.t("ui.promptInput.attachments")}
-              attachShortcut={props.attachShortcut ?? "Mod+U"}
-              commandsLabel={i18n.t("ui.promptInput.commands")}
-              contextLabel={i18n.t("ui.promptInput.context")}
-              shellLabel={i18n.t("ui.promptInput.shell")}
-              onAttach={props.controller.attach}
-              onCommands={props.controller.openCommands}
-              onContext={props.controller.openContext}
-              onShell={props.controller.openShell}
-            />
+            <Show
+              when={props.attachControl}
+              fallback={
+                <ComposerEditorAddMenu
+                  disabled={view.draftOnly || state.mode === "shell"}
+                  title={i18n.t("ui.promptInput.add")}
+                  keybind={props.attachKeybind ?? ["Mod", "U"]}
+                  attachLabel={i18n.t("ui.promptInput.attachments")}
+                  attachShortcut={props.attachShortcut ?? "Mod+U"}
+                  commandsLabel={i18n.t("ui.promptInput.commands")}
+                  contextLabel={i18n.t("ui.promptInput.context")}
+                  shellLabel={i18n.t("ui.promptInput.shell")}
+                  onAttach={() => props.controller.attach()}
+                  onCommands={() => props.controller.openCommands()}
+                  onContext={() => props.controller.openContext()}
+                  onShell={() => props.controller.openShell()}
+                />
+              }
+            >
+              {props.attachControl}
+            </Show>
           </div>
           <div
             ref={controlsViewport}
@@ -835,6 +844,15 @@ export function ComposerAttachments(props: {
   )
 }
 
+/** One item of the Composer's add menu, for a caller that supplies the attachment entry itself. */
+export function ComposerEditorAddMenuItem(props: { shortcut?: string; onSelect: () => void; children: JSX.Element }) {
+  return (
+    <Menu.Item onSelect={props.onSelect} shortcut={props.shortcut}>
+      {props.children}
+    </Menu.Item>
+  )
+}
+
 export function ComposerEditorAddMenu(props: {
   disabled?: boolean
   title: string
@@ -848,6 +866,11 @@ export function ComposerEditorAddMenu(props: {
   onCommands: () => void
   onContext: () => void
   onShell: () => void
+  /**
+   * Replaces the built-in attachment item only. The commands, context, and shell items stay, so contributing the
+   * attachment entry never removes another entry from this menu.
+   */
+  attachItem?: JSX.Element
 }) {
   return (
     <Tooltip
@@ -875,9 +898,16 @@ export function ComposerEditorAddMenu(props: {
             class="[&_[data-slot=menu-v2-item-shortcut]]:w-5 [&_[data-slot=menu-v2-item-shortcut]]:justify-center"
             style={{ "min-width": "180px" }}
           >
-            <Menu.Item onSelect={props.onAttach} shortcut={props.attachShortcut}>
-              {props.attachLabel}
-            </Menu.Item>
+            <Show
+              when={props.attachItem}
+              fallback={
+                <Menu.Item onSelect={props.onAttach} shortcut={props.attachShortcut}>
+                  {props.attachLabel}
+                </Menu.Item>
+              }
+            >
+              {props.attachItem}
+            </Show>
             <Menu.Separator />
             <Menu.Item onSelect={props.onCommands} shortcut="/">
               {props.commandsLabel}

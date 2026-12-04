@@ -7,6 +7,7 @@ import type { SessionModel } from "@/session/model"
 import { SESSION_PANEL_WIDTH_MIN } from "@/session/session-panel-width"
 import { SessionPanelFrame } from "@/session/session-frame"
 import { useExtensionHost } from "@/runtime/extension/host"
+import { pilotComposerProfile } from "@/runtime/extension/pilot"
 import { ExtensionLinks } from "@/runtime/extension/render"
 import { createPanelSidebar, createRegion, DockRegion, MobilePanel } from "@/runtime/extension/panels"
 import { createMobileViews, MobileViewTabs } from "@/runtime/extension/mobile"
@@ -210,6 +211,7 @@ function SessionScreenContent(props: {
     view: props.view,
     screen: props.screen,
     region,
+    pilotProfile: () => pilotComposerProfile,
     visible: conversationVisible,
     boundary: () => elements.conversation,
     centered: screen.centered,

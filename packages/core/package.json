@@ -96,6 +96,7 @@
     "fast-check": "catalog:"
   },
   "dependencies": {
+    "acorn": "8.15.0",
     "@agentclientprotocol/sdk": "catalog:",
     "@ai-sdk/cohere": "3.0.27",
     "@ai-sdk/perplexity": "3.0.26",

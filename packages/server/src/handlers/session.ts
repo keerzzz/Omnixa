@@ -1,4 +1,7 @@
 import { Database } from "@omnixa/core/database/database"
+import { CompositionResolver } from "@omnixa/core/composition-resolver"
+import { LocationServiceMap } from "@omnixa/core/location-services"
+import { Plugin } from "@omnixa/core/plugin/service"
 import { answerSource } from "@omnixa/core/session/answer-source"
 import { Session } from "@omnixa/core/session"
 import { SessionStats } from "@omnixa/core/session/stats"
@@ -13,6 +16,7 @@ import { Api } from "../api"
 import { SessionsCursor } from "@omnixa/protocol/groups/session"
 import {
   ConflictError,
+  CompositionResolveError,
   CommandExecutionError,
   CommandNotFoundError,
   FormAlreadySettledError,
@@ -28,6 +32,9 @@ import {
 } from "@omnixa/protocol/errors"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { locationErrors } from "../location"
+import { AdoptionGrant } from "../adoption-grant"
+import { Composition } from "@omnixa/schema/composition"
+import { Location } from "@omnixa/schema/location"
 import {
   failedMessageDecode,
   failedSnapshot,
@@ -47,6 +54,8 @@ function missingForm(id: Form.ID) {
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
+    const locations = yield* LocationServiceMap.Service
+    const adoptionSecret = yield* AdoptionGrant.Secret
     const db = (yield* Database.Service).db
     const transfer = yield* SessionTransfer.Service
     const requireOwnedForm = Effect.fnUntraced(function* (sessionID: Form.Info["sessionID"], formID: Form.ID) {
@@ -71,6 +80,41 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
 
     return handlers
+      .handle(
+        "session.planAgent",
+        Effect.fn(function* (ctx) {
+          const location = Location.Ref.make(ctx.payload.location)
+          const context = yield* locations.contextEffect(location).pipe(locationErrors)
+          const plan = yield* Effect.gen(function* () {
+            yield* Plugin.awaitActivation
+            const resolver = yield* CompositionResolver.Service
+            const plan = yield* resolver
+              .resolve(CompositionResolver.agentAdoptionInput({ root: ctx.payload.root, model: ctx.payload.model }))
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new CompositionResolveError({
+                      code: error.code,
+                      message: error.message,
+                      diagnostics: error.diagnostics,
+                    }),
+                ),
+              )
+            if (!plan.valid || plan.executionDigest === undefined || adoptionSecret === undefined) return plan
+            return new Composition.Plan({
+              ...plan,
+              adoption: AdoptionGrant.issue({
+                secret: adoptionSecret,
+                location,
+                planDigest: plan.digest,
+                executionDigest: plan.executionDigest,
+                purpose: "coding-agent",
+              }),
+            })
+          }).pipe(Effect.provideContext(context))
+          return { data: plan }
+        }),
+      )
       .handle(
         "session.list",
         Effect.fn(function* (ctx) {
@@ -152,6 +196,27 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 model: ctx.payload.model,
                 metadata: ctx.payload.metadata,
                 permissions: ctx.payload.permissions,
+                ...(ctx.payload.agentAdoption === undefined
+                  ? {}
+                  : {
+                      agentAdoption: {
+                        ...ctx.payload.agentAdoption,
+                        verify: (planDigest: Composition.Digest, executionDigest: Composition.Digest) => {
+                          const token = ctx.payload.agentAdoption?.adoption?.token
+                          if (!adoptionSecret || !token) return "adoption_confirmation_required"
+                          return AdoptionGrant.verify({
+                            secret: adoptionSecret,
+                            token,
+                            location: Location.Ref.make(
+                              ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) },
+                            ),
+                            planDigest,
+                            executionDigest,
+                            purpose: "coding-agent",
+                          })
+                        },
+                      },
+                    }),
                 control: ctx.payload.control,
                 executorPreference: ctx.payload.executorPreference,
                 ...(ctx.payload.parentID === undefined
@@ -171,6 +236,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                     }),
                 ),
                 locationErrors,
+                Effect.catchTag(
+                  "Composition.ResolveError",
+                  (error) =>
+                    new CompositionResolveError({
+                      code: error.code,
+                      message: error.message,
+                      ...(error.diagnostics === undefined ? {} : { diagnostics: error.diagnostics }),
+                    }),
+                ),
                 Effect.catchTag("Session.CompositionConflictError", invalidComposition),
                 Effect.catchTag("SessionComposition.SnapshotNotFoundError", invalidComposition),
                 Effect.catchTag("SessionComposition.SnapshotDecodeError", invalidComposition),
@@ -361,6 +435,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               Effect.catchTag("SessionComposition.SnapshotDecodeError", invalidComposition),
               Effect.catchTag("SessionComposition.DependencyMissingError", invalidComposition),
               Effect.catchTag("SessionComposition.AgentDelegationForbiddenError", invalidComposition),
+              Effect.catchTag(
+                "Composition.ResolveError",
+                (error) => new InvalidRequestError({ message: error.message, kind: error.code }),
+              ),
               Effect.catchTag(
                 "AgentNotAllowedError",
                 (error) =>

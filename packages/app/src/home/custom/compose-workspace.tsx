@@ -29,6 +29,7 @@ import { Option, Schema } from "effect"
 import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useWorkspaceView } from "@/runtime/extension/render"
 import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
 import { errorMessage } from "@/shell/layout/helpers"
 import { fromSelection, selectionKey } from "@/providers/models/key"
@@ -116,6 +117,8 @@ export function ComposeWorkspace(props: {
   onRetryModels: () => void
 }) {
   const language = useLanguage()
+  const promptAssets = useWorkspaceView("prompt-assets")
+  const skillAssets = useWorkspaceView("skill-assets")
   const lifetime = {
     active: true,
     agentRev: 0,
@@ -216,6 +219,10 @@ export function ComposeWorkspace(props: {
 
   const current = () => lifetime.active && props.current() && props.active()
   const connected = () => props.owner.context?.sdk.connection.status() === "connected"
+  const assetAvailable = (kind: ScopedAssetKind) =>
+    kind === "prompt" ? promptAssets.available() : kind === "skill" ? skillAssets.available() : true
+  const assetIdentity = (kind: ScopedAssetKind) =>
+    kind === "prompt" ? promptAssets.identity() : kind === "skill" ? skillAssets.identity() : undefined
   const ready = () =>
     current() && props.storageReady() && connected() && !!props.owner.directory && !!props.owner.client
 
@@ -406,12 +413,42 @@ export function ComposeWorkspace(props: {
       void loadProfiles()
       void loadWorkflows()
       void loadMcpAssets()
-      void loadScopedBindingAssets(state.bindingKind, state.bindingScope)
 
       if (props.draft.kind === "profile" && props.draft.profilePath && !state.baseProfile) {
         void loadProfileBaseMetadata(props.draft.profilePath)
       }
     })
+  })
+
+  createEffect(() => {
+    const active = props.active()
+    const hydrated = props.storageReady()
+    const isConnected = connected()
+    const attempt = props.owner.context?.sdk.connection.attempt()
+    const kind = state.bindingKind
+    const scope = state.bindingScope
+    const viewIdentity = assetIdentity(kind)
+
+    if (!active || !hydrated || !isConnected || attempt === undefined) {
+      lifetime.bindingRev += 1
+      lifetime.bindingAbort.abort()
+      lifetime.bindingAbort = new AbortController()
+      setState("bindingLoading", false)
+
+      return
+    }
+
+    if (!assetAvailable(kind)) {
+      lifetime.bindingRev += 1
+      lifetime.bindingAbort.abort()
+      lifetime.bindingAbort = new AbortController()
+      setState({ bindingLoading: false, bindingItems: [], bindingTarget: undefined })
+      setState("bindingKind", "command")
+
+      return
+    }
+
+    untrack(() => void loadScopedBindingAssets(kind, scope, viewIdentity))
   })
 
   // Load workflow details when a workflow is selected while Compose tab is active.
@@ -699,11 +736,15 @@ export function ComposeWorkspace(props: {
     }
   }
 
-  async function loadScopedBindingAssets(kind: ScopedAssetKind, scope: AssetPlacement.Scope) {
+  async function loadScopedBindingAssets(
+    kind: ScopedAssetKind,
+    scope: AssetPlacement.Scope,
+    expectedIdentity = assetIdentity(kind),
+  ) {
     const client = props.owner.client
     const directory = props.owner.directory
 
-    if (!ready() || !client || !directory) return
+    if (!ready() || !client || !directory || !assetAvailable(kind)) return
     lifetime.bindingAbort.abort()
     const controller = new AbortController()
     lifetime.bindingAbort = controller
@@ -714,7 +755,7 @@ export function ComposeWorkspace(props: {
       if (kind === "prompt") {
         const res = await client["prompt-asset"].list({ directory, scope }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.bindingRev) return
+        if (!current() || rev !== lifetime.bindingRev || assetIdentity(kind) !== expectedIdentity) return
         setState({ bindingItems: res.assets, bindingTarget: res.target, bindingLoading: false })
 
         return
@@ -723,7 +764,7 @@ export function ComposeWorkspace(props: {
       if (kind === "skill") {
         const res = await client["skill-asset"].list({ directory, scope }, { signal: controller.signal })
 
-        if (!current() || rev !== lifetime.bindingRev) return
+        if (!current() || rev !== lifetime.bindingRev || assetIdentity(kind) !== expectedIdentity) return
         setState({ bindingItems: res.assets, bindingTarget: res.target, bindingLoading: false })
 
         return
@@ -731,10 +772,10 @@ export function ComposeWorkspace(props: {
 
       const res = await client["command-asset"].list({ directory, scope }, { signal: controller.signal })
 
-      if (!current() || rev !== lifetime.bindingRev) return
+      if (!current() || rev !== lifetime.bindingRev || assetIdentity(kind) !== expectedIdentity) return
       setState({ bindingItems: res.assets, bindingTarget: res.target, bindingLoading: false })
     } catch (error) {
-      if (!current() || rev !== lifetime.bindingRev) return
+      if (!current() || rev !== lifetime.bindingRev || assetIdentity(kind) !== expectedIdentity) return
       setState({ bindingLoading: false, bindingError: errorMessage(error, language.t("home.custom.assets.error")) })
     }
   }
@@ -790,6 +831,7 @@ export function ComposeWorkspace(props: {
   }
 
   function mountToActiveRole(kind: ScopedAssetKind, item: ScopedCatalogEntry) {
+    if (!assetAvailable(kind)) return
     const consumer = activeConsumer()
     const target = state.bindingTarget
       ? { scope: state.bindingTarget.scope, root: state.bindingTarget.root }
@@ -962,9 +1004,12 @@ export function ComposeWorkspace(props: {
       const plan = await client["custom-composition"].plan(
         {
           directory,
-          payload: profile
-            ? { source: "profile", profilePath: profile.relativePath, profileRevision: profile.revision }
-            : temporary!,
+          payload: {
+            ...(profile
+              ? { source: "profile" as const, profilePath: profile.relativePath, profileRevision: profile.revision }
+              : temporary!),
+            ...(props.model() ? { model: props.model() } : {}),
+          },
         },
         { signal: lifetime.planAbort.signal },
       )
@@ -995,7 +1040,10 @@ export function ComposeWorkspace(props: {
 
     try {
       context.data.session.invalidate(session.id)
-      const canonical = await context.data.session.readback(session.id)
+      // The server publishes this new Session's own events while the read is in flight, which invalidates the
+      // request and makes `readback` return nothing even though the read succeeded. The confirmed Session is
+      // already in the store, so fall back to it instead of reporting a failed open.
+      const canonical = (await context.data.session.readback(session.id)) ?? context.data.session.get(session.id)
 
       if (!current()) return
 
@@ -1031,8 +1079,11 @@ export function ComposeWorkspace(props: {
         sessionID: confirmation.sessionID,
         composition: confirmation.plan.input,
         expectedPlanDigest: confirmation.plan.digest,
+        // The Server issued this confirmation for exactly this plan and target; carrying it back is what makes the
+        // adoption a confirmed one.
+        adoption: confirmation.plan.adoption,
       }
-      const response = await client["custom-composition"].start(
+      const response = await client["custom-composition"].adopt(
         {
           directory,
           payload: confirmation.model ? { ...payload, model: confirmation.model } : payload,
@@ -1744,21 +1795,24 @@ export function ComposeWorkspace(props: {
           {/* Picker to mount Prompt / Skill / Command with explicit scope */}
           <div class="flex flex-wrap items-center gap-2 border-t border-v2-border-border-base pt-2">
             <div role="group" aria-label={language.t("home.custom.compose.mountAsset")} class="flex flex-wrap gap-1">
-              <For each={bindingKinds}>
-                {(kind) => (
-                  <Button
-                    type="button"
-                    size="small"
-                    variant={state.bindingKind === kind ? "neutral" : "ghost"}
-                    aria-pressed={state.bindingKind === kind}
-                    onClick={() => {
-                      setState("bindingKind", kind)
-                      void loadScopedBindingAssets(kind, state.bindingScope)
-                    }}
-                  >
-                    {language.t(`home.custom.assets.kind.${kind}`)}
-                  </Button>
-                )}
+              <For each={bindingKinds.filter((kind) => assetAvailable(kind))}>
+                {(kind) => {
+                  const button = (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant={state.bindingKind === kind ? "neutral" : "ghost"}
+                      aria-pressed={state.bindingKind === kind}
+                      onClick={() => setState("bindingKind", kind)}
+                    >
+                      {language.t(`home.custom.assets.kind.${kind}`)}
+                    </Button>
+                  )
+
+                  if (kind === "prompt") return <promptAssets.Content>{() => button}</promptAssets.Content>
+                  if (kind === "skill") return <skillAssets.Content>{() => button}</skillAssets.Content>
+                  return button
+                }}
               </For>
             </div>
             <div role="group" aria-label={language.t("home.custom.assets.scope.label")} class="flex flex-wrap gap-1">
@@ -1769,10 +1823,7 @@ export function ComposeWorkspace(props: {
                     size="small"
                     variant={state.bindingScope === scope ? "neutral" : "ghost"}
                     aria-pressed={state.bindingScope === scope}
-                    onClick={() => {
-                      setState("bindingScope", scope)
-                      void loadScopedBindingAssets(state.bindingKind, scope)
-                    }}
+                    onClick={() => setState("bindingScope", scope)}
                   >
                     {language.t(`home.custom.assets.scope.${scope}`)}
                   </Button>
@@ -1795,26 +1846,41 @@ export function ComposeWorkspace(props: {
             when={state.bindingItems.length > 0}
             fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.assets.empty")}</p>}
           >
-            <ul class="flex flex-col gap-1">
-              <For each={state.bindingItems}>
-                {(item) => (
-                  <li class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <span class="min-w-0 break-all">
-                      <strong>{item.name}</strong> · <bdi class="text-v2-text-text-muted">{item.relativePath}</bdi>
-                    </span>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="outline"
-                      disabled={editingDisabled()}
-                      onClick={() => mountToActiveRole(state.bindingKind, item)}
-                    >
-                      {language.t("home.custom.compose.mountAsset")}
-                    </Button>
-                  </li>
+            <Show
+              when={state.bindingKind === "prompt"}
+              fallback={
+                <Show
+                  when={state.bindingKind === "skill"}
+                  fallback={
+                    <BindingAssetList
+                      items={state.bindingItems}
+                      disabled={editingDisabled}
+                      onMount={(item) => mountToActiveRole(state.bindingKind, item)}
+                    />
+                  }
+                >
+                  <skillAssets.Content>
+                    {() => (
+                      <BindingAssetList
+                        items={state.bindingItems}
+                        disabled={editingDisabled}
+                        onMount={(item) => mountToActiveRole(state.bindingKind, item)}
+                      />
+                    )}
+                  </skillAssets.Content>
+                </Show>
+              }
+            >
+              <promptAssets.Content>
+                {() => (
+                  <BindingAssetList
+                    items={state.bindingItems}
+                    disabled={editingDisabled}
+                    onMount={(item) => mountToActiveRole(state.bindingKind, item)}
+                  />
                 )}
-              </For>
-            </ul>
+              </promptAssets.Content>
+            </Show>
           </Show>
         </section>
 
@@ -2535,6 +2601,37 @@ export function ComposeWorkspace(props: {
         </section>
       </div>
     </section>
+  )
+}
+
+function BindingAssetList(props: {
+  items: readonly ScopedCatalogEntry[]
+  disabled: () => boolean
+  onMount: (item: ScopedCatalogEntry) => void
+}) {
+  const language = useLanguage()
+
+  return (
+    <ul class="flex flex-col gap-1">
+      <For each={props.items}>
+        {(item) => (
+          <li class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            <span class="min-w-0 break-all">
+              <strong>{item.name}</strong> · <bdi class="text-v2-text-text-muted">{item.relativePath}</bdi>
+            </span>
+            <Button
+              type="button"
+              size="small"
+              variant="outline"
+              disabled={props.disabled()}
+              onClick={() => props.onMount(item)}
+            >
+              {language.t("home.custom.compose.mountAsset")}
+            </Button>
+          </li>
+        )}
+      </For>
+    </ul>
   )
 }
 

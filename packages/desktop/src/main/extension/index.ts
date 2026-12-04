@@ -47,7 +47,7 @@ export const layer = Layer.effect(
     const servers = new Map<number, readonly ExtensionEndpoint[]>()
     const current: LoadedHost = {}
 
-    setExtensionAssets((request, url) => extensionAsset(storage.db, request, url))
+    setExtensionAssets((request, url) => extensionAsset(storage.db, request, url, app.isPackaged))
 
     // Disposes every extension but the caller (the host keeps it), then hands off (e.g. quitAndInstall) or relaunches.
     const restart = async (handoff?: () => void | Promise<void>) => {

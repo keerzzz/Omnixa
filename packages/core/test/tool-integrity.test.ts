@@ -404,7 +404,8 @@ it.live("preserves defects and interruption at the real after-hook boundary", ()
     }
     yield* registration.dispose
     yield* hooks.register("tool", "execute.after", () => Effect.interrupt)
-    const interrupted = yield* snapshot
+    const nextSnapshot = yield* f.tools.snapshot()
+    const interrupted = yield* nextSnapshot
       .execute({
         ...call,
         call: { ...call.call, id: "after-interrupt", input: { path: "second.txt", content: "second" } },

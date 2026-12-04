@@ -13,14 +13,16 @@ import { LocationServiceMap } from "@omnixa/core/location-services"
 import { Model } from "@omnixa/core/model"
 import { Plugin } from "@omnixa/core/plugin"
 import { SessionShareV2 } from "@omnixa/core/session/share-v2"
+import { SessionComposition } from "@omnixa/core/session/composition"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { Session } from "@omnixa/core/session"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { Global } from "@omnixa/util/global"
 import { Context, Effect, Layer, Option, Stream } from "effect"
-import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
+import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/http"
 import { tempGlobalLayer } from "../../../core/test/fixture/global"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
+import { isAllowedCorsOrigin } from "../../src/cors"
 import { locationRefForRoute } from "../../src/middleware/workspace-routing"
 import { createRoutes } from "../../src/routes"
 
@@ -31,18 +33,35 @@ export const setup = Effect.fnUntraced(function* (input: {
   model: Model.Ref
   files: readonly { relativePath: string; content: string }[]
   prepare?: (directory: string) => Promise<void>
+  /**
+   * A caller-owned project path to create instead of a fresh `<tmp>/project`. The parent must exist; the project
+   * path must not. The comparison `other` directory and fixture configuration stay in the temporary directory.
+   */
+  directory?: string
   /** Open an isolated, caller-owned snapshot instead of a fresh in-memory database. */
   databasePath?: string
   watcher?: Layer.Layer<Watcher.Service>
   /** Send to a receiver owned by the test using the production HTTP transport. */
   loopbackPort?: number
+  /** Apply the production Fetch entry's CORS policy for a browser-facing listener. */
+  browserCors?: true
+  /** Use the real SessionRunnerModel, ModelResolver, and LLMClient instead of the TestLLM route seam. */
+  runtimeModel?: true
 }) {
   const temporary = yield* tmpdirScoped(input.prefix)
-  const directory = path.join(temporary.path, "project")
+  const directory = input.directory ?? path.join(temporary.path, "project")
   const other = path.join(temporary.path, "other")
   yield* Effect.promise(() =>
-    Promise.all([directory, other].map((item) => mkdir(path.join(item, input.assetDirectory), { recursive: true }))),
+    Promise.all([
+      // Non-recursive mkdir rejects a pre-existing project before the fixture writes assets.
+      input.directory === undefined
+        ? mkdir(path.join(directory, input.assetDirectory), { recursive: true })
+        : mkdir(directory),
+      mkdir(path.join(other, input.assetDirectory), { recursive: true }),
+    ]),
   )
+  if (input.directory !== undefined)
+    yield* Effect.promise(() => mkdir(path.join(directory, input.assetDirectory), { recursive: true }))
   yield* Effect.forEach(input.files, (file) =>
     Effect.promise(() => Bun.write(path.join(directory, input.assetDirectory, file.relativePath), file.content)),
   )
@@ -64,38 +83,51 @@ export const setup = Effect.fnUntraced(function* (input: {
       [
         Global.node.replace(tempGlobalLayer),
         ...(input.watcher ? [Watcher.node.replace(input.watcher)] : []),
-        ...(input.loopbackPort === undefined
-          ? [LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm))]
-          : []),
-        SessionRunnerModel.node.replace(
-          Layer.succeed(SessionRunnerModel.Service, {
-            resolve: () =>
-              Effect.succeed(
-                SessionRunnerModel.resolved(
-                  LanguageModel.make({
-                    id: input.model.id,
-                    provider: input.model.providerID,
-                    route:
-                      input.loopbackPort === undefined
-                        ? OpenAIChat.route
-                        : OpenAIChat.route.with({
-                            auth: Auth.none,
-                            endpoint: { baseURL: `http://127.0.0.1:${input.loopbackPort}/v1` },
-                          }),
-                  }),
-                  {
-                    capabilities: { tools: true, input: ["text"], output: ["text"] },
-                    cost: [],
-                    limit: { context: 200_000, output: 32_000 },
-                  },
-                ),
+        ...(input.runtimeModel === true || input.loopbackPort !== undefined
+          ? []
+          : [LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm))]),
+        ...(input.runtimeModel === true
+          ? []
+          : [
+              SessionRunnerModel.node.replace(
+                Layer.succeed(SessionRunnerModel.Service, {
+                  resolve: () =>
+                    Effect.succeed(
+                      SessionRunnerModel.resolved(
+                        LanguageModel.make({
+                          id: input.model.id,
+                          provider: input.model.providerID,
+                          route:
+                            input.loopbackPort === undefined
+                              ? OpenAIChat.route
+                              : OpenAIChat.route.with({
+                                  auth: Auth.none,
+                                  endpoint: { baseURL: `http://127.0.0.1:${input.loopbackPort}/v1` },
+                                }),
+                        }),
+                        {
+                          capabilities: { tools: true, input: ["text"], output: ["text"] },
+                          cost: [],
+                          limit: { context: 200_000, output: 32_000 },
+                        },
+                      ),
+                    ),
+                }),
               ),
-          }),
-        ),
+            ]),
       ],
     ).pipe(Layer.provide(HttpServer.layerServices)),
   )
-  const handler = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(context))
+  const router = Context.get(context, HttpRouter.HttpRouter).asHttpEffect()
+  // A browser-facing listener adds the product's CORS policy in the same pipeline position the Fetch entry uses, so
+  // the fixture and the product answer a preflight request the same way. The router keeps this fixture's own context,
+  // which is what lets a test read the same Sessions the listener writes.
+  const handler = input.browserCors
+    ? router.pipe(
+        HttpMiddleware.cors({ allowedOrigins: (origin) => isAllowedCorsOrigin(origin), maxAge: 86_400 }),
+        HttpEffect.toWebHandlerWith(context),
+      )
+    : router.pipe(HttpEffect.toWebHandlerWith(context))
   const locations = Context.get(context, LocationServiceMap.Service)
   const local = yield* locations.contextEffect(locationRefForRoute({ directory }))
   yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
@@ -137,6 +169,7 @@ export const setup = Effect.fnUntraced(function* (input: {
     request,
     global: Context.get(context, Global.Service),
     sessions: Context.get(context, Session.Service),
+    compositions: Context.get(context, SessionComposition.Service),
     inbox: Context.get(context, SessionInbox.Service),
     share: Context.get(context, SessionShareV2.Service),
     bus: Context.get(context, Bus.Service),

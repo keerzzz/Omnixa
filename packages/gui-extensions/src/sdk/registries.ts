@@ -3,8 +3,10 @@ import type { SessionMessageAssistant } from "@omnixa/client/promise"
 import type { IconName } from "@omnixa/ui/icons/catalog"
 import type { SessionFork } from "@omnixa/schema/session-fork"
 import type { SessionReference } from "@omnixa/schema/session-reference"
+import type { ToolComponent } from "@omnixa/session-ui/tool-renderer"
 import { Registry } from "./core"
 import type {
+  ComposerToolbarTarget,
   SessionRef,
   MountedSession,
   SessionScreen,
@@ -671,6 +673,38 @@ export interface SlotMap {
     readonly active: boolean
     /** The Composer's unsubmitted Agent selection; it does not grant backend capabilities. */
     readonly draftAgent?: string
+    /**
+     * Opens one saved Custom Profile in the Compose workspace for this Composer's own server and Location, where the
+     * user still previews and confirms it. Absent outside the pilot: a window without this action offers no such
+     * entry, so a contribution must not assume it exists.
+     *
+     * The contribution names a Profile only. It cannot choose the target, start a Session, or call a tool; the
+     * target comes from this Composer, and a missing or disconnected target fails instead of falling back elsewhere.
+     *
+     * @param profilePath - The saved Profile's path relative to this Location's `.omnixa/custom-profiles`.
+     * @returns True once the handoff was staged and the workspace opened; false when the target is unavailable.
+     */
+    openProfileInCompose?(profilePath: string): Promise<boolean>
+  }
+  /**
+   * The attachment item in the Composer's add menu, for a new-session draft and an existing Session alike.
+   * Withdrawing the contribution removes only this item. Other menu actions and already selected attachments remain.
+   */
+  readonly "session.composer.attach": {
+    /** The Composer this position belongs to. */
+    readonly composer: ComposerToolbarTarget
+    /** Whether this Composer is interactive. */
+    readonly active: boolean
+  }
+  /**
+   * The model control of a Composer's toolbar, for a new-session draft and an existing Session alike.
+   * Withdrawing the contribution removes the control without changing the selected model.
+   */
+  readonly "session.composer.model": {
+    /** The Composer this position belongs to. */
+    readonly composer: ComposerToolbarTarget
+    /** Whether this Composer is interactive. */
+    readonly active: boolean
   }
   /** The actions at the end of the side region's tab strip. */
   readonly "session.panel.end": {
@@ -810,3 +844,59 @@ export const Slot = Registry.define<Slot>("slot")
  * ```
  */
 export const Style = Registry.define<string>("style")
+
+/**
+ * Recorded read and patch presentations. Omitting render contributes the host's existing dedicated renderer.
+ * Later contributions replace earlier ones; withdrawing every contribution falls back to GenericTool.
+ * This only changes presentation, never the recorded call, execution permissions or tool implementation.
+ */
+export interface ToolRenderer {
+  /** The recorded read or patch call whose presentation this contribution selects. */
+  readonly tool: "read" | "patch"
+  /** Optional replacement; omission selects the host's dedicated renderer for this tool. */
+  readonly render?: ToolComponent
+}
+
+/**
+ * Window-local recorded tool presentations; withdrawing every match uses GenericTool.
+ * @example
+ * ```ts
+ * ctx.add(ToolRenderer, { tool: "read" })
+ * ```
+ */
+export const ToolRenderer = Registry.define<ToolRenderer>("tool-renderer")
+
+/**
+ * Existing workbenches, navigation views, and Prompt/Skill asset pickers. The last contribution for a kind owns its presentation.
+ * The content callback retains the original target, domain/data owner, navigation actions, asset revisions, and draft references.
+ * Withdrawal unmounts the view and its listeners while saved domain data and shell recovery stay available.
+ */
+export interface WorkspaceView {
+  /**
+   * The existing view or asset picker rendered by this contribution.
+   * - `work`: The Home Work workbench.
+   * - `notebook`: The Assistant Notebook workbench.
+   * - `home-sessions`: The Home session list.
+   * - `session-projects`: The Session project's navigation.
+   * - `prompt-assets`: Prompt inventory and selection.
+   * - `skill-assets`: Skill inventory and selection.
+   */
+  readonly kind: "work" | "notebook" | "home-sessions" | "session-projects" | "prompt-assets" | "skill-assets"
+  /**
+   * Renders this view under the contribution's lifetime and error boundary.
+   * @param input The existing view, bound to its live owner and target.
+   */
+  render(input: {
+    /** Mounts the original view with its current target and actions. Omit it to replace that presentation. */
+    readonly content: () => JSX.Element
+  }): JSX.Element
+}
+
+/**
+ * Window-local view selection. Later contributions replace earlier ones of the same kind; none means hidden.
+ * @example
+ * ```ts
+ * ctx.add(WorkspaceView, { kind: "home-sessions", render: (input) => input.content() })
+ * ```
+ */
+export const WorkspaceView = Registry.define<WorkspaceView>("workspace-view")

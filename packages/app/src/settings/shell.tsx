@@ -15,7 +15,6 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
-import { usePlatform } from "@/runtime/platform/platform"
 import { useLayout } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { useGlobal, useServerCtx } from "@/runtime/server/runtime"
@@ -50,11 +49,9 @@ import { revealSettingsSearch } from "./search-reveal"
 import { ExtensionSettingsPages } from "@/runtime/extension/settings-page-view"
 import "@/settings/settings.css"
 
-const GuiExtensionsSettings = import.meta.env.DEV
-  ? lazy(() =>
-      import("@/runtime/extension/settings-page-dev").then((module) => ({ default: module.GuiExtensionsSettings })),
-    )
-  : undefined
+const GuiExtensionsSettings = lazy(() =>
+  import("@/runtime/extension/settings-page-dev").then((module) => ({ default: module.GuiExtensionsSettings })),
+)
 
 const rootClientTabs = [
   { value: "general", icon: pageIcons.general, label: "settings.tab.preferences" },
@@ -76,7 +73,7 @@ const experimentalTab = [
 ] as const
 
 const guiExtensionsTab = [
-  { value: "gui-extensions", icon: pageIcons["gui-extensions"], label: "settings.guiExtensions.title" },
+  { value: "gui-extensions", icon: pageIcons["gui-extensions"], label: "settings.extensionCenter.title" },
 ] as const
 
 const aboutTab = [{ value: "about", icon: pageIcons.about, label: "settings.tab.about" }] as const
@@ -232,7 +229,6 @@ function RootSettings() {
   const servers = useServerCollectionController()
   const inventory = useSettingsServers()
   const loaded = useSettingsServersLoaded()
-  const platform = usePlatform()
 
   const [state, setState] = createStore<{ worktreeFilterReset: number; modelProvider: string | undefined }>({
     worktreeFilterReset: 0,
@@ -266,16 +262,12 @@ function RootSettings() {
   })
 
   const sourceDirectory = useSettingsDirectory(sourceServer)
-  // Development builds list the built-in GUI extensions of this window.
-  const guiExtensions = !!GuiExtensionsSettings && platform.platform === "desktop"
   createEffect(() => {
     const view = surface.view()
 
     if (view.type !== "root") return
 
     if (view.tab === "experimental" && !experimentalSettingsAvailable) surface.open("general")
-
-    if (view.tab === "gui-extensions" && !guiExtensions) surface.open("general")
   })
 
   const addServer = () =>
@@ -322,7 +314,7 @@ function RootSettings() {
     ...(experimentalSettingsAvailable
       ? [{ items: experimentalTab.map((item) => ({ ...item, label: language.t(item.label) })) }]
       : []),
-    ...(guiExtensions ? [{ items: guiExtensionsTab.map((item) => ({ ...item, label: language.t(item.label) })) }] : []),
+    { items: guiExtensionsTab.map((item) => ({ ...item, label: language.t(item.label) })) },
     { items: aboutTab.map((item) => ({ ...item, label: language.t(item.label) })) },
   ])
 
@@ -371,13 +363,11 @@ function RootSettings() {
       <Tabs.Content value="experimental" class="settings-panel">
         <SettingsExperimental />
       </Tabs.Content>
-      {GuiExtensionsSettings && guiExtensions && (
-        <Tabs.Content value="gui-extensions" class="settings-panel">
-          <Suspense>
-            <GuiExtensionsSettings />
-          </Suspense>
-        </Tabs.Content>
-      )}
+      <Tabs.Content value="gui-extensions" class="settings-panel">
+        <Suspense>
+          <GuiExtensionsSettings />
+        </Suspense>
+      </Tabs.Content>
       <Tabs.Content value="about" class="settings-panel settings-about">
         <SettingsAbout active={surface.view().tab === "about"} />
       </Tabs.Content>

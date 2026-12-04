@@ -551,6 +551,86 @@ export interface ComposerNote {
   }
 }
 
+/**
+ * Where a Composer's next prompt goes. A draft has no Session yet, so it carries no Session id; it keeps the
+ * server and Location the new Session would use. An existing Session carries its real identity.
+ */
+export type ComposerTarget =
+  | {
+      /**
+       * The Composer is a new-session draft.
+       * - `draft`: the draft is the target; there is no Session id yet.
+       */
+      readonly kind: "draft"
+      /** The draft's id in this window's shell tabs. Not a Session id. */
+      readonly draftID: string
+      /** The server the new Session would run on, once the draft names one, as `Servers.list` returns its id. */
+      readonly server?: string
+      /** The Location the new Session would use, once the draft names one. */
+      readonly location?: LocationRef
+    }
+  | {
+      /**
+       * The Composer edits an existing Session.
+       * - `session`: the target is that Session on its live server and saved Location.
+       */
+      readonly kind: "session"
+      /** The existing Session on its live server and saved Location. */
+      readonly session: SessionTargetRef
+    }
+
+/** What a Composer toolbar contribution acts on. */
+export interface ComposerToolbarTarget {
+  /** The draft or existing Session this Composer submits to. Read it where you act; it changes without a remount. */
+  readonly target: ComposerTarget
+  /**
+   * Opens the host's own attachment picker and adds what the user chooses to this Composer's next prompt. The host
+   * owns the dialog, the upload or path reference, and the draft update; a contribution adds no upload path.
+   *
+   * @returns False when this Composer cannot take attachments now, such as while it is read-only or in shell mode.
+   */
+  attach(): boolean
+  /** The shortcut the host's own attachment entry shows, so a contributed entry shows the same one. */
+  readonly attachShortcut: string
+  /**
+   * Renders the host's own model control, which opens the host's own chooser. The control belongs to this Composer's
+   * target: it reads and writes this Composer's selection only, so a control in a side chat cannot act on another
+   * Session. The host owns the popover or drawer, the unpaid dialog, the group label, the selection, and focus
+   * restoration; a contribution must not keep a second selection or restyle the label.
+   *
+   * @returns The control element; render it in place.
+   */
+  modelControl(): JSX.Element
+  /** The Composer's model selection as a contribution presents it. Reactive. */
+  readonly model: ComposerModelControl
+}
+
+/** The Composer's model selection as a toolbar contribution reads it. Reactive. */
+export interface ComposerModelControl {
+  /** The selected model's display name, or the chooser's title while none is selected. */
+  readonly name: string
+  /**
+   * The selected model's provider, when it has one.
+   * - `id`: the provider's id on this server.
+   * - `canonical`: the provider family an icon and grouping use, when the server names one.
+   * - `name`: the provider's display name.
+   */
+  readonly provider?: {
+    /** The provider's id on this server. */
+    readonly id: string
+    /** The provider family an icon and grouping use, when the server names one. */
+    readonly canonical?: string
+    /** The provider's display name. */
+    readonly name: string
+  }
+  /** Why the selected model cannot run here; undefined while it can. */
+  readonly unavailable?: string
+  /** The selection is still loading; a control shows a placeholder meanwhile. */
+  readonly loading: boolean
+  /** The selection can change here; false hides a control that would offer a chooser. */
+  readonly selectable: boolean
+}
+
 /** The session screen's composer: the parts attached to the routed session's next prompt. */
 export interface Composer {
   /**

@@ -263,6 +263,14 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.post("compositionAdopt", "/custom-composition/adopt", {
+      query: WorkspaceRoutingQuery,
+      payload: Composition.AdoptInput,
+      success: Json,
+      error: [InvalidRequestError, ConflictError, CompositionResolveError, Unsupported],
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("compositionHealth", "/custom-composition/health", {
       query: CustomCompositionHealthQuery,
       success: Json,
@@ -866,6 +874,12 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))
+  .add(
+    HttpApiEndpoint.post("sessionPlanAgent", "/api/session/plan-agent", {
+      payload: JsonPayload,
+      success: Json,
+    }),
+  )
   .add(
     HttpApiEndpoint.post("sessionCreateConsultation", "/api/session/:sourceSessionID/consultation", {
       params: { sourceSessionID: Session.ID },

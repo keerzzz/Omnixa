@@ -11,6 +11,35 @@ export default {
   component: CurrentContextToolGroup,
 }
 
+/**
+ * A tool whose dedicated renderer was withdrawn. It must still render: the group falls back to the generic card, so
+ * a recorded result never disappears and the tool is never re-run to recover its display.
+ */
+export const WithdrawnRenderer = {
+  render: () => {
+    const [open, setOpen] = createSignal(true)
+    const tools = [
+      storyTool(
+        "group_withdrawn",
+        "p2a-withdrawn-tool",
+        "completed",
+        { path: "notes/readme.md" },
+        {
+          output: "the recorded result",
+        },
+      ),
+    ]
+
+    return (
+      <section style={{ width: "100%", "max-width": "720px", padding: "24px" }}>
+        <CurrentSessionProviders document={storyDocument(tools)}>
+          <CurrentContextToolGroup parts={tools} busy={false} open={open()} onOpenChange={setOpen} />
+        </CurrentSessionProviders>
+      </section>
+    )
+  },
+}
+
 export const MixedTools = {
   render: () => {
     const [open, setOpen] = createSignal(true)

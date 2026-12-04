@@ -4,7 +4,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { Context, Effect, Layer, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Composition } from "@omnixa/schema/composition"
-import { Model } from "@omnixa/schema/model"
+import { Model } from "../src/model"
 import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
@@ -86,6 +86,10 @@ function fullLayer(
         options.catalogLayer ?? catalogLayer,
         options.runtimeAgentLayer ?? runtimeAgentLayer,
         ModelGroup.layer.pipe(Layer.provide(Config.testLayer([]))),
+        Layer.mock(Model.Service, {
+          selection: () => Effect.succeed(undefined),
+          get: () => Effect.succeed(undefined),
+        }),
         options.tools ? Layer.succeed(Tool.Service, options.tools) : toolLayer,
         // Only the read-only owner facts boundary is synthetic. Every omitted
         // connection method dies, so preview cannot silently connect or execute.

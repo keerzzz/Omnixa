@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { cp } from "node:fs/promises"
+import { cp, symlink } from "node:fs/promises"
 import path from "node:path"
 import { Brand, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schedule, Schema, Scope, Stream } from "effect"
 import { Agent } from "@omnixa/schema/agent"
@@ -132,6 +132,75 @@ it.live(
       expect((yield* original.execute(call)).output).toBe("selected:first")
       expect((yield* current.execute(call)).output).toBe("selected:second")
     }),
+)
+
+it.live("captures installed plugin dependency bytes in its producer identity", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const modules = yield* PluginModule.make()
+    const operation = { type: "add" as const, target: "@p2a/byte-proof@1.0.0", options: {} }
+    const installed = (root: string) => ({
+      directory: path.join(root, "node_modules/@p2a/byte-proof"),
+      name: "@p2a/byte-proof",
+      version: "1.0.0",
+      revision: "1.0.0",
+    })
+    const npm = (root: string) =>
+      Npm.Service.of({
+        add: () => Effect.succeed(installed(root)),
+        resolve: () => Effect.succeed(installed(root)),
+        check: () => Effect.succeed(false),
+        update: () => Effect.succeed(installed(root)),
+        which: () => Effect.undefined,
+      })
+    const firstRoot = path.join(directory.path, "1")
+    const secondRoot = path.join(directory.path, "2")
+    const escapedRoot = path.join(directory.path, "escaped")
+    const files = (dependency: string) => ({
+      "node_modules/@p2a/byte-proof/package.json":
+        '{"name":"@p2a/byte-proof","version":"1.0.0","type":"module","exports":{".":"./index.js"}}',
+      "node_modules/@p2a/byte-proof/index.js":
+        'import { value } from "p2a-byte-proof-dep"; export default { id: "p2a-byte-proof", async setup() { void value } }',
+      "node_modules/p2a-byte-proof-dep/package.json":
+        '{"name":"p2a-byte-proof-dep","version":"1.0.0","type":"module","exports":{".":"./index.js"}}',
+      "node_modules/p2a-byte-proof-dep/index.js": "export const value = " + JSON.stringify(dependency),
+    })
+    yield* Effect.promise(() =>
+      Promise.all([writeFiles(firstRoot, files("first")), writeFiles(secondRoot, files("second"))]),
+    )
+    const first = yield* modules
+      .load(operation, { install: false })
+      .pipe(Effect.provideService(Npm.Service, npm(firstRoot)))
+    const second = yield* modules
+      .load(operation, { install: false })
+      .pipe(Effect.provideService(Npm.Service, npm(secondRoot)))
+    if ("pending" in first || "blocked" in first || "pending" in second || "blocked" in second)
+      throw new Error("Expected installed plugin definitions")
+    expect(first.producer?.revision).toMatch(/^[a-f0-9]{64}$/)
+    expect(second.producer?.id).toBe(first.producer?.id)
+    expect(second.producer?.revision).not.toBe(first.producer?.revision)
+    yield* Effect.promise(() =>
+      Bun.write(path.join(firstRoot, "node_modules/p2a-byte-proof-dep/index.js"), 'export const value = "changed"'),
+    )
+    // Native imports retain their evaluated module. A mutated generation must not acquire a new byte identity
+    // while still executing the cached code from its original import.
+    const cold = yield* PluginModule.make()
+    const changed = yield* cold
+      .load(operation, { install: false })
+      .pipe(Effect.provideService(Npm.Service, npm(firstRoot)), Effect.exit)
+    expect(Exit.isFailure(changed)).toBe(true)
+
+    yield* Effect.promise(async () => {
+      await writeFiles(escapedRoot, files("escape"))
+      // The exact parent is relative '..', not '../something'; both leave the installation's captured tree.
+      await symlink(escapedRoot, path.join(escapedRoot, "node_modules/parent"), "dir")
+    })
+    const escaped = yield* modules
+      .load(operation, { install: false })
+      .pipe(Effect.provideService(Npm.Service, npm(escapedRoot)), Effect.exit)
+    expect(Exit.isFailure(escaped)).toBe(true)
+    if (Exit.isFailure(escaped)) expect(Cause.pretty(escaped.cause)).toContain("links outside its package tree")
+  }),
 )
 
 it.live("interrupts pending watcher setup when the loader scope closes during module evaluation", () =>

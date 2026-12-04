@@ -5,6 +5,7 @@
  */
 
 import type { Definition } from "./core"
+import type { GuiExtension } from "@omnixa/schema/gui-extension"
 
 /** One explicit desktop enable-state row. An absent row means there is no setting under that id. */
 export interface EnableState {
@@ -234,6 +235,13 @@ export interface Bridge {
     readonly initial?: Promise<readonly EnableState[] | undefined>
     /** The installed extensions, built-ins included. */
     list(): Promise<readonly Installed[]>
+    /**
+     * Inspects a local archive without registration or entrypoint evaluation. Omitted on hosts without a local-file
+     * preview owner. A result identifies bytes, not management authorization; malformed archives reject.
+     *
+     * @param source - Archive bytes selected by the user; the native owner snapshots them before inspection.
+     */
+    readonly preview?: (source: Uint8Array) => Promise<GuiExtension.Preview>
     /**
      * Enables an extension.
      *

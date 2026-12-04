@@ -4,6 +4,7 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { Effect, Layer } from "effect"
 import { Instance } from "../instance/service.js"
+import { PluginHooks } from "../plugin/hooks.js"
 
 const instances = makeGlobalNode({
   service: Instance.Service,
@@ -12,7 +13,8 @@ const instances = makeGlobalNode({
     Effect.gen(function* () {
       const locations = yield* LocationServiceMap.Service
       return Instance.Service.of({
-        provide: (session) => Effect.provide(locations.get(session.location)),
+        provide: (session) => (effect) =>
+          PluginHooks.withoutSnapshot(effect).pipe(Effect.provide(locations.get(session.location))),
       })
     }),
   ),
