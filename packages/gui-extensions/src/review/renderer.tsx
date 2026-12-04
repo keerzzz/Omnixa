@@ -1,3 +1,5 @@
+import { Button } from "@omnixa/ui/button"
+import { Icon } from "@omnixa/ui/icon"
 import { showToast } from "@omnixa/ui/toast"
 import {
   batch,
@@ -20,6 +22,7 @@ import {
   MenuItem,
   Panel,
   SettingsPage,
+  Slot,
   usePanel,
   type PanelTab,
   type SessionScreen,
@@ -33,6 +36,8 @@ import type Review from "./index"
 import { createReviewModel, type Demand, type ReviewModel } from "./model"
 
 const TAB = "changes"
+
+const editTools = new Set(["edit", "write", "patch", "apply_patch"])
 
 const KEY = `review:${TAB}`
 
@@ -225,6 +230,31 @@ const setup: Setup<typeof Review> = (ctx) => {
         order: 40,
         run: open,
       }
+    })
+    ctx.add(Slot, {
+      at: "session.response.delivery",
+      order: 10,
+      render(input) {
+        const hasEdits = createMemo(() => {
+          if (!input.active || !input.completed || input.source.key !== input.session.key || !input.source.project)
+            return false
+
+          return input.assistantMessages.some((message) =>
+            message.content.some(
+              (part) => part.type === "tool" && editTools.has(part.name) && part.state.status === "completed",
+            ),
+          )
+        })
+
+        return (
+          <Show when={hasEdits()}>
+            <Button size="small" variant="ghost" onClick={() => layout.open(KEY, input.source)}>
+              <Icon name="review" size="small" />
+              <span>{ctx.t("tab.title")}</span>
+            </Button>
+          </Show>
+        )
+      },
     })
     ctx.add(Panel, {
       id: "main",

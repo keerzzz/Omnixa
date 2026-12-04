@@ -17,6 +17,8 @@ import { Dynamic } from "solid-js/web"
 import type {
   SessionResponseActionInput,
   SessionResponseActions,
+  SessionResponseDelivery,
+  SessionResponseDeliveryInput,
   SessionUserActions,
   SessionUserAttachmentReference,
   SessionUserComment,
@@ -92,6 +94,7 @@ export function createSessionTimelineRowRenderer(input: {
   presentation: (message: SessionMessageUser) => SessionUserPresentation | undefined
   actions?: SessionUserActions
   responseActions?: SessionResponseActions
+  responseDelivery?: SessionResponseDelivery
   reasoningMode: Accessor<ReasoningMode>
   shellToolDefaultOpen: Accessor<boolean>
   editToolDefaultOpen: Accessor<boolean>
@@ -531,6 +534,66 @@ export function createSessionTimelineRowRenderer(input: {
     return { label: message.description ?? message.text }
   }
 
+  const lastDeliveryRowKeyByParent = createMemo(() => {
+    const map = new Map<string, string>()
+    const pendingInputIDs = input.projection.pendingInputIDs?.()
+
+    for (const row of input.projection.rows()) {
+      if (
+        Predicate.isTagged(row, "TurnGap") ||
+        Predicate.isTagged(row, "TurnDivider") ||
+        Predicate.isTagged(row, "CompactionQueued") ||
+        (Predicate.isTagged(row, "Notice") && pendingInputIDs?.has(row.messageID))
+      ) {
+        continue
+      }
+
+      // A group with hidden process rows still needs a footer after its user message.
+      map.set(row.userMessageID, TimelineRow.key(row))
+    }
+
+    return map
+  })
+
+  function ResponseDelivery(props: { row: FramedTimelineRow }) {
+    const show = createMemo(() => {
+      if (!input.responseDelivery) return false
+      const parentID = props.row.userMessageID
+
+      if (input.projection.messageByID().get(parentID)?.type !== "user") return false
+
+      if (!input.projection.responseByParent().has(parentID)) return false
+
+      return lastDeliveryRowKeyByParent().get(parentID) === TimelineRow.key(props.row)
+    })
+
+    const delivery: SessionResponseDeliveryInput = {
+      get userMessageID() {
+        return props.row.userMessageID
+      },
+      get assistantMessages() {
+        return input.projection.assistantMessagesByParent().get(props.row.userMessageID) ?? emptyAssistantMessages
+      },
+      get completed() {
+        return input.projection.responseByParent().get(props.row.userMessageID)?.completed ?? false
+      },
+      get latest() {
+        return input.projection.responseByParent().get(props.row.userMessageID)?.latest ?? false
+      },
+      get boundary() {
+        return input.projection.responseByParent().get(props.row.userMessageID)?.boundary
+      },
+    }
+
+    return (
+      <Show when={show()}>
+        <div data-slot="session-response-delivery" class={`w-full ${padding()}`}>
+          {input.responseDelivery!(delivery)}
+        </div>
+      </Show>
+    )
+  }
+
   const Frame = (props: { row: FramedTimelineRow; children: JSX.Element }) => (
     <div
       id={Predicate.isTagged(props.row, "UserMessage") ? input.anchor?.(props.row.userMessageID) : undefined}
@@ -547,6 +610,7 @@ export function createSessionTimelineRowRenderer(input: {
     >
       <div data-component="session-turn" class="min-w-0 w-full relative" style={{ height: "auto" }}>
         {props.children}
+        <ResponseDelivery row={props.row} />
       </div>
     </div>
   )

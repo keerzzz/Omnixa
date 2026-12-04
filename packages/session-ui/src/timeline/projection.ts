@@ -226,6 +226,7 @@ export function createReactiveTimelineProjection(input: {
     messageByID: sessionMessageByID,
     messageRowIndex,
     messageLastRowIndex,
+    pendingInputIDs: input.pendingInputIDs,
     rowByKey,
     rows,
     sessionMessageByID,
@@ -427,6 +428,7 @@ export namespace Timeline {
                 message.type === "compaction" ||
                 message.type === "model-switched" ||
                 message.type === "location-switched" ||
+                (message.type === "synthetic" && pendingInputIDs?.has(message.id)) ||
                 timelineNoticeRequired(message)
                   ? [message.id]
                   : [],

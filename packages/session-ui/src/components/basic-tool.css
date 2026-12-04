@@ -388,7 +388,8 @@
   }
 }
 
-[data-component="collapsible"][data-variant="ghost"].tool-collapsible > [data-slot="collapsible-trigger"]:focus-visible {
+[data-component="collapsible"][data-variant="ghost"].tool-collapsible
+  > [data-slot="collapsible-trigger"]:focus-visible {
   outline: 2px solid var(--v2-icon-icon-accent);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

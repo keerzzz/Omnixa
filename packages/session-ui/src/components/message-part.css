@@ -350,13 +350,7 @@
         #000 calc(100% - 16px),
         transparent 100%
       );
-      mask-image: linear-gradient(
-        to bottom,
-        transparent 0,
-        #000 16px,
-        #000 calc(100% - 16px),
-        transparent 100%
-      );
+      mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
     }
   }
 
@@ -1631,12 +1625,8 @@
   }
 
   &[data-expanded="true"] {
-    /* Wrapped lines use body line height; padding keeps the first line where the collapsed row placed it. */
+    /* Wrapped file labels use body line height while retaining the collapsed row's outer padding. */
     padding-block: calc((var(--read-tool-group-height) - var(--line-height-base)) / 2);
-
-    > [data-component="tool-trigger"] {
-      align-items: flex-start;
-    }
 
     [data-slot="basic-tool-tool-subtitle"] {
       overflow: visible;

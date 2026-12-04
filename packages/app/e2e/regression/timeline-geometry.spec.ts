@@ -556,7 +556,8 @@ test("preserves timeline follow during nested reasoning scroll until a wheel ges
   const responseID = "prt_nested_reasoning_response"
   const longReasoning = Array.from(
     { length: 28 },
-    (_, index) => `Reasoning paragraph ${index + 1}: verifying nested upward scroll keeps timeline pinned until boundary.`,
+    (_, index) =>
+      `Reasoning paragraph ${index + 1}: verifying nested upward scroll keeps timeline pinned until boundary.`,
   ).join("\n\n")
 
   const timeline = await setupTimeline(page, {
@@ -630,6 +631,135 @@ test("preserves timeline follow during nested reasoning scroll until a wheel ges
   await expect(page.getByText("After boundary cross line 10.")).toBeAttached()
   await expect.poll(distanceFromBottom).toBeGreaterThan(50)
 })
+
+for (const preset of [timelinePresets[2], timelinePresets[4]]) {
+  test(`renders session.response.delivery once per response group for tool-only and multi-text edits (${preset.id})`, async ({
+    page,
+  }) => {
+    await setupTimeline(page, {
+      settings: {
+        timelineDetail: { ...preset.value },
+      },
+      messages: [
+        userMessage([userText("Pure text answer with no edits.")], { id: "msg_delivery_u1" }),
+        {
+          ...assistantMessage([textPart("prt_delivery_t1", "No files were changed here.")], {
+            id: "msg_delivery_a1",
+            parentID: "msg_delivery_u1",
+          }),
+          needsContinuation: false,
+        },
+        userMessage([userText("Apply an edit without plain text.")], { id: "msg_delivery_u2" }),
+        {
+          ...assistantMessage(
+            [
+              toolPart(
+                "prt_delivery_e1",
+                "edit",
+                "completed",
+                { filePath: "src/a.ts" },
+                { output: "Updated src/a.ts" },
+              ),
+            ],
+            {
+              id: "msg_delivery_a2",
+              parentID: "msg_delivery_u2",
+            },
+          ),
+          needsContinuation: false,
+        },
+        userMessage([userText("Explain before and after editing two files.")], { id: "msg_delivery_u3" }),
+        {
+          ...assistantMessage(
+            [
+              textPart("prt_delivery_t2", "Starting two edits.\n".repeat(36)),
+              toolPart(
+                "prt_delivery_e2",
+                "edit",
+                "completed",
+                { filePath: "src/b.ts" },
+                { output: "Updated src/b.ts" },
+              ),
+              textPart("prt_delivery_t3", "Both edits are complete.\n".repeat(36)),
+              toolPart("prt_delivery_e3", "write", "completed", { filePath: "src/c.ts" }, { output: "Wrote src/c.ts" }),
+            ],
+            {
+              id: "msg_delivery_a3",
+              parentID: "msg_delivery_u3",
+            },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    })
+
+    const timelineScroller = page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
+    await timelineScroller.evaluate((element) => {
+      element.scrollTop = 0
+    })
+    await expect(page.getByText("No files were changed here.", { exact: true })).toBeVisible()
+    await expect(
+      page.locator('[data-message-id="msg_delivery_u1"]').getByRole("button", { name: "Review", exact: true }),
+    ).toHaveCount(0)
+
+    const toolOnlyDelivery = page.locator('[data-message-id="msg_delivery_u2"] [data-slot="session-response-delivery"]')
+    await expect(toolOnlyDelivery.getByRole("button", { name: "Review", exact: true })).toHaveCount(1)
+    if (preset.id === "text-only") {
+      await expect(page.locator('#message-msg_delivery_u2 [data-slot="session-response-delivery"]')).toHaveCount(1)
+    }
+
+    const multiTextDelivery = page.locator(
+      '[data-message-id="msg_delivery_u3"] [data-slot="session-response-delivery"]',
+    )
+    await timelineScroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    const multiTextButton = multiTextDelivery.getByRole("button", { name: "Review", exact: true })
+    await expect(multiTextButton).toHaveCount(1)
+    const finalTool = page.getByRole("button", { name: "Used 1 Write", exact: true })
+    if (preset.id === "text-only") await expect(finalTool).toHaveCount(0)
+    const lastVisible =
+      preset.id === "text-only"
+        ? page.locator(`[data-timeline-part-id="${renderedPartID("prt_delivery_t3")}"]`)
+        : finalTool
+    await expect(lastVisible).toBeVisible()
+    // DOM order alone still allows a horizontal layout that squeezes the response alongside the summary.
+    await expect
+      .poll(async () => {
+        const [content, delivery] = await Promise.all([lastVisible.boundingBox(), multiTextDelivery.boundingBox()])
+
+        return content && delivery ? delivery.y - (content.y + content.height) : -1
+      })
+      .toBeGreaterThanOrEqual(0)
+
+    if (preset.id === "compact") {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(multiTextButton).toBeVisible()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+      await multiTextButton.scrollIntoViewIfNeeded()
+      await expect(multiTextButton).toBeInViewport({ ratio: 1 })
+      const reviewOffset = () =>
+        multiTextButton.evaluate((button) => {
+          const viewport = button.closest(".scroll-view__viewport")
+
+          if (!viewport) throw new Error("The response summary needs a timeline viewport")
+          return button.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+        })
+      const beforeReview = await reviewOffset()
+      await multiTextButton.click()
+      const sessionViews = page.getByRole("tablist", { name: "Session view", exact: true })
+      const changesTab = sessionViews.getByRole("tab", { name: "Changes", exact: true })
+      await expect(changesTab).toHaveAttribute("aria-selected", "true")
+      await expect(page.getByText("No uncommitted changes yet", { exact: true })).toBeVisible()
+      const sessionTab = sessionViews.getByRole("tab", { name: "Session", exact: true })
+      await sessionTab.click()
+      await expect(sessionTab).toHaveAttribute("aria-selected", "true")
+      await expect(multiTextButton).toBeInViewport({ ratio: 1 })
+      // Remeasuring rows above the viewport can change scrollTop without moving the visible content.
+      await expect.poll(async () => Math.abs((await reviewOffset()) - beforeReview)).toBeLessThanOrEqual(2)
+    }
+  })
+}
 
 async function captureCardEdges(page: Page, card: Locator) {
   const box = await card.boundingBox()

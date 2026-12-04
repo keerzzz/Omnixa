@@ -372,6 +372,53 @@ function MessageTimelineView(
         </Show>
       )
     },
+    responseDelivery: (facts) => {
+      const input: SlotMap["session.response.delivery"] = {
+        get screen() {
+          return props.screen!
+        },
+        get source() {
+          return props.source!
+        },
+        get session() {
+          return props.target!
+        },
+        get active() {
+          return props.active !== false
+        },
+        get userMessageID() {
+          return facts.userMessageID
+        },
+        get assistantMessages() {
+          return facts.assistantMessages
+        },
+        get canonicalLocal() {
+          return (
+            server.isLocal &&
+            server.ctx.sdk.scope === ServerScope.local &&
+            props.target?.server.id === server.key &&
+            props.source?.server.id === server.key
+          )
+        },
+        get completed() {
+          return facts.completed
+        },
+        get latest() {
+          return facts.latest
+        },
+        get boundary() {
+          // SAFETY: the Client projection and Slot share the SessionFork schema; wire IDs erase only its brands.
+          // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
+          return facts.boundary as SlotMap["session.response.delivery"]["boundary"]
+        },
+      }
+
+      return (
+        <Show when={props.screen && props.source && props.target}>
+          <ExtensionSlot at="session.response.delivery" input={input} />
+        </Show>
+      )
+    },
     reasoningMode: props.data.reasoningMode,
     shellToolDefaultOpen: props.data.shellToolPartsExpanded,
     editToolDefaultOpen: props.data.editToolPartsExpanded,
