@@ -4,6 +4,7 @@ import { Instance } from "./instance.js"
 import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
 import { LocationServiceMap } from "./location-service-map.js"
+import { PluginHooks } from "./plugin/hooks.js"
 
 export { LocationServiceMap } from "./location-service-map.js"
 
@@ -75,7 +76,8 @@ export function buildLocationServiceMap(
       const bindings: LayerNode.Replacements = [
         Instance.node.replace(
           Layer.succeed(Instance.Service, {
-            provide: (session) => Effect.provide(map.get(session.location)),
+            provide: (session) => (effect) =>
+              PluginHooks.withoutSnapshot(effect).pipe(Effect.provide(map.get(session.location))),
           }),
         ),
         ...replacements,

@@ -380,7 +380,7 @@ describe("PluginSupervisor reload", () => {
   it.effect("serializes the periodic refresh behind an in-flight reload", () =>
     Effect.gen(function* () {
       const directory = yield* tmpdirScoped()
-      npm.directory = path.join(directory.path, "fixture-pkg")
+      npm.directory = path.join(directory.path, "node_modules", "fixture-pkg")
       npm.gate = undefined
       npm.peak = 0
       yield* Effect.promise(() =>

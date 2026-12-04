@@ -114,7 +114,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       }),
       delivery: SessionInbox.Delivery.make(event.delivery),
     } satisfies SessionInbox.Item
-  }).pipe(instances.provide(request.session))
+  }).pipe(PluginHooks.withoutSnapshot, instances.provide(request.session))
 })
 
 const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(function* (

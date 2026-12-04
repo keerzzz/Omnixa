@@ -21,7 +21,7 @@ describe("WorkOrchestratorPrompt", () => {
 
   test("explicitly disallows shell and task delegation", () => {
     expect(WorkOrchestratorPrompt.SYSTEM_PROMPT).toContain("shell commands")
-    expect(WorkOrchestratorPrompt.SYSTEM_PROMPT).toContain("task delegation")
+    expect(WorkOrchestratorPrompt.SYSTEM_PROMPT).toContain("dynamic Task delegation")
   })
 
   test("covers conflict rename-or-overwrite guidance", () => {

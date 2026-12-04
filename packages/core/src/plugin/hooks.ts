@@ -85,6 +85,10 @@ export const withSnapshot =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     snapshot === undefined ? effect : Effect.provideService(effect, CurrentSnapshot, snapshot)
 
+/** Clears any caller-bound hook snapshot before entering another Session or Location boundary. */
+export const withoutSnapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, CurrentSnapshot, undefined)
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {

@@ -37,7 +37,7 @@ import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionStore } from "@omnixa/core/session/store"
 import { SessionTask } from "@omnixa/core/session/task"
-import { SessionTable } from "@omnixa/core/session/sql"
+import { SessionCompositionSnapshotTable, SessionTable } from "@omnixa/core/session/sql"
 import { MetaAgentService } from "@omnixa/core/meta-agent/service"
 import { MetaAgentStepTable } from "@omnixa/core/meta-agent/sql"
 import { SubagentJob } from "@omnixa/core/session/subagent-job"
@@ -841,6 +841,10 @@ describe("SubagentTool", () => {
         ],
         (item) =>
           Effect.gen(function* () {
+            yield* database.db
+              .delete(SessionCompositionSnapshotTable)
+              .where(eq(SessionCompositionSnapshotTable.session_id, item.seed.parent.id))
+              .run()
             yield* database.db
               .update(SessionTable)
               .set({ mode: "coding", attended: 1 })

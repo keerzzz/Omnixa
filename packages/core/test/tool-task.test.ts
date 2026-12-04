@@ -2759,7 +2759,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
         const pending = yield* executeTool(f.registry, call).pipe(Effect.forkIn(scope))
         yield* awaitWithTimeout(f.llm.wait(2), "MC08 W2 second child did not start", "10 seconds")
         const run = yield* f.workflows.getBySession(f.root.id)
-        if (!run) yield* Effect.die(new Error("Missing owning cancellation run"))
+        if (!run) return yield* Effect.die(new Error("Missing owning cancellation run"))
         yield* awaitWithTimeout(Fiber.interrupt(pending), "MC08 W2 Task cancellation stayed locked", "10 seconds")
         const cancelled = yield* f.workflows.get(run.id)
         expect(cancelled.status).toBe("cancelled")
@@ -2767,7 +2767,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
         expect(steps.map((step) => step.status)).toEqual(["completed", "cancelled"])
         const children = yield* Effect.forEach(steps, (step) =>
           Effect.gen(function* () {
-            if (!step.childSessionId) yield* Effect.die(new Error("Missing frozen Work child"))
+            if (!step.childSessionId) return yield* Effect.die(new Error("Missing frozen Work child"))
             const child = yield* f.sessions.get(Session.ID.make(step.childSessionId))
             expect(child).toMatchObject({ parentID: f.root.id, mode: "work" })
             expect(child.controller).toMatchObject({
@@ -2798,7 +2798,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
           }),
         )
         const binding = (yield* f.workflows.admission(f.root.id, run.id)).taskBinding
-        if (!binding) yield* Effect.die(new Error("Missing actual cancellation Task binding"))
+        if (!binding) return yield* Effect.die(new Error("Missing actual cancellation Task binding"))
         expect((yield* f.tasks.get(f.root.id)).find((task) => task.id === binding.parentTaskID)).toMatchObject({
           status: "cancelled",
           revision: 2,
@@ -2823,7 +2823,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
         expect((yield* f.sessions.inbox(f.root.id)).filter((item) => item.type === "synthetic")).toEqual([])
         expect((yield* f.llm.requests()).length).toBe(2)
         const target = steps[1]
-        if (!target) yield* Effect.die(new Error("Missing cancelled retry target"))
+        if (!target) return yield* Effect.die(new Error("Missing cancelled retry target"))
         yield* f.llm.push(TestLLM.text("Recovered frozen B body", "retry-B"))
         const retryInput = {
           description: "Retry the frozen B step",
@@ -2845,7 +2845,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
         expect(retryText).toContain("Recovered frozen B body")
         expect(retryText).toContain('"id":"new-retry-binding"')
         const next = yield* f.workflows.getBySession(f.root.id)
-        if (!next || next.id === run.id) yield* Effect.die(new Error("Missing new retry lineage"))
+        if (!next || next.id === run.id) return yield* Effect.die(new Error("Missing new retry lineage"))
         const inherited = yield* f.workflows.admission(f.root.id, next.id)
         expect(inherited.taskBinding?.parentTaskID).not.toBe(binding.parentTaskID)
         expect(inherited.taskBinding?.source).toEqual({
@@ -2860,7 +2860,7 @@ for (const coordinator of ["meta", "work-orchestrator"] as const) {
           status: "completed",
         })
         const retryChildID = nextSteps[1]?.childSessionId
-        if (!retryChildID) yield* Effect.die(new Error("Missing retried frozen Work child"))
+        if (!retryChildID) return yield* Effect.die(new Error("Missing retried frozen Work child"))
         const retryChild = yield* f.sessions.get(Session.ID.make(retryChildID))
         expect(retryChild).toMatchObject({ parentID: f.root.id, mode: "work" })
         expect(retryChild.permissions).toEqual((yield* f.sessions.get(f.root.id)).permissions)
@@ -3294,6 +3294,7 @@ describe("TaskTool persistent delegation", () => {
       const seed = yield* setup()
       yield* seed.llm.push(TestLLM.text("initial result", "initial"))
       const first = result((yield* seed.execute()).output)
+      yield* seed.sessions.wait(first.sessionID)
       const state = yield* seed.delegations.foldState(first.delegationID)
       const tasks = yield* seed.tasks.get(seed.parent.id)
       const history = yield* seed.sessions.context(first.sessionID)
@@ -3325,6 +3326,7 @@ describe("TaskTool persistent delegation", () => {
       )
       const first = result((yield* seed.execute({ prompt: "Original retry task" })).output)
       expect(first.status).toBe("failed")
+      yield* seed.sessions.wait(first.sessionID)
       const before = yield* seed.delegations.foldState(first.delegationID)
       expect(before?.participants.get(first.participantID)?.phase).toBe("failed")
       expect(before?.turns.size).toBe(1)
