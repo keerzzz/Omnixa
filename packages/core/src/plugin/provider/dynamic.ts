@@ -15,8 +15,10 @@ export const DynamicProviderPlugin = define({
 
         const packageName = yield* packageFor(evt.model, evt.package)
         const factory = yield* loadSDKFactory(npm, packageName)
-        if (typeof factory !== "function")
-          return yield* Effect.die(new Error(`Package ${packageName} provider factory export is not callable`))
+        if (typeof factory !== "function") {
+          yield* Effect.die(new Error(`Package ${packageName} provider factory export is not callable`))
+          return
+        }
 
         evt.sdk = factory(evt.options)
       }),

@@ -64,13 +64,26 @@ export const makeLocalDriver = (spawner: ChildProcessSpawner["Service"]): Driver
             () => Effect.succeed(to),
           ),
         )
-        yield* attempt(from, () => fs.rename(from, destination))
+        yield* attempt(from, () => rename(from, destination))
       }),
     mkdir: (value) => attempt(value, () => fs.mkdir(value, { recursive: true }).then(() => undefined)),
   }
 
   return { spawner, overrides }
 }
+
+// NTFS directory watchers and concurrent readers briefly block atomic replacement on Windows.
+const rename = (from: string, to: string, retries = process.platform === "win32" ? 10 : 0): Promise<void> =>
+  fs.rename(from, to).catch((cause) => {
+    if (retries === 0 || !isTransientLock(cause)) throw cause
+    return new Promise<void>((resolve) => setTimeout(resolve, 25)).then(() => rename(from, to, retries - 1))
+  })
+
+const isTransientLock = (cause: unknown) =>
+  cause !== null &&
+  typeof cause === "object" &&
+  "code" in cause &&
+  (cause.code === "EBUSY" || cause.code === "EPERM" || cause.code === "EACCES")
 
 const stat = (value: string, follow: boolean) =>
   attempt(value, () => (follow ? fs.stat(value) : fs.lstat(value)), true).pipe(
