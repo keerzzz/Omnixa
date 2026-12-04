@@ -54,8 +54,11 @@ export function pluralKey(key: UiI18nPluralKey, category: UiPluralCategory) {
   return `${key}.${category}` as UiI18nPluralLookupKey
 }
 
+const isChineseLocale = (locale: string) => locale.toLowerCase().split("-")[0] === "zh"
+
 export function localizedListSeparator(locale: string, index: number, count: number) {
   if (index <= 0 || index >= count) return ""
+  if (isChineseLocale(locale)) return "、"
 
   const parts = new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).formatToParts(
     Array.from({ length: count }, (_, item) => String(item)),
@@ -89,11 +92,13 @@ export function createUiI18n(source: UiI18nSource): UiI18n {
     ...source,
     tDynamic: (key, value, params) =>
       source.locale().toLowerCase().split("-")[0] === "en" ? resolveTemplate(value, params) : source.t(key, params),
-    // English tool labels intentionally use comma-only lists; the animated count labels use the same punctuation.
-    list: (items) =>
-      source.locale().toLowerCase().split("-")[0] === "en"
-        ? items.join(", ")
-        : new Intl.ListFormat(source.locale(), { style: "long", type: "conjunction" }).format(items),
+    // English tool labels intentionally use comma-only lists; Chinese uses ideographic enumeration commas.
+    list: (items) => {
+      const current = source.locale()
+      if (current.toLowerCase().split("-")[0] === "en") return items.join(", ")
+      if (isChineseLocale(current)) return items.join("、")
+      return new Intl.ListFormat(current, { style: "long", type: "conjunction" }).format(items)
+    },
     listSeparator: (index, count) =>
       source.locale().toLowerCase().split("-")[0] === "en"
         ? index > 0 && index < count

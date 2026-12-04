@@ -35,7 +35,7 @@ story(
       const scheduleCalls: Array<{ clientIntentID: string; content: string; dueAt: number; timezone: string }> = []
       let deferredKbResolve: (() => void) | undefined
 
-      const makeSession = (sessionID: string, attempt = 1) => ({
+      const makeSession = (sessionID: string, attempt = 1, mode: string = "assistant") => ({
         key: `local\n${sessionID}`,
         id: sessionID,
         tab: `tab:${sessionID}`,
@@ -52,7 +52,7 @@ story(
           attempt,
           data: {
             session: {
-              get: () => ({ id: sessionID, mode: "assistant" }),
+              get: () => ({ id: sessionID, mode }),
               status: () => "idle",
             },
           },
@@ -123,14 +123,15 @@ story(
       if (!slotContainer) throw new Error("Response actions fixture was not mounted")
       await waitStep("2 buttons", () => slotContainer.querySelectorAll("button").length >= 2)
       const labelsWhenReminderDisabled = Array.from(slotContainer.querySelectorAll("button")).map(
-        (b) => b.textContent?.trim() ?? "",
+        (b) => b.getAttribute("aria-label") ?? "",
+      )
+      const pureIconButtons = Array.from(slotContainer.querySelectorAll("button")).every(
+        (b) => (b.textContent?.trim() ?? "") === "",
       )
 
       // 2. Preview + Cancel on KB produces zero writes.
-      const kbBtn = Array.from(slotContainer.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Knowledge"),
-      )
-      kbBtn?.click()
+      const kbBtn = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="kb"]')
+      kbBtn()?.click()
       await waitStep("kb dialog open", () => document.querySelector('[data-assistant-action-dialog="kb"]') !== null)
       const cancelKb = document.querySelector<HTMLButtonElement>('[data-assistant-action-cancel="kb"]')
       cancelKb?.click()
@@ -141,7 +142,7 @@ story(
       const writesAfterCancel = kbCalls.length + memoryCalls.length + scheduleCalls.length
 
       // 3. Confirm KB + Memory while reminder is disabled.
-      kbBtn?.click()
+      kbBtn()?.click()
       await waitStep(
         "kb dialog confirm open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
@@ -152,8 +153,8 @@ story(
         () => kbCalls.length === 1 && document.querySelector('[data-assistant-action-dialog="kb"]') === null,
       )
 
-      const memBtn = Array.from(slotContainer.querySelectorAll("button")).find((b) => b.textContent?.includes("Memory"))
-      memBtn?.click()
+      const memBtn = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="memory"]')
+      memBtn()?.click()
       await waitStep(
         "mem dialog open",
         () => document.querySelector('[data-assistant-action-confirm="memory"]') !== null,
@@ -167,8 +168,7 @@ story(
       // The first success and a new confirmation are separate, even for the same content and time.
       host.disable([])
       await waitStep("reminder active", () => host.status("assistant-reminder") === "active")
-      const reminder = () =>
-        Array.from(slotContainer.querySelectorAll("button")).find((b) => b.textContent?.includes("Reminder"))
+      const reminder = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="reminder"]')
       await waitStep("reminder action", () => Boolean(reminder()))
       const modal = () => document.querySelector<HTMLElement>('[data-assistant-action-dialog="reminder"]')
       const confirm = () => modal()?.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="reminder"]')
@@ -202,7 +202,7 @@ story(
 
       // 5. Late reply after switching session does not mark session B's status.
       deferredKbResolve = () => {}
-      kbBtn?.click()
+      kbBtn()?.click()
       await waitStep(
         "late kb dialog open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
@@ -213,21 +213,31 @@ story(
       await new Promise((r) => setTimeout(r, 20))
       const staleBannerInSessionB = slotContainer.querySelector('[data-assistant-action-saved="kb"]') !== null
 
+      // 6. Non-assistant session modes render zero assistant action buttons.
+      setActiveSession(makeSession("ses_coding", 1, "coding"))
+      await waitStep("zero buttons in coding mode", () => slotContainer.querySelectorAll("button").length === 0)
+      const countInCodingMode = slotContainer.querySelectorAll("button").length
+
       host.unmount()
 
       return {
         hasAllThree,
         labelsWhenReminderDisabled,
+        pureIconButtons,
         writesAfterCancel,
         kbCount: kbCalls.length,
         memoryCount: memoryCalls.length,
         scheduleCalls,
         restored,
         staleBannerInSessionB,
+        countInCodingMode,
       }
     }, modules)
 
     expect(result.hasAllThree).toBe(true)
+    expect(result.pureIconButtons).toBe(true)
+    expect(result.labelsWhenReminderDisabled).toEqual(["Save to Knowledge", "Save to Memory"])
+    expect(result.countInCodingMode).toBe(0)
     expect(result.writesAfterCancel).toBe(0)
     expect(result.kbCount).toBe(2)
     expect(result.memoryCount).toBe(1)

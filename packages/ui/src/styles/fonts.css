@@ -1,0 +1,36 @@
+@font-face {
+  font-family: "Omnixa CJK";
+  src:
+    local("PingFang SC"), local("Microsoft YaHei"), local("Noto Sans CJK SC"), local("Noto Sans SC"),
+    local("Source Han Sans SC");
+  font-weight: 100 499;
+  font-style: normal;
+  ascent-override: 86.5%;
+  descent-override: 13.5%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Omnixa CJK";
+  src:
+    local("PingFang SC Medium"), local("Microsoft YaHei"), local("Noto Sans CJK SC Medium"),
+    local("Noto Sans SC Medium"), local("Source Han Sans SC Medium"), local("Noto Sans CJK SC"), local("Noto Sans SC"),
+    local("Source Han Sans SC");
+  font-weight: 500 599;
+  font-style: normal;
+  ascent-override: 86.5%;
+  descent-override: 13.5%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Omnixa CJK";
+  src:
+    local("PingFang SC Semibold"), local("PingFang SC Medium"), local("Microsoft YaHei Bold"),
+    local("Noto Sans CJK SC Bold"), local("Noto Sans SC Bold"), local("Source Han Sans SC Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  ascent-override: 86.5%;
+  descent-override: 13.5%;
+  line-gap-override: 0%;
+}

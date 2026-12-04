@@ -13,11 +13,10 @@ import { TimelineSeparator } from "../components/timeline-separator"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Icon } from "@omnixa/ui/icon"
-import { SessionProgressIndicatorV2 } from "../v2/components/session-progress-indicator-v2"
 import { Button } from "@omnixa/ui/button"
 import { TextReveal } from "@omnixa/ui/text-reveal"
 import { TextShimmer } from "@omnixa/ui/text-shimmer"
-import { BasicTool } from "../components/basic-tool"
+import { BasicTool, ToolRailIcon } from "../components/basic-tool"
 import { reasoningHeading } from "../timeline/projection"
 import { Card } from "@omnixa/ui/card"
 import type {
@@ -655,7 +654,7 @@ export function SessionCompactionMessage(props: { message: SessionMessageCompact
       <Show when={props.message.status === "running"}>
         <div role="status" class="py-2">
           <BasicTool
-            icon="archive"
+            icon="collapse"
             trigger={{ title: i18n.t("ui.messagePart.compaction.running") }}
             status="running"
             locked
@@ -836,7 +835,6 @@ export function AssistantReasoningContent(props: {
         status={props.streaming ? "running" : "completed"}
         compact
         hasContent
-        allowOpenWhilePending
         hideDetails={!props.content.text.trim()}
         open={open()}
         onOpenChange={(value) => {
@@ -847,15 +845,11 @@ export function AssistantReasoningContent(props: {
         trigger={
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
-              <span data-slot="tool-summary-icon" data-working={props.streaming ? "" : undefined} aria-hidden="true">
-                <Show when={props.streaming} fallback={<Icon name="brain" size="small" />}>
-                  <SessionProgressIndicatorV2 variant="agent" />
-                </Show>
-              </span>
+              <ToolRailIcon icon="brain" working={props.streaming} summary />
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer
                   text={i18n.t(props.streaming ? "ui.sessionTurn.status.thinking" : "ui.message.thought")}
-                  active={false}
+                  active={props.streaming}
                 />
               </span>
               <Show

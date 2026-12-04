@@ -1541,6 +1541,30 @@ leafIt.live("MP05 Meta Schedule tool creates a real reminder and changes the sav
       status: "paused",
       revision: rule.revision + 1,
     })
+    const normalized = yield* executeTool(registry, {
+      sessionID: f.root.id,
+      agent: Agent.ID.make("meta"),
+      messageID: toolIdentity.messageID,
+      call: {
+        type: "tool-call",
+        name: ScheduleTool.name,
+        id: "mp05-schedule-normalized-llm-input",
+        input: {
+          action: "create",
+          kind: "reminder",
+          content: "⏰ 2 分钟后检查出差方案",
+          dueAt: String(Date.now() + 120_000),
+          timezone: "Asia/Shanghai",
+          executionPolicy: { delivery: "queue", missed: "catch_up" },
+          recurrence: { cron: "0 0 1 1 *", enabled: "false" },
+          target: { policy: "existing", sessionID: f.root.id },
+        },
+      },
+    })
+    expect(normalized.status).toBe("completed")
+    const savedNormalized = Schema.decodeUnknownSync(ScheduleTool.Output)(normalized.output).data[0]
+    expect(savedNormalized?.recurrence).toBeUndefined()
+    expect(savedNormalized?.target).toBeUndefined()
     expect(yield* TestLLM.Test.use((llm) => llm.requests())).toEqual([])
   }),
 )

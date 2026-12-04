@@ -493,12 +493,27 @@ function MessageTimelineView(
         return message?.type === "compaction" && message.status === "running"
       }
 
-      // Used and read groups keep the fallback, so each new read does not swap Working out for its short call.
-      if (!Predicate.isTagged(row, "AssistantPart") || row.group.type === "context" || row.group.type === "read")
-        return false
+      if (!Predicate.isTagged(row, "AssistantPart")) return false
 
       return (row.group.type === "part" ? [row.group.ref] : row.group.refs).some((ref) => {
         const content = Timeline.resolveContent(messageByID().get(ref.messageID), ref.partID)
+
+        if (content?.type === "reasoning") {
+          return (
+            assistant?.id === ref.messageID &&
+            assistant.time.completed === undefined &&
+            !assistant.error &&
+            !assistant.retry &&
+            assistant.content.at(-1) === content &&
+            content.time?.completed === undefined
+          )
+        }
+
+        if (!content && ref.messageID === ref.partID) {
+          const message = messageByID().get(ref.messageID)
+
+          return (message?.type === "shell" || message?.type === "compaction") && message.status === "running"
+        }
 
         if (content?.type !== "tool") return false
 
@@ -536,7 +551,7 @@ function MessageTimelineView(
               <Show when={showWorking()}>
                 <div data-component="session-working" role="status" class="inline-flex min-h-6 items-center gap-2">
                   <SessionProgressIndicatorV2 variant="agent" />
-                  <TextShimmer text={language.t("session.timeline.working")} active={false} />
+                  <TextShimmer text={language.t("session.timeline.working")} active />
                 </div>
               </Show>
               <Show when={backgroundHintPresence.present()}>

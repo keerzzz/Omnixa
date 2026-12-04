@@ -2,31 +2,135 @@ export * as ScheduleTool from "./schedule.js"
 
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, SchemaGetter } from "effect"
+import { Agent } from "@omnixa/schema/agent"
+import { Location } from "@omnixa/schema/location"
+import { MetaAgent } from "@omnixa/schema/meta-agent"
+import { Model } from "@omnixa/schema/model"
+import { ProductMode } from "@omnixa/schema/product-mode"
 import { Schedule } from "@omnixa/schema/schedule"
+import { optional, PositiveInt } from "@omnixa/schema/schema"
+import { SessionID } from "@omnixa/schema/session-id"
+import { SessionTask } from "@omnixa/schema/session-task"
 import { MetaAgentService } from "../../meta-agent/service.js"
 import { Permission } from "../../permission.js"
 import { ScheduleService } from "../../session/schedule-service.js"
 import { serializedSelection } from "../../session/session.js"
 
 export const name = "schedule"
+
+const CoercedPositiveInt = Schema.Union([
+  PositiveInt,
+  Schema.String.check(Schema.isPattern(/^\d+$/)).pipe(
+    Schema.decodeTo(PositiveInt, {
+      decode: SchemaGetter.transform((value) => Number(value)),
+      encode: SchemaGetter.transform((value) => String(value)),
+    }),
+  ),
+])
+
+const CoercedBoolean = Schema.Union([
+  Schema.Boolean,
+  Schema.Literals(["true", "false"]).pipe(
+    Schema.decodeTo(Schema.Boolean, {
+      decode: SchemaGetter.transform((value) => value === "true"),
+      encode: SchemaGetter.transform((value): "true" | "false" => (value ? "true" : "false")),
+    }),
+  ),
+])
+
+const ToolRecurrence = Schema.Struct({
+  cron: Schema.String.annotate({ description: "5-field cron expression (e.g. '0 9 * * 1-5')." }),
+  timezone: optional(Schema.String).annotate({ description: "Optional IANA timezone override for the cron schedule." }),
+  enabled: CoercedBoolean.annotate({ description: "Whether recurring execution is active." }),
+})
+
+const ToolNewRootTemplate = Schema.Struct({
+  type: Schema.Literal("new_root"),
+  mode: ProductMode.ID,
+  location: optional(Location.Ref),
+  agent: optional(Agent.ID),
+  model: optional(Model.Selection),
+  executorPreference: optional(MetaAgent.ExecutorPreference),
+  title: optional(Schema.String),
+})
+
+const ToolTarget = Schema.Union([
+  Schema.Struct({
+    policy: Schema.Literal("existing"),
+    sessionID: SessionID,
+  }),
+  Schema.Struct({
+    policy: Schema.Literal("new_once"),
+    template: ToolNewRootTemplate,
+  }),
+  Schema.Struct({
+    policy: Schema.Literal("new"),
+    template: ToolNewRootTemplate,
+  }),
+  Schema.Struct({
+    policy: Schema.Literal("goal"),
+    goalID: Schema.String,
+    resumeAuthorization: optional(Schedule.GoalResumeAuthorization),
+  }),
+])
+
+type ToolTargetValue = typeof ToolTarget.Type
+
+function toPublicTarget(target: ToolTargetValue | undefined, currentSessionID: SessionID, kind?: Schedule.Kind) {
+  if (!target) return undefined
+  if (kind === "reminder" && target.policy === "existing" && target.sessionID === currentSessionID) return undefined
+  if (target.policy === "existing") return new Schedule.ExistingTarget(target)
+  if (target.policy === "goal") return new Schedule.GoalTarget(target)
+  const template = new SessionTask.OperationNewRootTarget(target.template)
+  if (target.policy === "new_once") return new Schedule.NewOnceTarget({ policy: "new_once", template })
+  return new Schedule.NewTarget({ policy: "new", template })
+}
+
 export const Input = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({
     action: Schema.Literal("create"),
-    kind: Schedule.Create.fields.kind,
-    content: Schedule.Create.fields.content,
-    dueAt: Schedule.Create.fields.dueAt,
-    recurrence: Schedule.Create.fields.recurrence,
-    timezone: Schedule.Create.fields.timezone,
-    target: Schedule.Create.fields.target,
+    kind: Schedule.Create.fields.kind.annotate({
+      description:
+        "'reminder' notifies this Session without running a model; 'prompt' dispatches work; 'goal' wakes a Goal.",
+    }),
+    content: Schedule.Create.fields.content.annotate({
+      description: "Reminder text or prompt content to deliver when due.",
+    }),
+    dueAt: optional(CoercedPositiveInt).annotate({
+      description:
+        "Absolute Unix timestamp in milliseconds (number, e.g. Date.now() + 120000). Required for one-shot rules.",
+    }),
+    recurrence: optional(ToolRecurrence).annotate({
+      description: "Omit completely for one-shot reminders or prompts. Provide only for recurring cron schedules.",
+    }),
+    timezone: Schedule.Create.fields.timezone.annotate({
+      description: "Named IANA timezone (e.g. 'Asia/Shanghai' or 'UTC').",
+    }),
+    target: optional(ToolTarget).annotate({
+      description:
+        "MUST be omitted when kind is 'reminder'. Required only when kind is 'prompt' ('existing' | 'new_once' | 'new') or 'goal' ('goal').",
+    }),
     executionPolicy: Schedule.Create.fields.executionPolicy,
+    clientIntentID: Schedule.Create.fields.clientIntentID,
   }),
-  Schema.Struct({ action: Schema.Literal("edit"), scheduleID: Schedule.ID, ...Schedule.Edit.fields }),
+  Schema.Struct({
+    action: Schema.Literal("edit"),
+    scheduleID: Schedule.ID,
+    expectedRevision: CoercedPositiveInt,
+    content: Schedule.Edit.fields.content,
+    dueAt: optional(CoercedPositiveInt),
+    recurrence: optional(Schema.NullOr(ToolRecurrence)),
+    timezone: Schedule.Edit.fields.timezone,
+    target: optional(ToolTarget),
+    executionPolicy: Schedule.Edit.fields.executionPolicy,
+    clientIntentID: Schedule.Edit.fields.clientIntentID,
+  }),
   Schema.Struct({
     action: Schema.Literals(["pause", "resume", "cancel"]),
     scheduleID: Schedule.ID,
-    ...Schedule.Mutation.fields,
+    expectedRevision: CoercedPositiveInt,
   }),
 ])
 export const Output = Schema.Struct({ data: Schema.Array(Schedule.Rule) })
@@ -45,7 +149,7 @@ export const Plugin = {
           input: Input,
           output: Output,
           description:
-            "Manage this Meta Session's one-shot or recurring schedules. Use reminder for a notification without model execution, prompt to queue work in an existing/new independent Session, or goal to wake a saved Goal. Choose an explicit timezone and target policy; new_once reuses its first Session, new creates one per occurrence. List to obtain the current revision before editing, pausing, resuming or cancelling. The server timer runs independently of open views.",
+            "Manage this Meta Session's one-shot or recurring schedules. For a one-shot reminder in this Session, set action='create', kind='reminder', content, dueAt (epoch milliseconds number), and timezone (IANA name), and omit recurrence and target completely. Use prompt (with target policy 'existing', 'new_once', or 'new') to queue work in an existing/new independent Session, or goal (with target policy 'goal') to wake a saved Goal. List first to obtain expectedRevision before editing, pausing, resuming, or cancelling. The server timer runs independently of open views.",
           execute: (input, context) =>
             Effect.gen(function* () {
               const capability = yield* metas.assertCoordination(context.sessionID, {
@@ -68,19 +172,46 @@ export const Plugin = {
                     tool: name,
                   })
                   if (input.action === "list") return yield* schedules.listRules(context.sessionID)
-                  if (input.action === "create")
+                  if (input.action === "create") {
+                    const recurrence =
+                      input.recurrence?.enabled === false && input.dueAt !== undefined ? undefined : input.recurrence
                     return [
                       yield* schedules.createRule(
-                        new Schedule.Create({ ...input, sessionID: context.sessionID }),
+                        new Schedule.Create({
+                          sessionID: context.sessionID,
+                          kind: input.kind,
+                          content: input.content,
+                          dueAt: input.dueAt,
+                          recurrence,
+                          timezone: input.timezone,
+                          target: toPublicTarget(input.target, context.sessionID, input.kind),
+                          executionPolicy: input.executionPolicy,
+                          clientIntentID: input.clientIntentID,
+                        }),
                         context.agent,
                         { messageID: context.messageID, id: context.id },
                       ),
                     ]
+                  }
                   const rule = yield* schedules.getRule(input.scheduleID)
                   if (rule?.sessionID !== context.sessionID)
                     return yield* new ToolFailure({ message: "Schedule does not belong to this Session" })
                   if (input.action === "edit")
-                    return [yield* schedules.editRule(input.scheduleID, new Schedule.Edit(input))]
+                    return [
+                      yield* schedules.editRule(
+                        input.scheduleID,
+                        new Schedule.Edit({
+                          expectedRevision: input.expectedRevision,
+                          content: input.content,
+                          dueAt: input.dueAt,
+                          recurrence: input.recurrence,
+                          timezone: input.timezone,
+                          target: toPublicTarget(input.target, context.sessionID, rule.kind),
+                          executionPolicy: input.executionPolicy,
+                          clientIntentID: input.clientIntentID,
+                        }),
+                      ),
+                    ]
                   if (input.action === "pause")
                     return [yield* schedules.pauseRule(input.scheduleID, input.expectedRevision)]
                   if (input.action === "cancel")

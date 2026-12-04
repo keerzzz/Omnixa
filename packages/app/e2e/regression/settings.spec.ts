@@ -2755,3 +2755,18 @@ for (const viewport of [
     }
   })
 }
+
+test("extension center on web honors persisted localStorage enable state", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "omnixa.web.gui-extensions.v1",
+      JSON.stringify([{ id: "assistant-kb", enabled: false }]),
+    )
+  })
+  const { settings } = await open(page)
+  await settings.getByRole("tab", { name: "Extension center", exact: true }).click()
+  const panel = settings.locator(".settings-content > .settings-panel:visible")
+  await expect(panel.getByRole("heading", { name: "Extension center", exact: true })).toBeVisible()
+  await expect(panel.locator(".settings-row").filter({ hasText: "assistant-kb" })).toContainText("Disabled")
+  await expect(panel.locator(".settings-row").filter({ hasText: "assistant-memory" })).toContainText("Active")
+})

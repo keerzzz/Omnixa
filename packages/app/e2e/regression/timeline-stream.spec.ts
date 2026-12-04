@@ -564,7 +564,7 @@ test.describe("Working", () => {
     await expect(working).toHaveRole("status")
     await expect(shimmer).toHaveAttribute("aria-label", "Working")
     await expect(working).toBeInViewport()
-    await expect(shimmer).toHaveAttribute("data-active", "false")
+    await expect(shimmer).toHaveAttribute("data-active", "true")
     await expect(shimmer).toHaveCSS("line-height", "16px")
     await expect(working.locator('[data-component="session-progress-indicator-v2"]')).toHaveAttribute(
       "data-variant",
@@ -615,6 +615,9 @@ test.describe("Working", () => {
     await timeline.send(partUpdated(toolPart("prt_after_thought", "read", "running", { filePath: "package.json" })))
     await expect(group).toBeVisible()
     await expect(group).toHaveAttribute("data-timeline-part-ids", `${assistantID}:reasoning:0,prt_after_thought`)
+    await expect(working).toHaveCount(0)
+
+    await timeline.send(partUpdated(toolPart("prt_after_thought", "read", "completed", { filePath: "package.json" })))
     await expect(working).toBeVisible()
   })
 
@@ -661,11 +664,13 @@ test.describe("Working", () => {
       await expect(page.locator('[data-component="collapsed-tool-group"]')).toHaveCount(0)
       await expect(working.locator('[data-component="text-shimmer"]')).toHaveAttribute("aria-label", "Working")
       await expect(working).toBeVisible()
-      await expect(working.locator('[data-component="text-shimmer"]')).toHaveAttribute("data-active", "false")
+      await expect(working.locator('[data-component="text-shimmer"]')).toHaveAttribute("data-active", "true")
     })
   }
 
-  test("keeps Working while a new read joins a standalone read group", async ({ page }) => {
+  test("hides Working while a new read runs in a standalone read group and restores it on completion", async ({
+    page,
+  }) => {
     const timeline = await setupTimeline(page, {
       messages: [
         userMessage(),
@@ -691,16 +696,15 @@ test.describe("Working", () => {
       "prt_read_one,prt_read_two,prt_read_three,prt_read_four",
     )
     await expect(shimmer).toHaveAttribute("data-active", "true")
-    await expect(working).toBeVisible()
+    await expect(working).toHaveCount(0)
 
     await timeline.send(partUpdated(toolPart("prt_read_four", "read", "running", { path: "src/four.ts" })))
     await expect(group.locator('[data-slot="basic-tool-tool-subtitle"]')).toHaveText(
       "one.ts, two.ts, three.ts, four.ts",
     )
-    await expect(working).toBeVisible()
+    await expect(working).toHaveCount(0)
 
     await timeline.send(partUpdated(toolPart("prt_read_four", "read", "completed", { path: "src/four.ts" })))
-    await expect(shimmer).toHaveAttribute("data-active", "true")
     await expect(working).toBeVisible()
   })
 
@@ -739,10 +743,10 @@ test.describe("Working", () => {
         .getByRole("button", { name: "Used 2 Shell", exact: true, includeHidden: true })
 
       await expect(trigger).toHaveAttribute("aria-expanded", "false")
-      await expect(working).toBeVisible()
+      await expect(working).toHaveCount(0)
       await trigger.click()
       await expect(trigger).toHaveAttribute("aria-expanded", "true")
-      await expect(working).toBeVisible()
+      await expect(working).toHaveCount(0)
     })
   }
 
@@ -822,7 +826,7 @@ test.describe("background shortcut", () => {
   })
 
   for (const name of ["read", "shell", "subagent"] as const) {
-    test(`keeps Working and the shortcut for a grouped running ${name}`, async ({ page }) => {
+    test(`keeps the shortcut and hides Working for a grouped running ${name}`, async ({ page }) => {
       await setupTimeline(page, {
         viewport: { width: name === "shell" ? 390 : 1400, height: 900 },
         settings: { timelineDetail: detailed },
@@ -850,7 +854,10 @@ test.describe("background shortcut", () => {
       const group = page.locator('[data-timeline-part-ids="prt_grouped_previous,prt_grouped_active"]')
       const trigger = group.locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-trigger"]')
       await expect(trigger).toHaveAttribute("aria-expanded", "false")
-      await expect(working).toBeInViewport()
+      await expect(working).toHaveCount(0)
+      await expect(
+        group.locator('[data-component="context-tool-group-trigger"] [data-component="session-progress-indicator-v2"]'),
+      ).toHaveAttribute("data-variant", "agent")
 
       if (name !== "read") {
         await expect(backgroundHint(page)).toBeInViewport()
@@ -860,14 +867,14 @@ test.describe("background shortcut", () => {
       await trigger.click()
       await expect(trigger).toHaveAttribute("aria-expanded", "true")
 
-      if (name === "subagent") await expect(group.getByText("Inspect the timeline", { exact: true })).toBeVisible()
-
+      const content = group.locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-content"]')
+      if (name === "subagent") await expect(content.getByText("Inspect the timeline", { exact: true })).toBeVisible()
       if (name !== "subagent")
-        await expect(group.locator('[data-component="text-shimmer"][data-active="true"]')).toBeVisible()
-      await expect(working).toBeVisible()
+        await expect(content.locator('[data-component="text-shimmer"][data-active="true"]')).toBeVisible()
+      await expect(working).toHaveCount(0)
       await trigger.click()
       await expect(trigger).toHaveAttribute("aria-expanded", "false")
-      await expect(working).toBeVisible()
+      await expect(working).toHaveCount(0)
 
       if (name !== "read") await expectBackgroundRequest(page)
     })
@@ -972,7 +979,7 @@ test.describe("background shortcut", () => {
       .locator('[data-timeline-part-ids="call_backgrounded,call_shell_backgrounded,call_blocking"]')
       .locator(':scope > [data-component="collapsible"] > [data-slot="collapsible-trigger"]')
 
-    await expect(used).toHaveText(/^Used\s*3\s*Agent, Shell$/)
+    await expect(used).toHaveAttribute("aria-label", "Used 3 Agent, Shell")
     await expect(used).toHaveAttribute("aria-expanded", "false")
     await page.getByRole("button", { name: "3 running", exact: true }).click()
     const list = page.getByRole("menu", { name: "3 running", exact: true })

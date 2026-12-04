@@ -70,7 +70,7 @@ story(
     const task = root.locator('[data-component="collapsible"].tool-collapsible')
     const trigger = task.getByRole("button", { name: "Running task src/index.ts", exact: true })
     await expect(progress).toHaveCount(2)
-    await expect(task.locator('[data-component="text-shimmer"]')).toHaveCount(0)
+    await expect(task.locator('[data-component="text-shimmer"][data-active="true"]')).toHaveCount(1)
     await trigger.focus()
     await page.keyboard.press("Enter")
     await expect(task.getByText("Task details: inspect the actual result before accepting completion.")).toBeVisible()
@@ -101,6 +101,7 @@ story(
     for (const status of ["waiting", "completed", "failed", "cancelled"]) {
       await root.getByRole("button", { name: status, exact: true }).click()
       await expect(progress).toHaveCount(0)
+      await expect(task.locator('[data-component="text-shimmer"]')).toHaveCount(0)
       await expect(root.getByRole("status")).toHaveText("Session " + status)
       expect((await task.locator('[data-slot="basic-tool-tool-title"]').boundingBox())?.x).toBe(titleX)
     }

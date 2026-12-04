@@ -261,7 +261,7 @@
     "name": "mcp",
     "reference": "Existing MCP protocol mark",
     "kind": "retained-repository-artwork",
-    "viewBox": "0 0 20 20"
+    "viewBox": "-3 -3 26 26"
   },
   {
     "name": "glasses",
@@ -920,6 +920,30 @@
   {
     "name": "fill-triangle-down",
     "reference": "Radix triangle-down (MIT)",
+    "kind": "adapted-preview",
+    "viewBox": "0 0 16 16"
+  },
+  {
+    "name": "skill",
+    "reference": "Lucide sparkles (ISC)",
+    "kind": "adapted-preview",
+    "viewBox": "0 0 16 16"
+  },
+  {
+    "name": "bookmark-plus",
+    "reference": "Lucide bookmark-plus (ISC)",
+    "kind": "adapted-preview",
+    "viewBox": "0 0 16 16"
+  },
+  {
+    "name": "memory-sparkle",
+    "reference": "Lucide notebook-text + sparkle (ISC)",
+    "kind": "adapted-preview",
+    "viewBox": "0 0 16 16"
+  },
+  {
+    "name": "bell-plus",
+    "reference": "Lucide bell-plus (ISC)",
     "kind": "adapted-preview",
     "viewBox": "0 0 16 16"
   }
