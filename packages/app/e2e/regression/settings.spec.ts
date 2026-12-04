@@ -2767,6 +2767,10 @@ test("extension center on web honors persisted localStorage enable state", async
   await settings.getByRole("tab", { name: "Extension center", exact: true }).click()
   const panel = settings.locator(".settings-content > .settings-panel:visible")
   await expect(panel.getByRole("heading", { name: "Extension center", exact: true })).toBeVisible()
-  await expect(panel.locator(".settings-row").filter({ hasText: "assistant-kb" })).toContainText("Disabled")
-  await expect(panel.locator(".settings-row").filter({ hasText: "assistant-memory" })).toContainText("Active")
+  await expect(panel.locator('[data-component="settings-row"]').filter({ hasText: "assistant-kb" })).toContainText(
+    "Disabled",
+  )
+  await expect(panel.locator('[data-component="settings-row"]').filter({ hasText: "assistant-memory" })).toContainText(
+    "Active",
+  )
 })

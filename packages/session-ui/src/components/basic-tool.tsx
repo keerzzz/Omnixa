@@ -245,6 +245,8 @@ export function BasicTool(props: BasicToolProps) {
   const allowOpen = () => props.allowOpenWhilePending ?? true
 
   const handleOpenChange = (value: boolean) => {
+    if (value && (!hasChildren() || props.hideDetails)) return
+
     if (pending() && !allowOpen()) return
 
     if (props.locked && !value) return

@@ -17,6 +17,7 @@ import { Button } from "@omnixa/ui/button"
 import { TextReveal } from "@omnixa/ui/text-reveal"
 import { TextShimmer } from "@omnixa/ui/text-shimmer"
 import { BasicTool, ToolRailIcon } from "../components/basic-tool"
+import { SessionProgressIndicatorV2 } from "../v2/components/session-progress-indicator-v2"
 import { reasoningHeading } from "../timeline/projection"
 import { Card } from "@omnixa/ui/card"
 import type {
@@ -655,7 +656,16 @@ export function SessionCompactionMessage(props: { message: SessionMessageCompact
         <div role="status" class="py-2">
           <BasicTool
             icon="collapse"
-            trigger={{ title: i18n.t("ui.messagePart.compaction.running") }}
+            trigger={
+              <div data-slot="basic-tool-tool-info-structured">
+                <div data-slot="basic-tool-tool-info-main">
+                  <span data-slot="basic-tool-tool-icon" aria-hidden="true">
+                    <SessionProgressIndicatorV2 />
+                  </span>
+                  <span data-slot="basic-tool-tool-title">{i18n.t("ui.messagePart.compaction.running")}</span>
+                </div>
+              </div>
+            }
             status="running"
             locked
             hideDetails
