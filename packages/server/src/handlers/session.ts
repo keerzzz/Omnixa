@@ -436,6 +436,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               Effect.catchTag("SessionComposition.DependencyMissingError", invalidComposition),
               Effect.catchTag("SessionComposition.AgentDelegationForbiddenError", invalidComposition),
               Effect.catchTag(
+                "Composition.ResolveError",
+                (error) => new InvalidRequestError({ message: error.message, kind: error.code }),
+              ),
+              Effect.catchTag(
                 "AgentNotAllowedError",
                 (error) =>
                   new InvalidRequestError({ message: error.message, field: "agent", kind: "agent_mode_unavailable" }),

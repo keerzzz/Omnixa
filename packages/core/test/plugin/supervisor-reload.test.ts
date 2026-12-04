@@ -398,8 +398,20 @@ describe("PluginSupervisor reload", () => {
       yield* Effect.gen(function* () {
         const plugins = yield* Plugin.Service
         const commands = yield* Command.Service
-        yield* TestClock.adjust("100 millis")
-        yield* plugins.awaitActivation
+        const awaitSettled = Effect.gen(function* () {
+          const status = { settled: false }
+          const awaiting = yield* plugins.awaitActivation.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                status.settled = true
+              }),
+            ),
+            Effect.forkScoped,
+          )
+          yield* advance(() => status.settled)
+          yield* Fiber.join(awaiting)
+        })
+        yield* awaitSettled
         expect(yield* commands.get("greet-pkg")).toBeDefined()
         expect(npm.peak).toBe(1)
 
@@ -417,8 +429,7 @@ describe("PluginSupervisor reload", () => {
         const peak = npm.peak
         yield* Deferred.succeed(gate, undefined)
         npm.gate = undefined
-        yield* TestClock.adjust("100 millis")
-        yield* plugins.awaitActivation
+        yield* awaitSettled
 
         expect(peak).toBe(1)
       }).pipe(
