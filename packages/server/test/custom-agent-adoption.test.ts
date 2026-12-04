@@ -7,6 +7,7 @@ import { ModelGroup } from "@omnixa/core/model-group"
 import { Provider } from "@omnixa/core/provider"
 import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Session } from "@omnixa/core/session"
+import { SessionComposition } from "@omnixa/core/session/composition"
 import { Tool } from "@omnixa/core/tool"
 import {
   SessionCompositionSnapshotTable,
@@ -384,9 +385,11 @@ it.live("rejects an executor model preference added after a Meta composition was
       expect(matching.response.status).toBe(200)
       const created = Schema.decodeUnknownSync(Composition.StartResponse)(matching.json)
       expect(created.session.executorPreference).toEqual({ agent: asset.id })
+      if (created.snapshot.version !== 2) throw new Error("Expected a V2 execution snapshot")
       const savedExecutor = created.snapshot.data.executors?.find((item) => item.info.id === asset.id)
       if (!savedExecutor) throw new Error("Expected the confirmed executor")
       const binding = yield* Session.resolveExecutor(created.session, savedExecutor.info).pipe(
+        Effect.provideService(SessionComposition.Service, test.compositions),
         Effect.provideContext(test.local),
       )
       expect(binding).toMatchObject({ agent: asset.id, model, source: "agent" })
@@ -769,7 +772,7 @@ it.live("checks the final persisted group behavior instead of the pre-override s
       const created = Schema.decodeUnknownSync(Composition.StartResponse)(matching.json)
       if (created.snapshot.version !== 2) throw new Error("Expected a V2 execution snapshot")
       expect(created.snapshot.data.groupBehavior?.groupID).toBe(selectedModel.groupID)
-      expect(CompositionDigest.computeExecutionDigest(created.snapshot.data)).toBe(selectedPlan.executionDigest)
+      expect(selectedPlan.executionDigest).toBe(CompositionDigest.computeExecutionDigest(created.snapshot.data))
     }),
   ),
 )
@@ -830,7 +833,7 @@ it.live("checks the ordinary root model including provider and variant against t
         const created = Schema.decodeUnknownSync(Composition.StartResponse)(matching.json)
         expect(created.session.model).toMatchObject(replacement)
         if (created.snapshot.version !== 2) throw new Error("Expected a V2 execution snapshot")
-        expect(CompositionDigest.computeExecutionDigest(created.snapshot.data)).toBe(reviewed.executionDigest)
+        expect(reviewed.executionDigest).toBe(CompositionDigest.computeExecutionDigest(created.snapshot.data))
       }
       const unselectedInput = new Composition.TemporaryInput({ ...composition, model: undefined })
       const omittedWithDefault = yield* planOf(test, unselectedInput)
@@ -873,8 +876,8 @@ it.live("checks the ordinary root model including provider and variant against t
       const createdFromDefault = Schema.decodeUnknownSync(Composition.StartResponse)(matchingFrozenDefault.json)
       if (createdFromDefault.snapshot.version !== 2) throw new Error("Expected a V2 execution snapshot")
       expect(createdFromDefault.snapshot.data.orchestrator?.model).toMatchObject(model)
-      expect(CompositionDigest.computeExecutionDigest(createdFromDefault.snapshot.data)).toBe(
-        omittedWithDefault.executionDigest,
+      expect(omittedWithDefault.executionDigest).toBe(
+        CompositionDigest.computeExecutionDigest(createdFromDefault.snapshot.data),
       )
       yield* models.transform((editor) => editor.default.set(model.providerID, model.id))
 

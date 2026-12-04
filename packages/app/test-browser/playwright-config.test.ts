@@ -36,6 +36,7 @@ test.each([
     expect(config.webServer.reuseExistingServer).toBe(!built)
     expect(config.webServer.env).toEqual({
       VITE_OMNIXA_TEST_FIXTURES: "1",
+      VITE_P2A_PILOT: "1",
       VITE_OMNIXA_SERVER_HOST: built ? "127.0.0.1" : "127.0.0.2",
       VITE_OMNIXA_SERVER_PORT: built ? "4321" : "4322",
     })

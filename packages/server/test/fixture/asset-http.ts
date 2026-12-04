@@ -13,6 +13,7 @@ import { LocationServiceMap } from "@omnixa/core/location-services"
 import { Model } from "@omnixa/core/model"
 import { Plugin } from "@omnixa/core/plugin"
 import { SessionShareV2 } from "@omnixa/core/session/share-v2"
+import { SessionComposition } from "@omnixa/core/session/composition"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { Session } from "@omnixa/core/session"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
@@ -168,6 +169,7 @@ export const setup = Effect.fnUntraced(function* (input: {
     request,
     global: Context.get(context, Global.Service),
     sessions: Context.get(context, Session.Service),
+    compositions: Context.get(context, SessionComposition.Service),
     inbox: Context.get(context, SessionInbox.Service),
     share: Context.get(context, SessionShareV2.Service),
     bus: Context.get(context, Bus.Service),
