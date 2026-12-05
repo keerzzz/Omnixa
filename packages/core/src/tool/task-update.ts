@@ -3,8 +3,7 @@ export * as TaskUpdateTool from "./task-update.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
-// Alias required: SessionTask (domain service) collides with SessionTask (schema).
-import { SessionTask as SessionTaskSchema } from "@omnixa/schema/session-task"
+import { TaskPriority, TaskStatus } from "@omnixa/schema/session-task"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
@@ -16,8 +15,8 @@ const description =
 export const Input = Schema.Struct({
   id: Schema.String.annotate({ description: "The task id to update." }),
   content: Schema.optional(Schema.String).annotate({ description: "New content for the task." }),
-  priority: Schema.optional(SessionTaskSchema.TaskPriority).annotate({ description: "New priority." }),
-  status: Schema.optional(SessionTaskSchema.TaskStatus).annotate({
+  priority: Schema.optional(TaskPriority).annotate({ description: "New priority." }),
+  status: Schema.optional(TaskStatus).annotate({
     description:
       "New status. Provide this to complete/reopen/start a task instead of rewriting the full list. When combined with content/priority, both update atomically.",
   }),

@@ -3,7 +3,7 @@ export * as ProposeMemoryTool from "./propose-memory.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
-import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
+import { SensitivityLevel, Source, TrustLevel } from "@omnixa/schema/personal-memory"
 import { Permission } from "../permission.js"
 import { PersonalMemory } from "../session/personal-memory.js"
 
@@ -29,9 +29,9 @@ Input:
 
 export const Input = Schema.Struct({
   content: Schema.String,
-  source: PersonalMemorySchema.Source,
-  trustLevel: PersonalMemorySchema.TrustLevel,
-  sensitivityLevel: PersonalMemorySchema.SensitivityLevel,
+  source: Source,
+  trustLevel: TrustLevel,
+  sensitivityLevel: SensitivityLevel,
 })
 
 const Output = Schema.Struct({

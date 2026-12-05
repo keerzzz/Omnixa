@@ -1,6 +1,6 @@
 import { Model } from "@omnixa/schema/model"
 // The existing protocol group export already owns the name ModelGroup.
-import { ModelGroup as ModelGroupSchema } from "@omnixa/schema/model-group"
+import { Read, RemoveInput, RemoveResult, SaveInput, SaveResult } from "@omnixa/schema/model-group"
 import { Location } from "@omnixa/schema/location"
 import { optional } from "@omnixa/schema/schema"
 import { Schema } from "effect"
@@ -12,15 +12,15 @@ export const ModelGroup = HttpApiGroup.make("server.model")
   .add(
     HttpApiEndpoint.get("model.group.definition.get", "/api/model/group", {
       query: LocationQuery.mapFields((fields) => ({ ...fields, groupID: Model.GroupID.pipe(optional) })),
-      success: Location.response(ModelGroupSchema.Read),
+      success: Location.response(Read),
       error: ServiceUnavailableError,
     }).annotateMerge(locationQueryOpenApi),
   )
   .add(
     HttpApiEndpoint.post("model.group.definition.save", "/api/model/group", {
       query: LocationQuery,
-      payload: ModelGroupSchema.SaveInput,
-      success: Location.response(ModelGroupSchema.SaveResult),
+      payload: SaveInput,
+      success: Location.response(SaveResult),
       error: [InvalidRequestError, ServiceUnavailableError],
     })
       .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error", errors: "all" })
@@ -29,8 +29,8 @@ export const ModelGroup = HttpApiGroup.make("server.model")
   .add(
     HttpApiEndpoint.delete("model.group.definition.remove", "/api/model/group", {
       query: LocationQuery,
-      payload: ModelGroupSchema.RemoveInput,
-      success: Location.response(ModelGroupSchema.RemoveResult),
+      payload: RemoveInput,
+      success: Location.response(RemoveResult),
       error: [InvalidRequestError, ServiceUnavailableError],
     })
       .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error", errors: "all" })

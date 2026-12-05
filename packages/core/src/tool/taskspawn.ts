@@ -3,7 +3,7 @@ export * as TaskSpawnTool from "./taskspawn.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
-import { SessionTask as SessionTaskSchema } from "@omnixa/schema/session-task"
+import { TaskPriority } from "@omnixa/schema/session-task"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
@@ -19,7 +19,7 @@ export const Input = Schema.Struct({
         description:
           "Content of the derived task. This milestone only RECORDS the task for the Agent Hub — it does not spawn an agent or execute the prompt. To trigger execution, attach a schedule (task_schedule or PATCH with scheduledAt/recurrence).",
       }),
-      priority: Schema.optional(SessionTaskSchema.TaskPriority),
+      priority: Schema.optional(TaskPriority),
       dependsOn: Schema.optional(Schema.Array(Schema.String)).annotate({
         description: "Predecessor task ids; this task waits until they complete.",
       }),

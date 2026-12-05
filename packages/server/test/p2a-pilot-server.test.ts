@@ -133,7 +133,7 @@ it.live("binds an explicit project directory and keeps it on the new Session", (
       const call: Call = async (route, init) => {
         const response = await fetch(`${pilot.baseUrl}${route}`, {
           ...init,
-          headers: { ...auth, "content-type": "application/json", ...(init?.headers ?? {}) },
+          headers: { ...auth, "content-type": "application/json", ...init?.headers },
         })
 
         return { status: response.status, body: await response.text() }
@@ -164,7 +164,7 @@ it.live("adopts the saved Profile over loopback and the new Session reads the sy
       const call = async (route: string, init?: RequestInit) => {
         const response = await fetch(`${pilot.baseUrl}${route}`, {
           ...init,
-          headers: { ...auth, "content-type": "application/json", ...(init?.headers ?? {}) },
+          headers: { ...auth, "content-type": "application/json", ...init?.headers },
         })
 
         return { status: response.status, body: await response.text() }

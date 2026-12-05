@@ -213,7 +213,7 @@ function createLayer(input: () => KeymapLayer) {
       enabled: enabled() ? options.enabled : false,
       ...(mode === "global" ? {} : { mode: mode ?? MODE.base }),
       commands: grouped.named.map((command) => {
-        const { id, description, group, palette, bind, run, ...definition } = command
+        const { id, description, group, palette, bind: _bind, run, ...definition } = command
         return {
           ...definition,
           name: id,

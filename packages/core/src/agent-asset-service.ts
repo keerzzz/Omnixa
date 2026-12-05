@@ -2,7 +2,7 @@ export * as AgentAssetService from "./agent-asset-service"
 
 import path from "path"
 import { Context, Effect, Layer, Option, Schema } from "effect"
-import { AgentAsset as SchemaAgentAsset } from "@omnixa/schema/agent-asset"
+import type { AgentAsset as SchemaAgentAsset } from "@omnixa/schema/agent-asset"
 import { AgentAsset } from "./agent-asset"
 import { FileMutation } from "./file-mutation"
 import { AgentAssetPath } from "./agent-asset/path"

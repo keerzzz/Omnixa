@@ -158,7 +158,7 @@ function trackedSample(dir: string, count: number) {
     })
 }
 
-const repeat = <A, E, R>(count: number, effect: (index: number) => Effect.Effect<Sample, E, R>) =>
+const repeat = <E, R>(count: number, effect: (index: number) => Effect.Effect<Sample, E, R>) =>
   Effect.forEach(
     Array.from({ length: count }, (_, index) => index),
     effect,

@@ -8,7 +8,7 @@ for (const scenario of ["complete", "partial", "chained", "multi", "direct"]) {
     expect(await page.evaluate(() => document.fonts.check('13px "Inter"'))).toBe(true)
 
     const shape = await page.evaluate(() => {
-      const { grouping, ...shape } = window.patchBenchmark
+      const { grouping: _grouping, ...shape } = window.patchBenchmark
       performance.clearMarks()
 
       return shape

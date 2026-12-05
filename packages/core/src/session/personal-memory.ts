@@ -2,7 +2,7 @@ export * as PersonalMemory from "./personal-memory"
 
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm"
 import { Context, Data, Effect, Layer } from "effect"
-import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
+import { ID, Info, SensitivityLevel, Source, Status, TrustLevel } from "@omnixa/schema/personal-memory"
 import { PositiveInt } from "@omnixa/schema/schema"
 import { Database } from "../database/database"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -10,7 +10,7 @@ import { Bus } from "../bus"
 import { PersonalMemoryTable } from "./personal-memory.sql"
 
 export class RevisionConflictError extends Data.TaggedError("RevisionConflictError")<{
-  readonly id: PersonalMemorySchema.ID
+  readonly id: ID
   readonly expectedRevision: number
   readonly actualRevision: number
   readonly message: string
@@ -20,15 +20,15 @@ export class RevisionConflictError extends Data.TaggedError("RevisionConflictErr
 export const Event = {
   Proposed: Bus.ephemeral({
     type: "assistant_memory_proposed",
-    schema: { memoryID: PersonalMemorySchema.ID },
+    schema: { memoryID: ID },
   }),
   Confirmed: Bus.ephemeral({
     type: "assistant_memory_confirmed",
-    schema: { memoryID: PersonalMemorySchema.ID },
+    schema: { memoryID: ID },
   }),
   Rejected: Bus.ephemeral({
     type: "assistant_memory_rejected",
-    schema: { memoryID: PersonalMemorySchema.ID },
+    schema: { memoryID: ID },
   }),
 }
 
@@ -39,8 +39,8 @@ export const Event = {
  * terminal statuses, not row removals).
  */
 
-const toInfo = (row: typeof PersonalMemoryTable.$inferSelect): PersonalMemorySchema.Info =>
-  new PersonalMemorySchema.Info({
+const toInfo = (row: typeof PersonalMemoryTable.$inferSelect): Info =>
+  new Info({
     id: row.id,
     content: row.content,
     source: row.source,
@@ -60,44 +60,44 @@ export interface Interface {
   /** AI proposal entry point. Returns the pending candidate for user review. */
   readonly propose: (input: {
     readonly content: string
-    readonly source: PersonalMemorySchema.Source
-    readonly trustLevel: PersonalMemorySchema.TrustLevel
-    readonly sensitivityLevel: PersonalMemorySchema.SensitivityLevel
+    readonly source: Source
+    readonly trustLevel: TrustLevel
+    readonly sensitivityLevel: SensitivityLevel
     readonly sourceSessionID?: string
     readonly sourceMessageID?: string
     readonly createdBy?: string
-  }) => Effect.Effect<PersonalMemorySchema.Info>
+  }) => Effect.Effect<Info>
   /** All entries, newest first (Memory Inspector). */
-  readonly list: () => Effect.Effect<ReadonlyArray<PersonalMemorySchema.Info>>
+  readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   /** Pending proposals awaiting user review. */
-  readonly listPending: () => Effect.Effect<ReadonlyArray<PersonalMemorySchema.Info>>
+  readonly listPending: () => Effect.Effect<ReadonlyArray<Info>>
   /** Confirmed entries only — the injectable set. */
-  readonly listConfirmed: () => Effect.Effect<ReadonlyArray<PersonalMemorySchema.Info>>
+  readonly listConfirmed: () => Effect.Effect<ReadonlyArray<Info>>
   /** Confirmed, low/medium-sensitivity entries whose current revision is approved. */
-  readonly listInjectable: () => Effect.Effect<ReadonlyArray<PersonalMemorySchema.Info>>
+  readonly listInjectable: () => Effect.Effect<ReadonlyArray<Info>>
   /** User confirmation: pending → confirmed (stamps confirmedAt). */
   readonly confirm: (
-    id: PersonalMemorySchema.ID,
+    id: ID,
     options?: { readonly expectedRevision?: number },
-  ) => Effect.Effect<PersonalMemorySchema.Info | undefined, RevisionConflictError>
+  ) => Effect.Effect<Info | undefined, RevisionConflictError>
   /** User rejection: pending → rejected (terminal). */
   readonly reject: (
-    id: PersonalMemorySchema.ID,
+    id: ID,
     options?: { readonly expectedRevision?: number },
-  ) => Effect.Effect<PersonalMemorySchema.Info | undefined, RevisionConflictError>
+  ) => Effect.Effect<Info | undefined, RevisionConflictError>
   /** User edit: content/trust/sensitivity on pending or confirmed entries. */
   readonly edit: (input: {
-    readonly id: PersonalMemorySchema.ID
+    readonly id: ID
     readonly content?: string
-    readonly trustLevel?: PersonalMemorySchema.TrustLevel
-    readonly sensitivityLevel?: PersonalMemorySchema.SensitivityLevel
+    readonly trustLevel?: TrustLevel
+    readonly sensitivityLevel?: SensitivityLevel
     readonly expectedRevision?: number
-  }) => Effect.Effect<PersonalMemorySchema.Info | undefined, RevisionConflictError>
+  }) => Effect.Effect<Info | undefined, RevisionConflictError>
   /** User deletion: status → deleted (audit keeps the row). */
   readonly remove: (
-    id: PersonalMemorySchema.ID,
+    id: ID,
     options?: { readonly expectedRevision?: number },
-  ) => Effect.Effect<PersonalMemorySchema.Info | undefined, RevisionConflictError>
+  ) => Effect.Effect<Info | undefined, RevisionConflictError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/PersonalMemory") {}
@@ -111,15 +111,15 @@ export const layer = Layer.effect(
     const propose = Effect.fn("PersonalMemory.propose")(
       (input: {
         readonly content: string
-        readonly source: PersonalMemorySchema.Source
-        readonly trustLevel: PersonalMemorySchema.TrustLevel
-        readonly sensitivityLevel: PersonalMemorySchema.SensitivityLevel
+        readonly source: Source
+        readonly trustLevel: TrustLevel
+        readonly sensitivityLevel: SensitivityLevel
         readonly sourceSessionID?: string
         readonly sourceMessageID?: string
         readonly createdBy?: string
       }) =>
         Effect.gen(function* () {
-          const id = PersonalMemorySchema.ID.create()
+          const id = ID.create()
           const now = Date.now()
           yield* db
             .insert(PersonalMemoryTable)
@@ -210,9 +210,9 @@ export const layer = Layer.effect(
     )
 
     const checkConflict = Effect.fn("PersonalMemory.checkConflict")(function* (
-      id: PersonalMemorySchema.ID,
+      id: ID,
       expectedRevision: number | undefined,
-      allowedStatuses: ReadonlyArray<PersonalMemorySchema.Status>,
+      allowedStatuses: ReadonlyArray<Status>,
     ) {
       if (expectedRevision === undefined) return undefined
       const current = yield* db
@@ -232,11 +232,7 @@ export const layer = Layer.effect(
     })
 
     const setStatus = Effect.fn("PersonalMemory.setStatus")(
-      (
-        id: PersonalMemorySchema.ID,
-        status: PersonalMemorySchema.Status,
-        options?: { readonly expectedRevision?: number },
-      ) =>
+      (id: ID, status: Status, options?: { readonly expectedRevision?: number }) =>
         Effect.gen(function* () {
           const row = yield* db
             .update(PersonalMemoryTable)
@@ -264,57 +260,55 @@ export const layer = Layer.effect(
         }),
     )
 
-    const confirm = Effect.fn("PersonalMemory.confirm")(
-      (id: PersonalMemorySchema.ID, options?: { readonly expectedRevision?: number }) =>
-        Effect.gen(function* () {
-          const now = Date.now()
-          const row = yield* db
-            .update(PersonalMemoryTable)
-            .set({
-              status: "confirmed",
-              confirmed_at: now,
-              approved_revision: sql`${PersonalMemoryTable.revision} + 1`,
-              revision: sql`${PersonalMemoryTable.revision} + 1`,
-              time_updated: now,
-            })
-            .where(
-              and(
-                eq(PersonalMemoryTable.id, id),
-                or(
-                  eq(PersonalMemoryTable.status, "pending"),
-                  and(
-                    eq(PersonalMemoryTable.status, "confirmed"),
-                    or(
-                      isNull(PersonalMemoryTable.approved_revision),
-                      ne(PersonalMemoryTable.approved_revision, PersonalMemoryTable.revision),
-                    ),
+    const confirm = Effect.fn("PersonalMemory.confirm")((id: ID, options?: { readonly expectedRevision?: number }) =>
+      Effect.gen(function* () {
+        const now = Date.now()
+        const row = yield* db
+          .update(PersonalMemoryTable)
+          .set({
+            status: "confirmed",
+            confirmed_at: now,
+            approved_revision: sql`${PersonalMemoryTable.revision} + 1`,
+            revision: sql`${PersonalMemoryTable.revision} + 1`,
+            time_updated: now,
+          })
+          .where(
+            and(
+              eq(PersonalMemoryTable.id, id),
+              or(
+                eq(PersonalMemoryTable.status, "pending"),
+                and(
+                  eq(PersonalMemoryTable.status, "confirmed"),
+                  or(
+                    isNull(PersonalMemoryTable.approved_revision),
+                    ne(PersonalMemoryTable.approved_revision, PersonalMemoryTable.revision),
                   ),
                 ),
-                ...(options?.expectedRevision !== undefined
-                  ? [eq(PersonalMemoryTable.revision, options.expectedRevision)]
-                  : []),
               ),
-            )
-            .returning()
-            .get()
-            .pipe(Effect.orDie)
-          if (!row) return yield* checkConflict(id, options?.expectedRevision, ["pending"])
-          yield* events.publish(Event.Confirmed, { memoryID: id })
-          return toInfo(row)
-        }),
+              ...(options?.expectedRevision !== undefined
+                ? [eq(PersonalMemoryTable.revision, options.expectedRevision)]
+                : []),
+            ),
+          )
+          .returning()
+          .get()
+          .pipe(Effect.orDie)
+        if (!row) return yield* checkConflict(id, options?.expectedRevision, ["pending"])
+        yield* events.publish(Event.Confirmed, { memoryID: id })
+        return toInfo(row)
+      }),
     )
 
-    const reject = Effect.fn("PersonalMemory.reject")(
-      (id: PersonalMemorySchema.ID, options?: { readonly expectedRevision?: number }) =>
-        setStatus(id, "rejected", options),
+    const reject = Effect.fn("PersonalMemory.reject")((id: ID, options?: { readonly expectedRevision?: number }) =>
+      setStatus(id, "rejected", options),
     )
 
     const edit = Effect.fn("PersonalMemory.edit")(
       (input: {
-        readonly id: PersonalMemorySchema.ID
+        readonly id: ID
         readonly content?: string
-        readonly trustLevel?: PersonalMemorySchema.TrustLevel
-        readonly sensitivityLevel?: PersonalMemorySchema.SensitivityLevel
+        readonly trustLevel?: TrustLevel
+        readonly sensitivityLevel?: SensitivityLevel
         readonly expectedRevision?: number
       }) =>
         Effect.gen(function* () {
@@ -350,31 +344,30 @@ export const layer = Layer.effect(
         }),
     )
 
-    const remove = Effect.fn("PersonalMemory.remove")(
-      (id: PersonalMemorySchema.ID, options?: { readonly expectedRevision?: number }) =>
-        Effect.gen(function* () {
-          const row = yield* db
-            .update(PersonalMemoryTable)
-            .set({
-              status: "deleted",
-              revision: sql`${PersonalMemoryTable.revision} + 1`,
-              time_updated: Date.now(),
-            })
-            .where(
-              and(
-                eq(PersonalMemoryTable.id, id),
-                eq(PersonalMemoryTable.status, "confirmed"),
-                ...(options?.expectedRevision !== undefined
-                  ? [eq(PersonalMemoryTable.revision, options.expectedRevision)]
-                  : []),
-              ),
-            )
-            .returning()
-            .get()
-            .pipe(Effect.orDie)
-          if (!row) return yield* checkConflict(id, options?.expectedRevision, ["confirmed"])
-          return toInfo(row)
-        }),
+    const remove = Effect.fn("PersonalMemory.remove")((id: ID, options?: { readonly expectedRevision?: number }) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .update(PersonalMemoryTable)
+          .set({
+            status: "deleted",
+            revision: sql`${PersonalMemoryTable.revision} + 1`,
+            time_updated: Date.now(),
+          })
+          .where(
+            and(
+              eq(PersonalMemoryTable.id, id),
+              eq(PersonalMemoryTable.status, "confirmed"),
+              ...(options?.expectedRevision !== undefined
+                ? [eq(PersonalMemoryTable.revision, options.expectedRevision)]
+                : []),
+            ),
+          )
+          .returning()
+          .get()
+          .pipe(Effect.orDie)
+        if (!row) return yield* checkConflict(id, options?.expectedRevision, ["confirmed"])
+        return toInfo(row)
+      }),
     )
 
     return Service.of({ propose, list, listPending, listConfirmed, listInjectable, confirm, reject, edit, remove })

@@ -4,7 +4,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Location } from "../location.js"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
-import type * as Scope from "effect/Scope"
+import type { Scope } from "effect"
 
 export const DEFAULT_TTL_MS = 300_000
 export const MAX_TTL_MS = 60 * 60 * 1000

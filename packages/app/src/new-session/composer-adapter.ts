@@ -236,7 +236,7 @@ export function createNewSessionComposerAdapter(props: {
       const created = data.session.create({
         id,
         mode,
-        ...(workPayload ?? {}),
+        ...workPayload,
         agent: effectiveAgent,
         executorPreference: selection.executorPreference,
         model: selectionModel,

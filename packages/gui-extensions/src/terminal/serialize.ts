@@ -411,7 +411,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
     )
   }
 
-  protected _nextCell(cell: IBufferCell, _oldCell: IBufferCell, row: number, col: number): void {
+  protected _nextCell(cell: IBufferCell, _oldCell: IBufferCell, row: number, _col: number): void {
     const isPlaceHolderCell = cell.getWidth() === 0
 
     if (isPlaceHolderCell) {

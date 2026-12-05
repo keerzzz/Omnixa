@@ -492,7 +492,7 @@ it.effect("tracks active operations and lastActivity across file overrides", () 
         spawner: memory.spawner,
         overrides: {
           ...memory.overrides,
-          read: (path) =>
+          read: () =>
             Deferred.succeed(started, undefined).pipe(
               Effect.andThen(Deferred.await(release)),
               Effect.as({

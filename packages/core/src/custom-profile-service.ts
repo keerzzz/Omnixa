@@ -2,7 +2,7 @@ export * as CustomProfileService from "./custom-profile-service"
 
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { AssetYaml } from "./util/asset-yaml"
-import { CustomProfile as SchemaCustomProfile } from "@omnixa/schema/custom-profile"
+import { DeleteResult, Profile, type Candidate } from "@omnixa/schema/custom-profile"
 import { CustomProfile } from "./custom-profile"
 import { FileMutation } from "./file-mutation"
 import { CustomProfilePath } from "./custom-profile/path"
@@ -95,7 +95,7 @@ export interface ProposeResult {
 }
 
 interface ApplyInput {
-  candidate: SchemaCustomProfile.Candidate
+  candidate: Candidate
   baseRevision: string | null
   overwrite: boolean
 }
@@ -125,11 +125,9 @@ type DeleteError =
   | FSUtil.Error
 
 export interface Interface {
-  readonly propose: (
-    candidate: SchemaCustomProfile.Candidate,
-  ) => Effect.Effect<ProposeResult, InvalidCandidateError | FSUtil.Error>
+  readonly propose: (candidate: Candidate) => Effect.Effect<ProposeResult, InvalidCandidateError | FSUtil.Error>
   readonly apply: (input: ApplyInput) => Effect.Effect<CustomProfile.Info, ApplyError>
-  readonly delete: (input: DeleteInput) => Effect.Effect<SchemaCustomProfile.DeleteResult, DeleteError>
+  readonly delete: (input: DeleteInput) => Effect.Effect<DeleteResult, DeleteError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/CustomProfileService") {}
@@ -144,7 +142,7 @@ export const locationLayer = Layer.effect(
 
     const locks = KeyedMutex.makeUnsafe<string>()
 
-    const propose = Effect.fn("CustomProfileService.propose")(function* (input: SchemaCustomProfile.Candidate) {
+    const propose = Effect.fn("CustomProfileService.propose")(function* (input: Candidate) {
       if (input.profile.name !== input.name) {
         return yield* new InvalidCandidateError({
           reason: `Candidate profile name '${input.profile.name}' does not match top-level candidate name '${input.name}'`,
@@ -262,7 +260,7 @@ export const locationLayer = Layer.effect(
               return yield* new OverwriteRequiredError({ relativePath })
             }
 
-            const yamlDoc = Schema.encodeSync(SchemaCustomProfile.Profile)(input.candidate.profile)
+            const yamlDoc = Schema.encodeSync(Profile)(input.candidate.profile)
             const content = AssetYaml.stringify(yamlDoc)
 
             yield* fileMutation
@@ -439,7 +437,7 @@ export const locationLayer = Layer.effect(
               return yield* new ConcurrentModificationError({ relativePath })
             }
 
-            return new SchemaCustomProfile.DeleteResult({
+            return new DeleteResult({
               relativePath,
               // M0 Profile schema has no ProfileRef kind. Asset references are
               // queried by CompositionResolver; deleting a Profile cannot

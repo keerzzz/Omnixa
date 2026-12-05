@@ -62,7 +62,7 @@ export class Obj {
   }
 
   /** ToPrimitive without consulting program-defined methods: only a Date answers a number hint differently. */
-  toPrimitive(hint: "default" | "number" | "string"): string | number {
+  toPrimitive(_hint: "default" | "number" | "string"): string | number {
     return this.toString()
   }
 
@@ -88,7 +88,7 @@ export class Obj {
   }
 
   /** The built-in iteration `for...of` and spread use, when this kind of object has one. */
-  iterator(builtins: Builtins): Iterator<Value, undefined> | undefined {
+  iterator(_builtins: Builtins): Iterator<Value, undefined> | undefined {
     return undefined
   }
 }

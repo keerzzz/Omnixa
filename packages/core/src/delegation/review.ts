@@ -8,9 +8,9 @@ import {
   type ReviewVerdict,
   type TurnStatus,
   type DeliveryStatus,
-  type Info as DelegationInfo,
   type RevisionDigest,
 } from "@omnixa/schema/delegation"
+import type { Info as DelegationInfo } from "@omnixa/schema/delegation"
 import type { ParticipantID, TurnID } from "@omnixa/schema/delegation-id"
 
 /**

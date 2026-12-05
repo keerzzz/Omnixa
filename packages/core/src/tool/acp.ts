@@ -1,7 +1,7 @@
 export * as AcpAdapter from "./acp.js"
 
 import { Duration, Effect } from "effect"
-import type * as Scope from "effect/Scope"
+import type { Scope } from "effect"
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
 import type {
   AcpClientConnectionValue,

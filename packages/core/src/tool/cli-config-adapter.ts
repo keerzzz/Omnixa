@@ -4,8 +4,8 @@ import { Effect } from "effect"
 import { ConfigCliAgent } from "../config/cli-agent"
 import { which } from "../util/which"
 import { DelegationParser } from "./delegation-parser"
-import { adapter as claudeCodeAdapter } from "./claude-code"
-import { adapter as codexAdapter } from "./codex"
+import { ClaudeCodeAdapter } from "./claude-code"
+import { CodexAdapter } from "./codex"
 import type { CliAdapterValue } from "./cli-adapter"
 
 const interpolate = (args: readonly string[], prompt: string, resumeId?: string) =>
@@ -27,9 +27,9 @@ export function fromConfig(name: string, info: ConfigCliAgent.Info): CliAdapterV
     parseOutput: (stdout, stderr) => {
       switch (info.output ?? "plain") {
         case "claude-jsonl":
-          return claudeCodeAdapter.parseOutput(stdout, stderr)
+          return ClaudeCodeAdapter.adapter.parseOutput(stdout, stderr)
         case "codex-jsonl":
-          return codexAdapter.parseOutput(stdout, stderr)
+          return CodexAdapter.adapter.parseOutput(stdout, stderr)
         case "plain":
         default:
           return DelegationParser.parseDelegationOutput(stdout, stderr)
@@ -38,9 +38,9 @@ export function fromConfig(name: string, info: ConfigCliAgent.Info): CliAdapterV
     parseResumeHint: (stdout) => {
       switch (info.output ?? "plain") {
         case "claude-jsonl":
-          return claudeCodeAdapter.parseResumeHint?.(stdout)
+          return ClaudeCodeAdapter.adapter.parseResumeHint?.(stdout)
         case "codex-jsonl":
-          return codexAdapter.parseResumeHint?.(stdout)
+          return CodexAdapter.adapter.parseResumeHint?.(stdout)
         case "plain":
         default:
           return undefined
