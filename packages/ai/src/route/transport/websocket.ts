@@ -157,7 +157,7 @@ const waitOpen = (ws: Socket.WebSocketLike, input: WebSocketRequest) => {
   })
 }
 
-export const toWebSocketUrl = (value: string) =>
+const toWebSocketUrl = (value: string) =>
   Effect.try({
     try: () => {
       const url = new URL(value)
@@ -182,7 +182,7 @@ export const toWebSocketUrl = (value: string) =>
       }),
   })
 
-export const open = (input: WebSocketRequest) =>
+const open = (input: WebSocketRequest) =>
   Effect.gen(function* () {
     const constructor = yield* Socket.WebSocketConstructor
     const ws = yield* Effect.try({
@@ -199,7 +199,7 @@ export const open = (input: WebSocketRequest) =>
     return yield* fromWebSocket(ws, input)
   })
 
-export const fromWebSocket = (
+const fromWebSocket = (
   ws: Socket.WebSocketLike,
   input: WebSocketRequest,
 ): Effect.Effect<WebSocketConnection, AIError> =>
@@ -325,7 +325,7 @@ export const fromWebSocket = (
     }
   })
 
-export const messageText = (message: string | Uint8Array, decoder: TextDecoder) =>
+const messageText = (message: string | Uint8Array, decoder: TextDecoder) =>
   typeof message === "string" ? message : decoder.decode(message)
 
 const observationFrame = (observation: ChannelObservation) => {
@@ -336,7 +336,7 @@ const observationFrame = (observation: ChannelObservation) => {
 
 const observationTerminal = (observation: ChannelObservation) => observation.type !== "frame"
 
-export const makeDirect = (connector: WebSocketConnector): WebSocketChannelExecutor => ({
+const makeDirect = (connector: WebSocketConnector): WebSocketChannelExecutor => ({
   execute: (exchange) =>
     Effect.gen(function* () {
       const connection = yield* Effect.acquireRelease(
@@ -423,33 +423,31 @@ export const makeDirect = (connector: WebSocketConnector): WebSocketChannelExecu
     }),
 })
 
-export const direct: Effect.Effect<WebSocketChannelExecutor, never, Socket.WebSocketConstructor> = Effect.gen(
-  function* () {
-    const constructor = yield* Socket.WebSocketConstructor
-    return makeDirect({
-      open: (input) => open(input).pipe(Effect.provideService(Socket.WebSocketConstructor, constructor)),
-    })
-  },
-)
+const direct: Effect.Effect<WebSocketChannelExecutor, never, Socket.WebSocketConstructor> = Effect.gen(function* () {
+  const constructor = yield* Socket.WebSocketConstructor
+  return makeDirect({
+    open: (input) => open(input).pipe(Effect.provideService(Socket.WebSocketConstructor, constructor)),
+  })
+})
 
-export interface JsonPrepared {
+interface JsonPrepared {
   readonly url: string
   readonly headers: Headers.Headers
   readonly message: string
 }
 
-export interface JsonInput<Body, Message> {
+interface JsonInput<Body, Message> {
   readonly toMessage: (body: Body | Record<string, unknown>) => Effect.Effect<Message, AIError>
   readonly encodeMessage: (message: Message) => string
 }
 
-export type JsonPatch<Body, Message> = Partial<JsonInput<Body, Message>>
+type JsonPatch<Body, Message> = Partial<JsonInput<Body, Message>>
 
-export interface JsonTransport<Body, Message> extends Transport<Body, JsonPrepared, string> {
+interface JsonTransport<Body, Message> extends Transport<Body, JsonPrepared, string> {
   readonly with: (patch: JsonPatch<Body, Message>) => JsonTransport<Body, Message>
 }
 
-export const json = <Body, Message>(input: JsonInput<Body, Message>): JsonTransport<Body, Message> => ({
+const json = <Body, Message>(input: JsonInput<Body, Message>): JsonTransport<Body, Message> => ({
   id: "websocket-json",
   with: (patch) => json({ ...input, ...patch }),
   prepare: (prepareInput) =>
@@ -499,7 +497,7 @@ export const json = <Body, Message>(input: JsonInput<Body, Message>): JsonTransp
   },
 })
 
-export const jsonTransport = {
+const jsonTransport = {
   id: "websocket-json",
   with: json,
 } as const

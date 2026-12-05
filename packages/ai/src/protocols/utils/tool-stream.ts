@@ -32,7 +32,7 @@ export type State<K extends StreamKey> = Partial<Record<K, PendingTool>>
  * current id/name immediately. `events` contains lifecycle and delta events
  * produced by the append; metadata-only deltas update identity without output.
  */
-export interface AppendOutcome<K extends StreamKey> {
+interface AppendOutcome<K extends StreamKey> {
   readonly tools: State<K>
   readonly tool: PendingTool
   readonly events: ReadonlyArray<LLMEvent>

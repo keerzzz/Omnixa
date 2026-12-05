@@ -1,13 +1,13 @@
-export interface MentionTarget {
+interface MentionTarget {
   readonly name: string
   readonly type: "subagent" | "external-cli"
   readonly prompt: string
   readonly position: number
 }
 
-export type WorkflowMode = "parallel" | "pipeline"
+type WorkflowMode = "parallel" | "pipeline"
 
-export interface ParsedInput {
+interface ParsedInput {
   readonly text: string
   readonly mentions: MentionTarget[]
   readonly workflow?: WorkflowMode

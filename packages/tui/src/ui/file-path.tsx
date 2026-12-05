@@ -4,7 +4,7 @@ import { stringWidth } from "../util/string-width"
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
-export interface FilePathProps {
+interface FilePathProps {
   value: string
   maxWidth: number
   fg?: RGBA

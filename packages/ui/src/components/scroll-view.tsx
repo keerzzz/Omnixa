@@ -4,9 +4,9 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { createStore } from "solid-js/store"
 import { useI18n } from "../context/i18n"
 
-export type ScrollViewThumbVisibility = "hover" | "scroll"
+type ScrollViewThumbVisibility = "hover" | "scroll"
 
-export interface ScrollViewProps extends ComponentProps<"div"> {
+interface ScrollViewProps extends ComponentProps<"div"> {
   viewportRef?: (el: HTMLDivElement) => void
   orientation?: "vertical" | "horizontal" | "both"
   /**

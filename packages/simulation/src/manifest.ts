@@ -50,7 +50,7 @@ export class ResolveError extends Schema.TaggedError<ResolveError>()("DriveManif
   cause: Schema.Defect(),
 }) {}
 
-export const defaults: Manifest = {
+const defaults: Manifest = {
   endpoints: {
     ui: "ws://127.0.0.1:40900",
     backend: "ws://127.0.0.1:40950",

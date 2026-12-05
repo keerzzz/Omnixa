@@ -39,7 +39,7 @@ export const WorkDraftLinkedAsset = Schema.Union([
   Persistence.struct({ kind: Schema.Literal("mcp"), relativePath: Schema.String, revision: Schema.String }),
 ])
 
-export const WorkDraftOutput = Persistence.struct({
+const WorkDraftOutput = Persistence.struct({
   outputType: WorkPreset.OutputType,
   artifact: Persistence.struct({
     title: Schema.String,

@@ -9,11 +9,11 @@ import { VideoModel, VideoResponse, type VideoRequestFor } from "../video.js"
 import { ProviderShared, optionalNull } from "./shared.js"
 
 const route = MediaProtocol.identity({ id: "xai-video", name: "xAI Video", provider: "xai" })
-export const DEFAULT_BASE_URL = "https://api.x.ai/v1"
-export const PATH = "/videos/generations"
-export const EDIT_PATH = "/videos/edits"
-export const EXTEND_PATH = "/videos/extensions"
-export const STATUS_PATH = "/videos"
+const DEFAULT_BASE_URL = "https://api.x.ai/v1"
+const PATH = "/videos/generations"
+const EDIT_PATH = "/videos/edits"
+const EXTEND_PATH = "/videos/extensions"
+const STATUS_PATH = "/videos"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -28,14 +28,14 @@ export type XAIVideoOptions = {
   readonly reference_audios?: ReadonlyArray<{ readonly voice_id: string }>
 } & Record<string, unknown>
 
-export type Request = VideoRequestFor<XAIVideoOptions>
+type Request = VideoRequestFor<XAIVideoOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
-export const Token = Schema.Struct({ requestID: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ requestID: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 const StartResponse = Schema.Struct({ request_id: Schema.String })
 
@@ -183,7 +183,7 @@ const decodeResult = Effect.fn("XAIVideo.decodeResult")(function* (
 
 const statusPath = (token: Token) => `${STATUS_PATH}/${token.requestID}`
 
-export const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
   token: Token,
   unsupported: ["n", "seed", "negativePrompt"],
   start: { body: { from: fromRequest }, decode: decodeStart },

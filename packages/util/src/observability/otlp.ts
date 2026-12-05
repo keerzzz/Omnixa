@@ -7,7 +7,7 @@ export interface Options {
   readonly headers?: string
 }
 
-export interface App {
+interface App {
   readonly client: string
   readonly version: string
   readonly channel: string

@@ -12,7 +12,7 @@ import { Ripgrep } from "../../ripgrep.js"
 import { RelativePath } from "../../schema.js"
 import { Permission } from "../../permission.js"
 
-export const name = "glob"
+const name = "glob"
 
 export const Input = Schema.Struct({
   pattern: FileSystem.GlobInput.fields.pattern.annotate({ description: "Glob pattern to match files against" }),
@@ -27,11 +27,11 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Output = Schema.Array(FileSystem.Entry)
+const Output = Schema.Array(FileSystem.Entry)
 type EncodedOutput = typeof Output.Encoded
 
 /** Format raw search results into the concise line-oriented output models expect. */
-export const toModelContent = (entries: EncodedOutput, truncated = false) => {
+const toModelContent = (entries: EncodedOutput, truncated = false) => {
   const lines = entries.length === 0 ? ["No files found"] : entries.map((item) => item.path)
   if (truncated)
     lines.push(

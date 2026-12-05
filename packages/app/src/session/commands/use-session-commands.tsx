@@ -26,7 +26,7 @@ type SessionCommandSource = {
   ownership: SessionModel["ownership"]
 }
 
-export type SessionCommandContext = {
+type SessionCommandContext = {
   session: SessionCommandSource
   region?: Region
   background: {

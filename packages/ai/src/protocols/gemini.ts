@@ -29,7 +29,7 @@ const ADAPTER = "gemini"
 const SKIP_THOUGHT_SIGNATURE_VALIDATOR = "skip_thought_signature_validator"
 // Gemini 2.5 rejects a budget under the model's minimum: 512 on Flash-Lite, the highest, and 128 on Pro.
 const MIN_THINKING_BUDGET = 512
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 // Gemini 3 rejects replayed function calls without a thought signature. Google's SDKs avoid that in normal chats by
 // retaining complete model responses, but Omnixa reconstructs durable history and may encounter an unsigned call
@@ -214,7 +214,7 @@ const GeminiBodyFields = {
   generationConfig: Schema.optional(GeminiGenerationConfig),
 }
 const GeminiBody = Schema.Struct(GeminiBodyFields)
-export type GeminiBody = Schema.Schema.Type<typeof GeminiBody>
+type GeminiBody = Schema.Schema.Type<typeof GeminiBody>
 
 const GeminiUsage = Schema.Struct({
   cachedContentTokenCount: optionalNull(Schema.Number),

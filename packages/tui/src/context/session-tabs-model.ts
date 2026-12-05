@@ -30,9 +30,9 @@ export function sessionTabComplete(unread: SessionTabUnread | undefined, busy: b
   return unread === "activity" && !busy
 }
 
-export const SESSION_TAB_WIDTH = 22
-export const SESSION_TAB_MAX_WIDTH = 32
-export const SESSION_TAB_MIN_WIDTH = 8
+const SESSION_TAB_WIDTH = 22
+const SESSION_TAB_MAX_WIDTH = 32
+const SESSION_TAB_MIN_WIDTH = 8
 // Overflow markers reserve one gap cell beside the arrow and count, e.g. "‹12 " and " 12›".
 export const sessionTabOverflowWidth = (count: number) => String(count).length + 2
 
@@ -143,7 +143,7 @@ export function moveSessionTabHistory(
   return { history: { ...history, index: target.index }, sessionID: target.sessionID }
 }
 
-export type SessionTabMotionValues = {
+type SessionTabMotionValues = {
   widths: number[]
   selections: number[]
   activities: number[]

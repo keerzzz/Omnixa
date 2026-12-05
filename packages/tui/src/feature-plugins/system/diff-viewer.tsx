@@ -49,7 +49,7 @@ type DiffView = "split" | "unified"
 type SelectedHunk = { readonly fileIndex: number; readonly hunkIndex: number; readonly scrollTop: number }
 type FileMenuState = { readonly fileIndex: number; readonly x: number; readonly y: number }
 
-export type DiffFile = {
+type DiffFile = {
   readonly file: string
   readonly patch?: string
   readonly additions: number
@@ -286,7 +286,7 @@ function DiffBaseDialog(props: {
 
 type DiffPreferences = { tree?: boolean; single?: boolean; view?: "auto" | DiffView }
 
-export function DiffViewerContent(props: {
+function DiffViewerContent(props: {
   context: Plugin.Context
   files: readonly DiffFile[]
   loading?: boolean

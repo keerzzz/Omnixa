@@ -121,7 +121,7 @@ const resolve = Effect.fn("PluginSupervisor.resolve")(function* (
   }
 })
 
-export const layer = Layer.effectDiscard(
+const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const managed = yield* ManagedPolicy.Service
     const registry = yield* Plugin.Service

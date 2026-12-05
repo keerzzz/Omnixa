@@ -43,7 +43,7 @@ export const lineHeight = 1.2
 export const layerFont = "sans-serif"
 
 /** One step of the rest of the layout. */
-export type WordLayoutStep =
+type WordLayoutStep =
   /** More of the document is left to lay out. */
   | { readonly done: false }
   /**

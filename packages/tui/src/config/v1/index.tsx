@@ -16,24 +16,24 @@ export const AttentionSoundName = Schema.Literals([
 export type AttentionSoundName = Schema.Schema.Type<typeof AttentionSoundName>
 
 export const PluginOptions = Schema.Record(Schema.String, Schema.Unknown)
-export const PluginSpec = Schema.Union([Schema.String, Schema.mutable(Schema.Tuple([Schema.String, PluginOptions]))])
+const PluginSpec = Schema.Union([Schema.String, Schema.mutable(Schema.Tuple([Schema.String, PluginOptions]))])
 
 export const LeaderTimeoutDefault = 2000
-export const LeaderTimeout = Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+const LeaderTimeout = Schema.Int.check(Schema.isGreaterThan(0)).annotate({
   description: "Leader key timeout in milliseconds",
 })
 
-export const ScrollSpeed = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0.001))
-export const ScrollAcceleration = Schema.Struct({
+const ScrollSpeed = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0.001))
+const ScrollAcceleration = Schema.Struct({
   enabled: Schema.Boolean.annotate({ description: "Enable scroll acceleration" }),
 }).annotate({ description: "Scroll acceleration settings" })
-export const DiffStyle = Schema.Literals(["auto", "stacked"]).annotate({
+const DiffStyle = Schema.Literals(["auto", "stacked"]).annotate({
   description: "Control diff rendering style: 'auto' adapts to terminal width, 'stacked' always shows single column",
 })
 
-export const AttentionSounds = Schema.Record(AttentionSoundName, Schema.optionalKey(Schema.String))
-export type AttentionSoundPaths = Schema.Schema.Type<typeof AttentionSounds>
-export const Attention = Schema.Struct({
+const AttentionSounds = Schema.Record(AttentionSoundName, Schema.optionalKey(Schema.String))
+type AttentionSoundPaths = Schema.Schema.Type<typeof AttentionSounds>
+const Attention = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   notifications: Schema.optional(Schema.Boolean),
   sound: Schema.optional(Schema.Boolean),
@@ -42,7 +42,7 @@ export const Attention = Schema.Struct({
   sounds: Schema.optional(AttentionSounds),
 }).annotate({ description: "Attention notification and sound settings" })
 
-export const Cursor = Schema.Struct({
+const Cursor = Schema.Struct({
   style: Schema.optional(Schema.Literals(["block", "underline", "line", "default"])).annotate({
     description: "Cursor shape. Use 'default' to preserve the terminal setting",
   }),
@@ -76,7 +76,7 @@ export const Info = Schema.Struct({
 })
 export type Info = Schema.Schema.Type<typeof Info>
 
-export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader_timeout" | "mouse"> & {
+type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader_timeout" | "mouse"> & {
   attention: {
     enabled: boolean
     notifications: boolean
@@ -94,10 +94,10 @@ export type Resolved = Omit<Info, "attention" | "cursor" | "keybinds" | "leader_
   }
 }
 
-export const ResolveOptions = Schema.Struct({
+const ResolveOptions = Schema.Struct({
   terminalSuspend: Schema.Boolean,
 })
-export type ResolveOptions = Schema.Schema.Type<typeof ResolveOptions>
+type ResolveOptions = Schema.Schema.Type<typeof ResolveOptions>
 
 export function resolve(input: Info, options: ResolveOptions): Resolved {
   const keybinds: TuiKeybind.KeybindOverrides = { ...input.keybinds }

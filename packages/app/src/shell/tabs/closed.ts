@@ -30,7 +30,7 @@ export function listClosedTabs(stack: ClosedTab[], tabs: Tab[]) {
   })
 }
 
-export type TakenClosedTab = { entry?: ClosedTab; stack: ClosedTab[] }
+type TakenClosedTab = { entry?: ClosedTab; stack: ClosedTab[] }
 
 // Pops the most recently closed tab that is not open again,
 // discarding stale entries along the way.

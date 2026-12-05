@@ -28,7 +28,7 @@ type Tile = {
  * A frame of cells: the tiles that draw it, one display list for its grid and links, without draw commands, and the
  * viewport it shows.
  */
-export type Frame = { readonly list: DisplayList; readonly tiles: readonly Tile[]; readonly viewport: SheetViewport }
+type Frame = { readonly list: DisplayList; readonly tiles: readonly Tile[]; readonly viewport: SheetViewport }
 
 /**
  * The cells of one viewport, as the engine draws them; `undefined` when even its smallest tiles fail. A `wider`

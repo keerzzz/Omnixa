@@ -2,7 +2,7 @@ import { Plugin } from "@omnixa/plugin/tui"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { DialogMcp } from "../../component/dialog-mcp"
 
-export function SidebarMcp(props: { context: Plugin.Context; sessionID: string }) {
+function SidebarMcp(props: { context: Plugin.Context; sessionID: string }) {
   const [view, updateView] = props.context.storage.store("view", { initial: { open: true } })
   const theme = props.context.theme
   const session = createMemo(() => props.context.data.session.get(props.sessionID))

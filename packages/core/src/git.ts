@@ -50,7 +50,7 @@ const argumentBudget = process.platform === "win32" ? 24_000 : 128 * 1024
 const looseObjectLimit = 2048
 const packCountLimit = 16
 
-export interface CaptureInput {
+interface CaptureInput {
   readonly repository: Repository
   readonly scopes: readonly RelativePath[]
   /**

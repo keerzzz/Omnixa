@@ -35,7 +35,7 @@ export class MalformedJSON extends Error {}
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
 /** Parse complete or incomplete JSON, restricted by the supplied partial-value flags. */
-export function parseJSON(jsonString: string, allowPartial = Allow.ALL): unknown {
+function parseJSON(jsonString: string, allowPartial = Allow.ALL): unknown {
   if (typeof jsonString !== "string") throw new TypeError(`expecting str, got ${typeof jsonString}`)
   const input = jsonString.trim()
   if (!input) throw new Error(`${jsonString} is empty`)

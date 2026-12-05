@@ -16,12 +16,6 @@ export type Info = typeof Info.Type
 export const Field = Form.Field
 export type Field = Form.Field
 
-export const Fields = Form.Fields
-export type Fields = Form.Fields
-
-export const When = Form.When
-export type When = Form.When
-
 export const State = Form.State
 export type State = typeof State.Type
 export type TerminalState = Exclude<State, { readonly status: "pending" }>
@@ -69,16 +63,16 @@ export class InvalidFormError extends Schema.TaggedError<InvalidFormError>()("Fo
 
 export type CreateInput = Omit<Form.Info, "id"> & { readonly id?: ID }
 
-export interface ReplyInput {
+interface ReplyInput {
   readonly id: ID
   readonly answer: Answer
 }
 
-export interface CancelOptions {
+interface CancelOptions {
   readonly message?: string
 }
 
-export interface ListInput {
+interface ListInput {
   readonly sessionID?: Form.Info["sessionID"]
 }
 

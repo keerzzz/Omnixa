@@ -24,7 +24,7 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Applied = Schema.Struct({
+const Applied = Schema.Struct({
   type: Schema.Literals(["add", "update", "delete"]),
   resource: Schema.String,
   target: Schema.String,
@@ -36,7 +36,7 @@ export const Output = Schema.Struct({
 })
 export type Output = typeof Output.Type
 
-export const toModelContent = (output: Output) =>
+const toModelContent = (output: Output) =>
   [
     "Success. Updated the following files:",
     ...output.applied.map(

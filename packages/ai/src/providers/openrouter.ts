@@ -140,8 +140,18 @@ const fitReasoning = (reasoning: Record<string, unknown>, maxTokens: number | un
 
 const bodyOptions = (input: unknown, maxTokens: number | undefined) => {
   const openrouter = isRecord(input) ? input : {}
-  const { usage, models, provider, plugins, web_search_options, debug, user, reasoning, promptCacheKey, ...options } =
-    openrouter
+  const {
+    usage,
+    models,
+    provider,
+    plugins,
+    web_search_options,
+    debug,
+    user,
+    reasoning,
+    promptCacheKey: _promptCacheKey,
+    ...options
+  } = openrouter
   return {
     ...options,
     ...(usage === undefined || usage === true

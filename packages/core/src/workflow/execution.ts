@@ -195,7 +195,7 @@ export function branchOutput(step: WorkflowAsset.StepDef, text: string) {
 }
 
 /** One failure decision for live scheduling and startup reconciliation. */
-export function failureDecision(step: WorkflowAsset.StepRunInfo, definition: WorkflowAsset.StepDef | undefined) {
+function failureDecision(step: WorkflowAsset.StepRunInfo, definition: WorkflowAsset.StepDef | undefined) {
   if (step.status === "execution_unknown") return { type: "recover" as const }
   if (step.status === "cancelled") return { type: "abort" as const, category: "step_cancelled" as const }
   if (step.status !== "failed") return { type: "none" as const }
@@ -1533,7 +1533,7 @@ export const make = Effect.gen(function* () {
   return Service.of({ task, run, cancelRun, cancelStep, retryStep, resume, wait, reconcilePending })
 })
 
-export const layer = Layer.effect(Service, make)
+const layer = Layer.effect(Service, make)
 const credentialScannerNode = makeGlobalNode({
   service: CredentialScanner.Service,
   layer: CredentialScanner.layer,

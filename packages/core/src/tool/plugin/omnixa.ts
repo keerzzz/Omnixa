@@ -12,14 +12,14 @@ import { Git } from "../../git.js"
 import { Permission } from "../../permission.js"
 import { Worktree } from "../../worktree.js"
 
-export const RenameInput = Schema.Struct({
+const RenameInput = Schema.Struct({
   sessionID: Schema.optionalKey(Session.ID).annotate({ description: "Omit to rename the current session." }),
   title: Schema.String.check(Schema.isMinLength(1)).annotate({ description: "New session title." }),
 })
 
 const RenameOutput = Schema.Struct({ sessionID: Session.ID, title: Schema.String })
 
-export const MoveInput = Schema.Struct({
+const MoveInput = Schema.Struct({
   sessionID: Schema.optionalKey(Session.ID).annotate({ description: "Omit to move the current session." }),
   directory: AbsolutePath.check(Schema.isMinLength(1)).annotate({
     description: "Destination directory, relative to the target session's directory or absolute. Supports ~.",
@@ -28,11 +28,11 @@ export const MoveInput = Schema.Struct({
 
 const MoveOutput = Schema.Struct({ sessionID: Session.ID, directory: AbsolutePath })
 
-export const WorktreeCreateInput = Schema.Struct({
+const WorktreeCreateInput = Schema.Struct({
   name: Schema.Trim.check(Schema.isNonEmpty()).annotate({ description: "Worktree name." }),
 })
 
-export const WorktreeRemoveInput = Schema.Struct({
+const WorktreeRemoveInput = Schema.Struct({
   directory: AbsolutePath.check(Schema.isMinLength(1)).annotate({
     description: "Absolute path of the worktree to remove.",
   }),
@@ -43,7 +43,7 @@ export const WorktreeRemoveInput = Schema.Struct({
 
 const WorktreeRemoveOutput = Schema.Struct({ directory: AbsolutePath, removed: Schema.Boolean })
 
-export const ModelsInput = Schema.Struct({
+const ModelsInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String).annotate({
     description: "Text to search for in model names and IDs.",
   }),

@@ -7,7 +7,7 @@ import { IconButton } from "@omnixa/ui/icon-button"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { useI18n } from "@omnixa/ui/context/i18n"
 
-export interface ToolErrorCardProps extends Omit<ComponentProps<typeof Card>, "children" | "variant"> {
+interface ToolErrorCardProps extends Omit<ComponentProps<typeof Card>, "children" | "variant"> {
   tool: string
   error: string
   title?: string

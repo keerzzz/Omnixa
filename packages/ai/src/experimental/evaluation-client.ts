@@ -19,12 +19,12 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/AI/Experimental/EvaluationClient") {}
 
-export const evaluate = <Options extends EvaluationOptions, const Questions extends EvaluationQuestions>(
+const evaluate = <Options extends EvaluationOptions, const Questions extends EvaluationQuestions>(
   request: EvaluationRequestFor<Options, Questions>,
 ): Effect.Effect<EvaluationResponseFor<Questions>, AIError, Service> =>
   Effect.flatMap(Service, (client) => client.evaluate(request))
 
-export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer.effect(
+const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const executor = yield* RequestExecutor.Service
@@ -86,7 +86,7 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
     })
   }),
 )
-export const fetchLayer = layer.pipe(Layer.provideMerge(RequestExecutor.fetchLayer))
+const fetchLayer = layer.pipe(Layer.provideMerge(RequestExecutor.fetchLayer))
 
 export const EvaluationClient = {
   Service,

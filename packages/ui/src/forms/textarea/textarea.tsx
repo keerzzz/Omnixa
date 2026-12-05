@@ -1,7 +1,7 @@
 import { type ComponentProps, splitProps } from "solid-js"
 import "./textarea.css"
 
-export interface TextareaProps extends ComponentProps<"textarea"> {
+interface TextareaProps extends ComponentProps<"textarea"> {
   /** Error styling for the field and value text. */
   invalid?: boolean
 }

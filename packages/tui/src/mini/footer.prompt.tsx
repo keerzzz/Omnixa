@@ -73,7 +73,7 @@ const AUTOCOMPLETE_ROWS = FOOTER_MENU_ROWS
 
 export const TEXTAREA_MIN_ROWS = 1
 const TEXTAREA_MAX_ROWS = 6
-export const PROMPT_MAX_ROWS = TEXTAREA_MAX_ROWS + AUTOCOMPLETE_ROWS
+const PROMPT_MAX_ROWS = TEXTAREA_MAX_ROWS + AUTOCOMPLETE_ROWS
 
 export function footerPromptLayout(
   height: number,
@@ -142,7 +142,7 @@ type PromptInput = {
   onStatus: (text: string) => void
 }
 
-export type PromptState = {
+type PromptState = {
   placeholder: Accessor<StyledText | string>
   shell: Accessor<boolean>
   visible: Accessor<boolean>

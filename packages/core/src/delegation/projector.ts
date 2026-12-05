@@ -223,7 +223,7 @@ function replaceProjection(db: ProjectionStore, delegationID: DelegationID.ID, s
   })
 }
 
-export const layer = Layer.effectDiscard(
+const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const events = yield* Bus.Service
     const database = yield* Database.Service

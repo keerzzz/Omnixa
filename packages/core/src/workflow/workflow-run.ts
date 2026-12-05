@@ -77,7 +77,7 @@ export class TaskBinding extends Schema.Class<TaskBinding>("WorkflowRun.TaskBind
   source: Permission.ToolSource,
 }) {}
 
-export type Admission = {
+type Admission = {
   readonly run: WorkflowAsset.WorkflowRunInfo
   readonly snapshot?: Composition.SnapshotV2
   readonly taskBinding?: TaskBinding
@@ -1920,8 +1920,5 @@ export const layer = Layer.effect(
     } satisfies Interface)
   }),
 )
-
-export const locationLayer = layer
-export const defaultLayer = layer
 
 export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node, Bus.node] })

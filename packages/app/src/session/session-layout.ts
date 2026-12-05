@@ -8,7 +8,7 @@ import { ServerConnection } from "@/runtime/server/registry"
 import { findSessionTab, tabKey, useTabs } from "@/shell/tabs/tabs"
 import { useSessionParams } from "./content-context"
 
-export const useSessionKey = () => {
+const useSessionKey = () => {
   const params = useSessionParams()
   const sdk = useWorkspaceLocation()
   const serverSDK = useServerSDK()

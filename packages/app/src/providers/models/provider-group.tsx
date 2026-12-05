@@ -13,7 +13,7 @@ type ModelItem = { provider: ModelProvider & { integrationID?: string }; cost?: 
 
 type ModelGroup<T> = { category: string; items: T[] }
 
-export function CustomManagedProviderIcon(props: { class?: string }) {
+function CustomManagedProviderIcon(props: { class?: string }) {
   return <img data-component="custom-managed-provider-icon" src={customManagedProvider} alt="" class={props.class} />
 }
 

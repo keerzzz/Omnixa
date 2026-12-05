@@ -20,8 +20,8 @@ const ADAPTER = "openai-responses"
 const NAME = "OpenAI Responses"
 const WEBSOCKET_PROTOCOL_HEADER = "responses_websockets=2026-02-06"
 const WEBSOCKET_ROTATE_AFTER_MS = 55 * 60 * 1000
-export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
-export const PATH = OpenResponses.PATH
+const DEFAULT_BASE_URL = "https://api.openai.com/v1"
+const PATH = OpenResponses.PATH
 
 export const ContextManagement = Schema.Array(
   Schema.Struct({
@@ -125,7 +125,7 @@ const OpenAIResponsesBody = Schema.Struct({
 export type OpenAIResponsesBody = Schema.Schema.Type<typeof OpenAIResponsesBody>
 
 /** Request control, never conversation content. */
-export const CompactionTrigger = Schema.Struct({ type: Schema.Literal("compaction_trigger") })
+const CompactionTrigger = Schema.Struct({ type: Schema.Literal("compaction_trigger") })
 const CheckpointBody = Schema.Struct({
   ...OpenAIResponsesBody.fields,
   input: Schema.Array(Schema.Union([OpenResponses.InputItem, CompactionTrigger])),
@@ -308,7 +308,7 @@ const auth = Auth.none
 
 export const httpTransport = HttpTransport.sseJson.with<OpenAIResponsesBody>()
 export const channelTransport = OpenResponsesChannel.transport<OpenAIResponsesBody>
-export const transport = channelTransport({
+const transport = channelTransport({
   id: ADAPTER,
   name: NAME,
   rotateAfterMs: WEBSOCKET_ROTATE_AFTER_MS,

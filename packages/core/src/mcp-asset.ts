@@ -35,7 +35,7 @@ export interface Info {
   readonly revision: string
 }
 
-export interface InvalidEntry {
+interface InvalidEntry {
   readonly relativePath: string
   readonly errorTag: "parse_error" | "bad_frontmatter" | "name_conflict"
 }
@@ -196,7 +196,5 @@ export const layer = Layer.effect(
     return Service.of({ list, getByPath, findByName, listInvalid, getInvalid, reload })
   }),
 )
-
-export const locationLayer = layer
 
 export const node = makeLocationNode({ service: Service, layer, deps: [FSUtil.node, Location.node] })

@@ -2,7 +2,7 @@ import { BrowserWindow } from "electron"
 import type { DesktopMenuAction } from "@omnixa/app/desktop-menu"
 import { setZoomFactor } from "../windows"
 
-export type DesktopMenuActionHandlers = Partial<{
+type DesktopMenuActionHandlers = Partial<{
   installCli: () => void
   createWindow: () => void
   relaunch: () => void

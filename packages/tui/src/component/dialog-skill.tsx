@@ -7,7 +7,7 @@ import { errorMessage } from "../util/error"
 import { useData } from "../context/data"
 import type { LocationRef } from "@omnixa/client"
 
-export type DialogSkillProps = {
+type DialogSkillProps = {
   location?: LocationRef
   onSelect: (skill: string) => void
 }

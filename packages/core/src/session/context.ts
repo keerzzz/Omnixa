@@ -5,7 +5,7 @@ import { Permission } from "../permission.js"
 import { PermissionEffective } from "../permission/effective.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
-import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
+import { Info } from "@omnixa/schema/personal-memory"
 import { notebookBinding, requireOrdinarySession } from "./notebook-execution.js"
 import type { StepFailedError } from "./error.js"
 import { PersonalMemory } from "./personal-memory.js"
@@ -636,14 +636,14 @@ const loadPersonalMemoryInstructions = Effect.fnUntraced(function* (
 ) {
   if (!enabled || Option.isNone(service)) return Instructions.empty
   const entries = yield* service.value.listInjectable()
-  const render = (items: ReadonlyArray<PersonalMemorySchema.Info>) => {
+  const render = (items: ReadonlyArray<Info>) => {
     if (items.length === 0) return undefined
     const lines = items.map((item) => `- ${item.content}`)
     return `## Confirmed Personal Memory\n${lines.join("\n")}`
   }
   return Instructions.make({
     key: Instructions.Key.make("core/personal-memory"),
-    codec: Schema.toCodecJson(Schema.Array(PersonalMemorySchema.Info)),
+    codec: Schema.toCodecJson(Schema.Array(Info)),
     read: Effect.succeed(entries.length === 0 ? Instructions.removed : entries),
     render: {
       initial: render,

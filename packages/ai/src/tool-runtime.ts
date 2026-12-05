@@ -20,7 +20,7 @@ export interface DispatchResult extends ToolSettlement {
 }
 
 /** Execute one canonical tool call without owning provider IO or continuation. */
-export const dispatch = (tools: Tools, call: ToolCallPart): Effect.Effect<DispatchResult> => {
+const dispatch = (tools: Tools, call: ToolCallPart): Effect.Effect<DispatchResult> => {
   const name = call.namespace === undefined ? call.name : `${call.namespace}.${call.name}`
   const tool = tools[name]
   if (!tool)

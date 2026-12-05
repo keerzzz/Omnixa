@@ -9,7 +9,7 @@ import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect"
  * plugin/config code. Transforms synchronously rebuild derived state.
  */
 type TransformCallback<Editor> = (editor: Editor) => void
-export type MakeEditor<State, Editor> = (state: State) => Editor
+type MakeEditor<State, Editor> = (state: State) => Editor
 
 export interface Registration {
   readonly dispose: Effect.Effect<void>
@@ -24,7 +24,7 @@ export type Transform<Editor> = (
 ) => Effect.Effect<Registration, never, Scope.Scope>
 
 /** Invalidates the current value after captured inputs change and notifies like a registration would. */
-export type Reload = () => Effect.Effect<void>
+type Reload = () => Effect.Effect<void>
 
 export interface Transformable<Editor> {
   readonly transform: Transform<Editor>

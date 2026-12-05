@@ -296,7 +296,7 @@ const ModelList: Component<{
   )
 }
 
-export type ModelSelectorTriggerProps = Omit<ComponentProps<typeof Popover.Trigger>, "as" | "ref">
+type ModelSelectorTriggerProps = Omit<ComponentProps<typeof Popover.Trigger>, "as" | "ref">
 
 type ModelSelectorTrigger = (props: ModelSelectorTriggerProps) => JSX.Element
 

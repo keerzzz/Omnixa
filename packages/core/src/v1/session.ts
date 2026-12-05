@@ -18,31 +18,31 @@ import { SessionInput } from "@omnixa/schema/session-input"
 
 const Timestamp = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
-export const MessageID = Schema.String.check(Schema.isStartingWith("msg")).pipe(
+const MessageID = Schema.String.check(Schema.isStartingWith("msg")).pipe(
   Schema.brand("MessageID"),
   statics((schema) => ({ ascending: (id?: string) => schema.make(id ?? "msg_" + Identifier.ascending()) })),
 )
-export type MessageID = typeof MessageID.Type
+type MessageID = typeof MessageID.Type
 
-export const PartID = Schema.String.check(Schema.isStartingWith("prt")).pipe(
+const PartID = Schema.String.check(Schema.isStartingWith("prt")).pipe(
   Schema.brand("PartID"),
   statics((schema) => ({ ascending: (id?: string) => schema.make(id ?? "prt_" + Identifier.ascending()) })),
 )
-export type PartID = typeof PartID.Type
+type PartID = typeof PartID.Type
 
-export const OutputLengthError = NamedError.create("MessageOutputLengthError", {})
+const OutputLengthError = NamedError.create("MessageOutputLengthError", {})
 
-export const AuthError = NamedError.create("ProviderAuthError", {
+const AuthError = NamedError.create("ProviderAuthError", {
   providerID: Schema.String,
   message: Schema.String,
 })
 
-export const AbortedError = NamedError.create("MessageAbortedError", { message: Schema.String })
-export const StructuredOutputError = NamedError.create("StructuredOutputError", {
+const AbortedError = NamedError.create("MessageAbortedError", { message: Schema.String })
+const StructuredOutputError = NamedError.create("StructuredOutputError", {
   message: Schema.String,
   retries: NonNegativeInt,
 })
-export const APIError = NamedError.create("APIError", {
+const APIError = NamedError.create("APIError", {
   message: Schema.String,
   statusCode: Schema.optional(NonNegativeInt),
   isRetryable: Schema.Boolean,
@@ -50,8 +50,8 @@ export const APIError = NamedError.create("APIError", {
   responseBody: Schema.optional(Schema.String),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 })
-export type APIError = Schema.Schema.Type<typeof APIError.Schema>
-export const ContextOverflowError = NamedError.create("ContextOverflowError", {
+type APIError = Schema.Schema.Type<typeof APIError.Schema>
+const ContextOverflowError = NamedError.create("ContextOverflowError", {
   message: Schema.String,
   responseBody: Schema.optional(Schema.String),
 })
@@ -69,11 +69,10 @@ export class OutputFormatJsonSchema extends Schema.Class<OutputFormatJsonSchema>
   retryCount: NonNegativeInt.pipe(Schema.optional, Schema.withDecodingDefault(Effect.succeed(2))),
 }) {}
 
-export const Format = Schema.Union([OutputFormatText, OutputFormatJsonSchema]).annotate({
+const Format = Schema.Union([OutputFormatText, OutputFormatJsonSchema]).annotate({
   discriminator: "type",
   identifier: "OutputFormat",
 })
-export type OutputFormat = Schema.Schema.Type<typeof Format>
 
 const partBase = {
   id: PartID,
@@ -81,20 +80,20 @@ const partBase = {
   messageID: MessageID,
 }
 
-export const SnapshotPart = Schema.Struct({
+const SnapshotPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("snapshot"),
   snapshot: Schema.String,
 }).annotate({ identifier: "SnapshotPart" })
-export type SnapshotPart = Types.DeepMutable<Schema.Schema.Type<typeof SnapshotPart>>
+type SnapshotPart = Types.DeepMutable<Schema.Schema.Type<typeof SnapshotPart>>
 
-export const PatchPart = Schema.Struct({
+const PatchPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("patch"),
   hash: Schema.String,
   files: Schema.Array(Schema.String),
 }).annotate({ identifier: "PatchPart" })
-export type PatchPart = Types.DeepMutable<Schema.Schema.Type<typeof PatchPart>>
+type PatchPart = Types.DeepMutable<Schema.Schema.Type<typeof PatchPart>>
 
 export const TextPart = Schema.Struct({
   ...partBase,
@@ -112,7 +111,7 @@ export const TextPart = Schema.Struct({
 }).annotate({ identifier: "TextPart" })
 export type TextPart = Types.DeepMutable<Schema.Schema.Type<typeof TextPart>>
 
-export const ReasoningPart = Schema.Struct({
+const ReasoningPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("reasoning"),
   text: Schema.String,
@@ -122,7 +121,7 @@ export const ReasoningPart = Schema.Struct({
     end: Schema.optional(NonNegativeInt),
   }),
 }).annotate({ identifier: "ReasoningPart" })
-export type ReasoningPart = Types.DeepMutable<Schema.Schema.Type<typeof ReasoningPart>>
+type ReasoningPart = Types.DeepMutable<Schema.Schema.Type<typeof ReasoningPart>>
 
 const filePartSourceBase = {
   text: Schema.Struct({
@@ -132,11 +131,11 @@ const filePartSourceBase = {
   }).annotate({ identifier: "FilePartSourceText" }),
 }
 
-export const Range = Schema.Struct({
+const Range = Schema.Struct({
   start: Schema.Struct({ line: NonNegativeInt, character: NonNegativeInt }),
   end: Schema.Struct({ line: NonNegativeInt, character: NonNegativeInt }),
 }).annotate({ identifier: "Range" })
-export type Range = typeof Range.Type
+type Range = typeof Range.Type
 
 export const FileSource = Schema.Struct({
   ...filePartSourceBase,
@@ -144,7 +143,7 @@ export const FileSource = Schema.Struct({
   path: Schema.String,
 }).annotate({ identifier: "FileSource" })
 
-export const SymbolSource = Schema.Struct({
+const SymbolSource = Schema.Struct({
   ...filePartSourceBase,
   type: Schema.Literal("symbol"),
   path: Schema.String,
@@ -153,19 +152,19 @@ export const SymbolSource = Schema.Struct({
   kind: NonNegativeInt,
 }).annotate({ identifier: "SymbolSource" })
 
-export const ResourceSource = Schema.Struct({
+const ResourceSource = Schema.Struct({
   ...filePartSourceBase,
   type: Schema.Literal("resource"),
   clientName: Schema.String,
   uri: Schema.String,
 }).annotate({ identifier: "ResourceSource" })
 
-export const FilePartSource = Schema.Union([FileSource, SymbolSource, ResourceSource]).annotate({
+const FilePartSource = Schema.Union([FileSource, SymbolSource, ResourceSource]).annotate({
   discriminator: "type",
   identifier: "FilePartSource",
 })
 
-export const FilePart = Schema.Struct({
+const FilePart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("file"),
   mime: Schema.String,
@@ -173,7 +172,7 @@ export const FilePart = Schema.Struct({
   url: Schema.String,
   source: Schema.optional(FilePartSource),
 }).annotate({ identifier: "FilePart" })
-export type FilePart = Types.DeepMutable<Schema.Schema.Type<typeof FilePart>>
+type FilePart = Types.DeepMutable<Schema.Schema.Type<typeof FilePart>>
 
 export const AgentPart = Schema.Struct({
   ...partBase,
@@ -189,16 +188,16 @@ export const AgentPart = Schema.Struct({
 }).annotate({ identifier: "AgentPart" })
 export type AgentPart = Types.DeepMutable<Schema.Schema.Type<typeof AgentPart>>
 
-export const CompactionPart = Schema.Struct({
+const CompactionPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("compaction"),
   auto: Schema.Boolean,
   overflow: Schema.optional(Schema.Boolean),
   tail_start_id: Schema.optional(MessageID),
 }).annotate({ identifier: "CompactionPart" })
-export type CompactionPart = Types.DeepMutable<Schema.Schema.Type<typeof CompactionPart>>
+type CompactionPart = Types.DeepMutable<Schema.Schema.Type<typeof CompactionPart>>
 
-export const SubtaskPart = Schema.Struct({
+const SubtaskPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("subtask"),
   prompt: Schema.String,
@@ -212,9 +211,9 @@ export const SubtaskPart = Schema.Struct({
   ),
   command: Schema.optional(Schema.String),
 }).annotate({ identifier: "SubtaskPart" })
-export type SubtaskPart = Types.DeepMutable<Schema.Schema.Type<typeof SubtaskPart>>
+type SubtaskPart = Types.DeepMutable<Schema.Schema.Type<typeof SubtaskPart>>
 
-export const RetryPart = Schema.Struct({
+const RetryPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("retry"),
   attempt: NonNegativeInt,
@@ -223,18 +222,18 @@ export const RetryPart = Schema.Struct({
     created: NonNegativeInt,
   }),
 }).annotate({ identifier: "RetryPart" })
-export type RetryPart = Omit<Types.DeepMutable<Schema.Schema.Type<typeof RetryPart>>, "error"> & {
+type RetryPart = Omit<Types.DeepMutable<Schema.Schema.Type<typeof RetryPart>>, "error"> & {
   error: APIError
 }
 
-export const StepStartPart = Schema.Struct({
+const StepStartPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("step-start"),
   snapshot: Schema.optional(Schema.String),
 }).annotate({ identifier: "StepStartPart" })
-export type StepStartPart = Types.DeepMutable<Schema.Schema.Type<typeof StepStartPart>>
+type StepStartPart = Types.DeepMutable<Schema.Schema.Type<typeof StepStartPart>>
 
-export const StepFinishPart = Schema.Struct({
+const StepFinishPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("step-finish"),
   reason: Schema.String,
@@ -251,16 +250,16 @@ export const StepFinishPart = Schema.Struct({
     }),
   }),
 }).annotate({ identifier: "StepFinishPart" })
-export type StepFinishPart = Types.DeepMutable<Schema.Schema.Type<typeof StepFinishPart>>
+type StepFinishPart = Types.DeepMutable<Schema.Schema.Type<typeof StepFinishPart>>
 
-export const ToolStatePending = Schema.Struct({
+const ToolStatePending = Schema.Struct({
   status: Schema.Literal("pending"),
   input: Schema.Record(Schema.String, Schema.Any),
   raw: Schema.String,
 }).annotate({ identifier: "ToolStatePending" })
-export type ToolStatePending = Types.DeepMutable<Schema.Schema.Type<typeof ToolStatePending>>
+type ToolStatePending = Types.DeepMutable<Schema.Schema.Type<typeof ToolStatePending>>
 
-export const ToolStateRunning = Schema.Struct({
+const ToolStateRunning = Schema.Struct({
   status: Schema.Literal("running"),
   input: Schema.Record(Schema.String, Schema.Any),
   title: Schema.optional(Schema.String),
@@ -269,9 +268,9 @@ export const ToolStateRunning = Schema.Struct({
     start: NonNegativeInt,
   }),
 }).annotate({ identifier: "ToolStateRunning" })
-export type ToolStateRunning = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateRunning>>
+type ToolStateRunning = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateRunning>>
 
-export const ToolStateCompleted = Schema.Struct({
+const ToolStateCompleted = Schema.Struct({
   status: Schema.Literal("completed"),
   input: Schema.Record(Schema.String, Schema.Any),
   output: Schema.String,
@@ -284,9 +283,9 @@ export const ToolStateCompleted = Schema.Struct({
   }),
   attachments: Schema.optional(Schema.Array(FilePart)),
 }).annotate({ identifier: "ToolStateCompleted" })
-export type ToolStateCompleted = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateCompleted>>
+type ToolStateCompleted = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateCompleted>>
 
-export const ToolStateError = Schema.Struct({
+const ToolStateError = Schema.Struct({
   status: Schema.Literal("error"),
   input: Schema.Record(Schema.String, Schema.Any),
   error: Schema.String,
@@ -296,20 +295,15 @@ export const ToolStateError = Schema.Struct({
     end: NonNegativeInt,
   }),
 }).annotate({ identifier: "ToolStateError" })
-export type ToolStateError = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateError>>
+type ToolStateError = Types.DeepMutable<Schema.Schema.Type<typeof ToolStateError>>
 
-export const ToolState = Schema.Union([
-  ToolStatePending,
-  ToolStateRunning,
-  ToolStateCompleted,
-  ToolStateError,
-]).annotate({
+const ToolState = Schema.Union([ToolStatePending, ToolStateRunning, ToolStateCompleted, ToolStateError]).annotate({
   discriminator: "status",
   identifier: "ToolState",
 })
-export type ToolState = ToolStatePending | ToolStateRunning | ToolStateCompleted | ToolStateError
+type ToolState = ToolStatePending | ToolStateRunning | ToolStateCompleted | ToolStateError
 
-export const ToolPart = Schema.Struct({
+const ToolPart = Schema.Struct({
   ...partBase,
   type: Schema.Literal("tool"),
   callID: Schema.String,
@@ -317,7 +311,7 @@ export const ToolPart = Schema.Struct({
   state: ToolState,
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
 }).annotate({ identifier: "ToolPart" })
-export type ToolPart = Omit<Types.DeepMutable<Schema.Schema.Type<typeof ToolPart>>, "state"> & {
+type ToolPart = Omit<Types.DeepMutable<Schema.Schema.Type<typeof ToolPart>>, "state"> & {
   state: ToolState
 }
 
@@ -334,7 +328,7 @@ const FileDiff = Schema.Struct({
   status: Schema.optional(Schema.Literals(["added", "deleted", "modified"])),
 }).annotate({ identifier: "SnapshotFileDiff" })
 
-export const User = Schema.Struct({
+const User = Schema.Struct({
   ...messageBase,
   role: Schema.Literal("user"),
   time: Schema.Struct({
@@ -358,9 +352,9 @@ export const User = Schema.Struct({
   tools: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   delegationOrigin: Schema.optional(SessionInput.DelegationOrigin),
 }).annotate({ identifier: "UserMessage" })
-export type User = Types.DeepMutable<Schema.Schema.Type<typeof User>>
+type User = Types.DeepMutable<Schema.Schema.Type<typeof User>>
 
-export const Part = Schema.Union([
+const Part = Schema.Union([
   TextPart,
   SubtaskPart,
   ReasoningPart,
@@ -374,7 +368,7 @@ export const Part = Schema.Union([
   RetryPart,
   CompactionPart,
 ]).annotate({ discriminator: "type", identifier: "Part" })
-export type Part =
+type Part =
   | TextPart
   | SubtaskPart
   | ReasoningPart
@@ -400,63 +394,7 @@ const AssistantErrorSchema = Schema.Union([
 ]).annotate({ discriminator: "name" })
 type AssistantError = Schema.Schema.Type<typeof AssistantErrorSchema>
 
-export const TextPartInput = Schema.Struct({
-  id: Schema.optional(PartID),
-  type: Schema.Literal("text"),
-  text: Schema.String,
-  synthetic: Schema.optional(Schema.Boolean),
-  ignored: Schema.optional(Schema.Boolean),
-  time: Schema.optional(
-    Schema.Struct({
-      start: NonNegativeInt,
-      end: Schema.optional(NonNegativeInt),
-    }),
-  ),
-  metadata: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
-}).annotate({ identifier: "TextPartInput" })
-export type TextPartInput = Types.DeepMutable<Schema.Schema.Type<typeof TextPartInput>>
-
-export const FilePartInput = Schema.Struct({
-  id: Schema.optional(PartID),
-  type: Schema.Literal("file"),
-  mime: Schema.String,
-  filename: Schema.optional(Schema.String),
-  url: Schema.String,
-  source: Schema.optional(FilePartSource),
-}).annotate({ identifier: "FilePartInput" })
-export type FilePartInput = Types.DeepMutable<Schema.Schema.Type<typeof FilePartInput>>
-
-export const AgentPartInput = Schema.Struct({
-  id: Schema.optional(PartID),
-  type: Schema.Literal("agent"),
-  name: Schema.String,
-  source: Schema.optional(
-    Schema.Struct({
-      value: Schema.String,
-      start: NonNegativeInt,
-      end: NonNegativeInt,
-    }),
-  ),
-}).annotate({ identifier: "AgentPartInput" })
-export type AgentPartInput = Types.DeepMutable<Schema.Schema.Type<typeof AgentPartInput>>
-
-export const SubtaskPartInput = Schema.Struct({
-  id: Schema.optional(PartID),
-  type: Schema.Literal("subtask"),
-  prompt: Schema.String,
-  description: Schema.String,
-  agent: Schema.String,
-  model: Schema.optional(
-    Schema.Struct({
-      providerID: Provider.ID,
-      modelID: Model.ID,
-    }),
-  ),
-  command: Schema.optional(Schema.String),
-}).annotate({ identifier: "SubtaskPartInput" })
-export type SubtaskPartInput = Types.DeepMutable<Schema.Schema.Type<typeof SubtaskPartInput>>
-
-export const Assistant = Schema.Struct({
+const Assistant = Schema.Struct({
   ...messageBase,
   role: Schema.Literal("assistant"),
   time: Schema.Struct({
@@ -489,21 +427,12 @@ export const Assistant = Schema.Struct({
   variant: Schema.optional(Schema.String),
   finish: Schema.optional(Schema.String),
 }).annotate({ identifier: "AssistantMessage" })
-export type Assistant = Omit<Types.DeepMutable<Schema.Schema.Type<typeof Assistant>>, "error"> & {
+type Assistant = Omit<Types.DeepMutable<Schema.Schema.Type<typeof Assistant>>, "error"> & {
   error?: AssistantError
 }
 
 export const Info = Schema.Union([User, Assistant]).annotate({ discriminator: "role", identifier: "Message" })
 export type Info = User | Assistant
-
-export const WithParts = Schema.Struct({
-  info: Info,
-  parts: Schema.Array(Part),
-})
-export type WithParts = {
-  info: Info
-  parts: Part[]
-}
 
 const options = {
   durable: {
@@ -546,7 +475,7 @@ const SessionModel = Schema.Struct({
   variant: optional(Schema.String),
 })
 
-export const SessionInfo = Schema.Struct({
+const SessionInfo = Schema.Struct({
   id: SessionSchema.ID,
   mode: ProductMode.ID.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(ProductMode.Default as ProductMode.ID)),
@@ -578,7 +507,7 @@ export const SessionInfo = Schema.Struct({
   permissionTier: optional(PermissionTier.ID),
   revert: optional(SessionRevert),
 }).annotate({ identifier: "Session" })
-export type SessionInfo = typeof SessionInfo.Type
+type SessionInfo = typeof SessionInfo.Type
 
 export const Event = {
   Created: Bus.durable({

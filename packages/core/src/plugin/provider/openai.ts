@@ -432,7 +432,7 @@ export const OpenAIPlugin = define({
   }),
 } satisfies PluginInternal.InternalPlugin)
 
-export const fetchCodexQuota = Effect.fn("OpenAI.fetchCodexQuota")(
+const fetchCodexQuota = Effect.fn("OpenAI.fetchCodexQuota")(
   (input: {
     http: HttpClient.HttpClient
     app: App.Info

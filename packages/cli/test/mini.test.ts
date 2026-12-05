@@ -816,7 +816,7 @@ describe("mini command", () => {
         tty.write("\r")
         await waitText("agent Build", localBuildFrame)
         expect(mutations).toEqual([])
-        expect(requests.filter((item) => item.method === "POST" && /\/agent$/.test(item.path))).toEqual([])
+        expect(requests.filter((item) => item.method === "POST" && item.path.endsWith("/agent"))).toEqual([])
         expect(sessions.get(initial.id)).toEqual(ordinary)
 
         await command("Switch agent", "Select agent")

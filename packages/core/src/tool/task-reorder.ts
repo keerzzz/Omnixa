@@ -6,9 +6,9 @@ import { Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
-export const name = "task_reorder"
+const name = "task_reorder"
 
-export const description =
+const description =
   "Reorder the session's task list by id. Provide the full id list in the new order. Use this instead of rewriting the full list with taskwrite when only the order changed."
 
 export const Input = Schema.Struct({
@@ -22,7 +22,7 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

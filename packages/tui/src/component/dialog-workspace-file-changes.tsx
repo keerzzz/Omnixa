@@ -11,7 +11,7 @@ import { getScrollAcceleration } from "../util/scroll"
 
 const options = ["no", "yes"] as const
 
-export type WorkspaceFileChangesChoice = (typeof options)[number]
+type WorkspaceFileChangesChoice = (typeof options)[number]
 
 export function statusLabel(status: VcsFileStatus["status"]) {
   if (status === "added") return "A"

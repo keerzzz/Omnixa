@@ -30,7 +30,7 @@ import { defaultOpenAICompatibleErrorStructure, type ProviderErrorStructure } fr
 import type { MetadataExtractor } from "./openai-compatible-metadata-extractor.js"
 import { prepareTools } from "./openai-compatible-prepare-tools.js"
 
-export type OpenAICompatibleChatConfig = {
+type OpenAICompatibleChatConfig = {
   provider: string
   headers: () => Record<string, string | undefined>
   url: (options: { modelId: string; path: string }) => string

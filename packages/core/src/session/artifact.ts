@@ -3,7 +3,8 @@ export * as WorkArtifact from "./artifact"
 import { and, desc, eq, max, sql } from "drizzle-orm"
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import path from "path"
-import { WorkArtifact as WorkArtifactSchema } from "@omnixa/schema/work-artifact"
+import { ArtifactRecord } from "@omnixa/schema/work-artifact"
+import type { ApplyInput as SchemaApplyInput, StatusResult } from "@omnixa/schema/work-artifact"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkReview } from "@omnixa/schema/work-review"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
@@ -23,8 +24,7 @@ import { SessionSchema } from "./schema"
 import { SessionMessageTable, SessionTable, WorkArtifactIntentTable, WorkArtifactTable } from "./sql"
 import { WorkReviewMachine } from "./work-review"
 
-export const ArtifactRecord = WorkArtifactSchema.ArtifactRecord
-export type ArtifactRecord = WorkArtifactSchema.ArtifactRecord
+export { ArtifactRecord }
 
 export const Event = {
   ArtifactApplied: Bus.ephemeral({
@@ -82,11 +82,11 @@ export class ReviewTransitionError extends Schema.TaggedError<ReviewTransitionEr
   }
 }
 
-export type ApplyInput = WorkArtifactSchema.ApplyInput & {
+type ApplyInput = SchemaApplyInput & {
   readonly sessionID: SessionSchema.ID
 }
 
-export interface ApplyResult {
+interface ApplyResult {
   readonly artifact: ArtifactRecord
   readonly existed: boolean
 }
@@ -97,7 +97,7 @@ export interface ArtifactSnapshot {
   readonly revision: WorkflowAsset.Revision
 }
 
-export type ApplyError =
+type ApplyError =
   | PathValidationError
   | ConflictError
   | CandidateError
@@ -107,12 +107,12 @@ export type ApplyError =
   | Environment.WrongKind
   | Environment.NotFound
 
-export type ReviewError = CandidateError | ReviewTransitionError
+type ReviewError = CandidateError | ReviewTransitionError
 
 export interface Interface {
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, ApplyError>
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<ArtifactSnapshot | undefined>
-  readonly status: (sessionID: SessionSchema.ID) => Effect.Effect<WorkArtifactSchema.StatusResult, CandidateError>
+  readonly status: (sessionID: SessionSchema.ID) => Effect.Effect<StatusResult, CandidateError>
   readonly review: (input: {
     readonly sessionID: SessionSchema.ID
     readonly transition: WorkReview.TransitionInput
@@ -629,12 +629,6 @@ export const layer = Layer.effect(
 
     return Service.of({ apply, get, status, review })
   }),
-)
-
-export const locationLayer = layer.pipe(
-  Layer.provide(LocationMutation.locationLayer),
-  Layer.provide(FileMutation.layer),
-  Layer.provide(FSUtil.layer),
 )
 
 export const node = makeLocationNode({

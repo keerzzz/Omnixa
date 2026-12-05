@@ -77,7 +77,7 @@ const modelSelection = {
   },
 } satisfies ModelSelection
 
-export type SessionPreviewProps = {
+type SessionPreviewProps = {
   title: string
   description: string
   document: SessionDocument

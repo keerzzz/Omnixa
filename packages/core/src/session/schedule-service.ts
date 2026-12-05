@@ -25,7 +25,7 @@ import { DeliveryTable, ScheduleTable } from "./schedule.sql"
  * the row settles failed.
  */
 
-export const MAX_DELIVERY_ATTEMPTS = 5
+const MAX_DELIVERY_ATTEMPTS = 5
 
 const backoff = (attempt: number): number => {
   const minutes = Math.min(2 ** (attempt - 1), 60)
@@ -413,10 +413,9 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer
 export const node = LayerNode.make({ name: "ScheduleService", layer, deps: [Database.node, Bus.node] })
 
-export interface DeliveryInterface {
+interface DeliveryInterface {
   /**
    * Idempotent delivery: inserts the inbox record keyed by the schedule's
    * deliveryKey. A duplicate key (already delivered, offline catch-up after a
@@ -533,7 +532,6 @@ export const deliveryLayer = Layer.effect(
   }),
 )
 
-export const deliveryDefaultLayer = deliveryLayer
 export const deliveryNode = LayerNode.make({ name: "ScheduleDelivery", layer: deliveryLayer, deps: [Database.node] })
 
 const publishSchedules = Effect.fn("ScheduleService.publishSchedules")(
@@ -778,9 +776,3 @@ export const daemonLayer = Layer.effectDiscard(
     })
   }),
 )
-
-export const daemonNode = LayerNode.make({
-  name: "ScheduleDaemon",
-  layer: daemonLayer,
-  deps: [node, deliveryNode, Database.node, Bus.node],
-})

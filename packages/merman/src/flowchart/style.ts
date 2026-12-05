@@ -10,7 +10,7 @@ import {
   type DiagramRgb,
 } from "../core/color/style.js"
 
-export type FlowchartBaseCellStyle =
+type FlowchartBaseCellStyle =
   | "node"
   | "nodeBorder"
   | "database"
@@ -19,17 +19,17 @@ export type FlowchartBaseCellStyle =
   | "label"
   | "group"
   | "groupLabel"
-export type FlowchartNodeEdgeFadeStyle = `nodeEdgeFade${DiagramFadeStep}`
-export type FlowchartDatabaseEdgeFadeStyle = `databaseEdgeFade${DiagramFadeStep}`
+type FlowchartNodeEdgeFadeStyle = `nodeEdgeFade${DiagramFadeStep}`
+type FlowchartDatabaseEdgeFadeStyle = `databaseEdgeFade${DiagramFadeStep}`
 export type FlowchartEdgeFadeStyle = FlowchartNodeEdgeFadeStyle | FlowchartDatabaseEdgeFadeStyle
 export type FlowchartCellStyle = FlowchartBaseCellStyle | FlowchartEdgeFadeStyle
 export interface FlowchartCellMetadata {
   attributes?: number
 }
 export type FlowchartGrid = DiagramCanvas<FlowchartCellStyle, FlowchartCellMetadata>
-export type FlowchartStyleColors = Required<Record<FlowchartCellStyle, RGBA>>
-export type FlowchartStyleBackgroundColors = Partial<Record<FlowchartCellStyle, RGBA>>
-export const DEFAULT_THEME_RGB = {
+type FlowchartStyleColors = Required<Record<FlowchartCellStyle, RGBA>>
+type FlowchartStyleBackgroundColors = Partial<Record<FlowchartCellStyle, RGBA>>
+const DEFAULT_THEME_RGB = {
   node: [228, 239, 232],
   nodeBorder: [141, 163, 151],
   database: [228, 239, 232],

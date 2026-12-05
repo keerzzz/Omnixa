@@ -9,7 +9,7 @@ import { mergeJsonRecords, type AIError } from "../schema/index.js"
 import { ProviderShared, optionalNull } from "./shared.js"
 
 const route = MediaProtocol.identity({ id: "replicate-images", name: "Replicate", provider: "replicate" })
-export const DEFAULT_BASE_URL = "https://api.replicate.com"
+const DEFAULT_BASE_URL = "https://api.replicate.com"
 const OUTPUT_RETENTION = Duration.hours(1)
 const MAX_DATA_URL_BYTES = 256 * 1024
 
@@ -20,14 +20,14 @@ const MAX_DATA_URL_BYTES = 256 * 1024
 /** Model-defined `input` fields under the model's own names; `Media.Asset` values lower to URLs or data URLs. */
 export type ReplicateImageOptions = Record<string, unknown>
 
-export type Request = ImageRequestFor<ReplicateImageOptions>
+type Request = ImageRequestFor<ReplicateImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
-export const Token = Schema.Struct({ id: Schema.String, getURL: Schema.String, cancelURL: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ id: Schema.String, getURL: Schema.String, cancelURL: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 const Prediction = Schema.Struct({
   id: Schema.String,
@@ -154,7 +154,7 @@ const decodeResult = Effect.fn("ReplicateImages.decodeResult")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
   token: Token,
   unsupported: ["images", "mask", "n", "size", "aspectRatio", "seed", "format"],
   start: { body: { from: fromRequest }, decode: decodeStart },

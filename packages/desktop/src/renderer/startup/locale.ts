@@ -27,7 +27,7 @@ export async function preloadStoredLocale(platform: Platform) {
   return locale
 }
 
-export function storedLocale(raw: string | null | undefined): Locale | undefined {
+function storedLocale(raw: string | null | undefined): Locale | undefined {
   const locale = storedLocaleValue(raw)
 
   if (!locale) return

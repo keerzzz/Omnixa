@@ -146,7 +146,7 @@ const BedrockBodyFields = {
   additionalModelRequestFields: Schema.optional(JsonObject),
 }
 const BedrockConverseBody = Schema.Struct(BedrockBodyFields)
-export type BedrockConverseBody = Schema.Schema.Type<typeof BedrockConverseBody>
+type BedrockConverseBody = Schema.Schema.Type<typeof BedrockConverseBody>
 
 const BedrockUsageSchema = Schema.Struct({
   inputTokens: Schema.optional(Schema.Number),
@@ -883,7 +883,5 @@ export const route = Route.make({
   auth: BedrockAuth.auth,
   framing,
 })
-
-export const sigV4Auth = BedrockAuth.sigV4
 
 export * as BedrockConverse from "./bedrock-converse.js"

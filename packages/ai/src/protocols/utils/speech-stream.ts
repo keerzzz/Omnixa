@@ -16,7 +16,7 @@ export interface Audio {
   readonly chunks: Array<Uint8Array>
 }
 
-export type StepResult<State> = readonly [State, ReadonlyArray<SpeechEvent>]
+type StepResult<State> = readonly [State, ReadonlyArray<SpeechEvent>]
 
 /** Empty chunks (keep-alive records) emit nothing. */
 export const delta = <State extends Audio>(state: State, chunk: Uint8Array): StepResult<State> => {

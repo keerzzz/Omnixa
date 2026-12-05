@@ -49,7 +49,7 @@ interface PreparedDiagram {
   readonly height: number
 }
 
-export interface MermaidMarkdownRendererOptions {
+interface MermaidMarkdownRendererOptions {
   /** Use terminal-optimized diagram spacing. Defaults to true. */
   compact?: boolean
   /** Fold responsive horizontal diagrams that exceed this width. Defaults to 120 columns. */

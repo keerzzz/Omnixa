@@ -11,7 +11,7 @@ import type { CliAdapterValue } from "./cli-adapter.js"
  * (`@zed-industries/codex-acp`). Tests inject a mock connection factory;
  * production uses the real bridge.
  */
-export const makeCodexAcpAdapter = (connectionFactory: AcpConnectionFactory, name = "codex"): CliAdapterValue =>
+const makeCodexAcpAdapter = (connectionFactory: AcpConnectionFactory, name = "codex"): CliAdapterValue =>
   makeAcpAdapter({
     name,
     command: "codex-acp",

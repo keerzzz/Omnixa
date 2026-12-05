@@ -37,7 +37,7 @@ type CodeInterpreterArgs = {
   container?: string | { fileIds?: string[] }
 }
 
-export const codeInterpreterToolFactory = createProviderToolFactoryWithOutputSchema<
+const codeInterpreterToolFactory = createProviderToolFactoryWithOutputSchema<
   {
     /**
      * The code to run, or null if not available.

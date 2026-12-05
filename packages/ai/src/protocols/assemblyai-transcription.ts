@@ -10,9 +10,9 @@ import { ProviderShared, optionalNull } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "assemblyai-transcription", name: "AssemblyAI", provider: "assemblyai" })
-export const DEFAULT_BASE_URL = "https://api.assemblyai.com"
-export const PATH = "/v2/transcript"
-export const UPLOAD_PATH = "/v2/upload"
+const DEFAULT_BASE_URL = "https://api.assemblyai.com"
+const PATH = "/v2/transcript"
+const UPLOAD_PATH = "/v2/upload"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -34,14 +34,14 @@ export type AssemblyAITranscriptionOptions = {
   readonly speech_models?: ReadonlyArray<OpenString<"universal-3-5-pro" | "universal-2">>
 } & Record<string, unknown>
 
-export type Request = TranscriptionRequestFor<AssemblyAITranscriptionOptions>
+type Request = TranscriptionRequestFor<AssemblyAITranscriptionOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
-export const Token = Schema.Struct({ transcriptID: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ transcriptID: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 const Upload = Schema.Struct({ upload_url: Schema.String })
 
@@ -190,7 +190,7 @@ const decodeResult = Effect.fn("AssemblyAITranscription.decodeResult")(function*
 
 const transcriptPath = (token: Token) => `${PATH}/${token.transcriptID}`
 
-export const protocol = MediaProtocol.queued<Request, TranscriptionResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, TranscriptionResponse, Token>(route, {
   token: Token,
   start: { prepare, body: { from: fromRequest }, decode: decodeStart },
   status: { path: transcriptPath, decode: decodeStatus },

@@ -2,7 +2,7 @@ import type { JSX } from "solid-js"
 import type { CliRenderer, MouseEvent, RGBA } from "@opentui/core"
 import { openUrl } from "@omnixa/util/open"
 
-export interface LinkProps {
+interface LinkProps {
   href: string
   children?: JSX.Element | string
   fg?: RGBA

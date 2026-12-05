@@ -51,7 +51,7 @@ export const AnthropicToolsPlugin = make("omnixa.optimize.anthropic.tools", (mod
 export const KimiPlugin = make("omnixa.prompt.kimi", (model) =>
   model.id.toLowerCase().includes("kimi") ? PROMPT_KIMI : undefined,
 )
-export const ArceePlugin = make("omnixa.prompt.arcee", (model) =>
+const ArceePlugin = make("omnixa.prompt.arcee", (model) =>
   model.id.toLowerCase().includes("trinity") ? PROMPT_TRINITY : undefined,
 )
 export const MetaPlugin = make("omnixa.prompt.meta", (model) => {

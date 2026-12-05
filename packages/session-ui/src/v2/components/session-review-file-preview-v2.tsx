@@ -30,7 +30,7 @@ import "./session-review-v2.css"
 
 type ReviewDiff = (PresentationFileDiff & { file: string }) | FileDiffInfo
 
-export type SessionReviewFilePreviewV2Props = {
+type SessionReviewFilePreviewV2Props = {
   file: string
   diff: ReviewDiff
   diffStyle: SessionReviewDiffStyle

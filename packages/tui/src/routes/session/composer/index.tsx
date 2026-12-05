@@ -9,7 +9,7 @@ import { ShellTab } from "./shell-tab"
 import { TerminalsTab } from "./terminals-tab"
 import { ComposerContext, type ComposerTab } from "./context"
 
-export type ComposerProps = {
+type ComposerProps = {
   sessionID: string
   open: boolean
   defaultTab?: string

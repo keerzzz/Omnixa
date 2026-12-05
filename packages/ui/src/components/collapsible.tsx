@@ -2,7 +2,7 @@ import { Collapsible as Kobalte, CollapsibleRootProps } from "@kobalte/core/coll
 import { ComponentProps, ParentProps, splitProps } from "solid-js"
 import { Icon } from "@omnixa/ui/icon"
 
-export interface CollapsibleProps extends ParentProps<CollapsibleRootProps> {
+interface CollapsibleProps extends ParentProps<CollapsibleRootProps> {
   class?: string
   classList?: ComponentProps<"div">["classList"]
   variant?: "normal" | "ghost"

@@ -11,7 +11,7 @@ import { Model } from "../../model.js"
 import type { PluginInternal } from "../internal.js"
 import { foldSettings } from "./configured.js"
 
-export type LocalModel = {
+type LocalModel = {
   readonly id: string
   readonly name?: string
   readonly family?: string | null
@@ -20,7 +20,7 @@ export type LocalModel = {
   readonly context?: number | null
 }
 
-export type LocalDiscoveryClient = ReturnType<typeof createClient>
+type LocalDiscoveryClient = ReturnType<typeof createClient>
 
 export function createLocalProviderPlugin<Discovered>(input: {
   readonly id: string

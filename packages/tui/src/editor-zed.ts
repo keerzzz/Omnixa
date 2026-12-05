@@ -33,7 +33,7 @@ const utf8 = new TextEncoder()
 type ZedEditorRow = Schema.Schema.Type<typeof ZedEditorRowSchema>
 type ZedActiveEditorRow = ZedEditorRow & { item_kind: "Editor"; editor_id: number }
 
-export type ZedSelectionResult =
+type ZedSelectionResult =
   | { type: "selection"; selection: EditorSelection }
   | { type: "empty" }
   | { type: "unavailable" }

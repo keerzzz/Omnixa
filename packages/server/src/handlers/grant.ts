@@ -33,7 +33,7 @@ function conflict(resource: string, message: string) {
  * was issued at keeps the CAS honest; if the revoke itself fails we log and
  * still fail the call, because reporting success here would be worse.
  */
-export const issueGrantForRequest = Effect.fn("GrantHandler.issueGrantForRequest")(function* (input: {
+const issueGrantForRequest = Effect.fn("GrantHandler.issueGrantForRequest")(function* (input: {
   readonly permission: Pick<Permission.Interface, "get" | "reply">
   readonly store: Pick<ScopedGrantStore.Interface, "issue" | "revoke">
   readonly sessionID: string
@@ -73,13 +73,15 @@ export const GrantHandler = HttpApiBuilder.group(Api, "server.grant", (handlers)
     .handle(
       "grant.list",
       Effect.fn("GrantHandler.list")(function* () {
-        return yield* (yield* ScopedGrantStore.Service).list()
+        const store = yield* ScopedGrantStore.Service
+        return yield* store.list()
       }),
     )
     .handle(
       "grant.revoke",
       Effect.fn("GrantHandler.revoke")(function* (ctx) {
-        return yield* (yield* ScopedGrantStore.Service).revoke(ctx.params.grantID, ctx.payload.expectedRevision).pipe(
+        const store = yield* ScopedGrantStore.Service
+        return yield* store.revoke(ctx.params.grantID, ctx.payload.expectedRevision).pipe(
           Effect.catchTag("ScopedGrant.NotFoundError", () => Effect.fail(missingGrant(ctx.params.grantID))),
           Effect.catchTag("ScopedGrant.StateError", (error) =>
             Effect.fail(conflict(ctx.params.grantID, error.message)),

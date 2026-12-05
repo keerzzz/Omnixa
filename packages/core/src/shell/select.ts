@@ -22,7 +22,7 @@ const META: Record<string, { deny?: boolean; login?: boolean; ps?: boolean }> = 
   zsh: { login: true },
 }
 
-export type Item = {
+type Item = {
   path: string
   name: string
   acceptable: boolean
@@ -41,7 +41,7 @@ export type Editor = {
   configure: (shell: string) => void
 }
 
-export type ResolveInput = {
+type ResolveInput = {
   priority: "config" | "compat"
 }
 
@@ -192,7 +192,7 @@ resolve.reset = () => {
   defaultCompatible = undefined
 }
 
-export async function list(options?: Options, bin?: string): Promise<Item[]> {
+async function list(options?: Options, bin?: string): Promise<Item[]> {
   const shells = process.platform === "win32" ? win(options, bin) : await unix()
   return shells.filter((shell) => executable(shell, options, bin)).map((shell) => info(shell, options, bin))
 }

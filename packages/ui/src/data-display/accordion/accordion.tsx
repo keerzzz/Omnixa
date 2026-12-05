@@ -2,18 +2,18 @@ import { Content, Header, Item, Root, Trigger } from "@kobalte/core/accordion"
 import { splitProps } from "solid-js"
 import type { ComponentProps, ParentProps } from "solid-js"
 
-export interface AccordionProps extends Omit<ComponentProps<typeof Root>, "value"> {
+interface AccordionProps extends Omit<ComponentProps<typeof Root>, "value"> {
   /** Controlled expanded items. Kobalte reads this iterable into its own selection; it never mutates this array. */
   value?: readonly string[]
 }
 
-export interface AccordionItemProps extends ComponentProps<typeof Item> {}
+interface AccordionItemProps extends ComponentProps<typeof Item> {}
 
-export interface AccordionHeaderProps extends ComponentProps<typeof Header> {}
+interface AccordionHeaderProps extends ComponentProps<typeof Header> {}
 
-export interface AccordionTriggerProps extends ComponentProps<typeof Trigger> {}
+interface AccordionTriggerProps extends ComponentProps<typeof Trigger> {}
 
-export interface AccordionContentProps extends ComponentProps<typeof Content> {}
+interface AccordionContentProps extends ComponentProps<typeof Content> {}
 
 function AccordionRoot(props: AccordionProps) {
   const [split, rest] = splitProps(props, ["class", "classList", "value"])

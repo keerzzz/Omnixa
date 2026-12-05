@@ -21,7 +21,7 @@ export type Claim<Render> = {
 
 // Everything one mounted slot renders besides its own children: siblings
 // around the boundary, contributions inside it, and at most one takeover.
-export type Slotted<Render> = {
+type Slotted<Render> = {
   readonly before: ReadonlyArray<Claim<Render>>
   readonly prepend: ReadonlyArray<Claim<Render>>
   readonly append: ReadonlyArray<Claim<Render>>
@@ -29,14 +29,14 @@ export type Slotted<Render> = {
   readonly replace?: Claim<Render>
 }
 
-export type Suppressed<Render> = {
+type Suppressed<Render> = {
   readonly claim: Claim<Render>
   // The winning claim for a conflict or boundary suppression; absent when a
   // replacement's target no longer exists (missing replacements never degrade).
   readonly by?: Claim<Render>
 }
 
-export type Degraded<Render> = {
+type Degraded<Render> = {
   readonly claim: Claim<Render>
   // The surviving ancestor path the claim was appended to.
   readonly to: string

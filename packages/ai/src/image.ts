@@ -171,11 +171,11 @@ const collectResponse = (events: ReadonlyArray<ImageEvent>): Effect.Effect<Image
 // Request-shaped call API
 // ---------------------------------------------------------------------------
 
-export function request<const Model extends ImageModel>(
+function request<const Model extends ImageModel>(
   input: ImageRequestInput<Model>,
 ): ImageRequestFor<ImageModelOptions<Model>>
-export function request(input: ImageRequest): ImageRequest
-export function request(input: ImageRequest | ImageRequestInput) {
+function request(input: ImageRequest): ImageRequest
+function request(input: ImageRequest | ImageRequestInput) {
   if (input instanceof ImageRequest) return input
   return new ImageRequest({
     ...input,
@@ -185,31 +185,31 @@ export function request(input: ImageRequest | ImageRequestInput) {
 
 const requestEffect = (input: ImageRequest | ImageRequestInput) => tryRequest(() => request(input))
 
-export function generate<const Model extends ImageModel>(
+function generate<const Model extends ImageModel>(
   input: ImageRequest | ImageRequestInput<Model>,
   options?: AwaitOptions,
 ): Effect.Effect<ImageResponse, AIError, Service>
-export function generate(input: ImageRequest | ImageRequestInput, options?: AwaitOptions) {
+function generate(input: ImageRequest | ImageRequestInput, options?: AwaitOptions) {
   return requestEffect(input).pipe(Effect.flatMap((request) => ImageClient.generate(request, options)))
 }
 
-export function stream<const Model extends ImageModel>(
+function stream<const Model extends ImageModel>(
   input: ImageRequest | ImageRequestInput<Model>,
   options?: AwaitOptions,
 ): Stream.Stream<ImageEvent, AIError, Service>
-export function stream(input: ImageRequest | ImageRequestInput, options?: AwaitOptions) {
+function stream(input: ImageRequest | ImageRequestInput, options?: AwaitOptions) {
   return Stream.unwrap(requestEffect(input).pipe(Effect.map((request) => ImageClient.stream(request, options))))
 }
 
 /** Inline and streaming routes fail with `UnsupportedOperation`. */
-export function start<const Model extends ImageModel>(
+function start<const Model extends ImageModel>(
   input: ImageRequest | ImageRequestInput<Model>,
 ): Effect.Effect<Generation<ImageResponse>, AIError, Service>
-export function start(input: ImageRequest | ImageRequestInput) {
+function start(input: ImageRequest | ImageRequestInput) {
   return requestEffect(input).pipe(Effect.flatMap((request) => ImageClient.start(request)))
 }
 
-export const resume = (model: ImageModel, token: unknown): Effect.Effect<Generation<ImageResponse>, AIError, Service> =>
+const resume = (model: ImageModel, token: unknown): Effect.Effect<Generation<ImageResponse>, AIError, Service> =>
   ImageClient.resume(model, token)
 
 export const Image = {

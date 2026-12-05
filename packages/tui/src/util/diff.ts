@@ -1,4 +1,4 @@
-export interface PatchHunk {
+interface PatchHunk {
   readonly patch: string
   readonly header?: string
   readonly rows?: number

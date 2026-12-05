@@ -8,7 +8,7 @@ import { createSessionTimelineRowRenderer, type SessionUserPresentation } from "
 
 export type { SessionUserPresentation } from "./session-timeline-row"
 
-export type SessionTimelineProps = {
+type SessionTimelineProps = {
   document: SessionDocument
   presentation?: Record<string, SessionUserPresentation | undefined>
   actions?: SessionUserActions

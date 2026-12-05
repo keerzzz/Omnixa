@@ -196,7 +196,7 @@ export const bodyFields = {
   stop: optionalArray(Schema.String),
 }
 const OpenAIChatBody = Schema.Struct(bodyFields)
-export type OpenAIChatBody = Schema.Schema.Type<typeof OpenAIChatBody>
+type OpenAIChatBody = Schema.Schema.Type<typeof OpenAIChatBody>
 
 // =============================================================================
 // Streaming Event Schema
@@ -1293,7 +1293,7 @@ export const protocol = Protocol.make({
 })
 
 export const framing = Framing.sseWithDone
-export const httpTransport = HttpTransport.sseJson.with<OpenAIChatBody>().with({ framing })
+const httpTransport = HttpTransport.sseJson.with<OpenAIChatBody>().with({ framing })
 
 export const route = Route.make({
   id: ADAPTER,

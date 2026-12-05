@@ -7,9 +7,9 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { Permission } from "../permission.js"
 import { ScheduleService } from "../session/schedule-service.js"
 
-export const name = "reminder_cancel"
+const name = "reminder_cancel"
 
-export const description = `Cancel a pending reminder. A cancelled reminder is never delivered.
+const description = `Cancel a pending reminder. A cancelled reminder is never delivered.
 
 Call this tool only after the user confirmed the cancellation.
 
@@ -20,7 +20,7 @@ export const Input = Schema.Struct({
   id: Schedule.ID.annotate({ description: "Reminder id from reminder_create" }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   id: Schema.String,
   cancelled: Schema.Boolean,
   status: Schema.optional(Schema.String),

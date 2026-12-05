@@ -36,7 +36,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Project.
   projectID: ID,
 }) {}
 
-export interface Resolved {
+interface Resolved {
   readonly previous?: ID
   readonly id: ID
   readonly directory: AbsolutePath

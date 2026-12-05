@@ -8,7 +8,7 @@ type WorkspaceProject = {
   worktrees?: readonly WorktreeDirectory[]
 }
 
-export function workspaceDirectories(project: WorkspaceProject) {
+function workspaceDirectories(project: WorkspaceProject) {
   return (project.sandboxes ?? []).filter((directory) => !sameDirectory(project.worktree, directory))
 }
 

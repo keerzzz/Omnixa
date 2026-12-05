@@ -37,7 +37,7 @@ export const knownString = <Known extends string>() =>
     expected: "string",
   })
 
-export const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64
+const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64
 
 // OpenAI limits `prompt_cache_key` to 64 chars; DeepSeek and Zai inherit the same
 // limit via their OpenAI-compatible APIs. Clamp with unicode-aware slicing.
@@ -195,7 +195,7 @@ export const inlineRequired = (route: string, asset: Media.Asset) =>
 /** The remote URL of a `url` asset, for protocols that accept `http(s)` references natively. */
 export const mediaUrl = (asset: Media.Asset) => (asset.source.type === "url" ? asset.source.url : undefined)
 
-export type MediaReference = { readonly type: "dataUrl" | "url" | "ref"; readonly value: string }
+type MediaReference = { readonly type: "dataUrl" | "url" | "ref"; readonly value: string }
 
 /**
  * The one string a provider can address an asset by: inline payloads as a data URL, `url` sources as their URL, and

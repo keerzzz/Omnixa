@@ -113,7 +113,7 @@ const getTerminalMode = (value: ITerminalCore, mode: number) => {
 // Types
 // ============================================================================
 
-export interface ISerializeOptions {
+interface ISerializeOptions {
   /**
    * The row range to serialize. When an explicit range is specified, the cursor
    * will get its final repositioning.
@@ -137,7 +137,7 @@ export interface ISerializeOptions {
   excludeAltBuffer?: boolean
 }
 
-export interface ISerializeRange {
+interface ISerializeRange {
   /**
    * The line to start serializing (inclusive).
    */
@@ -146,32 +146,6 @@ export interface ISerializeRange {
    * The line to end serializing (inclusive).
    */
   end: number
-}
-
-export interface IHTMLSerializeOptions {
-  /**
-   * The number of rows in the scrollback buffer to serialize, starting from
-   * the bottom of the scrollback buffer.
-   */
-  scrollback?: number
-  /**
-   * Whether to only serialize the selection.
-   * Default: false
-   */
-  onlySelection?: boolean
-  /**
-   * Whether to include the global background of the terminal.
-   * Default: false
-   */
-  includeGlobalBackground?: boolean
-  /**
-   * The range to serialize. This is prioritized over onlySelection.
-   */
-  range?: {
-    startLine: number
-    endLine: number
-    startCol: number
-  }
 }
 
 // ============================================================================
@@ -437,7 +411,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
     )
   }
 
-  protected _nextCell(cell: IBufferCell, _oldCell: IBufferCell, row: number, col: number): void {
+  protected _nextCell(cell: IBufferCell, _oldCell: IBufferCell, row: number, _col: number): void {
     const isPlaceHolderCell = cell.getWidth() === 0
 
     if (isPlaceHolderCell) {

@@ -494,7 +494,7 @@ export function fetchModels(token: string, app: App.Info, baseURL = resource) {
   })
 }
 
-export function deriveModels(remote: ReadonlyArray<RemoteModel>, existing: ReadonlyArray<Model.Info>) {
+function deriveModels(remote: ReadonlyArray<RemoteModel>, existing: ReadonlyArray<Model.Info>) {
   const byID = new Map(remote.map((model) => [model.slug, model]))
   const known = new Set(existing.map((model) => model.id))
   return [

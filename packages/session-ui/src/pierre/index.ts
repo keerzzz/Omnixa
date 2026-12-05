@@ -1,18 +1,5 @@
-import { DiffLineAnnotation, FileContents, FileDiffOptions, type SelectedLineRange } from "@pierre/diffs"
-import { ComponentProps } from "solid-js"
+import { FileDiffOptions } from "@pierre/diffs"
 import { lineCommentStyles } from "../components/line-comment-styles"
-
-export type DiffProps<T = {}> = FileDiffOptions<T, undefined> & {
-  before: FileContents
-  after: FileContents
-  annotations?: DiffLineAnnotation<T>[]
-  selectedLines?: SelectedLineRange | null
-  commentedLines?: SelectedLineRange[]
-  onLineNumberSelectionEnd?: (selection: SelectedLineRange | null) => void
-  onRendered?: () => void
-  class?: string
-  classList?: ComponentProps<"div">["classList"]
-}
 
 const unsafeCSS = `
 :host {

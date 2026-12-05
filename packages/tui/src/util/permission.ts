@@ -3,7 +3,7 @@ import { canonicalToolName, finiteNumber, webSearchProviderLabel } from "./tool-
 
 type Dict = Record<string, unknown>
 
-export type PermissionPresentation = {
+type PermissionPresentation = {
   icon: string
   title: string
   lines: string[]
@@ -12,7 +12,7 @@ export type PermissionPresentation = {
   file?: string
 }
 
-export type PermissionPresentationInput = {
+type PermissionPresentationInput = {
   action: string
   resources: ReadonlyArray<unknown>
   metadata?: unknown

@@ -47,7 +47,7 @@ export const reserveSequence = Effect.fn("Bus.reserveSequence")(function* (
     .pipe(Effect.orDie)
 })
 
-export type SerializedEvent = {
+type SerializedEvent = {
   readonly id: Event.ID
   readonly type: string
   readonly created?: number
@@ -88,7 +88,7 @@ export const versionedType = Event.versionedType
 export const durable = Event.durable
 export const ephemeral = Event.ephemeral
 
-export interface PublishOptions {
+interface PublishOptions {
   readonly id?: Event.ID
   readonly metadata?: Record<string, unknown>
   readonly location?: Location.Ref
@@ -97,28 +97,28 @@ export interface PublishOptions {
   readonly commit?: (seq: number) => Effect.Effect<void>
 }
 
-export type PublishInput<D extends Event.DurableDefinition = Event.DurableDefinition> = readonly [
+type PublishInput<D extends Event.DurableDefinition = Event.DurableDefinition> = readonly [
   definition: D,
   data: Event.Data<D>,
   options?: PublishOptions,
 ]
 
-export type PublishResult<I extends readonly PublishInput[]> = {
+type PublishResult<I extends readonly PublishInput[]> = {
   readonly [K in keyof I]: I[K] extends PublishInput<infer D> ? Event.Payload<D> : never
 }
 
 /** Marker/event union emitted by `log`. */
-export type LogItem = Event.Payload | EventLog.Synced
+type LogItem = Event.Payload | EventLog.Synced
 
 export const isSynced = (item: LogItem): item is EventLog.Synced => item.type === "log.synced"
 
-export type SubscribePayload<D extends readonly Event.Definition[]> = D[number] extends infer Item
+type SubscribePayload<D extends readonly Event.Definition[]> = D[number] extends infer Item
   ? Item extends Event.Definition
     ? Event.Payload<Item>
     : never
   : never
 
-export interface Subscribe {
+interface Subscribe {
   /**
    * Volatile live channel: every event published from now on, nothing before or
    * across a disconnect. Consumers that need reliability combine it with `log`.

@@ -167,7 +167,7 @@ const nodes = [
   LocationWatcher.node,
 ] as const satisfies readonly Node.LocationGraph<never, unknown>[]
 
-export const graph = LayerNode.group(nodes)
+const graph = LayerNode.group(nodes)
 
 export type Services = LayerNode.Output<typeof graph>
 export type Error = FileSystem.DirectoryNotFoundError

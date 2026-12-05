@@ -20,7 +20,7 @@ import {
 import { encodeJson } from "../utils/json.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
 
-export type Execute = Interface["execute"]
+type Execute = Interface["execute"]
 
 /** The minimum a media request must carry for the route to build a transport request. */
 export interface MediaRequest {
@@ -53,7 +53,7 @@ export const deployment = (
 // ---------------------------------------------------------------------------
 
 /** One request, one response. */
-export interface InlineRoute<Request extends MediaRequest, Response> {
+interface InlineRoute<Request extends MediaRequest, Response> {
   readonly kind: "inline"
   readonly id: string
   readonly provider: ProviderID
@@ -62,7 +62,7 @@ export interface InlineRoute<Request extends MediaRequest, Response> {
 }
 
 /** Submit, then poll through the returned `Generation`. */
-export interface QueuedRoute<Request extends MediaRequest, Response> {
+interface QueuedRoute<Request extends MediaRequest, Response> {
   readonly kind: "queued"
   readonly id: string
   readonly provider: ProviderID
@@ -77,7 +77,7 @@ export interface QueuedRoute<Request extends MediaRequest, Response> {
 }
 
 /** One request whose response parses into events; `generate` runs the same stream and collects it. */
-export interface StreamRoute<Request extends MediaRequest, Event, Response> {
+interface StreamRoute<Request extends MediaRequest, Event, Response> {
   readonly kind: "stream"
   readonly id: string
   readonly provider: ProviderID
@@ -98,15 +98,15 @@ export interface Composition<Request extends MediaRequest> {
   readonly headers?: Record<string, string>
 }
 
-export interface InlineInput<Request extends MediaRequest, Response> extends Composition<Request> {
+interface InlineInput<Request extends MediaRequest, Response> extends Composition<Request> {
   readonly protocol: MediaProtocol.Inline<Request, Response>
 }
 
-export interface QueuedInput<Request extends MediaRequest, Response, Token> extends Composition<Request> {
+interface QueuedInput<Request extends MediaRequest, Response, Token> extends Composition<Request> {
   readonly protocol: MediaProtocol.Queued<Request, Response, Token>
 }
 
-export interface StreamInput<Request extends MediaRequest, Event, Response, Frame, State>
+interface StreamInput<Request extends MediaRequest, Event, Response, Frame, State>
   extends Composition<MediaProtocol.Addressed<Request>> {
   readonly protocol: MediaProtocol.Streamed<Request, Event, Frame, State>
   readonly collect: (events: ReadonlyArray<Event>) => Effect.Effect<Response, AIError>

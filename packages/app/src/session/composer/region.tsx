@@ -312,8 +312,6 @@ export function createActiveSessionRegion(input: {
   }
 }
 
-export type ActiveSessionRegionModel = ReturnType<typeof createActiveSessionRegion>
-
 export function ActiveSessionComposerRegion(props: {
   session: SessionModel
   model: SessionComposerController

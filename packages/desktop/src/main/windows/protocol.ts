@@ -4,9 +4,9 @@ import { pathToFileURL } from "node:url"
 import { documentPolicyHeader, jsCallStacksDocumentPolicy } from "./headers"
 import { extensionHost, rendererHost, rendererProtocol } from "./scheme"
 
-export type ProtocolReport = (level: "warning" | "error", message: string, data: Record<string, unknown>) => void
+type ProtocolReport = (level: "warning" | "error", message: string, data: Record<string, unknown>) => void
 
-export type ExtensionAssets = (request: Request, url: URL) => Response | Promise<Response>
+type ExtensionAssets = (request: Request, url: URL) => Response | Promise<Response>
 
 // The entry module registers the handler the moment the first window exists, before logging is up,
 // so problems go to the console until the logging layer installs a reporter.

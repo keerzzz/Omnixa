@@ -3,7 +3,7 @@ import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { useDialog } from "./dialog"
 
-export type DialogAlertProps = {
+type DialogAlertProps = {
   title: string
   message: string
   onConfirm?: () => void

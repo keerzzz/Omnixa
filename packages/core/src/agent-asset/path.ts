@@ -8,9 +8,9 @@ import { AGENTS_DIR } from "../constants"
 
 export { AGENTS_DIR }
 
-export const DISALLOWED_CHARS = /[<>:"/\\|?*]/
-export const CONTROL_CHARS = /[\x00-\x1F\x7F]/
-export const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
+const DISALLOWED_CHARS = /[<>:"/\\|?*]/
+const CONTROL_CHARS = /[\x00-\x1F\x7F]/
+const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
 
 export const SEGMENT_MIN_BYTES = 1
 export const SEGMENT_MAX_BYTES = 240
@@ -72,10 +72,6 @@ export function nameToRelativePath(name: string): string {
     throw new PathValidationError({ reason: `Name is not a valid file segment: ${normalized}`, path: name })
   }
   return path.posix.join(AGENTS_DIR, `${normalized}.md`)
-}
-
-export function resolveOwnerRoot(locationDirectory: string): string {
-  return path.resolve(locationDirectory, AGENTS_DIR)
 }
 
 export function resolveSafeTarget(

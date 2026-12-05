@@ -1,6 +1,5 @@
 /* oxlint-disable */
-import * as Effect from "effect/Effect"
-import * as Layer from "effect/Layer"
+import { Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql/SqlClient"
 import { EffectCache } from "drizzle-orm/cache/core/cache-effect"
 import { EffectLogger } from "drizzle-orm/effect-core"
@@ -20,12 +19,12 @@ export class EffectSQLiteDatabase<TRelations extends AnyRelations = EmptyRelatio
   static override readonly [entityKind]: string = "EffectSQLiteDatabase"
 }
 
-export type EffectDrizzleSQLiteConfig<TRelations extends AnyRelations = EmptyRelations> = Omit<
+type EffectDrizzleSQLiteConfig<TRelations extends AnyRelations = EmptyRelations> = Omit<
   DrizzleConfig<Record<string, never>, TRelations>,
   "cache" | "logger" | "schema"
 >
 
-export const DefaultServices = Layer.merge(EffectCache.Default, EffectLogger.Default)
+const DefaultServices = Layer.merge(EffectCache.Default, EffectLogger.Default)
 
 /**
  * Creates an EffectSQLiteDatabase instance.
@@ -46,7 +45,7 @@ export const DefaultServices = Layer.merge(EffectCache.Default, EffectLogger.Def
  * )
  * ```
  */
-export const make = Effect.fn("SQLiteDrizzle.make")(function* <TRelations extends AnyRelations = EmptyRelations>(
+const make = Effect.fn("SQLiteDrizzle.make")(function* <TRelations extends AnyRelations = EmptyRelations>(
   config: EffectDrizzleSQLiteConfig<TRelations> = {},
 ) {
   const client = yield* SqlClient

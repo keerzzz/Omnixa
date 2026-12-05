@@ -160,7 +160,7 @@ function composerToolbar(
   }
 }
 
-export function ComposerModelControl(props: {
+function ComposerModelControl(props: {
   loading: boolean
   paid: boolean
   title: string

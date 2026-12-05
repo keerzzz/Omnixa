@@ -24,7 +24,7 @@ const TRANSPARENT = RGBA.fromValues(0, 0, 0, 0)
 // Native text draws wide glyphs as a head followed by flagged continuation cells.
 const CONTINUATION = 0xc0000000 | 0
 
-export class TitleShimmerRenderable extends TextRenderable {
+class TitleShimmerRenderable extends TextRenderable {
   private _rename: TitleShimmerOptions["rename"]
   private _enabled: boolean
   private _backdrop: RGBA

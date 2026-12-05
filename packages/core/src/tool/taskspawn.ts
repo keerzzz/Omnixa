@@ -3,13 +3,13 @@ export * as TaskSpawnTool from "./taskspawn.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
-import { SessionTask as SessionTaskSchema } from "@omnixa/schema/session-task"
+import { TaskPriority } from "@omnixa/schema/session-task"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
 export const name = "task_spawn"
 
-export const description =
+const description =
   "Record a derived task from the current delegation: the task captures the originating message (spawnedFrom), optional DAG predecessors (dependsOn), and the owning agent. This milestone only records the task — it does not spawn an agent or run the content. To trigger execution later, attach a schedule via task_schedule or PATCH."
 
 export const Input = Schema.Struct({
@@ -19,7 +19,7 @@ export const Input = Schema.Struct({
         description:
           "Content of the derived task. This milestone only RECORDS the task for the Agent Hub — it does not spawn an agent or execute the prompt. To trigger execution, attach a schedule (task_schedule or PATCH with scheduledAt/recurrence).",
       }),
-      priority: Schema.optional(SessionTaskSchema.TaskPriority),
+      priority: Schema.optional(TaskPriority),
       dependsOn: Schema.optional(Schema.Array(Schema.String)).annotate({
         description: "Predecessor task ids; this task waits until they complete.",
       }),
@@ -30,7 +30,7 @@ export const Input = Schema.Struct({
   ),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

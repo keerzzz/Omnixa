@@ -14,7 +14,7 @@ export type ModelPreference = {
   variant: Record<string, string | undefined>
 }
 
-export type ModelPreferenceDocument = Record<string, unknown> & ModelPreference
+type ModelPreferenceDocument = Record<string, unknown> & ModelPreference
 
 function models(value: unknown) {
   if (!Array.isArray(value)) return []

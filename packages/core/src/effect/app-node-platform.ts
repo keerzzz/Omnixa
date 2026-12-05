@@ -4,7 +4,7 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { httpClient } from "@omnixa/util/effect/app-node-platform"
 import { WebSocketConstructor } from "./websocket-constructor.js"
 
-export const requestExecutor = makeGlobalNode({
+const requestExecutor = makeGlobalNode({
   service: RequestExecutor.Service,
   layer: RequestExecutor.layer,
   deps: [httpClient],

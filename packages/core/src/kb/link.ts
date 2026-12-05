@@ -6,7 +6,7 @@ export * as KBLink from "./link"
  * Obsidian syntax subset: [[title]], [[title|display]], [[title#heading]].
  */
 
-export interface WikilinkOccurrence {
+interface WikilinkOccurrence {
   readonly title: string
   readonly offset: number
   readonly line: number

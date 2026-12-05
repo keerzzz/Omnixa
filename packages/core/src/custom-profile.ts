@@ -43,7 +43,7 @@ export interface Info {
   readonly rawYaml?: string
 }
 
-export interface InvalidEntry {
+interface InvalidEntry {
   readonly relativePath: string
   readonly errorTag: CustomProfile.InvalidErrorTag
 }

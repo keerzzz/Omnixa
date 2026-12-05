@@ -163,7 +163,7 @@ export const rebindFilter = (input: { id: string; expectedRevision: number }) =>
     isNotNull(McpCredentialBindingTable.revoked_at),
   )
 
-export interface BindInput {
+interface BindInput {
   readonly serverName: string
   readonly credentialRef: string
 }
@@ -446,7 +446,7 @@ export const layer = Layer.effect(
  * `Layer.provideMerge(Database…)` here; it would shadow the shared
  * instance (Phase D regression).
  */
-export const locationLayer = layer
+const locationLayer = layer
 
 export const node = makeLocationNode({
   service: Service,

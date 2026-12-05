@@ -6,7 +6,7 @@ import { createStore } from "solid-js/store"
 import { For } from "solid-js"
 import { Locale } from "../util/locale"
 
-export type DialogConfirmProps = {
+type DialogConfirmProps = {
   title: string
   message: string
   onConfirm?: () => void

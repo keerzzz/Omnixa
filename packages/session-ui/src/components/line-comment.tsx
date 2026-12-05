@@ -9,7 +9,7 @@ import { useI18n } from "@omnixa/ui/context/i18n"
 
 installLineCommentStyles()
 
-export type LineCommentVariant = "default" | "editor"
+type LineCommentVariant = "default" | "editor"
 
 function InlineGlyph(props: { icon: "comment" | "plus" }) {
   return (
@@ -30,7 +30,7 @@ function InlineGlyph(props: { icon: "comment" | "plus" }) {
   )
 }
 
-export type LineCommentAnchorProps = {
+type LineCommentAnchorProps = {
   id?: string
   top?: number
   inline?: boolean
@@ -127,7 +127,7 @@ export const LineCommentAnchor = (props: LineCommentAnchorProps) => {
   )
 }
 
-export type LineCommentProps = Omit<LineCommentAnchorProps, "children" | "variant"> & {
+type LineCommentProps = Omit<LineCommentAnchorProps, "children" | "variant"> & {
   comment: JSX.Element
   selection: JSX.Element
   actions?: JSX.Element

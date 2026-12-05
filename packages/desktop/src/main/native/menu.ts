@@ -24,7 +24,7 @@ type Deps = {
 }
 
 /** A GUI extension's contribution to the native menu, already translated by the extension. */
-export type MenubarEntry = {
+type MenubarEntry = {
   readonly menu: string
   readonly id: string
   readonly label: string

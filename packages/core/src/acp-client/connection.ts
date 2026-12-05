@@ -18,7 +18,7 @@ import type {
  * A `session/update` notification pushed by the agent while a prompt turn runs.
  * The adapter accumulates text chunks / tool-call progress from these.
  */
-export type Update = SessionNotification
+type Update = SessionNotification
 
 /** Handler invoked for every `session/update` notification during a turn. */
 export type UpdateHandler = (update: Update) => void | Promise<void>
@@ -29,7 +29,7 @@ export type PermissionHandler = (request: RequestPermissionRequest) => Promise<R
 export type ReadTextFileHandler = (request: ReadTextFileRequest) => Promise<ReadTextFileResponse>
 
 /** Request identity belongs to this connection's prompt call, not a native turn. */
-export type PromptResult = {
+type PromptResult = {
   stopReason: string
   sessionID: string
   requestID: NonNullable<RequestId>

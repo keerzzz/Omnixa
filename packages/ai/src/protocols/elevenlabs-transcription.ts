@@ -14,8 +14,8 @@ const route = MediaProtocol.identity({
   name: "ElevenLabs Transcription",
   provider: "elevenlabs",
 })
-export const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
-export const PATH = "/v1/speech-to-text"
+const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
+const PATH = "/v1/speech-to-text"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -37,7 +37,7 @@ export type ElevenLabsTranscriptionOptions = {
   readonly entity_redaction_mode?: OpenString<"redacted" | "entity_type" | "enumerated_entity_type">
 } & Record<string, unknown>
 
-export type Request = TranscriptionRequestFor<ElevenLabsTranscriptionOptions>
+type Request = TranscriptionRequestFor<ElevenLabsTranscriptionOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -193,7 +193,7 @@ const decodeResponse = Effect.fn("ElevenLabsTranscription.decodeResponse")(funct
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
+const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
   unsupported: ["prompt"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

@@ -23,7 +23,7 @@ interface StateTransitionRoutePlanBase {
   targetIsHiddenMarker: boolean
 }
 
-export type StateTransitionRoutePlan =
+type StateTransitionRoutePlan =
   | (StateTransitionRoutePlanBase & { kind: "self"; lane: number })
   | (StateTransitionRoutePlanBase & { kind: "horizontal-forward"; leftToRight: boolean })
   | (StateTransitionRoutePlanBase & { kind: "bottom-feedback"; railY: number; approachX: number })
@@ -37,17 +37,17 @@ export type StateTransitionRoutePlan =
     })
   | (StateTransitionRoutePlanBase & { kind: "vertical" })
 
-export type StateTransitionPathPoint = readonly [number, number]
+type StateTransitionPathPoint = readonly [number, number]
 
 interface StateTransitionRenderCellBase {
   x: number
   y: number
 }
 
-export type StateTransitionRenderCell = StateTransitionRenderCellBase &
+type StateTransitionRenderCell = StateTransitionRenderCellBase &
   ({ char: string; arrowDirection?: never } | { char?: never; arrowDirection: DiagramDirection })
 
-export interface StateTransitionRenderLabel {
+interface StateTransitionRenderLabel {
   x: number
   y: number
   lines: readonly string[]
@@ -61,14 +61,14 @@ export interface StateTransitionRenderPlan {
   pathRepaired?: boolean
 }
 
-export interface StateTransitionRenderOptions {
+interface StateTransitionRenderOptions {
   feedbackTopY?: number
   noteBounds?: readonly StateDiagramNoteBounds[]
   repairRoutes?: boolean
   searchBudget?: StateSearchBudget
 }
 
-export interface StateTransitionJunctionPlan {
+interface StateTransitionJunctionPlan {
   state: StateDiagramState
   bounds: BoxBounds
   connections: ReadonlySet<DiagramDirection>

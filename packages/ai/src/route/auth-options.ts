@@ -8,12 +8,12 @@ export type AuthOverride = {
   readonly apiKey?: never
 }
 
-export type OptionalApiKeyAuth = {
+type OptionalApiKeyAuth = {
   readonly apiKey?: string | Redacted.Redacted<string> | Config.Config<string | Redacted.Redacted<string>>
   readonly auth?: never
 }
 
-export type RequiredApiKeyAuth = {
+type RequiredApiKeyAuth = {
   readonly apiKey: string | Redacted.Redacted<string> | Config.Config<string | Redacted.Redacted<string>>
   readonly auth?: never
 }
@@ -25,7 +25,7 @@ export type ProviderAuthOption<Mode extends ApiKeyMode> =
 export type LanguageModelOptions<Base, Mode extends ApiKeyMode> = Omit<Base, "apiKey" | "auth"> &
   ProviderAuthOption<Mode>
 
-export type LanguageModelArgs<Base, Mode extends ApiKeyMode> = Mode extends "optional"
+type LanguageModelArgs<Base, Mode extends ApiKeyMode> = Mode extends "optional"
   ? readonly [options?: LanguageModelOptions<Base, Mode>]
   : readonly [options: LanguageModelOptions<Base, Mode>]
 

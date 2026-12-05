@@ -164,11 +164,11 @@ const collectResponse = (events: ReadonlyArray<VideoEvent>): Effect.Effect<Video
 // Request-shaped call API
 // ---------------------------------------------------------------------------
 
-export function request<const Model extends VideoModel>(
+function request<const Model extends VideoModel>(
   input: VideoRequestInput<Model>,
 ): VideoRequestFor<VideoModelOptions<Model>>
-export function request(input: VideoRequest): VideoRequest
-export function request(input: VideoRequest | VideoRequestInput) {
+function request(input: VideoRequest): VideoRequest
+function request(input: VideoRequest | VideoRequestInput) {
   if (input instanceof VideoRequest) return input
   return new VideoRequest({
     ...input,
@@ -178,30 +178,30 @@ export function request(input: VideoRequest | VideoRequestInput) {
 
 const requestEffect = (input: VideoRequest | VideoRequestInput) => tryRequest(() => request(input))
 
-export function start<const Model extends VideoModel>(
+function start<const Model extends VideoModel>(
   input: VideoRequest | VideoRequestInput<Model>,
 ): Effect.Effect<Generation<VideoResponse>, AIError, Service>
-export function start(input: VideoRequest | VideoRequestInput) {
+function start(input: VideoRequest | VideoRequestInput) {
   return requestEffect(input).pipe(Effect.flatMap((request) => VideoClient.start(request)))
 }
 
-export function generate<const Model extends VideoModel>(
+function generate<const Model extends VideoModel>(
   input: VideoRequest | VideoRequestInput<Model>,
   options?: AwaitOptions,
 ): Effect.Effect<VideoResponse, AIError, Service>
-export function generate(input: VideoRequest | VideoRequestInput, options?: AwaitOptions) {
+function generate(input: VideoRequest | VideoRequestInput, options?: AwaitOptions) {
   return requestEffect(input).pipe(Effect.flatMap((request) => VideoClient.generate(request, options)))
 }
 
 /** Rebuild a generation handle from a persisted `Generation.token`, refreshing its status once. */
-export const resume = (model: VideoModel, token: unknown): Effect.Effect<Generation<VideoResponse>, AIError, Service> =>
+const resume = (model: VideoModel, token: unknown): Effect.Effect<Generation<VideoResponse>, AIError, Service> =>
   VideoClient.resume(model, token)
 
-export function stream<const Model extends VideoModel>(
+function stream<const Model extends VideoModel>(
   input: VideoRequest | VideoRequestInput<Model>,
   options?: AwaitOptions,
 ): Stream.Stream<VideoEvent, AIError, Service>
-export function stream(input: VideoRequest | VideoRequestInput, options?: AwaitOptions) {
+function stream(input: VideoRequest | VideoRequestInput, options?: AwaitOptions) {
   return Stream.unwrap(requestEffect(input).pipe(Effect.map((request) => VideoClient.stream(request, options))))
 }
 

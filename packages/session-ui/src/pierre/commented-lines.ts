@@ -1,7 +1,7 @@
 import { type SelectedLineRange } from "@pierre/diffs"
 import { diffLineIndex, diffRowIndex } from "./diff-selection"
 
-export type CommentSide = "additions" | "deletions"
+type CommentSide = "additions" | "deletions"
 
 function annotationIndex(node: HTMLElement) {
   const value = node.dataset.lineAnnotation?.split(",")[1]

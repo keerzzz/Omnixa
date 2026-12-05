@@ -14,14 +14,14 @@ import {
 } from "./model.js"
 
 /** Property attributes, as in a JS property descriptor. */
-export type Attributes = {
+type Attributes = {
   readonly writable: boolean
   readonly enumerable: boolean
   readonly configurable: boolean
 }
 
-export type Getter = (receiver: Value) => Value
-export type Setter = (receiver: Value, value: Value) => void
+type Getter = (receiver: Value) => Value
+type Setter = (receiver: Value, value: Value) => void
 
 /** One own property: a data slot or a native accessor pair. */
 export type Slot =
@@ -29,11 +29,11 @@ export type Slot =
   | { get: Getter | undefined; set: Setter | undefined; enumerable: boolean; configurable: boolean }
 
 /** Ordinary assignment: writable, enumerable, configurable. */
-export const data: Attributes = { writable: true, enumerable: true, configurable: true }
+const data: Attributes = { writable: true, enumerable: true, configurable: true }
 /** Built-in methods and `constructor`: writable and configurable but hidden from enumeration. */
 export const hidden: Attributes = { writable: true, enumerable: false, configurable: true }
 /** Function `name` and `length`: read-only but deletable. */
-export const readonly: Attributes = { writable: false, enumerable: false, configurable: true }
+const readonly: Attributes = { writable: false, enumerable: false, configurable: true }
 /** Constants such as `Math.PI` and a constructor's `prototype`. */
 export const frozen: Attributes = { writable: false, enumerable: false, configurable: false }
 
@@ -62,7 +62,7 @@ export class Obj {
   }
 
   /** ToPrimitive without consulting program-defined methods: only a Date answers a number hint differently. */
-  toPrimitive(hint: "default" | "number" | "string"): string | number {
+  toPrimitive(_hint: "default" | "number" | "string"): string | number {
     return this.toString()
   }
 
@@ -88,7 +88,7 @@ export class Obj {
   }
 
   /** The built-in iteration `for...of` and spread use, when this kind of object has one. */
-  iterator(builtins: Builtins): Iterator<Value, undefined> | undefined {
+  iterator(_builtins: Builtins): Iterator<Value, undefined> | undefined {
     return undefined
   }
 }
@@ -195,8 +195,8 @@ export class Arguments extends Obj {
   }
 }
 
-export type NativeCall<R> = (thisValue: Value, args: Array<Value>) => Effect.Effect<Value, unknown, R>
-export type NativeConstruct<R> = (args: Array<Value>, newTarget: Callable) => Effect.Effect<Value, unknown, R>
+type NativeCall<R> = (thisValue: Value, args: Array<Value>) => Effect.Effect<Value, unknown, R>
+type NativeConstruct<R> = (args: Array<Value>, newTarget: Callable) => Effect.Effect<Value, unknown, R>
 
 export type NativeOptions<R> = {
   readonly name: string
@@ -288,7 +288,7 @@ export const hostIterator = (builtins: Builtins, iterator: Iterator<Value, undef
   new IteratorObj(builtins.Iterator, hostCursor(iterator))
 
 /** A built-in object around a host value: data-like, so it prints as itself and crosses to extensions as a copy. */
-export abstract class Wrapper extends Obj {
+abstract class Wrapper extends Obj {
   override inspect(item: (value: Value) => string) {
     return this.toString()
   }

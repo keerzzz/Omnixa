@@ -58,7 +58,7 @@ export interface DeliveryState {
   updatedAt: number
 }
 
-export interface FoldedReviewRecord {
+interface FoldedReviewRecord {
   participantID: ParticipantID
   reviewedRevisionDigest: RevisionDigest
   verdict: ReviewVerdict

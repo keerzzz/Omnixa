@@ -25,7 +25,7 @@ export const PromptsChanged = ephemeral({ type: "mcp.prompts.changed", schema: {
 
 export const Status = Mcp.Status
 export type Status = Mcp.Status
-export type ServerInfo = Mcp.Server
+type ServerInfo = Mcp.Server
 
 export interface ServerInstructions {
   readonly server: ServerName
@@ -34,10 +34,9 @@ export interface ServerInstructions {
 
 /** SDK tool definition tagged with the server that owns it. */
 export type Tool = McpClient.Tool & { readonly server: ServerName; readonly codemode?: boolean }
-export type ToolResultContent = McpClient.CallToolContent
 export type ToolResult = McpClient.CallToolResult & { readonly server: ServerName; readonly tool: string }
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
-export type PromptResult = McpClient.GetPromptResult & { readonly server: ServerName; readonly name: string }
+type PromptResult = McpClient.GetPromptResult & { readonly server: ServerName; readonly name: string }
 
 export const Resource = Mcp.Resource
 export type Resource = Mcp.Resource

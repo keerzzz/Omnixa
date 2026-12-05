@@ -17,7 +17,7 @@ import { SessionCommunication } from "@omnixa/schema/session-communication"
 
 export const name = "share"
 
-export const description =
+const description =
   "Send feedback, a question, a reply, a Session reference or output, projected history, or one exact completed Judge Task result. Use scope text with text for a message. sourceSessionID defaults to this Session. A controlled child defaults to its Meta parent and may explicitly target a sibling in the same Meta control tree. replyTo routes to the exact saved sender. result requires the saved Task's messageID and Tool id in result_source. The target processes the content unless trigger is false."
 
 export const Input = Schema.Struct({
@@ -51,7 +51,7 @@ export const Input = Schema.Struct({
 })
 
 export const ResultOutput = SessionShareV2.ResultOutput
-export const Output = Schema.Union([Schema.String, ResultOutput])
+const Output = Schema.Union([Schema.String, ResultOutput])
 
 export const Plugin = {
   id: "omnixa.tool.share",

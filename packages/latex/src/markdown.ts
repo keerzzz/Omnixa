@@ -14,7 +14,7 @@ import stringWidth from "string-width"
 import { renderLatex } from "./render"
 import { LatexParseError, type MathLayout } from "./types"
 
-export type LatexOptions = {
+type LatexOptions = {
   text: ColorInput
   subdued: ColorInput
 }

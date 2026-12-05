@@ -1,5 +1,5 @@
 /* oxlint-disable */
-import type * as Effect from "effect/Effect"
+import type { Effect } from "effect"
 import { applyEffectWrapper, type QueryEffectHKTBase } from "drizzle-orm/effect-core/query-effect"
 import { entityKind, is } from "drizzle-orm/entity"
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types"
@@ -25,7 +25,7 @@ import {
 } from "../../internal/drizzle-utils.js"
 import type { SQLiteEffectPreparedQuery, SQLiteEffectSession } from "./session.js"
 
-export type SQLiteEffectUpdateWithout<
+type SQLiteEffectUpdateWithout<
   T extends AnySQLiteEffectUpdate,
   TDynamic extends boolean,
   K extends keyof T & string,
@@ -44,7 +44,7 @@ export type SQLiteEffectUpdateWithout<
       T["_"]["excludedMethods"] | K
     >
 
-export type SQLiteEffectUpdateWithJoins<
+type SQLiteEffectUpdateWithJoins<
   T extends AnySQLiteEffectUpdate,
   TDynamic extends boolean,
   TFrom extends SQLiteTable | Subquery | SQLiteViewBase | SQL,
@@ -63,7 +63,7 @@ export type SQLiteEffectUpdateWithJoins<
       Exclude<T["_"]["excludedMethods"] | "from", "leftJoin" | "rightJoin" | "innerJoin" | "fullJoin">
     >
 
-export type SQLiteEffectUpdateReturningAll<
+type SQLiteEffectUpdateReturningAll<
   T extends AnySQLiteEffectUpdate,
   TDynamic extends boolean,
 > = SQLiteEffectUpdateWithout<
@@ -80,7 +80,7 @@ export type SQLiteEffectUpdateReturningAll<
   "returning"
 >
 
-export type SQLiteEffectUpdateReturning<
+type SQLiteEffectUpdateReturning<
   T extends AnySQLiteEffectUpdate,
   TDynamic extends boolean,
   TSelectedFields extends SelectedFields,
@@ -98,11 +98,11 @@ export type SQLiteEffectUpdateReturning<
   "returning"
 >
 
-export type SQLiteEffectUpdateExecute<T extends AnySQLiteEffectUpdate> = T["_"]["returning"] extends undefined
+type SQLiteEffectUpdateExecute<T extends AnySQLiteEffectUpdate> = T["_"]["returning"] extends undefined
   ? T["_"]["runResult"]
   : T["_"]["returning"][]
 
-export type SQLiteEffectUpdatePrepare<
+type SQLiteEffectUpdatePrepare<
   T extends AnySQLiteEffectUpdate,
   TEffectHKT extends QueryEffectHKTBase = T["_"]["effectHKT"],
 > = SQLiteEffectPreparedQuery<
@@ -122,7 +122,7 @@ export type SQLiteEffectUpdatePrepare<
   TEffectHKT
 >
 
-export type SQLiteEffectUpdateDynamic<T extends AnySQLiteEffectUpdate> = SQLiteEffectUpdate<
+type SQLiteEffectUpdateDynamic<T extends AnySQLiteEffectUpdate> = SQLiteEffectUpdate<
   T["_"]["table"],
   T["_"]["runResult"],
   T["_"]["from"],
@@ -130,7 +130,7 @@ export type SQLiteEffectUpdateDynamic<T extends AnySQLiteEffectUpdate> = SQLiteE
   T["_"]["effectHKT"]
 >
 
-export type SQLiteEffectUpdate<
+type SQLiteEffectUpdate<
   TTable extends SQLiteTable = SQLiteTable,
   TRunResult = unknown,
   TFrom extends SQLiteTable | Subquery | SQLiteViewBase | SQL | undefined = undefined,
@@ -138,9 +138,9 @@ export type SQLiteEffectUpdate<
   TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase,
 > = SQLiteEffectUpdateBase<TTable, TRunResult, TFrom, TReturning, true, never, TEffectHKT>
 
-export type AnySQLiteEffectUpdate = SQLiteEffectUpdateBase<any, any, any, any, any, any, any>
+type AnySQLiteEffectUpdate = SQLiteEffectUpdateBase<any, any, any, any, any, any, any>
 
-export type SQLiteEffectUpdateJoinFn<T extends AnySQLiteEffectUpdate> = <
+type SQLiteEffectUpdateJoinFn<T extends AnySQLiteEffectUpdate> = <
   TJoinedTable extends SQLiteTable | Subquery | SQLiteViewBase | SQL,
 >(
   table: TJoinedTable,
@@ -192,7 +192,7 @@ export class SQLiteEffectUpdateBuilder<
   }
 }
 
-export interface SQLiteEffectUpdateBase<
+interface SQLiteEffectUpdateBase<
   out TTable extends SQLiteTable = SQLiteTable,
   out TRunResult = unknown,
   out TFrom extends SQLiteTable | Subquery | SQLiteViewBase | SQL | undefined = undefined,
@@ -221,7 +221,7 @@ export interface SQLiteEffectUpdateBase<
   }
 }
 
-export class SQLiteEffectUpdateBase<
+class SQLiteEffectUpdateBase<
     out TTable extends SQLiteTable = SQLiteTable,
     out TRunResult = unknown,
     out TFrom extends SQLiteTable | Subquery | SQLiteViewBase | SQL | undefined = undefined,

@@ -14,13 +14,13 @@ import type { RunPrompt } from "./types"
 
 const HISTORY_LIMIT = 200
 
-export type PromptHistoryState = {
+type PromptHistoryState = {
   items: RunPrompt[]
   index: number | null
   draft: string
 }
 
-export type PromptMove = {
+type PromptMove = {
   state: PromptHistoryState
   text?: string
   cursor?: number

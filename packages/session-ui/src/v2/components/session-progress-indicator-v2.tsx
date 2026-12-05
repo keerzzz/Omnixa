@@ -2,7 +2,7 @@ import { Show, splitProps, type ComponentProps, type JSX } from "solid-js"
 import { WING_OPTICAL, WING_STANDARD } from "@omnixa/ui/logo"
 import "./session-progress-indicator-v2.css"
 
-export type SessionProgressIndicatorV2Props = ComponentProps<"svg"> & {
+type SessionProgressIndicatorV2Props = ComponentProps<"svg"> & {
   variant?: "ring" | "agent"
   coreColor?: string
 }

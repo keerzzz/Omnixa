@@ -7,8 +7,8 @@ import { MediaInput } from "./utils/media-input.js"
 import { SpeechStream } from "./utils/speech-stream.js"
 
 const route = MediaProtocol.identity({ id: "deepgram-speech", name: "Deepgram", provider: "deepgram" })
-export const DEFAULT_BASE_URL = "https://api.deepgram.com"
-export const PATH = "/v1/speak"
+const DEFAULT_BASE_URL = "https://api.deepgram.com"
+const PATH = "/v1/speak"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -25,7 +25,7 @@ export type DeepgramSpeechOptions = {
   readonly tag?: string
 } & Record<string, unknown>
 
-export type Request = SpeechRequestFor<DeepgramSpeechOptions>
+type Request = SpeechRequestFor<DeepgramSpeechOptions>
 
 // ---------------------------------------------------------------------------
 // 4. Parser state
@@ -127,7 +127,7 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, SpeechEvent, Uint8Array, State>(route, {
+const protocol = MediaProtocol.stream<Request, SpeechEvent, Uint8Array, State>(route, {
   unsupported: ["voice", "language", "instructions"],
   body: { from: fromRequest },
   frames: (bytes) => bytes,

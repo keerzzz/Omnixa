@@ -85,7 +85,7 @@ export function treePathWithin(base: string | undefined, path: string) {
   return pickerRelativePath(base, path) !== undefined
 }
 
-export function canonicalPickerPath(path: string) {
+function canonicalPickerPath(path: string) {
   const value = normalizePickerDrive(path)
   const root = pickerRoot(value)
   const parts = value.slice(root.length).split("/")
@@ -270,7 +270,7 @@ export function selectedTreePath(root: string, path: string, mode: "directory" |
   return directory ? nativePickerPath(absoluteTreePath(root, path)) : undefined
 }
 
-export function nativePickerPath(path: string) {
+function nativePickerPath(path: string) {
   const value = trimPickerPath(path)
 
   if (/^[A-Za-z]:\//.test(value) || value.startsWith("//")) return value.replaceAll("/", "\\")
@@ -288,7 +288,7 @@ export function cleanPickerInput(value: string) {
   return first.replace(/[\u0000-\u001F\u007F]/g, "").trim()
 }
 
-export function normalizePickerPath(input: string) {
+function normalizePickerPath(input: string) {
   const value = input.replaceAll("\\", "/")
 
   if (value.startsWith("//") && !value.startsWith("///")) return "//" + value.slice(2).replace(/\/+/g, "/")
@@ -296,7 +296,7 @@ export function normalizePickerPath(input: string) {
   return value.replace(/\/+/g, "/")
 }
 
-export function normalizePickerDrive(input: string) {
+function normalizePickerDrive(input: string) {
   const value = normalizePickerPath(input)
 
   if (/^[A-Za-z]:$/.test(value)) return value + "/"
@@ -304,7 +304,7 @@ export function normalizePickerDrive(input: string) {
   return value
 }
 
-export function trimPickerPath(input: string) {
+function trimPickerPath(input: string) {
   const value = normalizePickerDrive(input)
 
   if (value === "/" || value === "//" || /^[A-Za-z]:\/$/.test(value)) return value
@@ -312,7 +312,7 @@ export function trimPickerPath(input: string) {
   return value.replace(/\/+$/, "")
 }
 
-export function joinPickerPath(base: string | undefined, relative: string) {
+function joinPickerPath(base: string | undefined, relative: string) {
   const root = trimPickerPath(base ?? "")
   const path = trimPickerPath(relative).replace(/^\/+/, "")
 

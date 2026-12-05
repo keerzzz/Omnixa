@@ -1,9 +1,7 @@
 export * as PermissionV1 from "./permission"
 
 import { Schema } from "effect"
-import { Project } from "../project"
 import { statics } from "../schema"
-import { SessionSchema } from "../session/schema"
 import { Identifier } from "@omnixa/schema/identifier"
 
 export const ID = Schema.String.check(Schema.isStartingWith("per")).pipe(
@@ -24,51 +22,6 @@ export type Rule = typeof Rule.Type
 
 export const Ruleset = Schema.Array(Rule).annotate({ identifier: "PermissionRuleset" })
 export type Ruleset = typeof Ruleset.Type
-
-export const Request = Schema.Struct({
-  id: ID,
-  sessionID: SessionSchema.ID,
-  permission: Schema.String,
-  patterns: Schema.Array(Schema.String),
-  metadata: Schema.Record(Schema.String, Schema.Unknown),
-  always: Schema.Array(Schema.String),
-  tool: Schema.Struct({
-    messageID: Schema.String,
-    callID: Schema.String,
-  }).pipe(Schema.optional),
-}).annotate({ identifier: "PermissionRequest" })
-export type Request = typeof Request.Type
-
-export const Reply = Schema.Literals(["once", "always", "reject"])
-export type Reply = typeof Reply.Type
-
-export const ReplyBody = Schema.Struct({
-  reply: Reply,
-  message: Schema.String.pipe(Schema.optional),
-}).annotate({ identifier: "PermissionReplyBody" })
-export type ReplyBody = typeof ReplyBody.Type
-
-export const Approval = Schema.Struct({
-  projectID: Project.ID,
-  patterns: Schema.Array(Schema.String),
-}).annotate({ identifier: "PermissionApproval" })
-export type Approval = typeof Approval.Type
-
-export const AskInput = Schema.Struct({
-  ...Request.fields,
-  id: ID.pipe(Schema.optional),
-  ruleset: Ruleset,
-  // Chat full 危险 action 的逐次确认规则：追加在会话内 always 预授权之后，
-  // 覆盖 approved（红线 4 — 不接受 always 预授权）。
-  finalRules: Ruleset.pipe(Schema.optional),
-}).annotate({ identifier: "PermissionAskInput" })
-export type AskInput = typeof AskInput.Type
-
-export const ReplyInput = Schema.Struct({
-  requestID: ID,
-  ...ReplyBody.fields,
-}).annotate({ identifier: "PermissionReplyInput" })
-export type ReplyInput = typeof ReplyInput.Type
 
 export class RejectedError extends Schema.TaggedError<RejectedError>()("PermissionRejectedError", {}) {
   override get message() {

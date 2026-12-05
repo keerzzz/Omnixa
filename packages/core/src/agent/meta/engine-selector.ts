@@ -1,11 +1,11 @@
 import type { IntentCategory, Complexity } from "./intent"
 
-export interface EngineDispatchEntry {
+interface EngineDispatchEntry {
   type: "subagent" | "external-cli" | "workflow"
   target: string
 }
 
-export const ENGINE_DISPATCH: Record<string, EngineDispatchEntry> = {
+const ENGINE_DISPATCH: Record<string, EngineDispatchEntry> = {
   content_creation: { type: "subagent", target: "general" },
   code_understanding: { type: "subagent", target: "explore" },
   code_modification: { type: "subagent", target: "build" },
@@ -17,13 +17,13 @@ export const ENGINE_DISPATCH: Record<string, EngineDispatchEntry> = {
   opencode: { type: "external-cli", target: "opencode" },
 }
 
-export const COMPLEXITY_DEFAULT_ENGINE: Record<Complexity, string> = {
+const COMPLEXITY_DEFAULT_ENGINE: Record<Complexity, string> = {
   simple: "general",
   moderate: "build",
   complex: "build",
 }
 
-export interface SelectEngineInput {
+interface SelectEngineInput {
   category: IntentCategory
   complexity: Complexity
 }

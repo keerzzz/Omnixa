@@ -11,11 +11,11 @@ import { resolveCurrentSession, sessionHistory } from "./session.shared"
 import type { MiniSettings, RunInput, RunPrompt, RunProvider, RunTuiConfig } from "./types"
 import { pickVariant } from "./variant.shared"
 
-export type ModelInfo = {
+type ModelInfo = {
   providers: RunProvider[]
 }
 
-export type SessionInfo = {
+type SessionInfo = {
   first: boolean
   history: RunPrompt[]
   model?: NonNullable<RunInput["model"]>

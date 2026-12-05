@@ -3,7 +3,7 @@ import { completePatchContents, normalize, type ViewDiff } from "./session-diff"
 
 type Kind = "add" | "update" | "delete"
 
-export type ApplyPatchFile = {
+type ApplyPatchFile = {
   path: string
   type: Kind
   additions: number
@@ -12,7 +12,7 @@ export type ApplyPatchFile = {
   contents?: { before: string; after: string }
 }
 
-export type ApplyPatchFileGroup = Omit<ApplyPatchFile, "view" | "contents"> & { views: ViewDiff[] }
+type ApplyPatchFileGroup = Omit<ApplyPatchFile, "view" | "contents"> & { views: ViewDiff[] }
 
 export function changedFileDiff(value: unknown): value is FileDiffInfo {
   if (!value || typeof value !== "object") return false

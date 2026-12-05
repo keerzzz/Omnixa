@@ -7,7 +7,7 @@ export interface Init {
   disableContentIndexing?: boolean
 }
 
-export interface SearchOptions {
+interface SearchOptions {
   currentFile?: string
   pageIndex?: number
   pageSize?: number
@@ -23,7 +23,7 @@ export interface Directory {
 
 export type Mixed = { type: "file"; item: File } | { type: "directory"; item: Directory }
 
-export interface Score {
+interface Score {
   total: number
 }
 

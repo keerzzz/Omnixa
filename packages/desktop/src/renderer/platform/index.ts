@@ -9,7 +9,7 @@ import { createDesktopMenuAction } from "./menu"
 import { createDesktopNotify } from "./notifications"
 import { createDesktopStorage } from "./storage"
 
-export type DesktopWindowState = {
+type DesktopWindowState = {
   id: string
   version: string
 }

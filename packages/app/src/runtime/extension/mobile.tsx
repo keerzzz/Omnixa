@@ -20,7 +20,7 @@ const MobilePanelDrawer = lazy(async () => {
   return { default: MobilePanelDrawer }
 })
 
-export type MobileEntry = RegionEntry & { readonly mobile: NonNullable<Panel["mobile"]> }
+type MobileEntry = RegionEntry & { readonly mobile: NonNullable<Panel["mobile"]> }
 
 /** Panels that offer a narrow-screen view, keyed `${extension}:${panel id}`. */
 export function createMobileViews() {
@@ -52,7 +52,7 @@ export function createMobileViews() {
   }
 }
 
-export type MobileViews = ReturnType<typeof createMobileViews>
+type MobileViews = ReturnType<typeof createMobileViews>
 
 /** The narrow-screen view switcher: the conversation, each tab view, and a More drawer with the other views. */
 export function MobileViewTabs(props: {

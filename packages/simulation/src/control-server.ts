@@ -1,7 +1,7 @@
 import { Effect, Fiber, FiberSet, Queue, Stream } from "effect"
 import { SimulationProtocol } from "./protocol"
 
-export interface Server {
+interface Server {
   readonly url: string
 }
 
@@ -9,7 +9,7 @@ interface Request {
   readonly id?: string | number | null
 }
 
-export interface SocketData {
+interface SocketData {
   readonly drive?: true
   attachment?: Fiber.Fiber<void>
   closed?: true

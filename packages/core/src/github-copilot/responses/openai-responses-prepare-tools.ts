@@ -17,7 +17,7 @@ export type ResponsesHostedTool = {
   responseType: "file_search" | "web_search" | "code_interpreter" | "image_generation"
 }
 
-export function getResponsesHostedTool(tool: LanguageModelV3ProviderTool): ResponsesHostedTool | undefined {
+function getResponsesHostedTool(tool: LanguageModelV3ProviderTool): ResponsesHostedTool | undefined {
   switch (tool.id) {
     case "openai.file_search":
       return { name: tool.name, type: "file_search", responseType: "file_search" }

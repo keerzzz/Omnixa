@@ -1,6 +1,6 @@
 import { createContext, useContext } from "solid-js"
 
-export interface ComposerHint {
+interface ComposerHint {
   label: string
   shortcut: string
 }

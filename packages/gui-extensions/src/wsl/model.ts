@@ -6,14 +6,14 @@ export type AddServerText = {
   params?: Record<string, string>
 }
 
-export type DistroStatusTone = "success" | "warning" | "muted"
+type DistroStatusTone = "success" | "warning" | "muted"
 
-export type DistroStatus = {
+type DistroStatus = {
   label: AddServerText
   tone: DistroStatusTone
 }
 
-export type AddServerPrimaryButton = {
+type AddServerPrimaryButton = {
   variant: "neutral" | "contrast"
   label: AddServerText
   disabled: boolean
@@ -22,14 +22,14 @@ export type AddServerPrimaryButton = {
   width: string | null
 }
 
-export type AddServerRuntimeState = "loading" | "pendingRestart" | "checking" | "unavailable" | "ready"
+type AddServerRuntimeState = "loading" | "pendingRestart" | "checking" | "unavailable" | "ready"
 
-export type AddableProbePlan = {
+type AddableProbePlan = {
   key: string
   distros: string[]
 }
 
-export type AutoProbePlan = { key: "runtime"; action: "probeRuntime" } | { key: "distros"; action: "refreshDistros" }
+type AutoProbePlan = { key: "runtime"; action: "probeRuntime" } | { key: "distros"; action: "refreshDistros" }
 
 export type AddServerProbePlan =
   | { kind: "auto"; key: string; plan: AutoProbePlan }
@@ -299,7 +299,7 @@ function addServerCatalogTarget(target: string | null, distros: WslOnlineDistro[
   return distros[0]?.name ?? null
 }
 
-export function addableProbePlan(input: {
+function addableProbePlan(input: {
   state: WslServersState | undefined
   view: WslAddServerView
   adding: boolean
@@ -337,7 +337,7 @@ export function addableProbePlan(input: {
   } satisfies AddableProbePlan
 }
 
-export function autoProbePlan(input: { state: WslServersState | undefined; busy: boolean }) {
+function autoProbePlan(input: { state: WslServersState | undefined; busy: boolean }) {
   if (!input.state || input.busy || input.state.pendingRestart) return
 
   if (!input.state.runtime) return { key: "runtime", action: "probeRuntime" } satisfies AutoProbePlan

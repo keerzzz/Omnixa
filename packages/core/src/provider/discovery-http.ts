@@ -11,7 +11,7 @@ export class FetchError extends Schema.TaggedError<FetchError>()("ProviderDiscov
   message: Schema.String,
 }) {}
 
-export interface Request {
+interface Request {
   readonly url: string
   readonly headers: Readonly<Record<string, string>>
   readonly timeoutMs?: number

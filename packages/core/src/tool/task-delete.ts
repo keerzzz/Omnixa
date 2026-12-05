@@ -8,14 +8,14 @@ import { SessionTask } from "../session/task.js"
 
 export const name = "task_delete"
 
-export const description =
+const description =
   "Delete a single task by id. Other tasks are untouched. Use this for incremental removals instead of rewriting the full list with taskwrite."
 
 export const Input = Schema.Struct({
   id: Schema.String.annotate({ description: "The task id to delete." }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

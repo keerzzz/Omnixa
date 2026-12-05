@@ -2,7 +2,7 @@ export * as AgentAssetService from "./agent-asset-service"
 
 import path from "path"
 import { Context, Effect, Layer, Option, Schema } from "effect"
-import { AgentAsset as SchemaAgentAsset } from "@omnixa/schema/agent-asset"
+import type { AgentAsset as SchemaAgentAsset } from "@omnixa/schema/agent-asset"
 import { AgentAsset } from "./agent-asset"
 import { FileMutation } from "./file-mutation"
 import { AgentAssetPath } from "./agent-asset/path"
@@ -89,9 +89,9 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("AgentAss
   }
 }
 
-export type WarningCode = "wildcard_allow" | "dangerous_allow"
+type WarningCode = "wildcard_allow" | "dangerous_allow"
 
-export interface Warning {
+interface Warning {
   readonly code: WarningCode
   readonly action: string
   readonly resource: string
@@ -106,18 +106,18 @@ export interface ProposeResult {
   readonly warnings: ReadonlyArray<Warning>
 }
 
-export interface ApplyResult {
+interface ApplyResult {
   readonly asset: AgentAsset.Info
   readonly warnings: ReadonlyArray<Warning>
 }
 
-export interface ApplyInput {
+interface ApplyInput {
   candidate: SchemaAgentAsset.Candidate
   baseRevision: string | null
   overwrite: boolean
 }
 
-export interface DeleteInput {
+interface DeleteInput {
   relativePath: string
   baseRevision: string | null
 }

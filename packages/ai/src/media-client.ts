@@ -5,7 +5,7 @@ import type { MediaRoute } from "./route/media.js"
 import { AIError, UnsupportedOperationError } from "./schema/index.js"
 
 /** A media request whose model carries the route that executes it. */
-export interface RoutedRequest<Self extends MediaRoute.MediaRequest, Event, Response> extends MediaRoute.MediaRequest {
+interface RoutedRequest<Self extends MediaRoute.MediaRequest, Event, Response> extends MediaRoute.MediaRequest {
   readonly model: MediaRoute.MediaRequest["model"] & { readonly route: MediaRoute.AnyRoute<Self, Event, Response> }
 }
 

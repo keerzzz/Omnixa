@@ -2,7 +2,7 @@ import { toolEntryBody } from "./tool"
 import { monoPrefix, monoToolText } from "./mono"
 import type { RunEntryBody, ScrollbackOptions, StreamCommit } from "./types"
 
-export type EntryFlags = {
+type EntryFlags = {
   startOnNewLine: boolean
   trailingNewline: boolean
 }

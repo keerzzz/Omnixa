@@ -13,6 +13,6 @@ const bind = (definition: () => Definition) => (renderable: Renderable) => {
   Object.defineProperty(renderable, key, { value: definition, configurable: true })
 }
 
-export const read = (renderable: Renderable) => (renderable as SemanticRenderable)[key]
+const read = (renderable: Renderable) => (renderable as SemanticRenderable)[key]
 
 export const SimulationSemantics = { bind, read }

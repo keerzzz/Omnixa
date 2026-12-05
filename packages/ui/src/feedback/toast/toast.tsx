@@ -8,7 +8,7 @@ import { useI18n } from "../../context/i18n"
 import "../../actions/button/button.css"
 import "./toast.css"
 
-export interface ToastRegionProps extends ToasterProps {}
+interface ToastRegionProps extends ToasterProps {}
 
 function ToastRegion(props: ToastRegionProps) {
   const i18n = useI18n()
@@ -76,7 +76,7 @@ function ToastRegion(props: ToastRegionProps) {
 
 const ToastContext = createContext<number>()
 
-export interface ToastRootComponentProps {
+interface ToastRootComponentProps {
   toastId: number
   children?: JSX.Element
 }
@@ -190,7 +190,7 @@ export const toaster = {
   },
 }
 
-export interface ToastAction {
+interface ToastAction {
   label: string
   variant?: "primary" | "secondary"
   onClick: "dismiss" | (() => void)
@@ -318,10 +318,4 @@ function releaseToast(entry: ActiveToast | undefined) {
   if (activeToastByKey.get(entry.key) === entry) activeToastByKey.delete(entry.key)
 
   if (activeToastById.get(entry.id) === entry) activeToastById.delete(entry.id)
-}
-
-export interface ToastPromiseOptions<T, U = unknown> {
-  loading?: JSX.Element
-  success?: (data: T) => JSX.Element
-  error?: (error: U) => JSX.Element
 }

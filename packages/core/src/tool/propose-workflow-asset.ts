@@ -8,9 +8,9 @@ import { Flag } from "../flag/flag.js"
 import { WorkflowAsset } from "../workflow-asset.js"
 import { WorkflowAssetService } from "../workflow-asset-service.js"
 
-export const name = "propose_workflow_asset"
+const name = "propose_workflow_asset"
 
-export const description = `Propose a new workflow asset to be saved as a reusable workflow.
+const description = `Propose a new workflow asset to be saved as a reusable workflow.
 
 Call this tool after discussing the workflow requirements with the user. It validates the
 candidate YAML content, checks for conflicts with existing workflow assets, and returns the
@@ -24,7 +24,7 @@ Usage:
 
 export const Input = Schema.Struct({ name: Name, description: Description, content: Content })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   relativePath: Schema.String,
   exists: Schema.Boolean,
   revision: Schema.optional(Schema.String),

@@ -7,9 +7,9 @@ import { MCPAsset } from "@omnixa/schema/mcp-asset"
 import { Flag } from "../flag/flag.js"
 import { MCPAssetService } from "../mcp-asset-service.js"
 
-export const name = "propose_mcp_asset"
+const name = "propose_mcp_asset"
 
-export const description = `Propose a new MCP asset to be saved as a reusable MCP server configuration.
+const description = `Propose a new MCP asset to be saved as a reusable MCP server configuration.
 
 Call this tool after discussing the MCP setup requirements with the user. It validates the
 candidate and checks for conflicts with existing MCP assets.
@@ -31,7 +31,7 @@ export const Input = Schema.Struct({
   configJson: MCPAsset.ConfigJson,
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   relativePath: Schema.String,
   exists: Schema.Boolean,
   revision: Schema.optional(Schema.String),

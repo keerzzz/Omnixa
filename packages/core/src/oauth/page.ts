@@ -11,7 +11,7 @@
 // the wordmark is the same geometry as `packages/ui/src/components/logo.tsx`.
 // Keep this file in sync with those sources when the brand changes.
 
-export interface CallbackPageOptions {
+interface CallbackPageOptions {
   /** Friendly integration name shown as a subtitle, e.g. "xAI", "Snowflake", "MCP". */
   provider?: string
   /** Attempt to close the window shortly after success. Defaults to true. */
@@ -48,7 +48,7 @@ export function error(detail: string, options?: CallbackPageOptions) {
   })
 }
 
-export interface BootstrapOptions {
+interface BootstrapOptions {
   /** Same-origin path the in-browser script POSTs the parsed callback to. */
   tokenPath: string
   provider?: string

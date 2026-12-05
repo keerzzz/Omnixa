@@ -16,7 +16,7 @@ export type RemoteReference = BaseReference & {
   readonly protocol?: string
 }
 
-export type FileReference = BaseReference & {
+type FileReference = BaseReference & {
   readonly host: "file"
   readonly protocol: "file:"
 }

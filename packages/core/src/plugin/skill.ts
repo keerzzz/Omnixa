@@ -12,10 +12,10 @@ import os from "os"
 import omnixaContent from "./skill/omnixa.md" with { type: "text" }
 import reportContent from "./skill/report.md" with { type: "text" }
 
-export const OmnixaContent = omnixaContent
-export const ReportContent = reportContent
+const OmnixaContent = omnixaContent
+const ReportContent = reportContent
 
-export const OmnixaDescription =
+const OmnixaDescription =
   "Use this skill for any question about Omnixa itself, including how Omnixa works, using or configuring it, migrating from V1 to V2, troubleshooting it, developing plugins or integrations, using the Omnixa SDK, clients, server, or API, and contributing to the Omnixa codebase. Also use it for Omnixa agents, commands, skills, tools, permissions, MCP servers, providers, models, themes, keybinds, formatters, the CLI, TUI, desktop app, and web app."
 const REPORT_DESCRIPTION =
   "Use when the user wants to report an omnixa issue or bug. Collect standard diagnostics, add user-specific reproduction context, and publish the issue with GitHub CLI."

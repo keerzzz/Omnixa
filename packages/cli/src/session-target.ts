@@ -11,7 +11,7 @@ import { sameModelSelection } from "@omnixa/tui/model-preference"
 
 const SESSION_PAGE_LIMIT = 50
 
-export type SessionTarget = {
+type SessionTarget = {
   session: SessionInfo
   location: LocationGetOutput
   model: ModelSelection | undefined

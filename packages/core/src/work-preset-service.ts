@@ -129,7 +129,7 @@ export class WriteFailedError extends Schema.TaggedError<WriteFailedError>()("Wo
 }
 
 export type ReadError = NotFoundError | BrokenOverrideError | AssetPlacement.Error | FSUtil.Error
-export type AdoptError = ReadError | DisabledError
+type AdoptError = ReadError | DisabledError
 export type ApplyError =
   | InvalidCandidateError
   | StaleRevisionError
@@ -190,7 +190,7 @@ const IdentitiesFileJson = Schema.fromJsonString(IdentitiesFile)
 const PREFERENCES_FILENAME = "_preferences.json"
 const IDENTITIES_FILENAME = "_identities.json"
 
-export interface ContentQuery {
+interface ContentQuery {
   readonly scope?: AssetPlacement.Scope
   readonly relativePath?: string
   readonly id?: string
@@ -262,7 +262,7 @@ function sameStringRecord(left: Record<string, string>, right: Record<string, st
   return leftKeys.every((key) => left[key] === right[key])
 }
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service

@@ -13,7 +13,7 @@ export interface Entry {
   readonly value: Value
 }
 
-export interface ScanOptions {
+interface ScanOptions {
   readonly prefix: string
   readonly after?: string
   readonly limit?: number

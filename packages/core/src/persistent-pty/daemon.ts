@@ -116,7 +116,7 @@ export type StreamEvent =
   | { readonly type: "title_changed"; readonly title: string }
   | { readonly type: "foreground_process_changed"; readonly process: string | null }
 
-export type DaemonAttachment = {
+type DaemonAttachment = {
   readonly terminal: WireTerminal
   readonly role: Role
   readonly generation: number

@@ -24,7 +24,7 @@ export const WebSearch = Schema.Struct({
   ),
 })
 
-export const ImageGeneration = Schema.Struct({
+const ImageGeneration = Schema.Struct({
   type: Schema.Literal("image_generation"),
   size: Schema.optional(Schema.String),
   output_format: Schema.optional(Schema.String),

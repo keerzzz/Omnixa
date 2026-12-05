@@ -9,9 +9,9 @@ import { AssetPlacement } from "../asset-placement"
 
 export { PROMPTS_DIR }
 
-export const DISALLOWED_CHARS = /[<>:"/\\|?*]/
-export const CONTROL_CHARS = /[\x00-\x1F\x7F]/
-export const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
+const DISALLOWED_CHARS = /[<>:"/\\|?*]/
+const CONTROL_CHARS = /[\x00-\x1F\x7F]/
+const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
 
 export const SEGMENT_MIN_BYTES = 1
 export const SEGMENT_MAX_BYTES = 240
@@ -30,7 +30,7 @@ function utf8Bytes(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
-export function isValidSegment(segment: string): boolean {
+function isValidSegment(segment: string): boolean {
   if (segment === "" || segment === "." || segment === "..") return false
   if (CONTROL_CHARS.test(segment)) return false
   if (DISALLOWED_CHARS.test(segment)) return false

@@ -17,11 +17,7 @@ export type TerminalPlacement = Settings["general"]["terminalPlacement"]
 
 export type FollowUpBehavior = Settings["general"]["followUpBehavior"]
 
-export type TabLayout = Settings["appearance"]["tabLayout"]
-
-export type NotificationSettings = Settings["notifications"]
-
-export type SoundSettings = Settings["sounds"]
+type TabLayout = Settings["appearance"]["tabLayout"]
 
 export const monoDefault = "IBM Plex Mono"
 

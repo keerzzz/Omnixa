@@ -30,7 +30,9 @@ import { CliAdapter } from "@omnixa/core/tool/cli-adapter"
 import { ClaudeCodeAcpAdapter } from "@omnixa/core/tool/claude-code-acp"
 import { ClaudeCodeSdkAdapter } from "@omnixa/core/tool/claude-code-sdk"
 import { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
-import { AppProcess } from "@omnixa/core/process"
+import { AppProcess } from "@omnixa/util/process"
+import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { testEffect, awaitWithTimeout } from "./lib/effect"
 import { ClaudeCodeAdapter } from "@omnixa/core/tool/claude-code"
 import { adapter as gemini } from "@omnixa/core/tool/gemini"
@@ -378,7 +380,11 @@ const makeJsonlPeer = (command = "/configured/claude") =>
           .execute(request)
           .pipe(
             Effect.provide(
-              AppProcess.layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner))),
+              LayerNode.compile(AppProcess.node, {
+                replacements: [
+                  CrossSpawnSpawner.node.replace(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+                ],
+              }),
             ),
           ),
     }

@@ -73,7 +73,7 @@ type ReviewDiff = ((PresentationFileDiff & { file: string }) | FileDiffInfo) & {
   preloaded?: PreloadMultiFileDiffResult<unknown, undefined>
 }
 
-export interface SessionReviewProps {
+interface SessionReviewProps {
   title?: JSX.Element
   empty?: JSX.Element
   split?: boolean

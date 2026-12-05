@@ -3,7 +3,7 @@ import { I18nProvider } from "@kobalte/core/i18n"
 import { dict as en } from "../i18n/en"
 import type { Key, LocaleKey, PluralCategory, PluralKey, PluralLookupKey } from "../i18n/en"
 
-export type UiI18nKey = Key
+type UiI18nKey = Key
 
 export type UiI18nPluralKey = PluralKey
 
@@ -11,15 +11,15 @@ export type UiPluralCategory = PluralCategory
 
 export type UiI18nPluralLookupKey = PluralLookupKey
 
-export type UiI18nLocaleKey = LocaleKey
+type UiI18nLocaleKey = LocaleKey
 
 type UiTranslationKey<Value extends string> = Value extends UiI18nPluralLookupKey ? never : Value
 
-export type UiI18nOrdinaryKey = UiTranslationKey<UiI18nKey>
+type UiI18nOrdinaryKey = UiTranslationKey<UiI18nKey>
 
-export type UiI18nParams = Record<string, string | number | boolean>
+type UiI18nParams = Record<string, string | number | boolean>
 
-export type UiTranslate = <Value extends string>(key: UiTranslationKey<Value>, params?: UiI18nParams) => string
+type UiTranslate = <Value extends string>(key: UiTranslationKey<Value>, params?: UiI18nParams) => string
 
 export type UiI18nSource = {
   locale: Accessor<string>

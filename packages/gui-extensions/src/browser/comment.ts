@@ -4,7 +4,7 @@ import type { ComposerNote } from "../sdk"
 import type { PaneElement } from "./ipc"
 
 /** A comment on a picked element. The ref is absent once the page navigated. */
-export type ElementComment = {
+type ElementComment = {
   origin: string
   tabID: Browser.TabID
   url: string

@@ -56,7 +56,7 @@ export interface CreateInput {
   readonly delegationID?: DelegationID.ID
 }
 
-export interface ResolveInput {
+interface ResolveInput {
   readonly parentSessionID: Session.ID
   readonly agent?: Session.Info["agent"]
   readonly title: string
@@ -64,7 +64,7 @@ export interface ResolveInput {
   readonly newDelegation?: boolean
 }
 
-export interface AddParticipantInput {
+interface AddParticipantInput {
   readonly delegationID: DelegationID.ID
   readonly provider: string
   readonly target: string
@@ -75,7 +75,7 @@ export interface AddParticipantInput {
   readonly externalThreadID?: string
 }
 
-export interface AppendTurnInput {
+interface AppendTurnInput {
   readonly delegationID: DelegationID.ID
   readonly kind: "task" | "evidence" | "review" | "repair" | "close"
   readonly promptSummary?: string
@@ -89,7 +89,7 @@ export interface AppendTurnInput {
   }
 }
 
-export interface RecordDeliveryInput {
+interface RecordDeliveryInput {
   readonly delegationID: DelegationID.ID
   readonly turnID: TurnID
   readonly participantID: ParticipantID
@@ -102,7 +102,7 @@ export interface RecordDeliveryInput {
   readonly errorCode?: string
 }
 
-export interface RecordRevisionInput {
+interface RecordRevisionInput {
   readonly delegationID: DelegationID.ID
   readonly turnID: TurnID
   readonly participantID: ParticipantID

@@ -15,7 +15,7 @@ import { nextRun } from "./schedule"
  */
 
 /** The minimal row view the core needs to build the next-run queue. */
-export interface ScheduleRowLike {
+interface ScheduleRowLike {
   readonly id: string
   readonly status: string
   readonly scheduledAt?: number | null
@@ -24,7 +24,7 @@ export interface ScheduleRowLike {
   readonly nextDueAt?: number | null
 }
 
-export interface Adapters<Row extends ScheduleRowLike> {
+interface Adapters<Row extends ScheduleRowLike> {
   /** Scan schedule-bearing rows (normalized to the core row view). */
   readonly scan: () => Effect.Effect<readonly Row[]>
   /**

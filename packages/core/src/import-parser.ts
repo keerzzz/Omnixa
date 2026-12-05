@@ -1,12 +1,12 @@
 export * as ImportParser from "./import-parser"
 
 import { Context, Effect, Layer } from "effect"
-import { ImportParser as SchemaImportParser } from "@omnixa/schema/import-parser"
+import { Candidate, ParseError, Result } from "@omnixa/schema/import-parser"
 
 // -- Service interface --
 
 export interface Interface {
-  readonly parse: (input: string, options?: { readonly maxBytes?: number }) => Effect.Effect<SchemaImportParser.Result>
+  readonly parse: (input: string, options?: { readonly maxBytes?: number }) => Effect.Effect<Result>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/ImportParser") {}
@@ -217,24 +217,24 @@ function inferName(block: ExtractedBlock, index: number): string {
 
 // -- Main parse function --
 
-function parseInput(input: string, options?: { readonly maxBytes?: number }): SchemaImportParser.Result {
+function parseInput(input: string, options?: { readonly maxBytes?: number }): Result {
   const maxBytes = options?.maxBytes ?? MAX_BYTES
 
   // 1. Size check
   const byteLength = new TextEncoder().encode(input).length
   if (byteLength > maxBytes) {
-    return SchemaImportParser.Result.make({
+    return Result.make({
       candidates: [],
       warnings: [],
-      errors: [new SchemaImportParser.ParseError({ section: "Input", reason: "too_large" })],
+      errors: [new ParseError({ section: "Input", reason: "too_large" })],
     })
   }
 
   if (!input.trim()) {
-    return SchemaImportParser.Result.make({
+    return Result.make({
       candidates: [],
       warnings: [],
-      errors: [new SchemaImportParser.ParseError({ section: "Input", reason: "empty" })],
+      errors: [new ParseError({ section: "Input", reason: "empty" })],
     })
   }
 
@@ -252,15 +252,15 @@ function parseInput(input: string, options?: { readonly maxBytes?: number }): Sc
   const extraction = extractBlocks(unthoughtInput)
   const rawBlocks = extraction.blocks
   if (rawBlocks.length === 0) {
-    return SchemaImportParser.Result.make({
+    return Result.make({
       candidates: [],
       warnings,
-      errors: [new SchemaImportParser.ParseError({ section: "Input", reason: "empty" })],
+      errors: [new ParseError({ section: "Input", reason: "empty" })],
     })
   }
 
-  const errors: Array<SchemaImportParser.ParseError> = []
-  const candidates: Array<SchemaImportParser.Candidate> = []
+  const errors: Array<ParseError> = []
+  const candidates: Array<Candidate> = []
   const seenNames = new Set<string>()
 
   // Prose outside the fences is discarded, so report noise found there. Noise
@@ -293,7 +293,7 @@ function parseInput(input: string, options?: { readonly maxBytes?: number }): Sc
 
     const templateBytes = new TextEncoder().encode(template).length
     if (templateBytes > MAX_CANDIDATE_BYTES) {
-      errors.push(new SchemaImportParser.ParseError({ section: `Block ${i + 1}`, reason: "too_large" }))
+      errors.push(new ParseError({ section: `Block ${i + 1}`, reason: "too_large" }))
       continue
     }
 
@@ -319,7 +319,7 @@ function parseInput(input: string, options?: { readonly maxBytes?: number }): Sc
 
     try {
       candidates.push(
-        new SchemaImportParser.Candidate({
+        new Candidate({
           kind,
           name: candidateName,
           description: "",
@@ -328,7 +328,7 @@ function parseInput(input: string, options?: { readonly maxBytes?: number }): Sc
       )
     } catch (e) {
       errors.push(
-        new SchemaImportParser.ParseError({
+        new ParseError({
           section: `Block ${i + 1}`,
           reason: e instanceof Error ? e.message : String(e),
         }),
@@ -337,10 +337,10 @@ function parseInput(input: string, options?: { readonly maxBytes?: number }): Sc
   }
 
   if (candidates.length === 0 && errors.length === 0) {
-    errors.push(new SchemaImportParser.ParseError({ section: "Input", reason: "empty" }))
+    errors.push(new ParseError({ section: "Input", reason: "empty" }))
   }
 
-  return SchemaImportParser.Result.make({ candidates, warnings, errors })
+  return Result.make({ candidates, warnings, errors })
 }
 
 // -- Layer --

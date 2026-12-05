@@ -9,7 +9,7 @@ export type IntentCategory =
 
 export type Complexity = "simple" | "moderate" | "complex"
 
-export interface IntentResult {
+interface IntentResult {
   category: IntentCategory
   complexity: Complexity
   needsExploration: boolean

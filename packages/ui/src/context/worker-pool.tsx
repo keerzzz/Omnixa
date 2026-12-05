@@ -1,7 +1,7 @@
 import type { WorkerPoolManager } from "@pierre/diffs/worker"
 import { createSimpleContext } from "./helper"
 
-export type WorkerPools = {
+type WorkerPools = {
   unified: WorkerPoolManager | undefined
   split: WorkerPoolManager | undefined
 }

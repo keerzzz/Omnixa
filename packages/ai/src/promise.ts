@@ -28,7 +28,7 @@ export interface Options {
   readonly layer?: Layer.Layer<RequestExecutor.Service>
 }
 
-export interface RunOptions {
+interface RunOptions {
   readonly signal?: AbortSignal
 }
 
@@ -38,7 +38,7 @@ export type Services = AIClient.Services
  * Promise view of a `Generation`. Its fields are a snapshot taken when the handle was created; `refresh()` resolves to a
  * new handle rather than updating this one.
  */
-export type GenerationHandle<Response> = Snapshot & {
+type GenerationHandle<Response> = Snapshot & {
   /** Serializable JSON; pass it back to `resume` from another process. */
   readonly token: unknown
   readonly await: (options?: AwaitOptions & RunOptions) => Promise<Response>

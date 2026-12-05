@@ -3,7 +3,7 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { createStore } from "solid-js/store"
 
-export type FindHost = {
+type FindHost = {
   element: () => HTMLElement | undefined
   open: () => void
   close: () => void

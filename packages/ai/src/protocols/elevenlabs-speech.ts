@@ -8,8 +8,8 @@ import { ProviderShared, optionalNull } from "./shared.js"
 import { SpeechStream } from "./utils/speech-stream.js"
 
 const route = MediaProtocol.identity({ id: "elevenlabs-speech", name: "ElevenLabs", provider: "elevenlabs" })
-export const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
-export const PATH = "/v1/text-to-speech"
+const DEFAULT_BASE_URL = "https://api.elevenlabs.io"
+const PATH = "/v1/text-to-speech"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -58,7 +58,7 @@ export type ElevenLabsSpeechOptions = {
   readonly apply_text_normalization?: OpenString<"auto" | "on" | "off">
 } & Record<string, unknown>
 
-export type Request = SpeechRequestFor<ElevenLabsSpeechOptions>
+type Request = SpeechRequestFor<ElevenLabsSpeechOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -183,7 +183,7 @@ const finish = Effect.fnUntraced(function* (state: State, context: MediaProtocol
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
+const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["instructions"],
   body: { from: fromRequest },
   frames: (bytes, context) => {

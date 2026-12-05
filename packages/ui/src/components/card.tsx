@@ -3,11 +3,11 @@ import { Icon, type IconProps } from "@omnixa/ui/icon"
 
 type Variant = "normal" | "error" | "warning" | "success" | "info"
 
-export interface CardProps extends ComponentProps<"div"> {
+interface CardProps extends ComponentProps<"div"> {
   variant?: Variant
 }
 
-export interface CardTitleProps extends ComponentProps<"div"> {
+interface CardTitleProps extends ComponentProps<"div"> {
   variant?: Variant
 
   /**

@@ -8,9 +8,9 @@ import {
   type ReviewVerdict,
   type TurnStatus,
   type DeliveryStatus,
-  type Info as DelegationInfo,
   type RevisionDigest,
 } from "@omnixa/schema/delegation"
+import type { Info as DelegationInfo } from "@omnixa/schema/delegation"
 import type { ParticipantID, TurnID } from "@omnixa/schema/delegation-id"
 
 /**
@@ -22,7 +22,7 @@ export function copyable(changeKind: ChangeKind, verdict: ReviewVerdict): boolea
   return changeKind === "no_change" || changeKind === "no_code_change"
 }
 
-export interface ReviewRecord {
+interface ReviewRecord {
   participantID: ParticipantID
   reviewedRevisionDigest: RevisionDigest
   verdict: ReviewVerdict
@@ -33,7 +33,7 @@ export interface RevisionRecord {
   changeKind: ChangeKind
 }
 
-export interface ReviewDeliveryState {
+interface ReviewDeliveryState {
   turnID: TurnID
   participantID: ParticipantID
   status: DeliveryStatus
@@ -41,14 +41,14 @@ export interface ReviewDeliveryState {
   updatedAt: number
 }
 
-export interface ReviewTurnState {
+interface ReviewTurnState {
   id: TurnID
   seq: number
   status: TurnStatus
   participantIDs: readonly ParticipantID[]
 }
 
-export interface ReviewBarrierParams {
+interface ReviewBarrierParams {
   participants: readonly ParticipantInfo[]
   reviews: readonly ReviewRecord[]
   latestRevisionDigest?: RevisionDigest
@@ -56,13 +56,13 @@ export interface ReviewBarrierParams {
   rejectionBlocked: boolean
 }
 
-export interface ReviewBarrierResult {
+interface ReviewBarrierResult {
   passed: boolean
   reason?: string
   missingRoles?: ParticipantRole[]
 }
 
-export interface CompletionBarrierParams extends ReviewBarrierParams {
+interface CompletionBarrierParams extends ReviewBarrierParams {
   deliveries: readonly ReviewDeliveryState[]
   turns: readonly ReviewTurnState[]
 }

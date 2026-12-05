@@ -2,7 +2,7 @@ import type { FormField, FormValue } from "@omnixa/client"
 
 export type FormAnswerField = Exclude<FormField, { type: "external" }>
 
-export type FormRow = {
+type FormRow = {
   value: string | boolean
   label: string
   description?: string

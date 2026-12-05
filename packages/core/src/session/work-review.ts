@@ -23,7 +23,7 @@ export type Event =
   | { readonly kind: "approve"; readonly artifactRevision: WorkflowAsset.Revision; readonly at: number }
   | { readonly kind: "reopen"; readonly at: number }
 
-export type Rejection = {
+type Rejection = {
   readonly _tag: "IllegalTransition"
   readonly from: WorkReview.State | "none"
   readonly event: Event["kind"]

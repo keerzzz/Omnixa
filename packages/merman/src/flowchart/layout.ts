@@ -27,18 +27,18 @@ import type {
   FlowchartSubgraphBounds,
 } from "./types.js"
 
-export const DEFAULT_MIN_NODE_GAP = 5
-export const DEFAULT_MIN_BRANCH_LABEL_GAP = 12
+const DEFAULT_MIN_NODE_GAP = 5
+const DEFAULT_MIN_BRANCH_LABEL_GAP = 12
 const DEFAULT_MAX_UNLABELED_RANK_WIDTH = 120
 export const DEFAULT_MIN_RANK_GAP = 7
 export const DEFAULT_MIN_VERTICAL_RANK_GAP = 4
-export const COMPACT_MIN_RANK_GAP = 4
-export const COMPACT_MIN_VERTICAL_RANK_GAP = 2
+const COMPACT_MIN_RANK_GAP = 4
+const COMPACT_MIN_VERTICAL_RANK_GAP = 2
 const SUBGRAPH_PADDING_X = 2
 const SUBGRAPH_PADDING_TOP = 1
 const SUBGRAPH_PADDING_BOTTOM = 1
 
-export interface FlowchartLayout {
+interface FlowchartLayout {
   diagram: FlowchartDiagram
   bounds: Map<string, FlowchartNodeBounds>
   routes: FlowchartEdgeRoute[]
@@ -105,7 +105,7 @@ export function visualLength(value: string): number {
   return diagramTextWidth(value)
 }
 
-export function normalizePositiveInt(value: number | undefined, fallback: number): number {
+function normalizePositiveInt(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback
   return Math.max(1, Math.trunc(value))
 }

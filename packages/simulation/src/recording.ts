@@ -5,29 +5,29 @@ import { Writable } from "node:stream"
 import { finished } from "node:stream/promises"
 import { Schema } from "effect"
 
-export const Header = Schema.Struct({
+const Header = Schema.Struct({
   type: Schema.Literal("header"),
   version: Schema.Literal(1),
   cols: Schema.Number,
   rows: Schema.Number,
   encoding: Schema.Literal("base64"),
 })
-export interface Header extends Schema.Schema.Type<typeof Header> {}
+interface Header extends Schema.Schema.Type<typeof Header> {}
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   type: Schema.Literal("output"),
   at_ms: Schema.Number,
   data: Schema.String,
 })
-export interface Output extends Schema.Schema.Type<typeof Output> {}
+interface Output extends Schema.Schema.Type<typeof Output> {}
 
-export const Resize = Schema.Struct({
+const Resize = Schema.Struct({
   type: Schema.Literal("resize"),
   at_ms: Schema.Number,
   cols: Schema.Number,
   rows: Schema.Number,
 })
-export interface Resize extends Schema.Schema.Type<typeof Resize> {}
+interface Resize extends Schema.Schema.Type<typeof Resize> {}
 
 export const Event = Schema.Union([Header, Output, Resize])
 export type Event = Schema.Schema.Type<typeof Event>

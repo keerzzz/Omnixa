@@ -86,7 +86,7 @@ const Response = Schema.Struct({
   provider_metadata: Schema.optional(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
 })
 
-export interface ModelInput {
+interface ModelInput {
   readonly id: string | ModelID
   readonly provider: string
   readonly providerMetadataKey: string

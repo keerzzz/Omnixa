@@ -5,7 +5,6 @@ import { Effect, Schema } from "effect"
 import { Config } from "../config"
 import type { Entry } from "@omnixa/schema/config"
 import type { ToolCallProgress } from "../acp-client/update"
-import { fromConfig } from "./cli-config-adapter"
 import type { ReviewEnvelope } from "@omnixa/schema/delegation"
 import type { ReadTextFileRequest, ReadTextFileResponse } from "@agentclientprotocol/sdk"
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -13,7 +12,7 @@ import type { DelegationReceipt } from "../delegation/receipt"
 
 export type DelegationStatus = "success" | "partial" | "failed"
 
-export type DelegationReview =
+type DelegationReview =
   | {
       readonly status: "valid"
       readonly envelope: ReviewEnvelope
@@ -235,29 +234,3 @@ export const resolve = (entries: readonly Entry[], target: string, builtInTransp
 export type BuiltInCliTransports = Readonly<
   Record<string, Partial<Record<"sdk" | "acp" | "jsonl" | "app-server", CliAdapterValue<Error>>>>
 >
-
-/**
- * Register config-defined `cli_agents` as adapters. Later entries win, so a
- * config entry sharing a built-in's name overrides it (config > built-in).
- * SDK/ACP/app-server transports exist only for built-in adapters; a
- * config entry selecting one for another name cannot be honored and fails
- * loudly instead of silently downgrading to a jsonl adapter.
- */
-export const registerConfigCliAdapters = (
-  entries: readonly Entry[],
-  builtInTransports: BuiltInCliTransports = {},
-): void => {
-  const cliAgents = Config.latest(entries, "cli_agents")
-  if (!cliAgents) return
-  for (const [name, info] of Object.entries(cliAgents)) {
-    if (info.transport === "sdk" || info.transport === "acp" || info.transport === "app-server") {
-      const selected = builtInTransports[name]?.[info.transport]
-      if (!selected || selected.transport !== info.transport) {
-        throw new Error(`cli_agents "${name}" transport "${info.transport}" is unavailable`)
-      }
-      adapters.set(name, selected)
-      continue
-    }
-    adapters.set(name, fromConfig(name, info))
-  }
-}

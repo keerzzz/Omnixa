@@ -12,7 +12,6 @@ import {
   Location,
   Model,
   Omnixa,
-  Prompt,
   Session,
   SessionMessage,
   SkillAsset,

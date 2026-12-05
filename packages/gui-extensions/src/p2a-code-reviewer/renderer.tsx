@@ -4,7 +4,7 @@ import { Slot, type Setup } from "../sdk"
 import type definition from "./index"
 
 /** The saved Profile this pilot adopts, relative to this Location's `.omnixa/custom-profiles`. */
-export const pilotProfilePath = "p2a/reviewer.yaml"
+const pilotProfilePath = "p2a/reviewer.yaml"
 
 /**
  * The pilot's only entry: a button in the actual Composer's action row that asks the app to open the pilot Profile in

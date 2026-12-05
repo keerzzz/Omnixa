@@ -7,8 +7,8 @@ import { SpeechModel, type SpeechEvent, type SpeechRequestFor } from "../speech.
 import { SpeechStream } from "./utils/speech-stream.js"
 
 const route = MediaProtocol.identity({ id: "openai-speech", name: "OpenAI Speech", provider: "openai" })
-export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
-export const PATH = "/audio/speech"
+const DEFAULT_BASE_URL = "https://api.openai.com/v1"
+const PATH = "/audio/speech"
 /** `pcm` is raw 24 kHz, 16-bit signed little-endian mono samples without a header. */
 const PCM_SAMPLE_RATE = 24000
 
@@ -22,7 +22,7 @@ export type OpenAISpeechOptions = {
   readonly stream_format?: "sse" | "audio"
 } & Record<string, unknown>
 
-export type Request = SpeechRequestFor<OpenAISpeechOptions>
+type Request = SpeechRequestFor<OpenAISpeechOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -132,7 +132,7 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
+const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["language"],
   body: { from: fromRequest },
   frames: (bytes, context) => (isSse(context.body) ? Framing.sse.frame(bytes) : bytes),

@@ -68,7 +68,7 @@ export interface Handshake {
  * frame after the driver builds it; `sent` follows a successful send; `receive` sees each inbound
  * frame before the driver observes it.
  */
-export interface Interceptor {
+interface Interceptor {
   readonly provenance?: (sentURL: string) => SessionProviderContext.Provenance | undefined
   readonly handshake?: (connect: Handshake) => Effect.Effect<Handshake>
   readonly send?: (frame: string) => Effect.Effect<string>

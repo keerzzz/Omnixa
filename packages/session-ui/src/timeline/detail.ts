@@ -19,7 +19,7 @@ export type TimelineCategory = (typeof timelineCategories)[number]
 
 export type TimelinePlacement = "separate" | "grouped" | "hidden"
 
-export type TimelineExpansion = "collapsed" | "expanded"
+type TimelineExpansion = "collapsed" | "expanded"
 
 export type TimelineDetail = {
   shell: { placement: TimelinePlacement; details: TimelineExpansion }

@@ -9,7 +9,7 @@ import { VideoModel, VideoResponse, type VideoRequestFor } from "../video.js"
 import { ProviderShared, optionalArray } from "./shared.js"
 
 const route = MediaProtocol.identity({ id: "google-video", name: "Google Veo", provider: "google" })
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 /** Veo keeps generated files for two days; the asset carries that deadline so callers materialize in time. */
 const FILE_RETENTION = Duration.days(2)
 
@@ -22,15 +22,15 @@ export type GoogleVideoOptions = {
   readonly personGeneration?: OpenString<"allow_all" | "allow_adult" | "dont_allow">
 } & Record<string, unknown>
 
-export type Request = VideoRequestFor<GoogleVideoOptions>
+type Request = VideoRequestFor<GoogleVideoOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
 /** The long-running operation name, e.g. `models/veo-3.1-generate-preview/operations/abc123`. */
-export const Token = Schema.Struct({ operation: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ operation: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 const StartResponse = Schema.Struct({ name: Schema.String })
 
@@ -210,7 +210,7 @@ const decodeResult = Effect.fn("GoogleVideo.decodeResult")(function* (
 
 const operationPath = (token: Token) => `/${token.operation}`
 
-export const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
   token: Token,
   start: { body: { from: fromRequest }, decode: decodeStart },
   status: { path: operationPath, decode: decodeStatus },

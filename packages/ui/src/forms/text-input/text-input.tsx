@@ -3,7 +3,7 @@ import { Icon } from "@omnixa/ui/icon"
 import { useI18n } from "../../context/i18n"
 import "./text-input.css"
 
-export interface TextInputProps extends Omit<ComponentProps<"input">, "type"> {
+interface TextInputProps extends Omit<ComponentProps<"input">, "type"> {
   /** Icon or adornment shown before the field value. */
   leadingIcon?: JSX.Element
   /** Show the trailing copy action. */

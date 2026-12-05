@@ -13,7 +13,7 @@ const searchName = "memory_search"
 const queryName = "memory_query"
 const deleteName = "memory_delete"
 
-export const RecordInput = Schema.Struct({
+const RecordInput = Schema.Struct({
   fact_category: MetaAgentMemory.FactCategory.annotate({
     description: "The kind of fact being remembered: code_trap, protocol, api, or workflow",
   }),
@@ -33,7 +33,7 @@ export const RecordOutput = Schema.Struct({
   id: Schema.String,
 })
 
-export const SearchInput = Schema.Struct({
+const SearchInput = Schema.Struct({
   keyword: Schema.String.annotate({
     description: "Keyword to match against stored fact content (simple substring match)",
   }),

@@ -22,7 +22,7 @@ export class InvalidHunkError extends Schema.TaggedError<InvalidHunkError>()("Pa
   }
 }
 
-export type ParseError = BoundaryError | InvalidHunkError
+type ParseError = BoundaryError | InvalidHunkError
 
 export type Hunk =
   | { readonly type: "add"; readonly path: string; readonly contents: string }
@@ -34,14 +34,14 @@ export type Hunk =
       readonly chunks: ReadonlyArray<UpdateFileChunk>
     }
 
-export interface UpdateFileChunk {
+interface UpdateFileChunk {
   readonly oldLines: ReadonlyArray<string>
   readonly newLines: ReadonlyArray<string>
   readonly changeContext?: string
   readonly endOfFile?: boolean
 }
 
-export interface FileUpdate {
+interface FileUpdate {
   readonly content: string
   readonly bom: boolean
 }

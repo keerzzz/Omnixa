@@ -17,9 +17,9 @@ export interface Credentials {
 }
 
 /** Static credentials or an effect resolved before every request. */
-export type CredentialSource = Credentials | Effect.Effect<Credentials, AIError>
+type CredentialSource = Credentials | Effect.Effect<Credentials, AIError>
 
-export interface DefaultChainOptions {
+interface DefaultChainOptions {
   readonly region: string
   /** Shared config profile passed to the AWS default chain. */
   readonly profile?: string
@@ -33,7 +33,7 @@ export interface DefaultChainOptions {
  * shared-config keys rewritten by a corporate SSO tool) are always re-read;
  * the SDK's own memoization would otherwise pin them for the process lifetime.
  */
-export const defaultChain = (options: DefaultChainOptions): Effect.Effect<Credentials, AIError> =>
+const defaultChain = (options: DefaultChainOptions): Effect.Effect<Credentials, AIError> =>
   Effect.tryPromise({
     try: async () => {
       const { fromNodeProviderChain } = await import("@aws-sdk/credential-providers")
@@ -85,7 +85,7 @@ const signRequest = (input: {
   })
 
 /** Sign the exact JSON bytes with SigV4 using credentials configured on the route. */
-export const sigV4 = (
+const sigV4 = (
   source: CredentialSource | undefined,
   options: { readonly service?: string; readonly name?: string } = {},
 ) =>
@@ -119,13 +119,13 @@ export const resolveRegion = (input: {
 }) =>
   input.region ?? input.credentials?.region ?? process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "us-east-1"
 
-export interface ResolveAuthInput {
+interface ResolveAuthInput {
   readonly apiKey?: string
   readonly credentials?: Credentials
   readonly profile?: string
 }
 
-export interface ResolveAuthOptions {
+interface ResolveAuthOptions {
   readonly service?: string
   readonly name?: string
   /** `sigv4` ignores an ambient `AWS_BEARER_TOKEN_BEDROCK`; `bearer` is validated by the caller. */

@@ -38,7 +38,7 @@ const key = (secret: string) => createHmac("sha256", secret).update("omnixa-adop
 const sign = (secret: string, body: string) => createHmac("sha256", key(secret)).update(body).digest("base64url")
 
 /** How long a preview's confirmation stays usable. Long enough to confirm, short enough not to become a grant. */
-export const ADOPTION_GRANT_TTL_MS = 10 * 60_000
+const ADOPTION_GRANT_TTL_MS = 10 * 60_000
 
 /** Mints the confirmation a preview hands to the client. */
 export function issue(input: {

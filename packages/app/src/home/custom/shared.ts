@@ -12,7 +12,7 @@ export type CustomOwner = {
   directory: string | undefined
 }
 
-export type ModelOption = {
+type ModelOption = {
   key: string
   label: string
   model: ModelSelection | undefined

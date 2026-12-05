@@ -6,11 +6,11 @@ import { SessionStore } from "./store"
 import { SessionMessage } from "./message"
 import { V2Snapshot } from "./v2-snapshot"
 
-export const DiffInput = Schema.Struct({
+const DiffInput = Schema.Struct({
   sessionID: SessionSchema.ID,
   messageID: SessionMessage.ID.pipe(Schema.optional),
 })
-export type DiffInput = Schema.Schema.Type<typeof DiffInput>
+type DiffInput = Schema.Schema.Type<typeof DiffInput>
 
 export interface Interface {
   readonly diff: (input: DiffInput) => Effect.Effect<V2Snapshot.FileDiff[]>

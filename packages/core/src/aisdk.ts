@@ -49,14 +49,14 @@ type ToolResultContent = Extract<AssistantContent[number], { type: "tool-result"
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.MutableJson))
 
-export interface SDKEvent {
+interface SDKEvent {
   readonly model: RuntimeInfo
   readonly package: string
   readonly options: Record<string, any>
   sdk?: SDK
 }
 
-export interface LanguageEvent {
+interface LanguageEvent {
   readonly model: RuntimeInfo
   readonly sdk: SDK
   readonly options: Record<string, any>
@@ -124,7 +124,7 @@ function prepareOptions(model: RuntimeInfo, pkg: string) {
   const projected = mapBodyToProviderOptions(model, pkg)
   const options: Record<string, any> = {
     name: model.canonical ?? model.providerID,
-    ...(model.settings ?? {}),
+    ...model.settings,
     headers: model.headers,
     body: projected.body,
   }
@@ -136,7 +136,7 @@ function prepareOptions(model: RuntimeInfo, pkg: string) {
   delete options.compaction
   delete options.transport
   options.fetch = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const opts = { ...(init ?? {}) }
+    const opts = { ...init }
     // A plain AbortSignal.timeout would keep running into the body stream, so the header limit uses
     // a timer that is cleared once headers arrive. The whole-request limit is meant to span the body.
     const headers = new AbortController()

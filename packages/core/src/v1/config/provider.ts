@@ -3,7 +3,7 @@ export * as ConfigProviderV1 from "./provider.js"
 import { Schema } from "effect"
 import { PositiveInt } from "../../schema.js"
 
-export const ModelStatus = Schema.Literals(["alpha", "beta", "deprecated", "active"])
+const ModelStatus = Schema.Literals(["alpha", "beta", "deprecated", "active"])
 
 export const Model = Schema.Struct({
   id: Schema.optional(Schema.String),

@@ -17,7 +17,7 @@ const SKIP_WINDOW = 500
 
 let lastClosedAt = 0
 
-export interface TabPreviewData {
+interface TabPreviewData {
   projectName?: string
   title?: string
   path?: string

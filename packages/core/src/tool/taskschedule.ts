@@ -12,7 +12,7 @@ export const name = "task_schedule"
 
 const ScheduleAction = Schema.Literals(["schedule", "pause", "resume", "remove"])
 
-export const description =
+const description =
   "Create, pause, resume, or remove scheduled tasks. A scheduled task runs its content on a child session when the trigger time arrives (recurring jobs repeat per the cron rule) and settles back to the owning task."
 
 export const Input = Schema.Struct({
@@ -40,7 +40,7 @@ export const Input = Schema.Struct({
   ),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

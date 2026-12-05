@@ -6,7 +6,7 @@
 export type Method<Input, Output> = { readonly input: Input; readonly output: Output }
 
 /** A worker's methods by name. */
-export type Methods = { readonly [name: string]: Method<unknown, unknown> }
+type Methods = { readonly [name: string]: Method<unknown, unknown> }
 
 type Request = { readonly id: number; readonly method: string; readonly key?: string; readonly input: unknown }
 

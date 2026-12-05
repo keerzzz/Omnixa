@@ -19,13 +19,13 @@ export const CUSTOM_MODE_ICON_POOL = [
   "outline-sliders",
 ] as const satisfies readonly IconName[]
 
-export const CustomRailModeSchema = Persistence.struct({
+const CustomRailModeSchema = Persistence.struct({
   id: Schema.String,
   label: Schema.String,
   icon: Schema.String,
 })
 
-export const ModeRailStateSchema = Persistence.struct({
+const ModeRailStateSchema = Persistence.struct({
   items: Persistence.array(CustomRailModeSchema),
 })
 

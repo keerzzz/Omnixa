@@ -39,7 +39,7 @@ const CheckMark: Component = () => (
   </svg>
 )
 
-export type MenuAppearance = "standard" | "compact"
+type MenuAppearance = "standard" | "compact"
 
 const MenuAppearanceContext = createContext<{ appearance: Accessor<MenuAppearance> }>({
   appearance: (): MenuAppearance => "compact",
@@ -70,7 +70,7 @@ function ItemBody(
   )
 }
 
-export interface MenuItemProps extends ComponentProps<typeof DropdownMenu.Item> {
+interface MenuItemProps extends ComponentProps<typeof DropdownMenu.Item> {
   shortcut?: JSX.Element | string
   badge?: JSX.Element | string
 }
@@ -93,7 +93,7 @@ function MenuItem(props: ParentProps<MenuItemProps>) {
   )
 }
 
-export interface MenuCheckboxItemProps extends ComponentProps<typeof DropdownMenu.CheckboxItem> {
+interface MenuCheckboxItemProps extends ComponentProps<typeof DropdownMenu.CheckboxItem> {
   shortcut?: JSX.Element | string
   badge?: JSX.Element | string
 }
@@ -124,7 +124,7 @@ function MenuCheckboxItem(props: ParentProps<MenuCheckboxItemProps>) {
   )
 }
 
-export interface MenuRadioItemProps extends ComponentProps<typeof DropdownMenu.RadioItem> {
+interface MenuRadioItemProps extends ComponentProps<typeof DropdownMenu.RadioItem> {
   shortcut?: JSX.Element | string
   badge?: JSX.Element | string
 }
@@ -155,12 +155,12 @@ function MenuRadioItem(props: ParentProps<MenuRadioItemProps>) {
   )
 }
 
-export interface MenuSubTriggerProps extends ComponentProps<typeof DropdownMenu.SubTrigger> {
+interface MenuSubTriggerProps extends ComponentProps<typeof DropdownMenu.SubTrigger> {
   shortcut?: JSX.Element | string
   badge?: JSX.Element | string
 }
 
-export interface MenuSubProps extends ComponentProps<typeof DropdownMenu.Sub> {
+interface MenuSubProps extends ComponentProps<typeof DropdownMenu.Sub> {
   placement?:
     | "top"
     | "top-start"
@@ -254,7 +254,7 @@ function MenuContent(props: ComponentProps<typeof DropdownMenu.Content>) {
   )
 }
 
-export interface MenuProps extends ComponentProps<typeof DropdownMenu> {
+interface MenuProps extends ComponentProps<typeof DropdownMenu> {
   appearance?: MenuAppearance
 }
 
@@ -269,7 +269,7 @@ function MenuRoot(props: MenuProps) {
   )
 }
 
-export interface MenuContextProps extends ComponentProps<typeof ContextMenu> {
+interface MenuContextProps extends ComponentProps<typeof ContextMenu> {
   appearance?: MenuAppearance
 }
 

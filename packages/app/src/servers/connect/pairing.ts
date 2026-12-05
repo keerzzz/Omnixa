@@ -76,7 +76,7 @@ export function legacyPairingLink(value: string) {
 
 export type Pairing = { readonly url: string; readonly password: string }
 
-export type Redeemed =
+type Redeemed =
   | { readonly type: "paired"; readonly pairing: Pairing }
   | { readonly type: "expired" }
   | { readonly type: "unreachable" }

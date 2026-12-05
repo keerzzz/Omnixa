@@ -219,7 +219,7 @@ type DispatchError =
   | Effect.Error<ReturnType<Session.Interface["fork"]>>
   | Effect.Error<ReturnType<Session.Interface["prompt"]>>
   | Session.InboxConflictError
-export type ExternalDispatchInput = DispatchInput & {
+type ExternalDispatchInput = DispatchInput & {
   readonly external:
     | {
         readonly delegatedRoute?: DelegatedRoute

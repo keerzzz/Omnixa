@@ -22,7 +22,7 @@ export type FalImageOptions = {
   readonly enable_safety_checker?: boolean
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<FalImageOptions>
+type Request = ImageRequestFor<FalImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -139,7 +139,7 @@ const decodeResult = Effect.fn("FalImages.decodeResult")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = FalQueue.protocol<Request, ImageResponse>(route, {
+const protocol = FalQueue.protocol<Request, ImageResponse>(route, {
   from: fromRequest,
   decodeResult,
 })

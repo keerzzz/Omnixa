@@ -2,7 +2,7 @@ export * as KeyedMutex from "./keyed-mutex.js"
 
 import { Effect, Semaphore } from "effect"
 
-export interface KeyedMutex<in Key> {
+interface KeyedMutex<in Key> {
   readonly size: Effect.Effect<number>
   readonly withLock: (key: Key) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 }

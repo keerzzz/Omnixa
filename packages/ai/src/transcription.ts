@@ -182,11 +182,11 @@ const collectResponse = (events: ReadonlyArray<TranscriptionEvent>): Effect.Effe
 // Request-shaped call API
 // ---------------------------------------------------------------------------
 
-export function request<const Model extends TranscriptionModel>(
+function request<const Model extends TranscriptionModel>(
   input: TranscriptionRequestInput<Model>,
 ): TranscriptionRequestFor<TranscriptionModelOptions<Model>>
-export function request(input: TranscriptionRequest): TranscriptionRequest
-export function request(input: TranscriptionRequest | TranscriptionRequestInput) {
+function request(input: TranscriptionRequest): TranscriptionRequest
+function request(input: TranscriptionRequest | TranscriptionRequestInput) {
   if (input instanceof TranscriptionRequest) return input
   return new TranscriptionRequest({
     ...input,
@@ -196,31 +196,31 @@ export function request(input: TranscriptionRequest | TranscriptionRequestInput)
 
 const requestEffect = (input: TranscriptionRequest | TranscriptionRequestInput) => tryRequest(() => request(input))
 
-export function generate<const Model extends TranscriptionModel>(
+function generate<const Model extends TranscriptionModel>(
   input: TranscriptionRequest | TranscriptionRequestInput<Model>,
   options?: AwaitOptions,
 ): Effect.Effect<TranscriptionResponse, AIError, Service>
-export function generate(input: TranscriptionRequest | TranscriptionRequestInput, options?: AwaitOptions) {
+function generate(input: TranscriptionRequest | TranscriptionRequestInput, options?: AwaitOptions) {
   return requestEffect(input).pipe(Effect.flatMap((request) => TranscriptionClient.generate(request, options)))
 }
 
-export function stream<const Model extends TranscriptionModel>(
+function stream<const Model extends TranscriptionModel>(
   input: TranscriptionRequest | TranscriptionRequestInput<Model>,
   options?: AwaitOptions,
 ): Stream.Stream<TranscriptionEvent, AIError, Service>
-export function stream(input: TranscriptionRequest | TranscriptionRequestInput, options?: AwaitOptions) {
+function stream(input: TranscriptionRequest | TranscriptionRequestInput, options?: AwaitOptions) {
   return Stream.unwrap(requestEffect(input).pipe(Effect.map((request) => TranscriptionClient.stream(request, options))))
 }
 
 /** Inline and streaming routes fail with `UnsupportedOperation`. */
-export function start<const Model extends TranscriptionModel>(
+function start<const Model extends TranscriptionModel>(
   input: TranscriptionRequest | TranscriptionRequestInput<Model>,
 ): Effect.Effect<Generation<TranscriptionResponse>, AIError, Service>
-export function start(input: TranscriptionRequest | TranscriptionRequestInput) {
+function start(input: TranscriptionRequest | TranscriptionRequestInput) {
   return requestEffect(input).pipe(Effect.flatMap((request) => TranscriptionClient.start(request)))
 }
 
-export const resume = (
+const resume = (
   model: TranscriptionModel,
   token: unknown,
 ): Effect.Effect<Generation<TranscriptionResponse>, AIError, Service> => TranscriptionClient.resume(model, token)

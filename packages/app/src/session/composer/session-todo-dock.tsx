@@ -16,7 +16,7 @@ import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { useSessionContent } from "../content-context"
 
-export type SessionTaskSource = {
+type SessionTaskSource = {
   readonly sessionID: string
   readonly messageID: string
   readonly toolCallID: string

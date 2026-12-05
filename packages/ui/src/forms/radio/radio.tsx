@@ -13,7 +13,7 @@ import { Show, splitProps, type JSX } from "solid-js"
 import type { ComponentProps, ParentProps } from "solid-js"
 import "./radio.css"
 
-export interface RadioGroupProps extends ParentProps<ComponentProps<typeof Root>> {
+interface RadioGroupProps extends ParentProps<ComponentProps<typeof Root>> {
   label?: JSX.Element
   description?: JSX.Element
   hideLabel?: boolean
@@ -47,7 +47,7 @@ export function RadioGroup(props: RadioGroupProps) {
   )
 }
 
-export interface RadioItemProps extends ComponentProps<typeof Item> {
+interface RadioItemProps extends ComponentProps<typeof Item> {
   label: JSX.Element
   description?: JSX.Element
   hideLabel?: boolean

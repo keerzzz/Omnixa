@@ -16,7 +16,7 @@ export class UnsupportedProductModeError extends Schema.TaggedError<UnsupportedP
   { httpApiStatus: 400 },
 ) {}
 
-export function parseCapabilities(header: string | undefined | null): Set<string> {
+function parseCapabilities(header: string | undefined | null): Set<string> {
   if (!header) return new Set()
   return new Set(
     header
@@ -44,7 +44,7 @@ export function isCustomModeEnabled(): boolean {
 export const CUSTOM_MODE_DISABLED_MESSAGE =
   "Custom mode is disabled on this server. Set OMNIXA_CUSTOM_MODE=true to enable it."
 
-export function isModeSupported(mode: string | undefined, header?: string | null): boolean {
+function isModeSupported(mode: string | undefined, header?: string | null): boolean {
   const resolved = mode ?? ProductMode.Default
   if (resolved === "custom") {
     return isCustomCapable(header)
@@ -99,11 +99,6 @@ export function assertRuntimeSupported(mode: string | undefined): Effect.Effect<
   )
 }
 
-export function shouldUseV2Runtime(mode: string | undefined, globalFlag: boolean): boolean {
-  if (mode === "custom") return true
-  return globalFlag
-}
-
 export function isSessionSupported(
   session: { readonly mode?: string } | undefined | null,
   header?: string | null,
@@ -123,7 +118,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function extractSessionID(data: unknown): string | undefined {
+function extractSessionID(data: unknown): string | undefined {
   if (!isRecord(data)) return undefined
   if (typeof data.sessionID === "string") return data.sessionID
   if (typeof data.sessionId === "string") return data.sessionId
@@ -133,36 +128,12 @@ export function extractSessionID(data: unknown): string | undefined {
   return undefined
 }
 
-export function extractMode(data: unknown): string | undefined {
+function extractMode(data: unknown): string | undefined {
   if (!isRecord(data)) return undefined
   if (typeof data.mode === "string") return data.mode
   if (isRecord(data.info) && typeof data.info.mode === "string") return data.info.mode
   if (isRecord(data.session) && typeof data.session.mode === "string") return data.session.mode
   return undefined
-}
-
-/**
- * Builds the per-connection SSE filter used by every event stream.
- *
- * `customSessionIDs` is the complete set of custom sessions at connect time;
- * payloads that carry their own mode keep the set current afterwards, so a
- * session that becomes (or stops being) custom mid-stream is still classified
- * correctly without a per-event database read.
- */
-export function eventFilter(
-  header: string | undefined | null,
-  sessionModes: ReadonlyMap<string, string> = new Map(),
-): (data: unknown) => boolean {
-  const modes = new Map(sessionModes)
-  const lookupMode = (sessionID: string) => modes.get(sessionID)
-  return (data: unknown) => {
-    const mode = extractMode(data)
-    if (mode !== undefined) {
-      const sessionID = extractSessionID(data)
-      if (sessionID !== undefined) modes.set(sessionID, mode)
-    }
-    return isEventPayloadSupported(data, header, lookupMode)
-  }
 }
 
 /**

@@ -22,7 +22,7 @@ export const SESSION_REVIEW_V2_SIDEBAR_WIDTH_MAX = 480
 
 export type SessionReviewExpandMode = "expand" | "collapse"
 
-export type SessionReviewV2Props = {
+type SessionReviewV2Props = {
   title?: JSX.Element
   stats?: JSX.Element
   empty?: JSX.Element
@@ -41,7 +41,7 @@ export type SessionReviewV2Props = {
   hasDiffs: boolean
 }
 
-export type SessionReviewV2SidebarProps = {
+type SessionReviewV2SidebarProps = {
   open: boolean
   transition: boolean
   title?: JSX.Element

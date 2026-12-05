@@ -3,6 +3,7 @@ export * as CodeModeWeb from "./web.js"
 import { Extension } from "@omnixa/codemode"
 
 const TIMEOUT_MS = 30_000
+const parseJson: (input: string) => unknown = JSON.parse
 
 type Init = {
   readonly method?: string
@@ -32,7 +33,7 @@ const fetch = async (input: string | URL, init: Init = {}) => {
       entries: () => Object.entries(headers),
     },
     text: async () => text(),
-    json: async () => JSON.parse(text()) as unknown,
+    json: async () => parseJson(text()),
     bytes: async () => bytes,
   }
 }

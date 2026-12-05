@@ -2,7 +2,7 @@ import { Control, Description, ErrorMessage, Indicator, Input, Label, Root } fro
 import { Show, splitProps } from "solid-js"
 import type { ComponentProps, JSX, ParentProps } from "solid-js"
 
-export interface CheckboxProps extends ParentProps<ComponentProps<typeof Root>> {
+interface CheckboxProps extends ParentProps<ComponentProps<typeof Root>> {
   hideLabel?: boolean
   description?: string
   icon?: JSX.Element

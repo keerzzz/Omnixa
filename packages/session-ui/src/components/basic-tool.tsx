@@ -20,7 +20,7 @@ import { Icon, type IconProps } from "@omnixa/ui/icon"
 import { TextShimmer } from "@omnixa/ui/text-shimmer"
 import { SessionProgressIndicatorV2 } from "../v2/components/session-progress-indicator-v2"
 
-export type TriggerTitle = {
+type TriggerTitle = {
   title: string
   titleClass?: string
   subtitle?: string
@@ -38,7 +38,7 @@ const isTriggerTitle = (val: unknown): val is TriggerTitle => {
   return "title" in val && typeof val.title === "string"
 }
 
-export interface BasicToolProps {
+interface BasicToolProps {
   icon: IconProps["name"]
   trigger: TriggerTitle | JSX.Element | ((open: Accessor<boolean>) => JSX.Element)
   children?: JSX.Element

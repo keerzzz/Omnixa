@@ -154,7 +154,7 @@ const replace = Effect.fnUntraced(function* (
     .returning({ sessionID: SessionContextEpochTable.session_id })
     .get()
     .pipe(Effect.orDie)
-  if (!updated) return yield* Effect.die("Context Epoch not found")
+  if (!updated) return yield* Effect.die(new Error("Context Epoch not found"))
 })
 
 const advance = Effect.fnUntraced(function* (
@@ -169,5 +169,5 @@ const advance = Effect.fnUntraced(function* (
     .returning({ sessionID: SessionContextEpochTable.session_id })
     .get()
     .pipe(Effect.orDie)
-  if (!updated) return yield* Effect.die("Context Epoch not found")
+  if (!updated) return yield* Effect.die(new Error("Context Epoch not found"))
 })

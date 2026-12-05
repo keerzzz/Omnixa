@@ -8,7 +8,7 @@ import { isAllowedCorsOrigin } from "./cors"
 import { createRoutes } from "./routes"
 import type { ServerOptions } from "./options"
 
-export interface BootOptions {
+interface BootOptions {
   /**
    * Runtime-profile service replacements, applied after the standard set so later entries
    * win — swaps services the standard graph assumes are local. See `ServerWorkerd.replacements`.

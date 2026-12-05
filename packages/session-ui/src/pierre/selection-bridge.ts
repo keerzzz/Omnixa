@@ -68,7 +68,7 @@ export function lineInSelectedRange(range: SelectedLineRange | null | undefined,
   return true
 }
 
-export function isSingleLineSelection(range: SelectedLineRange | null) {
+function isSingleLineSelection(range: SelectedLineRange | null) {
   if (!range) return false
 
   return range.start === range.end && (range.endSide == null || range.endSide === range.side)

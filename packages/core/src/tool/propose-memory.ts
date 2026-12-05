@@ -3,13 +3,13 @@ export * as ProposeMemoryTool from "./propose-memory.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
-import { PersonalMemory as PersonalMemorySchema } from "@omnixa/schema/personal-memory"
+import { SensitivityLevel, Source, TrustLevel } from "@omnixa/schema/personal-memory"
 import { Permission } from "../permission.js"
 import { PersonalMemory } from "../session/personal-memory.js"
 
-export const name = "memory_propose"
+const name = "memory_propose"
 
-export const description = `Propose a personal memory entry for the user. The entry stays PENDING until the
+const description = `Propose a personal memory entry for the user. The entry stays PENDING until the
 user confirms it in the Memory Inspector — you can only propose, never write
 memory directly. Confirmed entries may be injected into future assistant
 conversations.
@@ -29,12 +29,12 @@ Input:
 
 export const Input = Schema.Struct({
   content: Schema.String,
-  source: PersonalMemorySchema.Source,
-  trustLevel: PersonalMemorySchema.TrustLevel,
-  sensitivityLevel: PersonalMemorySchema.SensitivityLevel,
+  source: Source,
+  trustLevel: TrustLevel,
+  sensitivityLevel: SensitivityLevel,
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   content: Schema.String,

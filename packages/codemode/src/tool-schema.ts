@@ -143,7 +143,7 @@ const renderSchema = (
   const nested =
     schema.definitions === undefined && schema.$defs === undefined
       ? ctx
-      : { ...ctx, definitions: { ...ctx.definitions, ...(schema.definitions ?? {}), ...(schema.$defs ?? {}) } }
+      : { ...ctx, definitions: { ...ctx.definitions, ...schema.definitions, ...schema.$defs } }
   if (schema.$ref) {
     const name = definitionName(schema.$ref)
     if (!name || !nested.definitions[name] || seen.has(name)) return "unknown"
@@ -216,7 +216,7 @@ const renderSchema = (
   return "unknown"
 }
 
-export const toTypeScript = (schema: Schema.Top, decoded = false, pretty = false): string => {
+const toTypeScript = (schema: Schema.Top, decoded = false, pretty = false): string => {
   try {
     const document = Schema.toJsonSchemaDocument(decoded ? Schema.toType(schema) : schema, {
       onExcessProperty: "error",
@@ -238,7 +238,7 @@ export const jsonSchemaToTypeScript = (schema: JsonSchema, pretty = false): stri
   }
 }
 
-export type InputProperty = {
+type InputProperty = {
   readonly name: string
   readonly description: string | undefined
   readonly required: boolean
@@ -253,7 +253,7 @@ export const inputProperties = <R>(tool: Tool<R>): Array<InputProperty> => {
         })
       : {
           schema: tool.input,
-          definitions: { ...(tool.input.definitions ?? {}), ...(tool.input.$defs ?? {}) },
+          definitions: { ...tool.input.definitions, ...tool.input.$defs },
         }
     let schema = document.schema
     if (schema.$ref !== undefined) {

@@ -40,8 +40,8 @@ export class UnsupportedPackageError extends Schema.TaggedError<UnsupportedPacka
   }
 }
 
-export const InitializationPhase = Schema.Literals(["load", "init", "construct"])
-export type InitializationPhase = typeof InitializationPhase.Type
+const InitializationPhase = Schema.Literals(["load", "init", "construct"])
+type InitializationPhase = typeof InitializationPhase.Type
 
 /** Provider settings are missing, conflicting, or unsupported; the provider's own message tells the user what to fix. */
 export class ModelConfigurationError extends Schema.TaggedError<ModelConfigurationError>()(
@@ -174,7 +174,7 @@ export const withVariant = (
   )
 }
 
-export interface Dependencies {
+interface Dependencies {
   readonly loadPackage?: (specifier: string) => Effect.Effect<Provider.ProviderPackage, Provider.LoadError>
   readonly loadAISDK?: (model: RuntimeInfo) => Effect.Effect<LanguageModel, AISDK.InitError>
 }

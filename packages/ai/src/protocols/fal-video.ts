@@ -23,7 +23,7 @@ export type FalVideoOptions = {
   readonly duration?: OpenString<"4s" | "6s" | "8s" | "5" | "10">
 } & Record<string, unknown>
 
-export type Request = VideoRequestFor<FalVideoOptions>
+type Request = VideoRequestFor<FalVideoOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -103,7 +103,7 @@ const decodeResult = Effect.fn("FalVideo.decodeResult")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = FalQueue.protocol<Request, VideoResponse>(route, {
+const protocol = FalQueue.protocol<Request, VideoResponse>(route, {
   unsupported: ["n", "durationSeconds", "references"],
   from: fromRequest,
   decodeResult,

@@ -9,8 +9,8 @@ import { MediaInput } from "./utils/media-input.js"
 import { SpeakerTurns } from "./utils/speaker-turns.js"
 
 const route = MediaProtocol.identity({ id: "deepgram-transcription", name: "Deepgram", provider: "deepgram" })
-export const DEFAULT_BASE_URL = "https://api.deepgram.com"
-export const PATH = "/v1/listen"
+const DEFAULT_BASE_URL = "https://api.deepgram.com"
+const PATH = "/v1/listen"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -30,7 +30,7 @@ export type DeepgramTranscriptionOptions = {
   readonly tag?: string | ReadonlyArray<string>
 } & Record<string, unknown>
 
-export type Request = TranscriptionRequestFor<DeepgramTranscriptionOptions>
+type Request = TranscriptionRequestFor<DeepgramTranscriptionOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -164,7 +164,7 @@ const decodeResponse = Effect.fn("DeepgramTranscription.decodeResponse")(functio
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
+const protocol = MediaProtocol.inline<Request, TranscriptionResponse>(route, {
   unsupported: ["prompt", "speakers"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

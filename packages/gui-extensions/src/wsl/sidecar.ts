@@ -5,7 +5,7 @@ import { Predicate } from "effect"
 import type { MainContext } from "../sdk/main"
 import { type WslCommandLine, type WslRuntime, shellEscape, wslArgs } from "./runtime"
 
-export type WslSidecar = {
+type WslSidecar = {
   stop: () => Promise<void>
   onExit: (cb: (code: number | null, signal: NodeJS.Signals | null) => void) => void
   url: string

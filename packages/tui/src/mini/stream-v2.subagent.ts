@@ -123,7 +123,7 @@ type ChildState = {
   blockersHydrated: boolean
 }
 
-export type SubagentTrackerInput = {
+type SubagentTrackerInput = {
   sessionID: string
   thinking: boolean
   directory?: string
@@ -131,7 +131,7 @@ export type SubagentTrackerInput = {
   emit: () => void
 }
 
-export type SubagentTracker = {
+type SubagentTracker = {
   main(sdk: OmnixaClient, event: V2Event, signal?: AbortSignal): void
   foreign(sdk: OmnixaClient, sessionID: string, event: V2Event, signal?: AbortSignal): void
   hydrate(next: {

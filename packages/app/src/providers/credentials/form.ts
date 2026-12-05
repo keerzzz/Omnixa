@@ -6,7 +6,7 @@ const PROVIDER_ID = /^[a-z0-9][a-z0-9-_]*$/
 
 export const providerProtocols = ["chat", "responses", "messages"] as const
 
-export type ProviderProtocol = (typeof providerProtocols)[number]
+type ProviderProtocol = (typeof providerProtocols)[number]
 
 export const providerPackages = {
   chat: "@omnixa/ai/providers/openai-compatible",
@@ -16,7 +16,7 @@ export const providerPackages = {
 
 type Translator = (key: string, vars?: Record<string, string | number | boolean>) => string
 
-export type ModelErr = {
+type ModelErr = {
   id?: string
   name?: string
   context?: string
@@ -43,7 +43,7 @@ export type ModelOverrides = {
   quoteReset?: boolean
 }
 
-export type HeaderErr = {
+type HeaderErr = {
   key?: string
   value?: string
 }
@@ -60,7 +60,7 @@ export type ModelRow = {
   err: ModelErr
 }
 
-export type HeaderRow = {
+type HeaderRow = {
   row: string
   key: string
   value: string

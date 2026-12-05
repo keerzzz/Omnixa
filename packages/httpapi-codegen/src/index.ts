@@ -4,12 +4,12 @@ import { HttpMethod, type HttpRouter } from "effect/http"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import { format } from "prettier"
 
-export type InputField = {
+type InputField = {
   readonly name: string
   readonly source: "params" | "query" | "headers" | "payload"
 }
 
-export type OperationInputField = {
+type OperationInputField = {
   readonly name: string
   readonly source: InputField["source"] | "wildcard"
 }
@@ -35,13 +35,13 @@ export type Contract = {
   readonly groups: ReadonlyArray<Group>
 }
 
-export type EffectTypeReference = {
+type EffectTypeReference = {
   readonly schema: Schema.Top
   readonly name: string
   readonly import: string
 }
 
-export type EffectOutputType = {
+type EffectOutputType = {
   readonly name: string
   readonly import: string
 }
@@ -77,7 +77,7 @@ export type Endpoint = {
   readonly effectPortable: boolean
 }
 
-export type Group = {
+type Group = {
   readonly identifier: string
   readonly sourceIdentifier: string
   readonly module: string

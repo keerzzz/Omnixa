@@ -11,7 +11,7 @@ import { FileSystem } from "../filesystem.js"
 import { Mime } from "../mime.js"
 import { AbsolutePath, NonNegativeInt, PositiveInt, RelativePath } from "../schema.js"
 
-export const MAX_READ_LINES = 2_000
+const MAX_READ_LINES = 2_000
 export const MAX_READ_BYTES = 50 * 1024
 export const MAX_MEDIA_INGEST_BYTES = 20 * 1024 * 1024
 const FIRST_CHUNK = 256 * 1024
@@ -87,8 +87,8 @@ export class TextPage extends Schema.Class<TextPage>("ReadTool.TextPage")({
   next: Schema.optionalKey(PositiveInt),
 }) {}
 
-export interface ListEntry extends Schema.Schema.Type<typeof ListEntry> {}
-export const ListEntry = Schema.Struct({
+interface ListEntry extends Schema.Schema.Type<typeof ListEntry> {}
+const ListEntry = Schema.Struct({
   path: RelativePath,
   type: Schema.Literals(["file", "directory", "symlink"]),
 }).annotate({ identifier: "ReadTool.ListEntry" })
@@ -163,7 +163,7 @@ export const read = Effect.fn("ReadTool.read")(function* (
 
   if (first.bytes.length >= first.info.size) {
     const result = textPage(first.bytes, true, page)
-    if (result === undefined) return yield* Effect.die("Read page did not settle for a complete first chunk")
+    if (result === undefined) return yield* Effect.die(new Error("Read page did not settle for a complete first chunk"))
     return yield* makeTextPage(
       input,
       resource,

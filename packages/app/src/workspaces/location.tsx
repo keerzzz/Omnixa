@@ -8,7 +8,7 @@ import { useData, useServer } from "@/runtime/server/current"
 
 export type { LocationContext } from "@/runtime/server/client"
 
-export type WorkspaceLocation = LocationContext & {
+type WorkspaceLocation = LocationContext & {
   readonly ref: LocationRef
   readonly current: LocationGetOutput | undefined
   /** Set only when the server reports that this exact Location's folder does not exist. */

@@ -195,7 +195,7 @@ function DiffSSRViewer<T>(props: SSRDiffFileProps<T>) {
   )
 }
 
-export type FileSSRProps<T = {}> = FileProps<T>
+type FileSSRProps<T = {}> = FileProps<T>
 
 export function FileSSR<T>(props: FileSSRProps<T>) {
   if (props.mode !== "diff" || !props.preloadedDiff) return File(props)

@@ -7,27 +7,27 @@ import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { AbsolutePath } from "./schema"
 import { Location } from "./location"
 
-export const Kind = Schema.Literals(["file", "directory"])
-export type Kind = typeof Kind.Type
+const Kind = Schema.Literals(["file", "directory"])
+type Kind = typeof Kind.Type
 
 /**
  * Mutation paths do not accept project references. Relative paths must stay
  * inside the active Location. Absolute paths outside it require separate
  * `external_directory` approval.
  */
-export const ResolveInput = Schema.Struct({
+const ResolveInput = Schema.Struct({
   path: Schema.String,
   /** Selects the external approval boundary; it does not validate the target type. */
   kind: Kind.pipe(Schema.optional),
 })
-export type ResolveInput = typeof ResolveInput.Type
+type ResolveInput = typeof ResolveInput.Type
 
 export class PathError extends Schema.TaggedError<PathError>()("LocationMutation.PathError", {
   path: Schema.String,
   reason: Schema.Literals(["relative_escape", "location_escape", "non_directory_ancestor"]),
 }) {}
 
-export interface ExternalDirectoryAuthorization {
+interface ExternalDirectoryAuthorization {
   readonly action: "external_directory"
   /** Canonical existing directory used as the external approval boundary. */
   readonly directory: string
@@ -35,12 +35,6 @@ export interface ExternalDirectoryAuthorization {
   readonly resource: string
   readonly save: string
 }
-
-export const externalDirectoryPermission = (input: ExternalDirectoryAuthorization) => ({
-  action: input.action,
-  resources: [input.resource],
-  save: [input.save],
-})
 
 export interface Target {
   /** Canonical existing path, or missing path below a canonical directory. */

@@ -49,7 +49,7 @@ export const layer = Layer.effect(
 // The file keeps its historical name; renaming it would mean moving the drafts it already holds.
 // SAFETY: this observer only reports caught write failures; it never interprets them as stored values.
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- see SAFETY above
-export function make(filename: string, onError?: (error: unknown) => void) {
+function make(filename: string, onError?: (error: unknown) => void) {
   const database = openDatabase(filename)
   const state = createStateStore(database.db, { onError })
   const drafts = createDraftStore(database.db, { onError })

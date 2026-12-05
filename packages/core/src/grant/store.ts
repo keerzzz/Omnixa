@@ -12,10 +12,10 @@ import { Wildcard } from "../util/wildcard"
 import { GrantEvent, type CommitRejected } from "./event"
 import { ScopedGrantTable } from "./sql"
 
-export type GrantStatus = "active" | "consumed" | "revoked" | "expired"
+type GrantStatus = "active" | "consumed" | "revoked" | "expired"
 
 /** Settled grant history is retained for 30 days by default. Callers may pass a shorter window to prune/list. */
-export const DEFAULT_SETTLED_GRANT_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000
+const DEFAULT_SETTLED_GRANT_RETENTION_MS = 30 * 24 * 60 * 60 * 1_000
 /** Retention pruning runs once immediately, then once per hour per Location owner Scope. */
 export const SETTLED_GRANT_PRUNE_INTERVAL = Duration.hours(1)
 
@@ -39,7 +39,7 @@ export class StateError extends Schema.TaggedError<StateError>()("ScopedGrant.St
   }
 }
 
-export type ConsultInput = {
+type ConsultInput = {
   readonly action: string
   readonly resources: ReadonlyArray<string>
   readonly sessionID?: string
@@ -47,7 +47,7 @@ export type ConsultInput = {
   readonly snapshotRevision?: string
 }
 
-export type ListInput = {
+type ListInput = {
   readonly sessionID?: string
   readonly agent?: string
   readonly status?: GrantStatus
@@ -57,7 +57,7 @@ export type ListInput = {
   readonly now?: number
 }
 
-export type PruneInput = {
+type PruneInput = {
   readonly retentionMs?: number
   readonly now?: number
 }
@@ -66,12 +66,12 @@ type Row = typeof ScopedGrantTable.$inferSelect
 
 const normalizeWorkspaceId = McpScope.normalizeWorkspaceId
 
-export type LocationInput = {
+type LocationInput = {
   readonly directory: string
   readonly workspaceID?: string
 }
 
-export const locationFilter = (input: LocationInput) =>
+const locationFilter = (input: LocationInput) =>
   and(
     eq(ScopedGrantTable.directory, input.directory),
     eq(ScopedGrantTable.workspace_id, normalizeWorkspaceId(input.workspaceID)),
@@ -228,7 +228,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/ScopedGrantStore") {}
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const { db } = yield* Database.Service

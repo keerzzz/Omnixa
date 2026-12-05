@@ -4,7 +4,7 @@ import type { ComponentProps } from "solid-js"
 import { createStore } from "solid-js/store"
 import "./tooltip.css"
 
-export interface TooltipProps extends ComponentProps<typeof Root> {
+interface TooltipProps extends ComponentProps<typeof Root> {
   value: JSX.Element
   appearance?: "standard" | "compact" | "large"
   class?: string

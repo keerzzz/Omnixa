@@ -1,7 +1,7 @@
 import { type ComponentProps, createMemo, Show, splitProps } from "solid-js"
 import "./progress-circle.css"
 
-export interface ProgressCircleProps extends Pick<ComponentProps<"svg">, "class" | "classList" | "style"> {
+interface ProgressCircleProps extends Pick<ComponentProps<"svg">, "class" | "classList" | "style"> {
   percentage: number
   appearance?: "compact" | "indicator"
   size?: number

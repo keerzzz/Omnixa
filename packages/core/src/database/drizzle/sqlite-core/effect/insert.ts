@@ -1,5 +1,5 @@
 /* oxlint-disable */
-import type * as Effect from "effect/Effect"
+import type { Effect } from "effect"
 import { applyEffectWrapper, type QueryEffectHKTBase } from "drizzle-orm/effect-core/query-effect"
 import { entityKind, is } from "drizzle-orm/entity"
 import type { SelectResultFields } from "drizzle-orm/query-builders/select.types"
@@ -26,7 +26,7 @@ import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core/query-builde
 import { getTableColumnsRuntime, mapUpdateSet, orderSelectedFields } from "../../internal/drizzle-utils.js"
 import type { SQLiteEffectPreparedQuery, SQLiteEffectSession } from "./session.js"
 
-export type SQLiteEffectInsertWithout<
+type SQLiteEffectInsertWithout<
   T extends AnySQLiteEffectInsert,
   TDynamic extends boolean,
   K extends keyof T & string,
@@ -44,7 +44,7 @@ export type SQLiteEffectInsertWithout<
       T["_"]["excludedMethods"] | K
     >
 
-export type SQLiteEffectInsertReturning<
+type SQLiteEffectInsertReturning<
   T extends AnySQLiteEffectInsert,
   TDynamic extends boolean,
   TSelectedFields extends SelectedFieldsFlat,
@@ -61,7 +61,7 @@ export type SQLiteEffectInsertReturning<
   "returning"
 >
 
-export type SQLiteEffectInsertReturningAll<
+type SQLiteEffectInsertReturningAll<
   T extends AnySQLiteEffectInsert,
   TDynamic extends boolean,
 > = SQLiteEffectInsertWithout<
@@ -77,14 +77,14 @@ export type SQLiteEffectInsertReturningAll<
   "returning"
 >
 
-export type SQLiteEffectInsertDynamic<T extends AnySQLiteEffectInsert> = SQLiteEffectInsert<
+type SQLiteEffectInsertDynamic<T extends AnySQLiteEffectInsert> = SQLiteEffectInsert<
   T["_"]["table"],
   T["_"]["runResult"],
   T["_"]["returning"],
   T["_"]["effectHKT"]
 >
 
-export type SQLiteEffectInsertOnConflictDoUpdateConfig<T extends AnySQLiteEffectInsert> = {
+type SQLiteEffectInsertOnConflictDoUpdateConfig<T extends AnySQLiteEffectInsert> = {
   target: IndexColumn | IndexColumn[]
   /** @deprecated - use either `targetWhere` or `setWhere` */
   where?: SQL
@@ -93,11 +93,11 @@ export type SQLiteEffectInsertOnConflictDoUpdateConfig<T extends AnySQLiteEffect
   set: SQLiteUpdateSetSource<T["_"]["table"]>
 }
 
-export type SQLiteEffectInsertExecute<T extends AnySQLiteEffectInsert> = T["_"]["returning"] extends undefined
+type SQLiteEffectInsertExecute<T extends AnySQLiteEffectInsert> = T["_"]["returning"] extends undefined
   ? T["_"]["runResult"]
   : T["_"]["returning"][]
 
-export type SQLiteEffectInsertPrepare<
+type SQLiteEffectInsertPrepare<
   T extends AnySQLiteEffectInsert,
   TEffectHKT extends QueryEffectHKTBase = T["_"]["effectHKT"],
 > = SQLiteEffectPreparedQuery<
@@ -117,14 +117,14 @@ export type SQLiteEffectInsertPrepare<
   TEffectHKT
 >
 
-export type SQLiteEffectInsert<
+type SQLiteEffectInsert<
   TTable extends SQLiteTable = SQLiteTable,
   TRunResult = unknown,
   TReturning = any,
   TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase,
 > = SQLiteEffectInsertBase<TTable, TRunResult, TReturning, true, never, TEffectHKT>
 
-export type AnySQLiteEffectInsert = SQLiteEffectInsertBase<any, any, any, any, any, any>
+type AnySQLiteEffectInsert = SQLiteEffectInsertBase<any, any, any, any, any, any>
 
 export class SQLiteEffectInsertBuilder<
   in out TTable extends SQLiteTable,
@@ -184,7 +184,7 @@ export class SQLiteEffectInsertBuilder<
   }
 }
 
-export interface SQLiteEffectInsertBase<
+interface SQLiteEffectInsertBase<
   in out TTable extends SQLiteTable,
   out TRunResult,
   out TReturning = undefined,
@@ -211,7 +211,7 @@ export interface SQLiteEffectInsertBase<
   }
 }
 
-export class SQLiteEffectInsertBase<
+class SQLiteEffectInsertBase<
     in out TTable extends SQLiteTable,
     out TRunResult,
     out TReturning = undefined,

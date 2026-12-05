@@ -4,14 +4,13 @@ import { lenient } from "../shared.js"
 
 export { ReasoningEffort, ReasoningEfforts }
 
-export const TextVerbosities = ["low", "medium", "high"] as const
-export type TextVerbosity = (typeof TextVerbosities)[number] | (string & {})
-export const TextVerbosity = Schema.declare<TextVerbosity>(
-  (value): value is TextVerbosity => typeof value === "string",
-  { title: "TextVerbosity" },
-)
+const TextVerbosities = ["low", "medium", "high"] as const
+type TextVerbosity = (typeof TextVerbosities)[number] | (string & {})
+const TextVerbosity = Schema.declare<TextVerbosity>((value): value is TextVerbosity => typeof value === "string", {
+  title: "TextVerbosity",
+})
 
-export const ResponseIncludables = [
+const ResponseIncludables = [
   "file_search_call.results",
   "web_search_call.results",
   "web_search_call.action.sources",
@@ -24,12 +23,12 @@ export const ResponseIncludables = [
 export type ResponseIncludable = (typeof ResponseIncludables)[number] | (string & {})
 
 export const ServiceTiers = ["auto", "default", "flex", "priority"] as const
-export type ServiceTier = (typeof ServiceTiers)[number] | (string & {})
-export const ServiceTier = Schema.declare<ServiceTier>((value): value is ServiceTier => typeof value === "string", {
+type ServiceTier = (typeof ServiceTiers)[number] | (string & {})
+const ServiceTier = Schema.declare<ServiceTier>((value): value is ServiceTier => typeof value === "string", {
   title: "ServiceTier",
 })
 
-export const Truncations = ["auto", "disabled"] as const
+const Truncations = ["auto", "disabled"] as const
 export type Truncation = (typeof Truncations)[number]
 
 export const TextVerbositySchema = TextVerbosity
@@ -40,11 +39,11 @@ export const ResponseIncludableSchema = Schema.declare<ResponseIncludable>(
 export const ServiceTierSchema = ServiceTier
 export const TruncationSchema = Schema.Literals(Truncations)
 
-export const AllowedTools = Schema.Struct({
+const AllowedTools = Schema.Struct({
   toolNames: Schema.Array(Schema.String),
   mode: Schema.optional(Schema.Literals(["auto", "none", "required"])),
 })
-export type AllowedTools = typeof AllowedTools.Type
+type AllowedTools = typeof AllowedTools.Type
 
 export const StreamOptions = Schema.Struct({
   includeObfuscation: Schema.optional(Schema.Boolean),
@@ -69,7 +68,7 @@ export const Options = Schema.Struct({
 })
 export type Options = typeof Options.Type
 
-export type Resolved = Omit<Options, "allowedTools"> & {
+type Resolved = Omit<Options, "allowedTools"> & {
   readonly allowedTools?: AllowedTools & { readonly mode: NonNullable<AllowedTools["mode"]> }
 }
 

@@ -6,9 +6,9 @@ import { Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
-export const name = "taskwrite"
+const name = "taskwrite"
 
-export const description =
+const description =
   "Create and maintain a structured task list for the current session. Use it to track progress during multi-step work, keep task statuses current, and build the todo list a task delegation can later link to with parent_task_id."
 
 export const Input = Schema.Struct({
@@ -22,7 +22,7 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

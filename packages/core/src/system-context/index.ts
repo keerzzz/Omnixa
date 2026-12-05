@@ -38,7 +38,7 @@ export interface Source<A> {
   readonly removed?: (previous: A) => string
 }
 
-export const ContextTypeId: unique symbol = Symbol.for("@omnixa/SystemContextValue")
+const ContextTypeId: unique symbol = Symbol.for("@omnixa/SystemContextValue")
 
 /** Opaque carrier for composable system context sources. */
 export interface SystemContextValue {
@@ -46,11 +46,11 @@ export interface SystemContextValue {
 }
 
 /** Durable comparison state for one admitted source. */
-export const SourceSnapshot = Schema.Struct({
+const SourceSnapshot = Schema.Struct({
   value: Schema.Json,
   removed: Schema.optional(Schema.NonEmptyString),
 })
-export type SourceSnapshot = typeof SourceSnapshot.Type
+type SourceSnapshot = typeof SourceSnapshot.Type
 
 /** Durable structured comparison state for one active context generation. */
 export const Snapshot = Schema.Record(Key, SourceSnapshot)
@@ -67,16 +67,16 @@ export interface Updated {
   readonly snapshot: Snapshot
 }
 
-export interface ReplacementReady {
+interface ReplacementReady {
   readonly _tag: "ReplacementReady"
   readonly generation: Generation
 }
 
-export interface ReplacementBlocked {
+interface ReplacementBlocked {
   readonly _tag: "ReplacementBlocked"
 }
 
-export type ReplacementResult = ReplacementReady | ReplacementBlocked
+type ReplacementResult = ReplacementReady | ReplacementBlocked
 export type ReconcileResult = { readonly _tag: "Unchanged" } | Updated | ReplacementResult
 
 export class InitializationBlocked extends Schema.TaggedError<InitializationBlocked>()(

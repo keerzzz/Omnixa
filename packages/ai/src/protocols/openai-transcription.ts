@@ -18,8 +18,8 @@ import { ProviderShared } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "openai-transcription", name: "OpenAI Transcription", provider: "openai" })
-export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
-export const PATH = "/audio/transcriptions"
+const DEFAULT_BASE_URL = "https://api.openai.com/v1"
+const PATH = "/audio/transcriptions"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -41,7 +41,7 @@ export type OpenAITranscriptionOptions = {
   readonly temperature?: number
 } & Record<string, unknown>
 
-export type Request = TranscriptionRequestFor<OpenAITranscriptionOptions>
+type Request = TranscriptionRequestFor<OpenAITranscriptionOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -265,7 +265,7 @@ const finish = (state: State) => {
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, TranscriptionEvent, Frame, State>(route, {
+const protocol = MediaProtocol.stream<Request, TranscriptionEvent, Frame, State>(route, {
   unsupported: ["speakers"],
   body: { from: fromRequest },
   frames: (bytes, context) =>

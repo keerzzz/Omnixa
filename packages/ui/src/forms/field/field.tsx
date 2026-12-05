@@ -45,7 +45,7 @@ const CONTROL_SELECTOR = [
   "[data-component='inline-input']",
 ].join(", ")
 
-export interface FieldProps extends ComponentProps<"div"> {
+interface FieldProps extends ComponentProps<"div"> {
   invalid?: boolean
 }
 
@@ -158,7 +158,7 @@ function FieldLabelInfoIcon() {
   )
 }
 
-export interface FieldLabelProps extends ComponentProps<"label"> {
+interface FieldLabelProps extends ComponentProps<"label"> {
   /** When set, shows the info icon with a tooltip containing this text. */
   tooltip?: string
 }

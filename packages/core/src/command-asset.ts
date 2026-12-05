@@ -38,7 +38,7 @@ export interface Info {
   readonly target?: AssetPlacement.Target
 }
 
-export interface InvalidEntry {
+interface InvalidEntry {
   readonly relativePath: string
   readonly errorTag: "parse_error" | "bad_frontmatter" | "name_conflict"
 }
@@ -53,7 +53,7 @@ export interface Interface {
   readonly select: (scope: AssetPlacement.Scope) => Effect.Effect<Selected, SelectError>
 }
 
-export type SelectError = AssetPlacement.Error
+type SelectError = AssetPlacement.Error
 export type ReadError = SelectError | NotFoundError
 
 export interface Selected {
@@ -286,8 +286,6 @@ export const layer = Layer.effect(
     return Service.of({ list, getByPath, findByName, listInvalid, getInvalid, reload, select })
   }),
 )
-
-export const locationLayer = layer
 
 export const node = makeLocationNode({
   service: Service,

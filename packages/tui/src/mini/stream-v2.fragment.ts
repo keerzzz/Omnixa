@@ -1,4 +1,4 @@
-export type FragmentRef = {
+type FragmentRef = {
   messageID: string
   partID: string
 }
@@ -8,13 +8,13 @@ type FragmentState = {
   projected?: string
 }
 
-export type FragmentUpdate = FragmentRef & {
+type FragmentUpdate = FragmentRef & {
   key: string
   previous: string
   text: string
 }
 
-export type FragmentRestore = { type: "append"; suffix: string } | { type: "covered" } | { type: "conflict" }
+type FragmentRestore = { type: "append"; suffix: string } | { type: "covered" } | { type: "conflict" }
 
 export function fragmentRef(messageID: string, kind: "text" | "reasoning", ordinal: number): FragmentRef {
   return { messageID, partID: `${kind}:${ordinal}` }

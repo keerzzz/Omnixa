@@ -14,7 +14,7 @@ const Frontmatter = Schema.Struct({
 })
 const decodeFrontmatter = SchemaParser.decodeUnknownResult(Frontmatter)
 
-export type ParseResult =
+type ParseResult =
   | { readonly _tag: "Parsed"; readonly skill: Skill.Info }
   | { readonly _tag: "Skipped"; readonly reason: "markdown" }
   | { readonly _tag: "Skipped"; readonly reason: "frontmatter"; readonly issue: SchemaIssue.Issue }

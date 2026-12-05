@@ -11,7 +11,7 @@ export class Failure extends Schema.TaggedError<Failure>()("RemoteCliFailure", {
   }
 }
 
-export function quote(value: string) {
+function quote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 

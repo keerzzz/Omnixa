@@ -3,7 +3,7 @@ import type { ChangeKind } from "./contract"
 
 export type RenderDiff = FileDiffInfo
 
-export function normalizePath(value: string) {
+function normalizePath(value: string) {
   return value
     .replaceAll("\\", "/")
     .replace(/^\/+|\/+$/g, "")

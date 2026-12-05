@@ -1,6 +1,6 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
-export const dict = {
+const dict = {
   "shell.footer.label": "Workspace status",
   "shell.footer.newLocation": "New session location",
   "shell.footer.sessionLocation": "Main session location",
@@ -465,9 +465,6 @@ export const dict = {
   "provider.connect.chatgptUsageLimit.description": "Check your usage and limits in ChatGPT settings.",
   "provider.connect.chatgptUsageLimit.manage": "Manage usage",
   "provider.connect.chatgptUsageLimit.close": "Close",
-  "provider.connect.remote.title": "Connecting on “{{server}}”",
-  "provider.connect.remote.description":
-    "Your Omnixa credentials will be stored on this server. Models will be available through this server.",
   "provider.connect.title.anthropicProMax": "Login with Anthropic",
   "provider.connect.selectMethod": "Select login method for {{provider}}.",
   "provider.connect.method.apiKey": "API key",

@@ -11,7 +11,7 @@ import {
 import { clonePrompt } from "../prompt-parts"
 import { PromptHistoryState } from "../schema"
 
-export type ComposerHistoryStore = {
+type ComposerHistoryStore = {
   entries: (mode: "normal" | "shell") => PromptHistoryStoredEntry[]
   add: (prompt: Prompt, mode: "normal" | "shell", comments: PromptHistoryComment[]) => void
   remove: (prompt: Prompt, mode: "normal" | "shell", comments: PromptHistoryComment[]) => void

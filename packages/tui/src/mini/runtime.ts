@@ -99,7 +99,7 @@ type StreamTransportModule = Pick<
   "createSessionTransport" | "formatUnknownError"
 >
 
-export type RunRuntimeDeps = {
+type RunRuntimeDeps = {
   createRuntimeLifecycle?: typeof createRuntimeLifecycle
   streamTransport?: Promise<StreamTransportModule>
 }

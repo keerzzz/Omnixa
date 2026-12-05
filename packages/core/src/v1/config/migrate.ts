@@ -176,7 +176,7 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type) {
     for (const key of ["thinking", "reasoningConfig"]) {
       if (options[key]?.blockBinding !== false) continue
 
-      const { blockBinding, ...rest } = options[key]
+      const { blockBinding: _blockBinding, ...rest } = options[key]
       if (Object.keys(rest).length) {
         options[key] = rest
         continue

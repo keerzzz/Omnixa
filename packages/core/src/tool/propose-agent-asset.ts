@@ -13,9 +13,9 @@ import { AgentAssetService } from "../agent-asset-service.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { Flag } from "../flag/flag.js"
 
-export const name = "propose_agent_asset"
+const name = "propose_agent_asset"
 
-export const description = `Propose a new agent asset to be saved as a reusable agent configuration.
+const description = `Propose a new agent asset to be saved as a reusable agent configuration.
 
 Call this tool after discussing the agent requirements with the user. It validates the
 candidate and checks for conflicts with existing agent assets.
@@ -39,7 +39,7 @@ export const Input = Schema.Union([
   Schema.Struct({ configAgentID: Agent.ID }),
 ])
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   relativePath: Schema.String,
   exists: Schema.Boolean,
   revision: Schema.optional(Schema.String),

@@ -18,8 +18,8 @@ export type ImageBlock = Schema.Schema.Type<typeof ImageBlock>
 
 // Bedrock document blocks require a user-facing name so the model can refer to
 // the uploaded document.
-export const DocumentFormat = Schema.Literals(["pdf", "csv", "doc", "docx", "xls", "xlsx", "html", "txt", "md"])
-export type DocumentFormat = Schema.Schema.Type<typeof DocumentFormat>
+const DocumentFormat = Schema.Literals(["pdf", "csv", "doc", "docx", "xls", "xlsx", "html", "txt", "md"])
+type DocumentFormat = Schema.Schema.Type<typeof DocumentFormat>
 
 export const DocumentBlock = Schema.Struct({
   document: Schema.Struct({

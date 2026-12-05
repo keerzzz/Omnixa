@@ -8,9 +8,9 @@ import { Flag } from "../flag/flag.js"
 import { PluginAsset } from "../plugin-asset.js"
 import { PluginAssetService } from "../plugin-asset-service.js"
 
-export const name = "propose_plugin_asset"
+const name = "propose_plugin_asset"
 
-export const description = `Propose a plugin declaration to be saved as a reusable .plugin.yaml file.
+const description = `Propose a plugin declaration to be saved as a reusable .plugin.yaml file.
 
 Call this tool after discussing the plugin requirements with the user. It validates the
 candidate YAML content, checks for conflicts with existing plugin assets, and returns the
@@ -23,7 +23,7 @@ Usage:
 
 export const Input = Schema.Struct({ name: Name, description: Description, content: Content })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   relativePath: Schema.String,
   exists: Schema.Boolean,
   revision: Schema.optional(Schema.String),

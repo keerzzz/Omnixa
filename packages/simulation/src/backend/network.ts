@@ -24,7 +24,7 @@ export interface Route {
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError> | undefined
 }
 
-export type LogEntry = SimulationProtocol.Backend.NetworkLogEntry
+type LogEntry = SimulationProtocol.Backend.NetworkLogEntry
 
 const LOG_LIMIT = 1000
 
@@ -44,7 +44,7 @@ export function json(method: HttpMethod.HttpMethod, url: string, body: unknown):
   }
 }
 
-export interface Run {
+interface Run {
   readonly client: HttpClient.HttpClient
   readonly log: () => Effect.Effect<readonly LogEntry[]>
 }
