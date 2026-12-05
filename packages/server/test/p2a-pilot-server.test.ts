@@ -9,7 +9,7 @@ import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { SessionMessageTable } from "@omnixa/core/session/sql"
 import { withEnv } from "../../core/test/fixture/env"
-import { it } from "../../core/test/lib/effect"
+import { awaitWithTimeout, it } from "../../core/test/lib/effect"
 import { Hash } from "@omnixa/util/hash"
 import { reviewerAgent, reviewerProfile } from "./fixture/p2a-pilot-assets"
 import { pilotMaterialContent, pilotMaterialFile, startPilotServer } from "./fixture/p2a-pilot-server"
@@ -236,15 +236,12 @@ it.live("adopts the saved Profile over loopback and the new Session reads the sy
 
       // 4. The Runner executes in that Session and reads the pilot material.
       yield* pilot.fixture.sessions.prompt({ sessionID, text: "Review the pilot material." })
-      // Wait until the Runner has written the Agent's own turn: its tool call and the reply that follows it.
-      yield* Effect.gen(function* () {
-        for (let attempt = 0; attempt < 200; attempt++) {
-          const rows = yield* pilot.fixture.database.db.select().from(SessionMessageTable).all()
-
-          if (rows.some((row) => JSON.stringify(row).includes(pilotMaterialContent.trim()))) return
-          yield* Effect.sleep(50)
-        }
-      })
+      // Wait until the Runner has settled the Agent's full turn: its tool call and the reply that follows it.
+      yield* awaitWithTimeout(
+        pilot.fixture.sessions.wait(sessionID),
+        "Pilot Session prompt did not settle",
+        "10 seconds",
+      )
 
       const messages = yield* pilot.fixture.database.db.select().from(SessionMessageTable).all()
       const transcript = JSON.stringify(messages)
@@ -256,6 +253,7 @@ it.live("adopts the saved Profile over loopback and the new Session reads the sy
       expect(transcript).toContain(pilotMaterialContent.trim())
       expect(transcript).toContain('"executed":false')
       expect(transcript).toContain('"status":"completed"')
+      expect(transcript).toContain("Reviewed the pilot material; one line.")
     }),
   ),
 )

@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { TestLLM } from "../../../ai/src/testing"
 import { Model } from "../../../core/src/model"
 import { Provider } from "../../../core/src/provider"
@@ -57,13 +57,18 @@ export const startPilotServer = Effect.fn("P2aPilot.startServer")(function* (
     },
   ]).pipe(Effect.provideContext(fixture.local))
 
-  // The first model call generates the Session title; the Agent's own turn follows it. The Agent reads its material,
-  // then answers once the tool result arrives.
-  yield* fixture.llm.push(
-    TestLLM.text("P2a pilot review", "p2a-title"),
+  // SessionTitle runs concurrently on a background fiber; route title vs primary requests by shape so the Agent
+  // deterministically calls `read` on its material and then answers once the tool result arrives.
+  const titles = [TestLLM.text("P2a pilot review", "p2a-title")]
+  const replies = [
     TestLLM.tool("p2a-read", "read", { path: pilotMaterialFile }),
     TestLLM.text("Reviewed the pilot material; one line.", "p2a-reply"),
-  )
+  ]
+  yield* fixture.llm.serve((request) => {
+    const next =
+      request.tools.length === 0 && request.generation?.maxTokens === undefined ? titles.shift() : replies.shift()
+    return next ?? Stream.die(new Error("Unexpected TestLLM request"))
+  })
 
   const server = yield* Effect.acquireRelease(
     Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => fixture.handler(request) })),
