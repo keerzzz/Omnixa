@@ -16,8 +16,8 @@ import { CompositionResolveError } from "@omnixa/protocol/errors"
 import { Hash } from "@omnixa/util/hash"
 import { withEnv } from "../../core/test/fixture/env"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
-import { it } from "../../core/test/lib/effect"
-import { Context, Effect, Schema } from "effect"
+import { awaitWithTimeout, it } from "../../core/test/lib/effect"
+import { Context, Effect, Schema, Stream } from "effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
 /**
@@ -171,9 +171,14 @@ it.live("adopts a declarative Custom Agent into a new Session and runs it throug
       expect(created.snapshot).toMatchObject({ version: 2, sessionID, digest: plan.digest })
 
       // 5. Execution: the existing Session Runner answers through TestLLM, using the adopted agent's instructions.
-      // The first model call is the Session title; the reply follows it.
-      yield* test.llm.push(TestLLM.text("P2a review", "p2a-title"))
-      yield* test.llm.push(TestLLM.text("Reviewed the change; one finding.", "p2a-reviewer-reply"))
+      // SessionTitle runs concurrently on a background fiber, so route title vs primary requests by shape rather than arrival order.
+      const titles = [TestLLM.text("P2a review", "p2a-title")]
+      const replies = [TestLLM.text("Reviewed the change; one finding.", "p2a-reviewer-reply")]
+      yield* test.llm.serve((request) => {
+        const next =
+          request.tools.length === 0 && request.generation?.maxTokens === undefined ? titles.shift() : replies.shift()
+        return next ?? Stream.die(new Error("Unexpected TestLLM request"))
+      })
 
       // Execution goes through the existing authenticated prompt route, which is the same admission owner the UI uses.
       const prompted = yield* test.request(`/api/session/${sessionID}/prompt`, {
@@ -182,15 +187,9 @@ it.live("adopts a declarative Custom Agent into a new Session and runs it throug
 
       if (prompted.status !== 200) throw new Error(yield* Effect.promise(() => prompted.clone().text()))
 
-      // Wait until the Runner has settled: the admitted prompt is consumed and the reply is durable.
-      yield* Effect.gen(function* () {
-        for (let attempt = 0; attempt < 200; attempt++) {
-          const state = yield* storedState(test)
-
-          if (state.inbox.length === 0 && (yield* test.llm.requests()).length >= 2) return
-          yield* Effect.sleep(50)
-        }
-      })
+      // Wait until both the Session Runner and concurrent title request have settled.
+      yield* awaitWithTimeout(test.sessions.wait(sessionID), "Adopted Custom Agent prompt did not settle", "10 seconds")
+      yield* awaitWithTimeout(test.llm.wait(2), "Title and adopted Custom Agent prompt did not both run", "10 seconds")
 
       const requests = yield* test.llm.requests()
 

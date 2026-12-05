@@ -22,7 +22,7 @@ import { withEnv } from "../../core/test/fixture/env"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { awaitWithTimeout, it } from "../../core/test/lib/effect"
-import { Context, Effect, Exit, Schema, Scope } from "effect"
+import { Context, Effect, Exit, Schema, Scope, Stream } from "effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
 import { AssetHttpFixture } from "./fixture/asset-http"
 
@@ -127,8 +127,13 @@ it.live("adopts a saved Agent as a frozen Coding root and runs it through the or
         ),
       )
 
-      yield* test.llm.push(TestLLM.text("Adoption title", "adoption-title"))
-      yield* test.llm.push(TestLLM.text("Review complete", "adoption-review"))
+      const titles = [TestLLM.text("Adoption title", "adoption-title")]
+      const replies = [TestLLM.text("Review complete", "adoption-review")]
+      yield* test.llm.serve((request) => {
+        const next =
+          request.tools.length === 0 && request.generation?.maxTokens === undefined ? titles.shift() : replies.shift()
+        return next ?? Stream.die(new Error("Unexpected TestLLM request"))
+      })
       const prompted = yield* test.request("/api/session/" + id + "/prompt", { body: { text: "Review this change." } })
       expect(prompted.status).toBe(200)
       yield* awaitWithTimeout(test.sessions.wait(id), "Adopted Coding prompt did not settle", "10 seconds")
