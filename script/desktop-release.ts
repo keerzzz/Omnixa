@@ -27,6 +27,7 @@ async function main() {
       ),
       process.env.OMNIXA_DESKTOP_AUTOMATION ?? "off",
       process.env.OMNIXA_RELEASE_BOT ?? "",
+      event.inputs?.bump,
     )
     console.log(JSON.stringify(plan))
     if (process.env.GITHUB_STEP_SUMMARY)
@@ -91,7 +92,10 @@ async function prepare(github: Release.GitHub, source: string, target: string, b
   const base = await github.tagCommit(previous)
   if (!base) throw new Release.Failure({ reason: "Latest release tag is missing" })
   const changes = await Release.changesSince(root, github, base, source)
-  if (changes.kind === "none" || Release.next(previous, changes.kind) !== target)
+  const manual = process.env.GITHUB_EVENT_NAME === "workflow_dispatch"
+  if (manual && Bun.semver.order(target, previous) <= 0)
+    throw new Release.Failure({ reason: "Manual release version must advance past latest" })
+  if (!manual && (changes.kind === "none" || Release.next(previous, changes.kind) !== target))
     throw new Release.Failure({ reason: "Release plan changed before candidate preparation" })
   const pulls = await github.list(
     `/repos/${github.repo}/pulls?state=open&base=main&head=${encodeURIComponent(`${github.repo.split("/")[0]}:${Release.branch}`)}`,

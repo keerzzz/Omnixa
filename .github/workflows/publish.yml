@@ -1,5 +1,5 @@
 name: publish
-run-name: "${{ github.event_name == 'workflow_run' && format('desktop auto {0}', github.event.workflow_run.head_sha) || format('desktop draft {0}', inputs.version || inputs.bump || 'patch') }}"
+run-name: "${{ github.event_name == 'workflow_run' && format('desktop auto {0}', github.event.workflow_run.head_sha) || format('desktop {0} {1}', inputs.release_mode || 'prepare', inputs.version || inputs.bump || 'patch') }}"
 
 on:
   workflow_run:
@@ -26,11 +26,12 @@ on:
         required: false
         type: string
       release_mode:
-        description: "Build and verify desktop Draft assets without public release."
+        description: "prepare opens a synced version PR for release; desktop-draft builds a Draft release directly."
         required: true
-        default: desktop-draft
+        default: prepare
         type: choice
         options:
+          - prepare
           - desktop-draft
 
 # Serialize release work. `cancel-in-progress: false` keeps a running build
@@ -77,7 +78,7 @@ jobs:
         with:
           omnixa-app-id: ${{ vars.OMNIXA_APP_ID || vars.AIGCFROGE_APP_ID }}
           omnixa-app-secret: ${{ secrets.OMNIXA_APP_SECRET || secrets.AIGCFROGE_APP_SECRET }}
-          require-app: ${{ github.event_name == 'workflow_run' }}
+          require-app: ${{ github.event_name == 'workflow_run' || inputs.release_mode == 'prepare' }}
       - name: Resolve release intent
         id: plan
         run: bun script/desktop-release.ts plan

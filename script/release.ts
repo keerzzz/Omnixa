@@ -16,6 +16,7 @@ const { values, positionals } = parseArgs({
   options: {
     from: { type: "string", short: "f" },
     to: { type: "string", short: "t", default: "HEAD" },
+    prepare: { type: "boolean", default: false },
     print: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -33,34 +34,53 @@ const model = (() => {
 })()
 
 if (values.help) {
-  console.log(`Usage: ./script/release.ts [major|minor|patch|version]
+  console.log(`Usage: ./script/release.ts [--prepare] [major|minor|patch|version]
        ./script/release.ts --print [--from <tag>] [--to <ref>]
 
 Generates release notes and a public API review, opens the result in your
 editor, and asks for confirmation before triggering the release workflow.
+Pass --prepare to open a synced version PR on main for automated publication.
 
 The editor is selected from $VISUAL, then $EDITOR, and defaults to vim.
 
 Options:
   -f, --from <tag>   Previous release tag (default: newest stable v* tag)
   -t, --to <ref>     Ending ref (default: HEAD)
+      --prepare      Trigger version-sync PR preparation instead of a raw draft
       --print        Print the generated review and exit without releasing`)
   process.exit(0)
 }
 
+const mode = values.prepare ? "prepare" : "desktop-draft"
 const input = ["major", "minor", "patch"].includes(version)
-  ? ["-f", `bump=${version}`, "-f", "release_mode=desktop-draft"]
+  ? ["-f", `bump=${version}`, "-f", `release_mode=${mode}`]
   : /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(version)
-    ? ["-f", `version=${version}`, "-f", "release_mode=desktop-draft"]
+    ? ["-f", `version=${version}`, "-f", `release_mode=${mode}`]
     : undefined
 
-if (!input || positionals.length > 1 || (!values.print && (values.from || values.to !== "HEAD"))) {
-  console.error("Usage: ./script/release.ts [major|minor|patch|version]")
+if (
+  !input ||
+  positionals.length > 1 ||
+  (values.prepare && values.print) ||
+  (!values.print && (values.from || values.to !== "HEAD"))
+) {
+  console.error("Usage: ./script/release.ts [--prepare] [major|minor|patch|version]")
   console.error("       ./script/release.ts --print [--from <tag>] [--to <ref>]")
   process.exit(1)
 }
 
 process.chdir(root)
+
+if (values.prepare) {
+  const answer = prompt(`Prepare and auto-publish the ${version} release PR from main? [y/N]`)
+  if (answer?.trim().toLowerCase() !== "y" && answer?.trim().toLowerCase() !== "yes") {
+    console.log("Release cancelled")
+    process.exit(0)
+  }
+  await $`gh workflow run publish.yml --ref main ${input}`
+  console.log(`Triggered ${version} version preparation; required CI checks will merge and publish it automatically`)
+  process.exit(0)
+}
 
 console.log("\n=== Generating changelog ===\n")
 await rm(review, { force: true })

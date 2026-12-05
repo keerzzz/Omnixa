@@ -210,7 +210,8 @@ export function route(eventName: string, event: Event, automation: string, repo:
   if (eventName === "workflow_dispatch") {
     if (ref !== "refs/heads/main") throw new Failure({ reason: "Manual releases must run from main" })
     const mode = event.inputs?.release_mode ?? "desktop-draft"
-    if (mode !== "desktop-draft" && mode !== "full") throw new Failure({ reason: "Invalid manual release mode" })
+    if (mode !== "desktop-draft" && mode !== "prepare" && mode !== "full")
+      throw new Failure({ reason: "Invalid manual release mode" })
     if (event.inputs?.version) version(event.inputs.version)
     if (event.inputs?.bump && !["major", "minor", "patch"].includes(event.inputs.bump))
       throw new Failure({ reason: "Invalid version bump" })
@@ -564,7 +565,15 @@ export class GitHub {
     if (!release) throw new Failure({ reason: "Release not found" })
     const expected = notes.replaceAll("\r\n", "\n").trim()
     if (release.body?.replaceAll("\r\n", "\n").trim() === expected) return release
-    await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", { body: expected })
+    // GitHub clears a draft release's tag_name when PATCH omits tag_name.
+    await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", {
+      tag_name: `v${target}`,
+      target_commitish: source,
+      name: `v${target}`,
+      draft: release.draft,
+      prerelease: false,
+      body: expected,
+    })
     const actual = await this.draft(target, source)
     if (actual?.id !== release.id || actual.body?.replaceAll("\r\n", "\n").trim() !== expected)
       throw new Failure({ reason: "Release notes readback did not match the submitted text" })
@@ -582,7 +591,14 @@ export class GitHub {
       throw new Failure({ reason: "Refusing to replace latest with an older or conflicting release" })
     const result = decode(
       Published,
-      await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", { draft: false, make_latest: "true" }),
+      await this.request(`/repos/${this.repo}/releases/${release.id}`, "PATCH", {
+        tag_name: `v${target}`,
+        target_commitish: source,
+        name: `v${target}`,
+        draft: false,
+        prerelease: false,
+        make_latest: "true",
+      }),
       "published release",
     )
     if (result.draft || result.target_commitish !== source || (await this.tagCommit(target)) !== source)
@@ -623,12 +639,47 @@ export async function changesSince(root: string, github: GitHub, base: string, h
   return { kind, pulls: changes.flatMap((change) => (change.pull ? [change.pull] : [])) }
 }
 
-export async function automatic(root: string, github: GitHub, input: Plan, automation: string, bot: string) {
+export async function automatic(
+  root: string,
+  github: GitHub,
+  input: Plan,
+  automation: string,
+  bot: string,
+  manualBump?: string,
+) {
   if (input.mode !== "prepare") return input
   if (!/^[A-Za-z0-9-]+\[bot\]$/.test(bot) || bot === "github-actions[bot]") {
     throw new Failure({ reason: "Desktop automation requires a configured GitHub App, not the fallback token" })
   }
   await $`git -C ${root} merge-base --is-ancestor ${input.sha} origin/main`.quiet()
+  if (input.reason === "manual") {
+    const tip = (await $`git -C ${root} rev-parse origin/main`.quiet().text()).trim()
+    if (tip !== input.sha)
+      return new Plan({ ...input, mode: "skip", reason: "superseded main checkout; run from the current tip" })
+    const pkg = json(
+      Root,
+      await $`git -C ${root} show ${`${input.sha}:package.json`}`.quiet().text(),
+      "source manifest",
+    )
+    version(pkg.version)
+    const latest = await github.latest()
+    if (!latest) throw new Failure({ reason: "Seed and verify an initial desktop release before enabling automation" })
+    if (pkg.version !== latest.tag_name.slice(1))
+      throw new Failure({
+        reason: `Root version ${pkg.version} does not match latest release ${latest.tag_name.slice(1)}; reconcile the pending release first`,
+      })
+    if (!(await github.tagCommit(pkg.version))) throw new Failure({ reason: "Latest release tag is missing" })
+    const kind = manualBump || "patch"
+    if (kind !== "patch" && kind !== "minor" && kind !== "major") throw new Failure({ reason: "Invalid version bump" })
+    const target = input.version ? version(input.version) : next(pkg.version, kind)
+    if (!semver.gt(target, pkg.version))
+      throw new Failure({ reason: `Manual release version ${target} must be greater than ${pkg.version}` })
+    return new Plan({
+      ...input,
+      version: target,
+      reason: "manual version PR",
+    })
+  }
   const pulls = await github.pullsFor(input.sha)
   if (pulls.length !== 1) return new Plan({ ...input, mode: "skip", reason: "not one merged main PR" })
   const pull = pulls[0]
