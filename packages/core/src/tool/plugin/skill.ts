@@ -31,8 +31,6 @@ export const description = [
   "The skill ID must match an available skill or a skill explicitly referenced by the user.",
 ].join("\n")
 
-export const toModelOutput = Skill.toModelOutput
-
 const unableToLoad = (name: string, error?: unknown) =>
   new ToolFailure({ message: `Unable to load skill ${name}`, error })
 

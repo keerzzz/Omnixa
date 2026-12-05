@@ -101,5 +101,3 @@ export const layer = Layer.effect(
     })
   }),
 )
-
-export const locationLayer = layer

@@ -1921,7 +1921,4 @@ export const layer = Layer.effect(
   }),
 )
 
-export const locationLayer = layer
-export const defaultLayer = layer
-
 export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node, Bus.node] })

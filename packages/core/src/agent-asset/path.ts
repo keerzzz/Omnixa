@@ -74,10 +74,6 @@ export function nameToRelativePath(name: string): string {
   return path.posix.join(AGENTS_DIR, `${normalized}.md`)
 }
 
-export function resolveOwnerRoot(locationDirectory: string): string {
-  return path.resolve(locationDirectory, AGENTS_DIR)
-}
-
 export function resolveSafeTarget(
   relativePath: string,
   mutation: LocationMutation.Interface,

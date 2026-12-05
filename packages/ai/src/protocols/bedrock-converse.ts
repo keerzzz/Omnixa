@@ -884,6 +884,4 @@ export const route = Route.make({
   framing,
 })
 
-export const sigV4Auth = BedrockAuth.sigV4
-
 export * as BedrockConverse from "./bedrock-converse.js"

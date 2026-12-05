@@ -194,5 +194,3 @@ export const layer = Layer.effect(
     return Service.of({ ask, reply, reject, list })
   }),
 )
-
-export const locationLayer = layer

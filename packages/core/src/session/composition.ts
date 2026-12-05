@@ -761,8 +761,6 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer
-
 export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node] })
 
 export const selectSessionAgent = Effect.fn("SessionComposition.selectSessionAgent")(function* (

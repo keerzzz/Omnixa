@@ -1,6 +1,6 @@
 export * as McpV2 from "./mcp-v2"
 
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect } from "effect"
 
 /** A discovered MCP tool definition, ready for registration. */
 export interface McpToolDef {
@@ -22,14 +22,3 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/Mcp") {}
-
-/** No-op layer for when MCP is not configured. */
-export const noopLayer = Layer.succeed(
-  Service,
-  Service.of({
-    start: () => Effect.void,
-    stop: () => Effect.void,
-    tools: () => Effect.succeed([]),
-    callTool: () => Effect.succeed(undefined),
-  }),
-)

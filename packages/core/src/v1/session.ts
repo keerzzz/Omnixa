@@ -73,7 +73,6 @@ export const Format = Schema.Union([OutputFormatText, OutputFormatJsonSchema]).a
   discriminator: "type",
   identifier: "OutputFormat",
 })
-export type OutputFormat = Schema.Schema.Type<typeof Format>
 
 const partBase = {
   id: PartID,
@@ -495,15 +494,6 @@ export type Assistant = Omit<Types.DeepMutable<Schema.Schema.Type<typeof Assista
 
 export const Info = Schema.Union([User, Assistant]).annotate({ discriminator: "role", identifier: "Message" })
 export type Info = User | Assistant
-
-export const WithParts = Schema.Struct({
-  info: Info,
-  parts: Schema.Array(Part),
-})
-export type WithParts = {
-  info: Info
-  parts: Part[]
-}
 
 const options = {
   durable: {

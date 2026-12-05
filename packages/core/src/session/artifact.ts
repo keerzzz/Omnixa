@@ -631,12 +631,6 @@ export const layer = Layer.effect(
   }),
 )
 
-export const locationLayer = layer.pipe(
-  Layer.provide(LocationMutation.locationLayer),
-  Layer.provide(FileMutation.layer),
-  Layer.provide(FSUtil.layer),
-)
-
 export const node = makeLocationNode({
   service: Service,
   layer,

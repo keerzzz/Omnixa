@@ -52,30 +52,6 @@ export type Interface = ChildProcessSpawner["Service"] & {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/AppProcess") {}
 
-export const requireSuccess = (result: RunResult): Effect.Effect<RunResult, AppProcessError> =>
-  result.exitCode === 0
-    ? Effect.succeed(result)
-    : Effect.fail(
-        new AppProcessError({
-          command: result.command,
-          exitCode: result.exitCode,
-          stderr: result.stderr.toString("utf8"),
-        }),
-      )
-
-export const requireExitIn =
-  (codes: ReadonlyArray<number>) =>
-  (result: RunResult): Effect.Effect<RunResult, AppProcessError> =>
-    codes.includes(result.exitCode)
-      ? Effect.succeed(result)
-      : Effect.fail(
-          new AppProcessError({
-            command: result.command,
-            exitCode: result.exitCode,
-            stderr: result.stderr.toString("utf8"),
-          }),
-        )
-
 const describeCommand = (command: ChildProcess.Command): string => {
   if (command._tag === "StandardCommand") {
     return command.args.length ? `${command.command} ${command.args.join(" ")}` : command.command
@@ -234,7 +210,6 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer
 export const node = LayerNode.make({ name: "AppProcess", layer, deps: [CrossSpawnSpawner.node] })
 
 export * as AppProcess from "./process"

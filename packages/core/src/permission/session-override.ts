@@ -107,6 +107,5 @@ export const layer = Layer.effect(
 // from the app-level instance. Same anti-pattern as the one documented at
 // grant/store.ts and mcp/binding/store.ts ("never provideMerge the shared
 // singletons here").
-export const locationLayer = layer
 
 export const node = makeLocationNode({ service: Service, layer, deps: [Bus.node, SessionStore.node] })

@@ -23,7 +23,6 @@ import { SQLiteEffectInsertBuilder } from "./insert.js"
 import { SQLiteEffectRelationalQueryBuilder } from "./query.js"
 import { SQLiteEffectRaw } from "./raw.js"
 import { SQLiteEffectSelectBuilder } from "./select.js"
-import type { SQLiteEffectSelectBase } from "./select.js"
 import type { SQLiteEffectSession, SQLiteEffectTransaction } from "./session.js"
 import { SQLiteEffectUpdateBuilder } from "./update.js"
 
@@ -238,6 +237,3 @@ export class SQLiteEffectDatabase<
     config?: SQLiteTransactionConfig,
   ) => Effect.Effect<A, E | SqlError, R> = (tx, config) => this.session.transaction(tx, config)
 }
-
-export type AnySQLiteEffectDatabase = SQLiteEffectDatabase<any, any, any>
-export type AnySQLiteEffectSelectBase = SQLiteEffectSelectBase<any, any, any, any, any, any, any, any, any, any>

@@ -6,7 +6,6 @@ import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Database } from "../database/database"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
-import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { FileMutation } from "../file-mutation"
 import { Bus } from "../bus"
@@ -863,7 +862,6 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer
 export const node = makeLocationNode({
   service: Service,
   layer,
@@ -893,8 +891,3 @@ export const startupLayer = Layer.effectDiscard(
     )
   }),
 )
-export const startupNode = LayerNode.make({
-  name: "KnowledgeBaseStartup",
-  layer: startupLayer,
-  deps: [node, FSUtil.node, Global.node],
-})

@@ -40,10 +40,6 @@ const builtIns = Layer.effectDiscard(
   }),
 )
 
-export const builtInsLayer = builtIns.pipe(Layer.provideMerge(SystemContextRegistry.layer))
-
 export const layer = Layer.mergeAll(builtIns, InstructionContext.layer).pipe(
   Layer.provideMerge(SystemContextRegistry.layer),
 )
-
-export const locationLayer = layer

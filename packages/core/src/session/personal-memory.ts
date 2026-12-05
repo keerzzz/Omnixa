@@ -381,5 +381,4 @@ export const layer = Layer.effect(
   }),
 )
 
-export const defaultLayer = layer
 export const node = LayerNode.make({ name: "PersonalMemory", layer, deps: [Database.node, Bus.node] })

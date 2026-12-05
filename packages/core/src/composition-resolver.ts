@@ -1121,7 +1121,6 @@ function containsCredentialField(value: Schema.Json): boolean {
   )
 }
 
-export const locationLayer = layer
 export const node = makeLocationNode({
   service: Service,
   layer,

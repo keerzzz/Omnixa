@@ -1247,6 +1247,4 @@ export const layer = Layer.effect(
   }),
 )
 
-const defaultDatabase = Database.layer()
-export const defaultLayer = layer.pipe(Layer.provide(SessionComposition.layer), Layer.provide(defaultDatabase))
 export const node = makeGlobalNode({ service: Service, layer, deps: [Database.node, SessionComposition.node] })

@@ -10,7 +10,6 @@ import { MetaAgentMemoryTable, MetaAgentSessionTable, MetaAgentStepTable } from 
 import { Project } from "../../project"
 import { SessionSchema } from "../../session/schema"
 import { CorrectionExtractor } from "../../session/correction-extractor.js"
-import { SessionComposition } from "../../session/composition"
 import { ControllerConflictError, sameModel } from "../../session/error.js"
 import { fromRow } from "../../session/info.js"
 import { SessionMessageTable, SessionTable } from "../../session/sql.js"
@@ -412,12 +411,6 @@ export const layer = Layer.effect(
 
     return Service.of({ record, latest, query, search, remove })
   }),
-)
-
-const defaultDatabase = Database.layer()
-export const defaultLayer = layer.pipe(
-  Layer.provide(MetaAgentService.layer.pipe(Layer.provide(SessionComposition.layer))),
-  Layer.provide(defaultDatabase),
 )
 
 export const node = LayerNode.make({
