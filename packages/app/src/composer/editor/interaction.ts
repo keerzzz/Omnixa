@@ -34,7 +34,7 @@ export type ComposerSelectControl = {
   keybind?: Accessor<string[]>
 }
 
-export type ComposerEditorView = {
+type ComposerEditorView = {
   draftOnly?: boolean
   placeholder?: Accessor<string>
   add?: {

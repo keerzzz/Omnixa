@@ -9,13 +9,13 @@ import { VideoModel, VideoResponse, type VideoRequestFor } from "../video.js"
 import { ProviderShared, optionalArray, optionalNull } from "./shared.js"
 
 const route = MediaProtocol.identity({ id: "runway-video", name: "Runway", provider: "runway" })
-export const DEFAULT_BASE_URL = "https://api.dev.runwayml.com/v1"
+const DEFAULT_BASE_URL = "https://api.dev.runwayml.com/v1"
 /** Every Runway request must pin the API version. */
-export const API_VERSION = "2024-11-06"
-export const TEXT_TO_VIDEO_PATH = "/text_to_video"
-export const IMAGE_TO_VIDEO_PATH = "/image_to_video"
-export const VIDEO_TO_VIDEO_PATH = "/video_to_video"
-export const TASKS_PATH = "/tasks"
+const API_VERSION = "2024-11-06"
+const TEXT_TO_VIDEO_PATH = "/text_to_video"
+const IMAGE_TO_VIDEO_PATH = "/image_to_video"
+const VIDEO_TO_VIDEO_PATH = "/video_to_video"
+const TASKS_PATH = "/tasks"
 /** Output URLs are valid for 24–48 hours; the asset carries the conservative bound. */
 const OUTPUT_RETENTION = Duration.hours(24)
 
@@ -33,14 +33,14 @@ export type RunwayVideoOptions = {
   readonly outputFormat?: OpenString<"mp4" | "prores" | "png_sequence">
 } & Record<string, unknown>
 
-export type Request = VideoRequestFor<RunwayVideoOptions>
+type Request = VideoRequestFor<RunwayVideoOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
-export const Token = Schema.Struct({ taskID: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ taskID: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 const Cost = Schema.Struct({ credits: Schema.Number })
 
@@ -169,7 +169,7 @@ const decodeResult = Effect.fn("RunwayVideo.decodeResult")(function* (
 
 const taskPath = (token: Token) => `${TASKS_PATH}/${token.taskID}`
 
-export const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
   token: Token,
   unsupported: ["n"],
   start: { body: { from: fromRequest }, decode: decodeStart },

@@ -208,11 +208,11 @@ export type EvaluationResponseFor<Questions extends EvaluationQuestions> = Omit<
   readonly answers: AnswersFor<Questions>
 }
 
-export function request<const Model extends object, const Questions extends EvaluationQuestions>(
+function request<const Model extends object, const Questions extends EvaluationQuestions>(
   input: EvaluationRequestInput<Model, Questions>,
 ): EvaluationRequestFor<EvaluationModelOptions<Model>, Questions>
-export function request(input: EvaluationRequest): EvaluationRequest
-export function request(input: EvaluationRequest | EvaluationRequestInput) {
+function request(input: EvaluationRequest): EvaluationRequest
+function request(input: EvaluationRequest | EvaluationRequestInput) {
   if (input instanceof EvaluationRequest) return input
   return new EvaluationRequest({
     ...input,

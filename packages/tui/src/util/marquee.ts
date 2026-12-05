@@ -3,7 +3,7 @@ import { stringWidth } from "./string-width"
 
 const GAP = " · "
 
-export type MarqueeTextPart = {
+type MarqueeTextPart = {
   value: string
   separator: boolean
 }

@@ -44,7 +44,7 @@ const channel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 255 
 
 const rgba = Schema.Tuple([channel, channel, channel, channel])
 
-export const ExtensionLayout = Schema.Struct({
+const ExtensionLayout = Schema.Struct({
   visible: Schema.Boolean,
   bounds: Schema.optionalKey(
     Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite }),

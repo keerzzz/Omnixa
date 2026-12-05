@@ -6,7 +6,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, 
 import { createStore } from "solid-js/store"
 import { useSessionContent } from "../content-context"
 
-export type TimelineSearchMatch = {
+type TimelineSearchMatch = {
   messageID: string
   role: "user" | "assistant"
   revealID: string

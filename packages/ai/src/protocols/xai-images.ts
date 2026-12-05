@@ -9,9 +9,9 @@ import { ProviderShared, optionalNull } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "xai-images", name: "xAI Images", provider: "xai" })
-export const DEFAULT_BASE_URL = "https://api.x.ai/v1"
-export const PATH = "/images/generations"
-export const EDIT_PATH = "/images/edits"
+const DEFAULT_BASE_URL = "https://api.x.ai/v1"
+const PATH = "/images/generations"
+const EDIT_PATH = "/images/edits"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -24,7 +24,7 @@ export type XAIImageOptions = {
   readonly response_format?: OpenString<"url" | "b64_json">
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<XAIImageOptions>
+type Request = ImageRequestFor<XAIImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -113,7 +113,7 @@ const decodeResponse = Effect.fn("XAIImages.decodeResponse")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
+const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "size", "seed", "format"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

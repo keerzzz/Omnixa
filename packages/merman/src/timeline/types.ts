@@ -25,7 +25,7 @@ export interface TimelineDiagramRenderOptions {
 }
 
 export type TimelineBaseCellStyle = "title" | "section" | "period" | "spine" | "event"
-export type TimelineFadeStep = 1 | 2 | 3
-export type TimelineSectionFadeStyle = `sectionFade${TimelineFadeStep}`
-export type TimelinePeriodFadeStyle = `periodFade${TimelineFadeStep}`
+type TimelineFadeStep = 1 | 2 | 3
+type TimelineSectionFadeStyle = `sectionFade${TimelineFadeStep}`
+type TimelinePeriodFadeStyle = `periodFade${TimelineFadeStep}`
 export type TimelineCellStyle = TimelineBaseCellStyle | TimelineSectionFadeStyle | TimelinePeriodFadeStyle

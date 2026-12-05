@@ -89,7 +89,7 @@ export type LifecycleInput = {
   onSubagentInterrupt?: (sessionID: string) => void
 }
 
-export type Lifecycle = {
+type Lifecycle = {
   footer: FooterApi
   onResize(fn: () => void): () => void
   refreshTheme(): void

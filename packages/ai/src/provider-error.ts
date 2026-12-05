@@ -67,7 +67,7 @@ export const isContextOverflow = (message: string) =>
   !exclusions.some((pattern) => pattern.test(message)) &&
   (patterns.some((pattern) => pattern.test(message)) || /^4(?:00|13)\s*(status code)?\s*\(no body\)/i.test(message))
 
-export const isPayloadTooLarge = (message: string) => payloadPatterns.some((pattern) => pattern.test(message))
+const isPayloadTooLarge = (message: string) => payloadPatterns.some((pattern) => pattern.test(message))
 
 export const isContextOverflowFailure = (failure: unknown) =>
   failure instanceof AIError
@@ -212,7 +212,7 @@ const decodeMessage = Schema.decodeUnknownOption(
 
 export const providerErrorMessage = (body: string) => Option.getOrUndefined(decodeMessage(body))
 
-export interface ProviderFailure {
+interface ProviderFailure {
   readonly message: string
   readonly status?: number | undefined
   // Raw wire payload, scanned for failure signals (codes, overflow phrases)

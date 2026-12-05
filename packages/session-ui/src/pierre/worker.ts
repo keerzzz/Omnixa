@@ -4,7 +4,7 @@ import { registerOmnixaTheme } from "@omnixa/ui/context/marked-theme-register"
 
 registerOmnixaTheme()
 
-export function workerFactory(): Worker {
+function workerFactory(): Worker {
   return new Worker(ShikiWorkerUrl, { type: "module" })
 }
 

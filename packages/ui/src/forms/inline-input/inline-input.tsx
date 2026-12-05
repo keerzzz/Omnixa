@@ -1,7 +1,7 @@
 import type { ComponentProps } from "solid-js"
 import { splitProps } from "solid-js"
 
-export type InlineInputProps = ComponentProps<"input"> & {
+type InlineInputProps = ComponentProps<"input"> & {
   width?: string
 }
 

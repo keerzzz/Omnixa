@@ -62,7 +62,7 @@ export function createCommandPaletteFileEntry(path: string, category: string): C
   }
 }
 
-export function createCommandPaletteFileOpener(onOpenFile?: (path: string) => void) {
+function createCommandPaletteFileOpener(onOpenFile?: (path: string) => void) {
   const links = useExtensionHost().links
   const extensions = useExtensionAttachment()
 

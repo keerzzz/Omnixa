@@ -65,7 +65,7 @@ export type {
   ComposerSuggestion,
 } from "../types"
 
-export type ComposerMode = "normal" | "shell"
+type ComposerMode = "normal" | "shell"
 
 const COMPOSER_SUGGESTION_MAX_HEIGHT = 320
 
@@ -79,7 +79,7 @@ const COMPOSER_SUGGESTION_SEARCH_HEIGHT = 28
 
 const COMPOSER_SUGGESTION_CONTEXT_RESERVE = 80
 
-export type ComposerEditorProps = {
+type ComposerEditorProps = {
   controller: ComposerEditorModel
   disabled?: boolean
   readOnly?: boolean
@@ -668,7 +668,7 @@ function composerCursor(editor: HTMLDivElement) {
   return getCursorPosition(editor)
 }
 
-export function ComposerAttachments(props: {
+function ComposerAttachments(props: {
   attachments: ComposerAttachment[]
   uploads?: Upload[]
   comments?: ComposerComment[]
@@ -955,7 +955,7 @@ function ComposerEditorConfiguredSelect(props: {
   )
 }
 
-export function ComposerEditorSelect(props: {
+function ComposerEditorSelect(props: {
   mobileDrawer?: boolean
   title: string
   keybind?: string[]
@@ -1088,7 +1088,7 @@ export function ComposerEditorSelect(props: {
   )
 }
 
-export function ComposerEditorPopover(props: {
+function ComposerEditorPopover(props: {
   emptyLabel: string
   items: ComposerSuggestion[]
   activeID?: string
@@ -1240,7 +1240,7 @@ function ComposerEditorAlternateDelivery(props: { controller: ComposerEditorMode
   )
 }
 
-export function ComposerEditorSubmitButton(props: {
+function ComposerEditorSubmitButton(props: {
   mode: ComposerMode
   stopping: boolean
   disabled: boolean

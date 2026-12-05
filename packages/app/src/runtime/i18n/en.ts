@@ -1,6 +1,6 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
-export const dict = {
+const dict = {
   "shell.footer.label": "Workspace status",
   "shell.footer.newLocation": "New session location",
   "shell.footer.sessionLocation": "Main session location",

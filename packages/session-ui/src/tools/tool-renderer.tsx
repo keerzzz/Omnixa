@@ -179,7 +179,7 @@ function displayDirectory(path: string | undefined) {
 
 import { resolveFileDiff } from "../components/session-diff"
 
-export type ToolInfo = {
+type ToolInfo = {
   icon: IconProps["name"]
   title: string
   subtitle?: string
@@ -242,7 +242,7 @@ function skillToolName(input: Record<string, JsonValue>, metadata?: Record<strin
   return undefined
 }
 
-export function getToolInfo(
+function getToolInfo(
   tool: string,
   input: Record<string, JsonValue> = {},
   metadata: Record<string, JsonValue> | undefined = {},
@@ -1300,17 +1300,17 @@ const state: Record<
   }
 > = {}
 
-export function registerTool(input: { name: string; render?: ToolComponent }) {
+function registerTool(input: { name: string; render?: ToolComponent }) {
   state[input.name] = input
 
   return input
 }
 
-export function getTool(name: string) {
+function getTool(name: string) {
   return state[name]?.render
 }
 
-export const ToolRegistry = {
+const ToolRegistry = {
   register: registerTool,
   render: getTool,
 }

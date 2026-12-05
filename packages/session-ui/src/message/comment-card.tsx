@@ -6,7 +6,7 @@ import { Tooltip } from "@omnixa/ui/tooltip"
 import { AttachmentCard } from "./attachment-card"
 
 /** What a comment is about: lines of a file, or a labelled subject such as an element picked in a page. */
-export type CommentCardTarget =
+type CommentCardTarget =
   | { type: "file"; path: string; selection?: { startLine: number; endLine: number } }
   | { type: "note"; label: string; icon: string }
 

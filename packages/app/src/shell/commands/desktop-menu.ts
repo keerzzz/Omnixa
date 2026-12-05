@@ -1,6 +1,6 @@
 import type { DesktopNativeKey } from "@/runtime/i18n/desktop-native"
 
-export type DesktopMenuPlatform = "macos" | "windows"
+type DesktopMenuPlatform = "macos" | "windows"
 
 export type DesktopMenuAction =
   | "app.installCli"
@@ -44,7 +44,7 @@ export type DesktopMenuRole =
   | "zoomIn"
   | "zoomOut"
 
-export type DesktopMenuItem = {
+type DesktopMenuItem = {
   type: "item"
   labelKey?: DesktopNativeKey
   command?: string
@@ -55,7 +55,7 @@ export type DesktopMenuItem = {
   platforms?: DesktopMenuPlatform[]
 }
 
-export type DesktopMenuSeparator = {
+type DesktopMenuSeparator = {
   type: "separator"
   platforms?: DesktopMenuPlatform[]
 }

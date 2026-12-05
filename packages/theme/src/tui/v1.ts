@@ -59,8 +59,8 @@ export type Theme = {
 
 export type ThemeColor = Exclude<keyof Theme, "thinkingOpacity" | "_hasSelectedListItemText">
 export type HexColor = `#${string}`
-export type RefName = string
-export type Variant = {
+type RefName = string
+type Variant = {
   dark: HexColor | RefName
   light: HexColor | RefName
 }

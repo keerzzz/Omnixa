@@ -38,13 +38,13 @@ export interface NativeTransactionSqlClient extends SqlClient {
   readonly transactionStatements: false
 }
 
-export function managesTransactionsNatively(client: SqlClient): client is NativeTransactionSqlClient {
+function managesTransactionsNatively(client: SqlClient): client is NativeTransactionSqlClient {
   return (client as SqlClient & { readonly transactionStatements?: boolean }).transactionStatements === false
 }
 
 export type EffectSQLiteRunResult = readonly never[]
 
-export interface EffectSQLiteSessionOptions {
+interface EffectSQLiteSessionOptions {
   logger: EffectLoggerShape
   cache: EffectCacheShape
   useJitMappers?: boolean
@@ -226,7 +226,7 @@ export class EffectSQLiteSession<TRelations extends AnyRelations> extends SQLite
   }
 }
 
-export class EffectSQLiteTransaction<TRelations extends AnyRelations> extends SQLiteEffectTransaction<
+class EffectSQLiteTransaction<TRelations extends AnyRelations> extends SQLiteEffectTransaction<
   EffectSQLiteQueryEffectHKT,
   EffectSQLiteRunResult,
   TRelations

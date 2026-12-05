@@ -162,7 +162,7 @@ export function deferredHandle<T>(store: Accessor<Persisted<T> | undefined>): Pe
  * A store of one session, which needs the session's location: it opens once the location is known, and again in a
  * new directory. The session is one session's ref or `MountedSession`, so it never reads another session's location.
  */
-export function locatedHandle<T>(session: SessionRef, open: () => Persisted<T>) {
+function locatedHandle<T>(session: SessionRef, open: () => Persisted<T>) {
   const directory = createMemo(() => session.location?.directory)
 
   // A new directory opens the store again; the store from the old one disposes with the previous run.

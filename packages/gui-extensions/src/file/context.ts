@@ -4,7 +4,7 @@ import type { Changes } from "../review/contract"
 import type { LineRange, Live, MountedSession, OpenOptions } from "../sdk"
 import type { OpenApp } from "./apps"
 
-export type TreeTab = "changes" | "all"
+type TreeTab = "changes" | "all"
 
 /** An open-in-app request in flight: the app it opens, or undefined while none is. */
 export interface OpenRequest {

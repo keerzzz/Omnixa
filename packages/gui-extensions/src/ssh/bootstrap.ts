@@ -15,12 +15,12 @@ for file in "\${XDG_STATE_HOME:-$HOME/.local/state}"/omnixa/service*.json; do
 done
 `
 
-export const discoverScript = `set -eu
+const discoverScript = `set -eu
 ${RemoteCli.discoverScript({ fromPath: true, cache: { directory: ".omnixa/desktop-ssh", prefix: "0.0.0-beta-" } })}
 if [ -z "$cli" ]; then exit 0; fi
 ${registrationScript}`
 
-export function startScript(version: string, replace = false) {
+function startScript(version: string, replace = false) {
   return `set -eu
 cli="${binaryPath(version)}"
 "$cli" service ${replace ? "restart" : "start"}

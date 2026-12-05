@@ -6,7 +6,7 @@ import { Npm } from "@omnixa/util/npm"
 import { Config } from "../../../config"
 import { ServerConnection } from "../../../services/server-connection"
 
-export interface Item {
+interface Item {
   readonly runtime: "Server" | "TUI"
   readonly target: string
   readonly name: string
@@ -81,7 +81,7 @@ export const inspect = Effect.fn("cli.plugin.inspect")(function* (selected?: str
   return { client, location, items }
 })
 
-export function displayVersion(version: string) {
+function displayVersion(version: string) {
   return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(version) ? version.slice(0, 7) : version
 }
 

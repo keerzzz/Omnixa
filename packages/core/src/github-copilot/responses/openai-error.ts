@@ -1,7 +1,7 @@
 import { z } from "zod/v4"
 import { createJsonErrorResponseHandler } from "@ai-sdk/provider-utils"
 
-export const openaiErrorDataSchema = z.object({
+const openaiErrorDataSchema = z.object({
   error: z.object({
     message: z.string(),
 

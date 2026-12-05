@@ -6,7 +6,7 @@ type Client = IpcClient<(typeof BrowserPane)["spec"]>
 
 export type InspectEvent = Extract<PaneEvent, { type: "inspect" }>
 
-export type PageEvent = Extract<PaneEvent, { type: "page" }>
+type PageEvent = Extract<PaneEvent, { type: "page" }>
 
 export type Zoom = "in" | "out" | "reset"
 

@@ -1,4 +1,4 @@
-export type HoverCommentLine = {
+type HoverCommentLine = {
   lineNumber: number
   side?: "additions" | "deletions"
 }

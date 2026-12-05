@@ -32,7 +32,7 @@ export function SessionReviewToggle() {
   )
 }
 
-export type SessionHeaderActionsState = {
+type SessionHeaderActionsState = {
   projectLabel: string
   projectKeybind: string[]
   projectVisible: boolean

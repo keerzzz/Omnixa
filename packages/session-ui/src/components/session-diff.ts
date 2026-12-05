@@ -16,7 +16,7 @@ type LegacyDiff = {
 
 type ReviewDiff = (PresentationFileDiff & { file: string }) | FileDiffInfo | LegacyDiff
 
-export type DiffSource = Pick<LegacyDiff, "file" | "patch" | "before" | "after">
+type DiffSource = Pick<LegacyDiff, "file" | "patch" | "before" | "after">
 
 export type ViewDiff = {
   file: string

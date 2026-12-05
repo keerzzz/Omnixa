@@ -14,7 +14,7 @@ function first(value: string) {
   return segmenter.segment(value)[Symbol.iterator]().next().value?.segment ?? Array.from(value)[0] ?? ""
 }
 
-export interface AvatarProps extends ComponentProps<"div"> {
+interface AvatarProps extends ComponentProps<"div"> {
   fallback: string
   src?: string
   background?: string

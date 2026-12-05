@@ -4,16 +4,16 @@ import type { Component, ComponentProps, ParentProps } from "solid-js"
 import { useI18n } from "../../context/i18n"
 import "./tabs-current.css"
 
-export type TabsVariant = "panel" | "underline" | "surface" | "line" | "pill" | "settings"
+type TabsVariant = "panel" | "underline" | "surface" | "line" | "pill" | "settings"
 
 export interface TabsProps extends ComponentProps<typeof Root> {
   variant?: TabsVariant
   orientation?: "horizontal" | "vertical"
 }
 
-export interface TabsListProps extends ComponentProps<typeof List> {}
+interface TabsListProps extends ComponentProps<typeof List> {}
 
-export interface TabsTriggerProps extends ComponentProps<typeof Trigger> {
+interface TabsTriggerProps extends ComponentProps<typeof Trigger> {
   classes?: { button?: string }
   closeButton?: JSX.Element
   hideCloseButton?: boolean
@@ -21,9 +21,9 @@ export interface TabsTriggerProps extends ComponentProps<typeof Trigger> {
   subtext?: JSX.Element | string
 }
 
-export interface TabsCloseButtonProps extends ComponentProps<"button"> {}
+interface TabsCloseButtonProps extends ComponentProps<"button"> {}
 
-export interface TabsContentProps extends ComponentProps<typeof Content> {}
+interface TabsContentProps extends ComponentProps<typeof Content> {}
 
 const TabsContext = createContext<{ current: () => boolean }>({ current: () => false })
 

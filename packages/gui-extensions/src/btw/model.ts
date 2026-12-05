@@ -14,9 +14,7 @@ import {
 import type Btw from "./index"
 import type { BtwChat } from "./index"
 
-export type FirstQuestionState =
-  | SessionGetConsultationOutput["admission"]
-  | { state: "missing" | "unsubmitted" | "unknown" }
+type FirstQuestionState = SessionGetConsultationOutput["admission"] | { state: "missing" | "unsubmitted" | "unknown" }
 
 /** Source-owned view bindings. Conversation execution and drafts belong to the target Session. */
 export function createBtw(ctx: SetupContext<typeof Btw>) {

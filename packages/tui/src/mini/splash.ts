@@ -33,7 +33,7 @@ type SplashWriterInput = SplashInput & {
   showSession?: boolean
 }
 
-export type SplashMeta = {
+type SplashMeta = {
   title: string
   session_id: string
 }
@@ -238,7 +238,7 @@ function buildExit(input: SplashWriterInput, ctx: ScrollbackRenderContext): Scro
   }
 }
 
-export function splashMeta(input: SplashInput): SplashMeta {
+function splashMeta(input: SplashInput): SplashMeta {
   return {
     title: title(input.title, input.mono),
     session_id: input.session_id,

@@ -54,7 +54,7 @@ import { createSessionStore, whenLoaded } from "./stores"
 
 type Entry = { key: string; registry: string; extension: string; value: Accessor<unknown> }
 
-export type Item<T> = { readonly key: string; readonly extension: string; readonly value: T }
+type Item<T> = { readonly key: string; readonly extension: string; readonly value: T }
 
 /** The context the host builds: every `Setup<D>` of the definition receives it, and contributions read it as `Context`. */
 type InstanceContext = SetupContext<Definition> & Context
@@ -88,10 +88,10 @@ export type HostApiFactories = {
   readonly [K in Exclude<keyof HostApis, "links" | "dialogs">]: HostApiFactory<HostApis[K]>
 }
 
-export type ExtensionStatus = "loading" | "active" | "failed" | "disabled" | "blocked"
+type ExtensionStatus = "loading" | "active" | "failed" | "disabled" | "blocked"
 
 /** The last error an extension raised: in its setup or an effect, or while one of its contributions rendered. */
-export type ExtensionFailure = { readonly phase: "setup" | "render"; readonly error: string }
+type ExtensionFailure = { readonly phase: "setup" | "render"; readonly error: string }
 
 type Absent = Exclude<Live<never>, { readonly status: "active" }>
 

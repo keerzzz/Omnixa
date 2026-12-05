@@ -172,11 +172,11 @@ const collectResponse = (events: ReadonlyArray<SpeechEvent>): Effect.Effect<Spee
 // Request-shaped call API
 // ---------------------------------------------------------------------------
 
-export function request<const Model extends SpeechModel>(
+function request<const Model extends SpeechModel>(
   input: SpeechRequestInput<Model>,
 ): SpeechRequestFor<SpeechModelOptions<Model>>
-export function request(input: SpeechRequest): SpeechRequest
-export function request(input: SpeechRequest | SpeechRequestInput) {
+function request(input: SpeechRequest): SpeechRequest
+function request(input: SpeechRequest | SpeechRequestInput) {
   if (input instanceof SpeechRequest) return input
   return new SpeechRequest({
     ...input,
@@ -186,17 +186,17 @@ export function request(input: SpeechRequest | SpeechRequestInput) {
 
 const requestEffect = (input: SpeechRequest | SpeechRequestInput) => tryRequest(() => request(input))
 
-export function generate<const Model extends SpeechModel>(
+function generate<const Model extends SpeechModel>(
   input: SpeechRequest | SpeechRequestInput<Model>,
 ): Effect.Effect<SpeechResponse, AIError, Service>
-export function generate(input: SpeechRequest | SpeechRequestInput) {
+function generate(input: SpeechRequest | SpeechRequestInput) {
   return requestEffect(input).pipe(Effect.flatMap((request) => SpeechClient.generate(request)))
 }
 
-export function stream<const Model extends SpeechModel>(
+function stream<const Model extends SpeechModel>(
   input: SpeechRequest | SpeechRequestInput<Model>,
 ): Stream.Stream<SpeechEvent, AIError, Service>
-export function stream(input: SpeechRequest | SpeechRequestInput) {
+function stream(input: SpeechRequest | SpeechRequestInput) {
   return Stream.unwrap(requestEffect(input).pipe(Effect.map((request) => SpeechClient.stream(request))))
 }
 

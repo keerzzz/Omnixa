@@ -9,10 +9,10 @@ import { ProviderShared, optionalNull } from "./shared.js"
 import { SpeechStream } from "./utils/speech-stream.js"
 
 const route = MediaProtocol.identity({ id: "cartesia-speech", name: "Cartesia", provider: "cartesia" })
-export const DEFAULT_BASE_URL = "https://api.cartesia.ai"
-export const API_VERSION = "2026-08-14"
-export const BYTES_PATH = "/tts/bytes"
-export const SSE_PATH = "/tts/sse"
+const DEFAULT_BASE_URL = "https://api.cartesia.ai"
+const API_VERSION = "2026-08-14"
+const BYTES_PATH = "/tts/bytes"
+const SSE_PATH = "/tts/sse"
 const DEFAULT_SAMPLE_RATE = 44100
 const DEFAULT_BIT_RATE = 128000
 
@@ -33,7 +33,7 @@ export type CartesiaSpeechOptions = {
   readonly pronunciation_dict_id?: string
 } & Record<string, unknown>
 
-export type Request = SpeechRequestFor<CartesiaSpeechOptions>
+type Request = SpeechRequestFor<CartesiaSpeechOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -156,7 +156,7 @@ const finish = Effect.fnUntraced(function* (state: State, context: MediaProtocol
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
+const protocol = MediaProtocol.stream<Request, SpeechEvent, string | Uint8Array, State>(route, {
   unsupported: ["instructions"],
   body: { from: fromRequest },
   frames: (bytes, context) => (usesSse(context.request) ? Framing.sse.frame(bytes) : bytes),

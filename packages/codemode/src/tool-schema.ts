@@ -216,7 +216,7 @@ const renderSchema = (
   return "unknown"
 }
 
-export const toTypeScript = (schema: Schema.Top, decoded = false, pretty = false): string => {
+const toTypeScript = (schema: Schema.Top, decoded = false, pretty = false): string => {
   try {
     const document = Schema.toJsonSchemaDocument(decoded ? Schema.toType(schema) : schema, {
       onExcessProperty: "error",
@@ -238,7 +238,7 @@ export const jsonSchemaToTypeScript = (schema: JsonSchema, pretty = false): stri
   }
 }
 
-export type InputProperty = {
+type InputProperty = {
   readonly name: string
   readonly description: string | undefined
   readonly required: boolean

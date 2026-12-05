@@ -117,7 +117,7 @@ const noneSound = { id: "none", label: "sound.option.none" } as const
 
 export const soundOptions = [noneSound, ...SOUND_OPTIONS]
 
-export type SoundSelectOption = (typeof soundOptions)[number]
+type SoundSelectOption = (typeof soundOptions)[number]
 
 export function createSoundSettingsController() {
   const settings = useSettings()

@@ -9,7 +9,7 @@ import { buildFileTree, flattenFileTree, type FileTreeItem, type FileTreeRow } f
 
 const FILE_TREE_STATUS_WIDTH = 1
 
-export type DiffViewerFileTreeProps = {
+type DiffViewerFileTreeProps = {
   readonly width: number
   readonly files: readonly FileTreeItem[]
   readonly loading: boolean

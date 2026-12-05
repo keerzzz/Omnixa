@@ -1,7 +1,7 @@
 import { RGBA } from "@opentui/core"
 import { blendColor } from "./core/color/style.js"
 
-export interface OmnixaDiagramPaletteInput {
+interface OmnixaDiagramPaletteInput {
   readonly text: RGBA
   readonly subdued: RGBA
   readonly info: RGBA

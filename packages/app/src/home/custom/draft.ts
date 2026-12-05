@@ -18,7 +18,7 @@ export const MAX_COMPOSITION_AGENTS = 16
 export const ASSET_KINDS = ["agent", "prompt", "skill", "command", "workflow", "mcp", "plugin"] as const
 export type AssetKind = (typeof ASSET_KINDS)[number]
 
-export const SCOPED_ASSET_KINDS = ["prompt", "skill", "command"] as const
+const SCOPED_ASSET_KINDS = ["prompt", "skill", "command"] as const
 export type ScopedAssetKind = (typeof SCOPED_ASSET_KINDS)[number]
 
 export function isScopedAssetKind(kind: AssetKind): kind is ScopedAssetKind {
@@ -50,14 +50,14 @@ export const TaskMaterial = Schema.Struct({
 })
 export type TaskMaterial = typeof TaskMaterial.Type
 
-export const PendingTaskStartStage = Schema.Literals([
+const PendingTaskStartStage = Schema.Literals([
   "creating",
   "created_open_failed",
   "admitting",
   "admit_unknown",
   "admitted",
 ])
-export type PendingTaskStartStage = typeof PendingTaskStartStage.Type
+type PendingTaskStartStage = typeof PendingTaskStartStage.Type
 
 export const PendingTaskStart = Schema.Struct({
   sessionID: Schema.String,
@@ -126,21 +126,21 @@ export const StoredRoot = Schema.Union([
 ])
 export type StoredRoot = typeof StoredRoot.Type
 
-export const StoredAgentRef = Schema.Struct({
+const StoredAgentRef = Schema.Struct({
   kind: Schema.Literal("agent"),
   relativePath: Schema.String,
   revision: Schema.String,
   name: Schema.optional(Schema.String),
 })
-export type StoredAgentRef = typeof StoredAgentRef.Type
+type StoredAgentRef = typeof StoredAgentRef.Type
 
-export const StoredWorkflowRef = Schema.Struct({
+const StoredWorkflowRef = Schema.Struct({
   kind: Schema.Literal("workflow"),
   relativePath: Schema.String,
   revision: Schema.String,
   name: Schema.optional(Schema.String),
 })
-export type StoredWorkflowRef = typeof StoredWorkflowRef.Type
+type StoredWorkflowRef = typeof StoredWorkflowRef.Type
 
 export const StoredMcpBinding = Schema.Struct({
   serverName: Schema.String,
@@ -215,7 +215,7 @@ export function initialCustomWorkspaceState(): CustomWorkspaceState {
 
 export const consumerKeyForAgent = Composition.consumerKeyForAgent
 
-export function normalizeStoredBindings(bindings: Record<string, StoredBinding>): Record<string, StoredBinding> {
+function normalizeStoredBindings(bindings: Record<string, StoredBinding>): Record<string, StoredBinding> {
   const result: Record<string, StoredBinding> = {}
 
   for (const [key, binding] of Object.entries(bindings)) {
@@ -622,7 +622,7 @@ export function composeDraftFromSnapshot(snapshot: CompositionSnapshotV2): Compo
   }
 }
 
-export type WorkflowStepDiagnostic = {
+type WorkflowStepDiagnostic = {
   stepID: string
   stepName: string
   agent: string
@@ -665,7 +665,7 @@ export function findDanglingBindingConsumers(
     .map(([consumer]) => consumer)
 }
 
-export function sameMaterials(a: readonly TaskMaterial[], b: readonly TaskMaterial[]): boolean {
+function sameMaterials(a: readonly TaskMaterial[], b: readonly TaskMaterial[]): boolean {
   if (a.length !== b.length) return false
 
   return a.every(

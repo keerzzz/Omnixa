@@ -1,13 +1,13 @@
 import { MacOSScrollAccel, type ScrollAcceleration } from "@opentui/core"
 
-export type ScrollConfig = {
+type ScrollConfig = {
   scroll?: {
     acceleration?: boolean
     speed?: number
   }
 }
 
-export class CustomSpeedScroll implements ScrollAcceleration {
+class CustomSpeedScroll implements ScrollAcceleration {
   constructor(private speed: number) {}
 
   tick(_now?: number): number {

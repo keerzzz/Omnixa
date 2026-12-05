@@ -1,7 +1,7 @@
 import { type ComponentProps, For, splitProps } from "solid-js"
 import "./keybind.css"
 
-export interface KeybindProps extends ComponentProps<"div"> {
+interface KeybindProps extends ComponentProps<"div"> {
   keys: string[]
   variant?: "neutral" | "ghost"
 }

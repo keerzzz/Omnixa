@@ -9,7 +9,7 @@ import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "stability-images", name: "Stability AI", provider: "stability" })
 const upscaleRoute = MediaProtocol.identity({ id: "stability-upscale", name: "Stability AI", provider: "stability" })
-export const DEFAULT_BASE_URL = "https://api.stability.ai"
+const DEFAULT_BASE_URL = "https://api.stability.ai"
 const RESULTS_PATH = "/v2beta/results"
 const UPSCALE_MODEL = "creative"
 /** Base64 JSON instead of raw bytes, so the seed and finish reason arrive with the image. */
@@ -19,7 +19,7 @@ const HEADERS = { accept: "application/json" }
 // 1. Public model input
 // ---------------------------------------------------------------------------
 
-export type StabilityStylePreset = OpenString<
+type StabilityStylePreset = OpenString<
   | "enhance"
   | "anime"
   | "photographic"
@@ -53,15 +53,15 @@ export type StabilityUpscaleOptions = {
   readonly creativity?: number
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<StabilityImageOptions>
-export type UpscaleRequest = ImageRequestFor<StabilityUpscaleOptions>
+type Request = ImageRequestFor<StabilityImageOptions>
+type UpscaleRequest = ImageRequestFor<StabilityUpscaleOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
 // ---------------------------------------------------------------------------
 
-export const Token = Schema.Struct({ id: Schema.String })
-export type Token = Schema.Schema.Type<typeof Token>
+const Token = Schema.Struct({ id: Schema.String })
+type Token = Schema.Schema.Type<typeof Token>
 
 // Generate names the base64 image `image`; `/v2beta/results/{id}` names it `result`.
 const ImageDocument = Schema.Struct({
@@ -184,13 +184,13 @@ const decodeUpscaleResult = Effect.fn("StabilityImages.decodeUpscaleResult")(fun
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
+const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["size", "mask"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },
 })
 
-export const upscaleProtocol = MediaProtocol.queued<UpscaleRequest, ImageResponse, Token>(upscaleRoute, {
+const upscaleProtocol = MediaProtocol.queued<UpscaleRequest, ImageResponse, Token>(upscaleRoute, {
   token: Token,
   unsupported: ["n", "size", "aspectRatio", "mask"],
   start: { body: { from: fromUpscaleRequest }, decode: decodeStart },
@@ -209,7 +209,7 @@ export const model = (input: MediaRoute.ModelInput) =>
     input,
   )
 
-export const upscaleModel = (input: Omit<MediaRoute.ModelInput, "id">) =>
+const upscaleModel = (input: Omit<MediaRoute.ModelInput, "id">) =>
   ImageModel.fromRoute<StabilityUpscaleOptions, Token>(
     {
       protocol: upscaleProtocol,

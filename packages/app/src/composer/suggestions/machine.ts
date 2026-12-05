@@ -42,7 +42,7 @@ export type ComposerInteractionCommand =
   | { type: "focus.editor" }
   | { type: "focus.command-search" }
 
-export type ComposerEditorTransition = {
+type ComposerEditorTransition = {
   state: ComposerInteractionState
   commands: ComposerInteractionCommand[]
   handled: boolean

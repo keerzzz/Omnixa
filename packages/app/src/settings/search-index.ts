@@ -15,7 +15,7 @@ export type SettingsSearchServer = {
 }
 
 /** An extension setting that applies to this platform. */
-export type SettingsSearchExtension = { extension: string; value: SettingsPage }
+type SettingsSearchExtension = { extension: string; value: SettingsPage }
 
 export function settingsSearchIndex(input: {
   servers: readonly SettingsSearchServer[]

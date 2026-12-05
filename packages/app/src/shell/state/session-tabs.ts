@@ -1,4 +1,4 @@
-export type SessionTabs = {
+type SessionTabs = {
   active?: string
   all: string[]
 }

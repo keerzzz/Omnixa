@@ -6,8 +6,8 @@ import { MediaRoute } from "../route/media.js"
 import { mergeJsonRecords, type OpenString } from "../schema/index.js"
 
 const route = MediaProtocol.identity({ id: "zai-images", name: "Z.ai Images", provider: "zai" })
-export const DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4"
-export const PATH = "/images/generations"
+const DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4"
+const PATH = "/images/generations"
 const OUTPUT_RETENTION = Duration.days(30)
 
 // ---------------------------------------------------------------------------
@@ -20,7 +20,7 @@ export type ZAIImageOptions = {
   readonly userID?: string
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<ZAIImageOptions>
+type Request = ImageRequestFor<ZAIImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -103,7 +103,7 @@ const decodeResponse = Effect.fn("ZAIImages.decodeResponse")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
+const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["images", "mask", "n", "aspectRatio", "seed", "format"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

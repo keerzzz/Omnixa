@@ -1,7 +1,7 @@
 import { type ComponentProps, splitProps } from "solid-js"
 import "./badge.css"
 
-export interface BadgeProps extends ComponentProps<"span"> {
+interface BadgeProps extends ComponentProps<"span"> {
   appearance?: "standard" | "compact"
   variant?: "neutral" | "accent"
 }

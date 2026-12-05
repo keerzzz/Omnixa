@@ -73,7 +73,7 @@ import { useWorkingDirectoryActions } from "../../ui/working-directory-actions"
 import { truncateFilePath } from "../../ui/file-path"
 import { PromptMetadataRow } from "./metadata"
 
-export type PromptProps = {
+type PromptProps = {
   sessionID?: string
   visible?: boolean
   disabled?: boolean

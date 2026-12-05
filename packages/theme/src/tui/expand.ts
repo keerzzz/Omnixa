@@ -15,7 +15,7 @@ export function expandTheme<Definition extends ModeDefinition>(definition: Defin
   }
 }
 
-export function expandTokens(definition: ThemeTokensDefinition): ThemeTokensDefinition {
+function expandTokens(definition: ThemeTokensDefinition): ThemeTokensDefinition {
   return {
     ...definition,
     text: expandText(definition.text),

@@ -23,7 +23,7 @@ import { terminalWriter } from "./writer"
 // terminal keeps its full 10k scrollback while mounted.
 const persistedScrollbackRows = 2_000
 
-export interface TerminalProps extends ComponentProps<"div"> {
+interface TerminalProps extends ComponentProps<"div"> {
   pty: LocalPTY
   server: ServerRef
   directory: string

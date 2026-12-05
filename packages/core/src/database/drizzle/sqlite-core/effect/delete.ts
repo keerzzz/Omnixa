@@ -18,7 +18,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core/columns/common"
 import { getTableColumnsRuntime, orderSelectedFields } from "../../internal/drizzle-utils.js"
 import type { SQLiteEffectPreparedQuery, SQLiteEffectSession } from "./session.js"
 
-export type SQLiteEffectDeleteWithout<
+type SQLiteEffectDeleteWithout<
   T extends AnySQLiteEffectDelete,
   TDynamic extends boolean,
   K extends keyof T & string,
@@ -36,7 +36,7 @@ export type SQLiteEffectDeleteWithout<
       T["_"]["excludedMethods"] | K
     >
 
-export type SQLiteEffectDeleteReturningAll<
+type SQLiteEffectDeleteReturningAll<
   T extends AnySQLiteEffectDelete,
   TDynamic extends boolean,
 > = SQLiteEffectDeleteWithout<
@@ -52,7 +52,7 @@ export type SQLiteEffectDeleteReturningAll<
   "returning"
 >
 
-export type SQLiteEffectDeleteReturning<
+type SQLiteEffectDeleteReturning<
   T extends AnySQLiteEffectDelete,
   TDynamic extends boolean,
   TSelectedFields extends SelectedFieldsFlat,
@@ -69,11 +69,11 @@ export type SQLiteEffectDeleteReturning<
   "returning"
 >
 
-export type SQLiteEffectDeleteExecute<T extends AnySQLiteEffectDelete> = T["_"]["returning"] extends undefined
+type SQLiteEffectDeleteExecute<T extends AnySQLiteEffectDelete> = T["_"]["returning"] extends undefined
   ? T["_"]["runResult"]
   : T["_"]["returning"][]
 
-export type SQLiteEffectDeletePrepare<
+type SQLiteEffectDeletePrepare<
   T extends AnySQLiteEffectDelete,
   TEffectHKT extends QueryEffectHKTBase = T["_"]["effectHKT"],
 > = SQLiteEffectPreparedQuery<
@@ -93,21 +93,21 @@ export type SQLiteEffectDeletePrepare<
   TEffectHKT
 >
 
-export type SQLiteEffectDeleteDynamic<T extends AnySQLiteEffectDelete> = SQLiteEffectDelete<
+type SQLiteEffectDeleteDynamic<T extends AnySQLiteEffectDelete> = SQLiteEffectDelete<
   T["_"]["table"],
   T["_"]["runResult"],
   T["_"]["returning"],
   T["_"]["effectHKT"]
 >
 
-export type SQLiteEffectDelete<
+type SQLiteEffectDelete<
   TTable extends SQLiteTable = SQLiteTable,
   TRunResult = unknown,
   TReturning extends Record<string, unknown> | undefined = undefined,
   TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase,
 > = SQLiteEffectDeleteBase<TTable, TRunResult, TReturning, true, never, TEffectHKT>
 
-export type AnySQLiteEffectDelete = SQLiteEffectDeleteBase<any, any, any, any, any, any>
+type AnySQLiteEffectDelete = SQLiteEffectDeleteBase<any, any, any, any, any, any>
 
 export interface SQLiteEffectDeleteBase<
   out TTable extends SQLiteTable,

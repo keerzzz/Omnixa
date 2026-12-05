@@ -7,7 +7,7 @@ import { paper } from "./paper"
 export type PaintPage = (index: number, canvas: HTMLCanvasElement, scale: number, signal: AbortSignal) => Promise<void>
 
 /** Content laid over one page while it is near the viewport, in page pixels times `scale`. */
-export type PageOverlay = (input: { readonly index: number; readonly scale: number }) => JSX.Element
+type PageOverlay = (input: { readonly index: number; readonly scale: number }) => JSX.Element
 
 /** Scrolls the column so a point of a page shows near the top. */
 export type ScrollToPage = (index: number, y: number) => void

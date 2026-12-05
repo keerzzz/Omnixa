@@ -51,7 +51,7 @@ function isBackgroundOpen(event: MouseEvent) {
   })
 }
 
-export type HomeSessionsViewProps = {
+type HomeSessionsViewProps = {
   language: ReturnType<typeof useLanguage>
   groups: HomeSessionGroup[]
   mode?: ProductMode.ID
@@ -590,7 +590,7 @@ function HomeSessionGroupHeader(props: {
   )
 }
 
-export type HomeSessionRowProps = Pick<
+type HomeSessionRowProps = Pick<
   HomeSessionsViewProps,
   | "language"
   | "desktop"

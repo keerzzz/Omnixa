@@ -306,7 +306,7 @@ export const DESKTOP_NATIVE_ENGLISH = {
 
 export type DesktopNativeKey = keyof typeof DESKTOP_NATIVE_ENGLISH
 
-export type DesktopNativeMessages = Record<DesktopNativeKey, string>
+type DesktopNativeMessages = Record<DesktopNativeKey, string>
 
 export type DesktopNativeBundle = { locale: DesktopNativeLocale; messages: DesktopNativeMessages }
 

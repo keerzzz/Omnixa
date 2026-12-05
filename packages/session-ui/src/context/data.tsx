@@ -43,15 +43,15 @@ type Data = {
   }
 }
 
-export type NavigateToSessionFn = (sessionID: string) => void
+type NavigateToSessionFn = (sessionID: string) => void
 
-export type SessionHrefFn = (sessionID: string) => string
+type SessionHrefFn = (sessionID: string) => string
 
 /** An exact saved communication as viewed by one of its participating Sessions. */
 export type SessionCommunicationRef = Pick<SessionCommunicationReadInput, "sessionID" | "communicationID">
 
 /** The original server Data reports whether a displayed reference is loaded, deleted or disconnected. */
-export type SessionReferenceState = { title: string; status: "available" | "missing" | "disconnected" | "unknown" }
+type SessionReferenceState = { title: string; status: "available" | "missing" | "disconnected" | "unknown" }
 
 export const { use: useData, provider: DataProvider } = createSimpleContext({
   name: "Data",

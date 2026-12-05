@@ -33,7 +33,7 @@ function conflict(resource: string, message: string) {
  * was issued at keeps the CAS honest; if the revoke itself fails we log and
  * still fail the call, because reporting success here would be worse.
  */
-export const issueGrantForRequest = Effect.fn("GrantHandler.issueGrantForRequest")(function* (input: {
+const issueGrantForRequest = Effect.fn("GrantHandler.issueGrantForRequest")(function* (input: {
   readonly permission: Pick<Permission.Interface, "get" | "reply">
   readonly store: Pick<ScopedGrantStore.Interface, "issue" | "revoke">
   readonly sessionID: string

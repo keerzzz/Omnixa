@@ -7,11 +7,11 @@ import { createHoverCommentUtility } from "../pierre/comment-hover"
 import { cloneSelectedLineRange, formatSelectedLineLabel, lineInSelectedRange } from "../pierre/selection-bridge"
 import { LineComment, LineCommentEditor, type LineCommentEditorProps } from "./line-comment"
 
-export type LineCommentAnnotationMeta<T> =
+type LineCommentAnnotationMeta<T> =
   | { kind: "comment"; key: string; comment: T }
   | { kind: "draft"; key: string; range: SelectedLineRange }
 
-export type LineCommentAnnotation<T> = {
+type LineCommentAnnotation<T> = {
   lineNumber: number
   side?: "additions" | "deletions"
   metadata: LineCommentAnnotationMeta<T>
@@ -98,7 +98,7 @@ type DraftProps = {
 // Generic host machinery shared by the inline and panel annotation renderers: each
 // annotation key gets a detached DOM host with its own Solid root, updated in
 // place through a signal so Pierre can reparent the host without re-rendering.
-export function createLineCommentAnnotationRenderer<T, C, D>(props: {
+function createLineCommentAnnotationRenderer<T, C, D>(props: {
   renderComment: (comment: T) => C
   renderDraft: (range: SelectedLineRange) => D
   commentElement: (view: Accessor<C>) => JSX.Element

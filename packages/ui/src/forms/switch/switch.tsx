@@ -3,7 +3,7 @@ import { Show, splitProps } from "solid-js"
 import type { ComponentProps, ParentProps } from "solid-js"
 import "./switch.css"
 
-export interface SwitchProps extends ParentProps<ComponentProps<typeof Root>> {
+interface SwitchProps extends ParentProps<ComponentProps<typeof Root>> {
   // I think we should consolidate - ask designers.
   appearance?: "standard" | "compact"
   hideLabel?: boolean

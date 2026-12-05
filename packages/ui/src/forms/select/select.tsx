@@ -55,7 +55,7 @@ const CheckSmall = () => (
   </svg>
 )
 
-export type SelectProps<T> = Omit<
+type SelectProps<T> = Omit<
   ComponentProps<typeof Root<T, { category: string; options: T[] }>>,
   "value" | "onSelect" | "children" | "options" | "itemComponent" | "sectionComponent" | "defaultValue" | "multiple"
 > & {

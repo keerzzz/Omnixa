@@ -5,7 +5,7 @@ import { withPrimitives } from "../interpreter/callback.js"
 
 export const compoundOperators = new Set(["+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>=", ">>>="])
 
-export type Coercion = "Number" | "String" | "Boolean" | "parseInt" | "parseFloat" | "isFinite" | "isNaN"
+type Coercion = "Number" | "String" | "Boolean" | "parseInt" | "parseFloat" | "isFinite" | "isNaN"
 
 export const coerce = <R>(ctx: Interpreter<R>, name: Coercion, args: Array<Value>) => {
   // Native: Number() is 0 and String() is "", unlike their undefined-argument forms; the

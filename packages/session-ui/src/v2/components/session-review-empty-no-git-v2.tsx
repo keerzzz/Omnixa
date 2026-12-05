@@ -3,7 +3,7 @@ import { useI18n } from "@omnixa/ui/context/i18n"
 import { Button } from "@omnixa/ui/button"
 import "./session-review-v2.css"
 
-export type SessionReviewEmptyNoGitV2Props = {
+type SessionReviewEmptyNoGitV2Props = {
   pending: boolean
   onInitGit: () => void
 }

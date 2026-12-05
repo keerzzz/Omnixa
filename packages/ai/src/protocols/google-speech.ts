@@ -7,7 +7,7 @@ import { GeminiGenerateContent } from "./utils/gemini-generate-content.js"
 import { SpeechStream } from "./utils/speech-stream.js"
 
 const route = MediaProtocol.identity({ id: "google-speech", name: "Google Speech", provider: "google" })
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 const DEFAULT_SAMPLE_RATE = 24000
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ export type GoogleSpeechOptions = {
   }
 } & Record<string, unknown>
 
-export type Request = SpeechRequestFor<GoogleSpeechOptions>
+type Request = SpeechRequestFor<GoogleSpeechOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -132,7 +132,7 @@ const finish = (state: State, context: MediaProtocol.ResponseContext<Request>) =
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, SpeechEvent, string, State>(route, {
+const protocol = MediaProtocol.stream<Request, SpeechEvent, string, State>(route, {
   unsupported: ["instructions", "speed"],
   body: { from: fromRequest },
   frames: (bytes, context) => GeminiGenerateContent.frames(bytes, context.request.mode),

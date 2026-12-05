@@ -3,10 +3,10 @@ import { permissionAlwaysLines, permissionOptionLabel, permissionPresentation } 
 import { toolPath } from "./tool"
 import { monoPrefix } from "./mono"
 
-export type PermissionStage = "permission" | "always" | "reject"
+type PermissionStage = "permission" | "always" | "reject"
 export type PermissionOption = "once" | "always" | "reject" | "confirm" | "cancel"
 
-export type PermissionBodyState = {
+type PermissionBodyState = {
   requestID: string
   sessionID: string
   stage: PermissionStage
@@ -15,7 +15,7 @@ export type PermissionBodyState = {
   submitting: boolean
 }
 
-export type PermissionStep = {
+type PermissionStep = {
   state: PermissionBodyState
   reply?: PermissionReply
 }

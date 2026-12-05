@@ -5,7 +5,7 @@ import { inspectPresentation, type DeckSnapshot } from "@betteroffice/pptx"
 export type FontStyle = { readonly bold: boolean; readonly italic: boolean }
 
 /** A family the deck names, with the styles its text asks for. */
-export type DeckFamily = { readonly name: string; readonly styles: readonly FontStyle[] }
+type DeckFamily = { readonly name: string; readonly styles: readonly FontStyle[] }
 
 /** The scripts the bundled Latin faces may lack, which have a bundled fallback face. */
 export type FallbackScript = "hebrew" | "arabic"

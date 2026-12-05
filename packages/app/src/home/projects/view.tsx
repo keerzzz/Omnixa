@@ -37,7 +37,7 @@ const signInRequired = (server: ServerConnection.Any, health: ServerHealth | und
 const projectContextMenuID = (server: ServerConnection.Any, directory: string) =>
   `project:${ServerConnection.key(server)}:${directory}`
 
-export type HomeProjectsViewProps = {
+type HomeProjectsViewProps = {
   docked?: boolean
   dropdown?: boolean
   language: ReturnType<typeof useLanguage>

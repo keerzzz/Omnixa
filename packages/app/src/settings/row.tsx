@@ -1,7 +1,7 @@
 import type { Component, JSX } from "solid-js"
 import "@/settings/settings.css"
 
-export interface SettingsRowProps {
+interface SettingsRowProps {
   title: string | JSX.Element
   description: string | JSX.Element
   children: JSX.Element

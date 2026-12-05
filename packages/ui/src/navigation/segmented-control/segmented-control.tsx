@@ -71,7 +71,7 @@ export function measureOffset(root: OffsetElement, button: OffsetElement) {
   return { x: offset, width: button.offsetWidth }
 }
 
-export type SegmentedControlProps = Omit<ComponentProps<"div">, "onChange"> &
+type SegmentedControlProps = Omit<ComponentProps<"div">, "onChange"> &
   ParentProps<{
     /** Selected value when controlled (including `null` when empty). Omit key for uncontrolled. */
     value?: string | null
@@ -260,7 +260,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
   )
 }
 
-export type SegmentedControlItemProps = Omit<ComponentProps<"button">, "type" | "children"> &
+type SegmentedControlItemProps = Omit<ComponentProps<"button">, "type" | "children"> &
   ParentProps<{
     value: string
     children: JSX.Element

@@ -62,7 +62,7 @@ export type TokenCategory =
   | "diff"
   | "avatar"
 
-export type ThemeToken = string
+type ThemeToken = string
 
 export type CssVarRef = `var(--${string})`
 

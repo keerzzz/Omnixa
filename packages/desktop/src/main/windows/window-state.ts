@@ -15,7 +15,7 @@ export type WindowState = {
   isFullScreen?: boolean
 }
 
-export type Displays = {
+type Displays = {
   all: () => Rectangle[]
   primary: () => Rectangle
   matching: (bounds: Rectangle) => Rectangle

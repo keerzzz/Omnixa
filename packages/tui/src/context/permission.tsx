@@ -2,7 +2,7 @@ import { useConfig } from "../config"
 import { useArgs } from "./args"
 import { createSimpleContext } from "./helper"
 
-export type PermissionMode = "prompt" | "autoaccept"
+type PermissionMode = "prompt" | "autoaccept"
 
 export const { use: usePermission, provider: PermissionProvider } = createSimpleContext({
   name: "Permission",

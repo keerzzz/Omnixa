@@ -23,12 +23,12 @@ export interface DialogProps extends ParentProps {
   preventBackdropDismiss?: boolean
 }
 
-export interface DialogHeaderProps extends ParentProps {
+interface DialogHeaderProps extends ParentProps {
   closeLabel?: string
   hideClose?: boolean
 }
 
-export interface DialogTitleGroupProps {
+interface DialogTitleGroupProps {
   title?: JSXElement
   description?: JSXElement
 }

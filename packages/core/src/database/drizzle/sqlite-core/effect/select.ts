@@ -29,7 +29,7 @@ import { type Assume, getTableColumns } from "drizzle-orm/utils"
 import { getViewSelectedFieldsRuntime, orderSelectedFields } from "../../internal/drizzle-utils.js"
 import type { SQLiteEffectPreparedQuery, SQLiteEffectSession } from "./session.js"
 
-export type SQLiteEffectSelectPrepare<
+type SQLiteEffectSelectPrepare<
   T extends AnySQLiteEffectSelect,
   TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase,
 > = SQLiteEffectPreparedQuery<
@@ -135,7 +135,7 @@ export class SQLiteEffectSelectBuilder<
   }
 }
 
-export interface SQLiteEffectSelectHKT<TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase>
+interface SQLiteEffectSelectHKT<TEffectHKT extends QueryEffectHKTBase = QueryEffectHKTBase>
   extends SQLiteSelectHKTBase {
   _type: SQLiteEffectSelectBase<
     this["tableName"],
@@ -151,7 +151,7 @@ export interface SQLiteEffectSelectHKT<TEffectHKT extends QueryEffectHKTBase = Q
   >
 }
 
-export interface SQLiteEffectSelectBase<
+interface SQLiteEffectSelectBase<
   out TTableName extends string | undefined,
   out TRunResult,
   out TSelection extends ColumnsSelection,
@@ -178,7 +178,7 @@ export interface SQLiteEffectSelectBase<
     >,
     Effect.Effect<TResult, TEffectHKT["error"], TEffectHKT["context"]> {}
 
-export class SQLiteEffectSelectBase<
+class SQLiteEffectSelectBase<
     out TTableName extends string | undefined,
     out TRunResult,
     out TSelection extends ColumnsSelection,
@@ -275,4 +275,4 @@ export class SQLiteEffectSelectBase<
 
 applyEffectWrapper(SQLiteEffectSelectBase)
 
-export type AnySQLiteEffectSelect = SQLiteEffectSelectBase<any, any, any, any, any, any, any, any, any, any>
+type AnySQLiteEffectSelect = SQLiteEffectSelectBase<any, any, any, any, any, any, any, any, any, any>

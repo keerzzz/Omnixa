@@ -53,7 +53,7 @@ export type Options<Provided extends Record<string, unknown> = {}> = {
 }
 
 /** Options for one CodeMode execution. */
-export type ExecuteOptions<Provided extends Record<string, unknown> = {}> = Options<Provided> & {
+type ExecuteOptions<Provided extends Record<string, unknown> = {}> = Options<Provided> & {
   /** Source for one program in the supported JavaScript subset. */
   code: string
 }
@@ -91,7 +91,7 @@ export const Diagnostic = Schema.Struct({
 export type Diagnostic = typeof Diagnostic.Type
 
 const ToolCallSchema = Schema.Struct({ name: Schema.String })
-export const Success = Schema.Struct({
+const Success = Schema.Struct({
   ok: Schema.Literal(true),
   value: Schema.Json,
   warnings: Schema.optionalKey(Schema.Array(Diagnostic)),
@@ -100,7 +100,7 @@ export const Success = Schema.Struct({
   toolCalls: Schema.Array(ToolCallSchema),
 })
 /** Successful execution after the result has crossed the plain-data boundary. */
-export type Success = typeof Success.Type
+type Success = typeof Success.Type
 
 export const Failure = Schema.Struct({
   ok: Schema.Literal(false),

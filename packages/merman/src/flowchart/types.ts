@@ -1,7 +1,7 @@
 import type { DiagramAxis, DiagramBounds, DiagramPoint } from "../core/geometry.js"
 
 export type FlowchartDirection = "TB" | "TD" | "BT" | "LR" | "RL"
-export type FlowchartNodeShape = "box" | "rounded" | "database" | "decision" | "subroutine"
+type FlowchartNodeShape = "box" | "rounded" | "database" | "decision" | "subroutine"
 export type FlowchartEdgeStyle = "thick" | "dashed"
 
 export interface FlowchartNode {

@@ -10,11 +10,11 @@ export type LocalFiles = Readonly<{
   mime(path: string): Promise<string>
 }>
 
-export type LocalAttachment =
+type LocalAttachment =
   | Readonly<{ type: "text"; mime: "image/svg+xml"; content: string }>
   | Readonly<{ type: "binary"; mime: string; content: Uint8Array }>
 
-export function readLocalAttachment(file: string, maxBytes = MAX_LOCAL_ATTACHMENT_BYTES) {
+function readLocalAttachment(file: string, maxBytes = MAX_LOCAL_ATTACHMENT_BYTES) {
   return readLocalAttachmentWith(
     {
       readText: async (value, limit) => (await readFileBounded(value, limit)).toString("utf8"),
@@ -78,7 +78,7 @@ async function readFileBounded(file: string, maxBytes: number) {
   return content
 }
 
-export function normalizePastedFilepath(value: string, platform: string) {
+function normalizePastedFilepath(value: string, platform: string) {
   const raw = value.replace(/^['"]+|['"]+$/g, "")
   const url = decodeFileURL(raw, platform)
   if (url) return url

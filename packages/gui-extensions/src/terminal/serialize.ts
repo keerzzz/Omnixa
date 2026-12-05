@@ -113,7 +113,7 @@ const getTerminalMode = (value: ITerminalCore, mode: number) => {
 // Types
 // ============================================================================
 
-export interface ISerializeOptions {
+interface ISerializeOptions {
   /**
    * The row range to serialize. When an explicit range is specified, the cursor
    * will get its final repositioning.
@@ -137,7 +137,7 @@ export interface ISerializeOptions {
   excludeAltBuffer?: boolean
 }
 
-export interface ISerializeRange {
+interface ISerializeRange {
   /**
    * The line to start serializing (inclusive).
    */

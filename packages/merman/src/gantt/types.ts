@@ -37,8 +37,8 @@ export interface GanttDiagramRenderOptions {
 export type GanttRenderStyle = "rail" | "block" | "capsule" | "points" | "track"
 export type GanttLineStyle = "heavy" | "thin" | "double" | "dashed"
 export type GanttLabelLayout = "right" | "left" | "tree"
-export type GanttTrackTone = "medium" | "dim" | "faint"
+type GanttTrackTone = "medium" | "dim" | "faint"
 
 export type GanttBaseCellStyle = "title" | "axis" | "section" | GanttTaskState
-export type GanttTrackCellStyle = "trackMedium" | "trackDim" | "trackFaint"
+type GanttTrackCellStyle = "trackMedium" | "trackDim" | "trackFaint"
 export type GanttCellStyle = GanttBaseCellStyle | GanttTrackCellStyle

@@ -1,6 +1,6 @@
 import type { PresentationFileContent } from "../file-presentation"
 
-export type MediaKind = "image" | "audio" | "svg"
+type MediaKind = "image" | "audio" | "svg"
 
 const imageExtensions = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "tif", "tiff", "heic"])
 
@@ -32,7 +32,7 @@ export function normalizeMimeType(type: string | undefined) {
   return mime
 }
 
-export function fileExtension(path: string | undefined) {
+function fileExtension(path: string | undefined) {
   if (!path) return ""
   const idx = path.lastIndexOf(".")
 

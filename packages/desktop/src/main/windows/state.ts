@@ -1,4 +1,4 @@
-export const destroyedWindowURL = "<destroyed>"
+const destroyedWindowURL = "<destroyed>"
 
 type WebContentsURLState = {
   isDestroyed(): boolean

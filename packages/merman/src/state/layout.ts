@@ -36,7 +36,7 @@ export interface StateDiagramBoxBounds {
   centerY: number
 }
 
-export interface StateDiagramLayout {
+interface StateDiagramLayout {
   bounds: Map<string, StateDiagramBoxBounds>
   sizes: Map<string, { width: number; height: number; lines: string[] }>
   compositeBounds: Map<string, StateDiagramBoxBounds>
@@ -49,7 +49,7 @@ export interface StateDiagramNoteBounds extends StateDiagramBoxBounds {
   connector?: StateDiagramNoteConnector
 }
 
-export interface StateDiagramLayoutOptions {
+interface StateDiagramLayoutOptions {
   minStateGap: number
   searchBudget?: StateSearchBudget
 }

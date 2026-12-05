@@ -18,7 +18,7 @@ import { useWorkspaceLocation } from "@/workspaces/location"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 
-export type QueuedPrompt = Extract<SessionInboxInfo, { type: "user" }>
+type QueuedPrompt = Extract<SessionInboxInfo, { type: "user" }>
 
 type EditStash = {
   prompt: Prompt
@@ -358,7 +358,7 @@ export function createSessionQueue(input: {
   }
 }
 
-export type SessionQueue = ReturnType<typeof createSessionQueue>
+type SessionQueue = ReturnType<typeof createSessionQueue>
 
 // The slice of the queue the panel renders and drives.
 export type SessionQueueView = Pick<
@@ -386,7 +386,7 @@ export function queuedPromptRows(items: QueuedPrompt[], replacement?: { original
 
 const decodeDisplayText = Schema.decodeUnknownOption(Schema.Struct({ displayText: Schema.NonEmptyString }))
 
-export function queuedPromptText(item: QueuedPrompt) {
+function queuedPromptText(item: QueuedPrompt) {
   return Option.match(decodeDisplayText(item.payload.metadata), {
     onNone: () => item.payload.text,
     onSome: (metadata) => metadata.displayText,

@@ -9,7 +9,7 @@ import { GeminiGenerateContent } from "./utils/gemini-generate-content.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "google-images", name: "Google Images", provider: "google" })
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -22,7 +22,7 @@ export type GoogleImageOptions = {
   readonly includeThoughts?: boolean
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<GoogleImageOptions>
+type Request = ImageRequestFor<GoogleImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -262,7 +262,7 @@ const decodeResponse = Effect.fn("GoogleImages.decodeResponse")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
+const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "size", "format"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

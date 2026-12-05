@@ -1,6 +1,6 @@
 import { type ComponentProps, splitProps } from "solid-js"
 
-export interface DockTrayProps extends ComponentProps<"div"> {
+interface DockTrayProps extends ComponentProps<"div"> {
   attach?: "none" | "top"
 }
 

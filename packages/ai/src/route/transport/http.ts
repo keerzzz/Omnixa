@@ -16,7 +16,7 @@ import {
 } from "../../schema/index.js"
 import { RequestExecutor } from "../executor.js"
 
-export type JsonRequestInput<Body> = TransportPrepareInput<Body>
+type JsonRequestInput<Body> = TransportPrepareInput<Body>
 
 export interface HttpPrepared<Frame> {
   readonly request: HttpClientRequest.HttpClientRequest
@@ -65,7 +65,7 @@ export interface HttpJsonInput<_Body, Frame> {
   readonly framing: Framing.Definition<Frame>
 }
 
-export type HttpJsonPatch<Body, Frame> = Partial<HttpJsonInput<Body, Frame>>
+type HttpJsonPatch<Body, Frame> = Partial<HttpJsonInput<Body, Frame>>
 
 export interface HttpJsonTransport<Body, Frame> extends Transport<Body, HttpPrepared<Frame>, Frame> {
   readonly with: (patch: HttpJsonPatch<Body, Frame>) => HttpJsonTransport<Body, Frame>

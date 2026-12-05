@@ -1,6 +1,6 @@
 import { Context } from "effect"
 
-export type CorsOptions = { readonly cors?: ReadonlyArray<string> }
+type CorsOptions = { readonly cors?: ReadonlyArray<string> }
 
 export const CorsConfig = Context.Reference<CorsOptions | undefined>("@omnixa/ServerCorsConfig", {
   defaultValue: () => undefined,

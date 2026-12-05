@@ -21,7 +21,7 @@ const font = "11px ui-sans-serif, system-ui, sans-serif"
 export const headerHeight = 20
 
 /** The sizes of the header strips, in CSS pixels: the row headers' width and the column headers' height. */
-export type Headers = { readonly width: number; readonly height: number }
+type Headers = { readonly width: number; readonly height: number }
 
 /**
  * The frozen panes' size in a frame: the offset of the first track past them. Without panes, the first track can start

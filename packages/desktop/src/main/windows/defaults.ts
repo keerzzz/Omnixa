@@ -11,7 +11,7 @@ import { getStore } from "../storage/store"
 const oc2Theme = oc2ThemeJson as DesktopTheme
 
 // Match the renderer's 36px titlebar plus its former 8px content inset.
-export const titlebarHeight = 44
+const titlebarHeight = 44
 
 export function tone() {
   return nativeTheme.shouldUseDarkColors ? "dark" : "light"

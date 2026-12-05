@@ -196,7 +196,7 @@ function createKnightRiderTrail(options: AdvancedGradientOptions): ColorGenerato
  * @param steps Number of gradient steps (default: 6)
  * @returns Array of RGBA colors with alpha-based trail fade (background-independent)
  */
-export function deriveTrailColors(brightColor: ColorInput, steps: number = 6): RGBA[] {
+function deriveTrailColors(brightColor: ColorInput, steps: number = 6): RGBA[] {
   const baseRgba = brightColor instanceof RGBA ? brightColor : RGBA.fromHex(brightColor as string)
 
   const colors: RGBA[] = []
@@ -236,16 +236,16 @@ export function deriveTrailColors(brightColor: ColorInput, steps: number = 6): R
  * @param factor Alpha factor for inactive color (default: 0.2, range: 0-1)
  * @returns The same color with reduced alpha for background-independent dimming
  */
-export function deriveInactiveColor(brightColor: ColorInput, factor: number = 0.2): RGBA {
+function deriveInactiveColor(brightColor: ColorInput, factor: number = 0.2): RGBA {
   const baseRgba = brightColor instanceof RGBA ? brightColor : RGBA.fromHex(brightColor as string)
 
   // Use the full color brightness but adjust alpha for background-independent dimming
   return RGBA.fromValues(baseRgba.r, baseRgba.g, baseRgba.b, factor)
 }
 
-export type KnightRiderStyle = "blocks" | "diamonds"
+type KnightRiderStyle = "blocks" | "diamonds"
 
-export interface KnightRiderOptions {
+interface KnightRiderOptions {
   width?: number
   style?: KnightRiderStyle
   holdStart?: number

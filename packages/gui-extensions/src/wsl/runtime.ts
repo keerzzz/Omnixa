@@ -11,14 +11,14 @@ export type WslCommandLine = {
   text: string
 }
 
-export type WslCommandResult = {
+type WslCommandResult = {
   code: number | null
   signal: NodeJS.Signals | null
   stdout: string
   stderr: string
 }
 
-export type RunWslOptions = {
+type RunWslOptions = {
   signal?: AbortSignal
   /**
    * Ceiling on how long we wait for the child process to exit. When the
@@ -56,7 +56,7 @@ export function wslCliInstallCommand(cli: WslCliBuild, unavailable = en["error.i
   })
 }
 
-export function summarize(value: string) {
+function summarize(value: string) {
   return value
     .split(/\r?\n/g)
     .map((line) => line.trim())

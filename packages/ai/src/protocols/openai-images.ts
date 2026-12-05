@@ -16,9 +16,9 @@ import { ProviderShared } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "openai-images", name: "OpenAI Images", provider: "openai" })
-export const DEFAULT_BASE_URL = "https://api.openai.com/v1"
-export const PATH = "/images/generations"
-export const EDIT_PATH = "/images/edits"
+const DEFAULT_BASE_URL = "https://api.openai.com/v1"
+const PATH = "/images/generations"
+const EDIT_PATH = "/images/edits"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -34,7 +34,7 @@ export type OpenAIImageOptions = {
   readonly partialImages?: number
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<OpenAIImageOptions>
+type Request = ImageRequestFor<OpenAIImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Response schema
@@ -275,7 +275,7 @@ const finish = (state: State) => {
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, ImageEvent, Frame, State>(route, {
+const protocol = MediaProtocol.stream<Request, ImageEvent, Frame, State>(route, {
   unsupported: ["aspectRatio", "seed"],
   body: { from: fromRequest },
   frames: (bytes, context) =>

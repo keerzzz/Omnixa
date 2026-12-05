@@ -215,7 +215,7 @@ export const textEncoderGlobal = <R>(ctx: Interpreter<R>) => {
 }
 
 /** A `TextDecoder` holding the host decoder its label and options configured. */
-export class TextDecoderObj extends Obj {
+class TextDecoderObj extends Obj {
   constructor(
     proto: Obj,
     readonly decoder: TextDecoder,

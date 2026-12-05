@@ -1,7 +1,7 @@
 // The part of the SSH extension's remote CLI scripts that WSL uses. Extensions share only contracts, so
 // keep the two copies in step.
 
-export function quote(value: string) {
+function quote(value: string) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 

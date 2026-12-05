@@ -2,7 +2,7 @@ import type { SessionInfo, SessionMessageInfo } from "@omnixa/client/promise"
 import type { ServerApi } from "@/runtime/server/api"
 import type { Platform } from "@/runtime/platform/platform"
 
-export type SessionExportData = {
+type SessionExportData = {
   info: SessionInfo
   messages: SessionMessageInfo[]
 }
@@ -45,7 +45,7 @@ export function sessionExportFilename(session: { id: string; title?: string; slu
   return `${clean || session.id}.json`
 }
 
-export function downloadSessionExport(filename: string, data: unknown) {
+function downloadSessionExport(filename: string, data: unknown) {
   const json = JSON.stringify(data, null, 2)
   const blob = new Blob([json], { type: "application/json" })
   const url = URL.createObjectURL(blob)

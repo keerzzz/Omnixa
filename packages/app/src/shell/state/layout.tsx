@@ -30,7 +30,7 @@ export type LocalProject = Partial<Project> & { worktree: string; expanded: bool
 
 export type HomeProjectSelection = typeof layoutSchema.Type.home.selection
 
-export type TabRegions = {
+type TabRegions = {
   dockOpened: Accessor<boolean>
   setDockOpened(opened: boolean): void
   dockHeight: Accessor<number | undefined>

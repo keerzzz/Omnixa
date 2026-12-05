@@ -169,7 +169,7 @@ const mergeHeaders = (...items: ReadonlyArray<Record<string, string> | undefined
   return Object.fromEntries(entries)
 }
 
-export const generationOptions = (input: GenerationOptions.Input | undefined) =>
+const generationOptions = (input: GenerationOptions.Input | undefined) =>
   input === undefined ? undefined : GenerationOptions.make(input)
 
 export interface Interface {
@@ -183,11 +183,11 @@ export interface StreamOptions {
   readonly webSocket?: WebSocketChannelExecutor
 }
 
-export interface StreamMethod {
+interface StreamMethod {
   (request: LLMRequest, options?: StreamOptions): Stream.Stream<LLMEvent, AIError>
 }
 
-export interface GenerateMethod {
+interface GenerateMethod {
   (request: LLMRequest, options?: StreamOptions): Effect.Effect<LLMResponse, AIError>
 }
 
@@ -231,15 +231,9 @@ export interface CompactMethod<R = never> {
   (request: CompactionRequest, options?: EndpointCompactOptions): Effect.Effect<CompactionResponse, AIError, R>
 }
 
-export function canCompact(
-  request: LLMRequest,
-  options?: { readonly mechanism?: "endpoint" },
-): request is CompactionRequest
-export function canCompact(
-  request: LLMRequest,
-  options: { readonly mechanism: "trigger" },
-): request is CheckpointRequest
-export function canCompact(request: LLMRequest, options?: { readonly mechanism?: string }) {
+function canCompact(request: LLMRequest, options?: { readonly mechanism?: "endpoint" }): request is CompactionRequest
+function canCompact(request: LLMRequest, options: { readonly mechanism: "trigger" }): request is CheckpointRequest
+function canCompact(request: LLMRequest, options?: { readonly mechanism?: string }) {
   if (options?.mechanism === "trigger") return request.model.route.compact?.trigger !== undefined
   if (options?.mechanism !== undefined && options.mechanism !== "endpoint") return false
   return request.model.route.compact?.endpoint !== undefined
@@ -277,7 +271,7 @@ const resolveRequestOptions = (request: LLMRequest) => {
   })
 }
 
-export interface MakeInput<Body, Frame, Event, State> {
+interface MakeInput<Body, Frame, Event, State> {
   readonly compact?: CompactionOperations
   /** Route id used in diagnostics and prepared request metadata. */
   readonly id: string
@@ -299,7 +293,7 @@ export interface MakeInput<Body, Frame, Event, State> {
   readonly defaults?: RouteDefaultsInput
 }
 
-export interface MakeTransportInput<Body, Prepared, Frame, Event, State> {
+interface MakeTransportInput<Body, Prepared, Frame, Event, State> {
   readonly compact?: CompactionOperations
   /** Route id used in diagnostics and prepared request metadata. */
   readonly id: string
@@ -504,13 +498,13 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
   return build({ ...input, defaults: mergeRouteDefaults(undefined, input.defaults ?? {}) })
 }
 
-export function make<Body, Prepared, Frame, Event, State, Compact extends CompactionOperations>(
+function make<Body, Prepared, Frame, Event, State, Compact extends CompactionOperations>(
   input: MakeTransportInput<Body, Prepared, Frame, Event, State> & { readonly compact: Compact },
 ): Route<Body, Prepared, Compact>
-export function make<Body, Frame, Event, State, Compact extends CompactionOperations>(
+function make<Body, Frame, Event, State, Compact extends CompactionOperations>(
   input: MakeInput<Body, Frame, Event, State> & { readonly compact: Compact },
 ): Route<Body, HttpTransport.HttpPrepared<Frame>, Compact>
-export function make<Body, Prepared, Frame, Event, State>(
+function make<Body, Prepared, Frame, Event, State>(
   input: MakeTransportInput<Body, Prepared, Frame, Event, State>,
 ): Route<Body, Prepared>
 /**
@@ -528,10 +522,10 @@ export function make<Body, Prepared, Frame, Event, State>(
  * this four-axis model, add a purpose-built constructor rather than widening
  * the public surface preemptively.
  */
-export function make<Body, Frame, Event, State>(
+function make<Body, Frame, Event, State>(
   input: MakeInput<Body, Frame, Event, State>,
 ): Route<Body, HttpTransport.HttpPrepared<Frame>>
-export function make<Body, Prepared, Frame, Event, State>(
+function make<Body, Prepared, Frame, Event, State>(
   input: MakeInput<Body, Frame, Event, State> | MakeTransportInput<Body, Prepared, Frame, Event, State>,
 ): Route<Body, Prepared> | Route<Body, HttpTransport.HttpPrepared<Frame>> {
   if ("transport" in input) return makeFromTransport(input)
@@ -613,7 +607,7 @@ const generateWith = (stream: Interface["stream"]) =>
     return yield* incompleteStreamError(`${request.model.provider}/${request.model.route.id}`)
   })
 
-export function stream(request: LLMRequest, options?: StreamOptions): Stream.Stream<LLMEvent, AIError, Service> {
+function stream(request: LLMRequest, options?: StreamOptions): Stream.Stream<LLMEvent, AIError, Service> {
   return Stream.unwrap(
     Effect.gen(function* () {
       return (yield* Service).stream(request, options)
@@ -621,21 +615,21 @@ export function stream(request: LLMRequest, options?: StreamOptions): Stream.Str
   )
 }
 
-export function generate(request: LLMRequest, options?: StreamOptions): Effect.Effect<LLMResponse, AIError, Service> {
+function generate(request: LLMRequest, options?: StreamOptions): Effect.Effect<LLMResponse, AIError, Service> {
   return Effect.gen(function* () {
     return yield* (yield* Service).generate(request, options)
   })
 }
 
-export function compact(
+function compact(
   request: CheckpointRequest,
   options: TriggerCompactOptions,
 ): Effect.Effect<CompactionCheckpointResponse, AIError, Service>
-export function compact(
+function compact(
   request: CompactionRequest,
   options?: EndpointCompactOptions,
 ): Effect.Effect<CompactionResponse, AIError, Service>
-export function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
+function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
   return Effect.gen(function* () {
     const client = yield* Service
     if (options?.mechanism === "trigger" && canCompact(request, options)) return yield* client.compact(request, options)
@@ -645,7 +639,7 @@ export function compact(request: LLMRequest, options?: EndpointCompactOptions | 
   })
 }
 
-export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer.effect(
+const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const executor = yield* RequestExecutor.Service

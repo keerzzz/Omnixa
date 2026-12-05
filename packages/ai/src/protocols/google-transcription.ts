@@ -15,7 +15,7 @@ import {
 import { GeminiGenerateContent } from "./utils/gemini-generate-content.js"
 
 const route = MediaProtocol.identity({ id: "google-transcription", name: "Google Transcription", provider: "google" })
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -33,7 +33,7 @@ export type GoogleTranscriptionOptions = {
   }
 } & Record<string, unknown>
 
-export type Request = TranscriptionRequestFor<GoogleTranscriptionOptions>
+type Request = TranscriptionRequestFor<GoogleTranscriptionOptions>
 
 // ---------------------------------------------------------------------------
 // 3. Streaming event schema
@@ -182,7 +182,7 @@ const finish = (state: State) => {
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.stream<Request, TranscriptionEvent, string, State>(route, {
+const protocol = MediaProtocol.stream<Request, TranscriptionEvent, string, State>(route, {
   unsupported: ["prompt", "speakers"],
   body: { from: fromRequest },
   frames: (bytes, context) => GeminiGenerateContent.frames(bytes, context.request.mode),

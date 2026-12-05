@@ -5,9 +5,9 @@ import { useDialog, type DialogContext } from "./dialog"
 import { createStore } from "solid-js/store"
 import { For, Show } from "solid-js"
 
-export type ExportFormat = "markdown" | "json"
+type ExportFormat = "markdown" | "json"
 
-export type DialogExportOptionsProps = {
+type DialogExportOptionsProps = {
   defaultThinking: boolean
   onConfirm?: (options: {
     action: "copy" | "export"

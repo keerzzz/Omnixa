@@ -26,7 +26,7 @@ export interface FlowchartEdgeLabelLayout {
   height: number
 }
 
-export function flowchartLabelText(label: string): string {
+function flowchartLabelText(label: string): string {
   return padDiagramLabelLine(label)
 }
 

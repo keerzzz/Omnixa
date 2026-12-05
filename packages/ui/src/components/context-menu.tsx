@@ -2,43 +2,43 @@ import { ContextMenu as Kobalte } from "@kobalte/core/context-menu"
 import { splitProps } from "solid-js"
 import type { ComponentProps, ParentProps } from "solid-js"
 
-export interface ContextMenuProps extends ComponentProps<typeof Kobalte> {}
+interface ContextMenuProps extends ComponentProps<typeof Kobalte> {}
 
-export interface ContextMenuTriggerProps extends ComponentProps<typeof Kobalte.Trigger> {}
+interface ContextMenuTriggerProps extends ComponentProps<typeof Kobalte.Trigger> {}
 
-export interface ContextMenuIconProps extends ComponentProps<typeof Kobalte.Icon> {}
+interface ContextMenuIconProps extends ComponentProps<typeof Kobalte.Icon> {}
 
-export interface ContextMenuPortalProps extends ComponentProps<typeof Kobalte.Portal> {}
+interface ContextMenuPortalProps extends ComponentProps<typeof Kobalte.Portal> {}
 
-export interface ContextMenuContentProps extends ComponentProps<typeof Kobalte.Content> {}
+interface ContextMenuContentProps extends ComponentProps<typeof Kobalte.Content> {}
 
-export interface ContextMenuArrowProps extends ComponentProps<typeof Kobalte.Arrow> {}
+interface ContextMenuArrowProps extends ComponentProps<typeof Kobalte.Arrow> {}
 
-export interface ContextMenuSeparatorProps extends ComponentProps<typeof Kobalte.Separator> {}
+interface ContextMenuSeparatorProps extends ComponentProps<typeof Kobalte.Separator> {}
 
-export interface ContextMenuGroupProps extends ComponentProps<typeof Kobalte.Group> {}
+interface ContextMenuGroupProps extends ComponentProps<typeof Kobalte.Group> {}
 
-export interface ContextMenuGroupLabelProps extends ComponentProps<typeof Kobalte.GroupLabel> {}
+interface ContextMenuGroupLabelProps extends ComponentProps<typeof Kobalte.GroupLabel> {}
 
-export interface ContextMenuItemProps extends ComponentProps<typeof Kobalte.Item> {}
+interface ContextMenuItemProps extends ComponentProps<typeof Kobalte.Item> {}
 
-export interface ContextMenuItemLabelProps extends ComponentProps<typeof Kobalte.ItemLabel> {}
+interface ContextMenuItemLabelProps extends ComponentProps<typeof Kobalte.ItemLabel> {}
 
-export interface ContextMenuItemDescriptionProps extends ComponentProps<typeof Kobalte.ItemDescription> {}
+interface ContextMenuItemDescriptionProps extends ComponentProps<typeof Kobalte.ItemDescription> {}
 
-export interface ContextMenuItemIndicatorProps extends ComponentProps<typeof Kobalte.ItemIndicator> {}
+interface ContextMenuItemIndicatorProps extends ComponentProps<typeof Kobalte.ItemIndicator> {}
 
-export interface ContextMenuRadioGroupProps extends ComponentProps<typeof Kobalte.RadioGroup> {}
+interface ContextMenuRadioGroupProps extends ComponentProps<typeof Kobalte.RadioGroup> {}
 
-export interface ContextMenuRadioItemProps extends ComponentProps<typeof Kobalte.RadioItem> {}
+interface ContextMenuRadioItemProps extends ComponentProps<typeof Kobalte.RadioItem> {}
 
-export interface ContextMenuCheckboxItemProps extends ComponentProps<typeof Kobalte.CheckboxItem> {}
+interface ContextMenuCheckboxItemProps extends ComponentProps<typeof Kobalte.CheckboxItem> {}
 
-export interface ContextMenuSubProps extends ComponentProps<typeof Kobalte.Sub> {}
+interface ContextMenuSubProps extends ComponentProps<typeof Kobalte.Sub> {}
 
-export interface ContextMenuSubTriggerProps extends ComponentProps<typeof Kobalte.SubTrigger> {}
+interface ContextMenuSubTriggerProps extends ComponentProps<typeof Kobalte.SubTrigger> {}
 
-export interface ContextMenuSubContentProps extends ComponentProps<typeof Kobalte.SubContent> {}
+interface ContextMenuSubContentProps extends ComponentProps<typeof Kobalte.SubContent> {}
 
 function ContextMenuRoot(props: ContextMenuProps) {
   return <Kobalte {...props} data-component="context-menu" />

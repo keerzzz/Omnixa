@@ -1,7 +1,7 @@
 import type { AsyncStorage } from "@solid-primitives/storage"
 import { Option, Schema } from "effect"
 
-export type BlobReference = { id: string; url: string }
+type BlobReference = { id: string; url: string }
 
 type Driver = {
   get(key: string): Promise<string | null>
@@ -35,7 +35,7 @@ const textCacheLimit = 64
 // stored document references it. Once the last reference disappears (removed from a draft, sent, or
 // a discarded duplicate paste) the URL is revoked after this grace, which covers the persist delay
 // between a paste and the save that references it, and the submit → history handoff.
-export const retainedBlobGrace = 30_000
+const retainedBlobGrace = 30_000
 
 type Retained = { blob: Blob; url: string; release: ReturnType<typeof setTimeout> | undefined }
 

@@ -10,7 +10,7 @@ import { ProviderShared, optionalNull } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "bfl-images", name: "Black Forest Labs", provider: "black-forest-labs" })
-export const DEFAULT_BASE_URL = "https://api.bfl.ai"
+const DEFAULT_BASE_URL = "https://api.bfl.ai"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -25,7 +25,7 @@ export type BlackForestLabsImageOptions = {
   readonly steps?: number
 } & Record<string, unknown>
 
-export type Request = ImageRequestFor<BlackForestLabsImageOptions>
+type Request = ImageRequestFor<BlackForestLabsImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Token and response schemas
@@ -35,12 +35,12 @@ export type Request = ImageRequestFor<BlackForestLabsImageOptions>
  * Regional clusters answer on different hosts, so the returned `polling_url` is followed verbatim. BFL reports the
  * credit cost on submit, so it rides on the token; it is optional so tokens persisted before it existed still decode.
  */
-export const Token = Schema.Struct({
+const Token = Schema.Struct({
   id: Schema.String,
   pollingURL: Schema.String,
   cost: Schema.optionalKey(Schema.Number),
 })
-export type Token = Schema.Schema.Type<typeof Token>
+type Token = Schema.Schema.Type<typeof Token>
 
 const StartResponse = Schema.Struct({
   id: Schema.String,
@@ -201,7 +201,7 @@ const decodeResult = Effect.fn("BlackForestLabsImages.decodeResult")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
+const protocol = MediaProtocol.queued<Request, ImageResponse, Token>(route, {
   token: Token,
   start: { body: { from: fromRequest }, decode: decodeStart },
   status: { path: (token) => token.pollingURL, decode: decodeStatus },

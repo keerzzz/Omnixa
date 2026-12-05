@@ -3,7 +3,7 @@ import { createStore } from "solid-js/store"
 import { createEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 
-export interface AutoScrollOptions {
+interface AutoScrollOptions {
   working: () => boolean
   onUserInteracted?: () => void
   overflowAnchor?: "none" | "auto" | "dynamic"

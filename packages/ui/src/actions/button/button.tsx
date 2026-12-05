@@ -3,7 +3,7 @@ import { type ComponentProps, Show, splitProps } from "solid-js"
 import { Icon, type IconProps } from "@omnixa/ui/icon"
 import "./button.css"
 
-export interface ButtonProps
+interface ButtonProps
   extends ComponentProps<typeof Root>,
     Pick<ComponentProps<"button">, "class" | "classList" | "children"> {
   size?: "small" | "normal" | "large"

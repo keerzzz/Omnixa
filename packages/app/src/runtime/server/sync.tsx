@@ -30,7 +30,7 @@ type GlobalStore = {
   reload: undefined | "pending" | "complete"
 }
 
-export const loadLspQuery = (scope: ServerScope, directory: string) =>
+const loadLspQuery = (scope: ServerScope, directory: string) =>
   queryOptions({
     queryKey: [scope, directory, "lsp"] as const,
     // TODO: Restore LSP status when the V2 client exposes an LSP API.
@@ -47,7 +47,7 @@ function makeQueryOptionsApi(scope: ServerScope, serverAPI: () => ServerApi) {
 
 export type QueryOptionsApi = ReturnType<typeof makeQueryOptionsApi>
 
-export function createServerSyncContextInner(serverSDK: ServerSDK, data: Data) {
+function createServerSyncContextInner(serverSDK: ServerSDK, data: Data) {
   const language = useLanguage()
   const platform = usePlatform()
   const owner = getOwner()

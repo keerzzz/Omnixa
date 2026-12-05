@@ -85,11 +85,7 @@ export default Plugin.define({
   },
 })
 
-export function Answer(props: {
-  question: string
-  answer: string
-  markdown: ReturnType<typeof usePlugin>["markdown"]
-}) {
+function Answer(props: { question: string; answer: string; markdown: ReturnType<typeof usePlugin>["markdown"] }) {
   const dialog = useDialog()
   const toast = useToast()
   const clipboard = useClipboard()

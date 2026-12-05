@@ -3,9 +3,7 @@ import { type ComponentProps, splitProps } from "solid-js"
 import { JSX } from "solid-js"
 import "./icon-button.css"
 
-export interface IconButtonProps
-  extends ComponentProps<typeof Root>,
-    Pick<ComponentProps<"button">, "class" | "classList"> {
+interface IconButtonProps extends ComponentProps<typeof Root>, Pick<ComponentProps<"button">, "class" | "classList"> {
   icon?: JSX.Element
   size?: "small" | "normal" | "large"
   variant?: "neutral" | "contrast" | "submit" | "ghost" | "ghost-muted"
