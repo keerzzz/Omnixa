@@ -219,6 +219,22 @@
           }
         ]
       }
+    },
+    {
+      "files": ["packages/schema/src/**", "packages/protocol/src/**", "packages/client/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@omnixa/(core|server)(/|$)",
+                "message": "Schema, Protocol, and Client runtime code must never depend on Core or Server."
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": [
