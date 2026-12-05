@@ -319,9 +319,3 @@ function releaseToast(entry: ActiveToast | undefined) {
 
   if (activeToastById.get(entry.id) === entry) activeToastById.delete(entry.id)
 }
-
-export interface ToastPromiseOptions<T, U = unknown> {
-  loading?: JSX.Element
-  success?: (data: T) => JSX.Element
-  error?: (error: U) => JSX.Element
-}

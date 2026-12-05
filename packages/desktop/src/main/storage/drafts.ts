@@ -4,8 +4,6 @@ import type { Database } from "./database"
 import { blobs, document } from "./schema"
 import { createWriteBehind } from "./write-behind"
 
-export type DraftStore = ReturnType<typeof createDraftStore>
-
 // Editing a large paste retires one text chunk per save, so orphans accumulate while the app runs.
 const collectInterval = 60_000
 

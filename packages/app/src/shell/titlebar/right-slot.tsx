@@ -1,6 +1,5 @@
-import { createContext, onCleanup, onMount, Show, useContext, type ParentProps } from "solid-js"
+import { createContext, useContext, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
-import { Portal } from "solid-js/web"
 
 type Registration = {
   active: () => boolean
@@ -49,21 +48,6 @@ export function TitlebarRightMount(props: { vertical?: boolean }) {
       id="omnixa-titlebar-right"
       class={props.vertical ? "flex w-full shrink-0 flex-col" : "flex shrink-0 items-center justify-end gap-0"}
     />
-  )
-}
-
-export function TitlebarRight(props: ParentProps) {
-  const slot = useTitlebarRightSlot()
-  const registration = slot.createRegistration()
-  onMount(() => {
-    registration.register()
-    onCleanup(registration.unregister)
-  })
-
-  return (
-    <Show when={registration.active() && slot.mount()} keyed>
-      {(mount) => <Portal mount={mount}>{props.children}</Portal>}
-    </Show>
   )
 }
 

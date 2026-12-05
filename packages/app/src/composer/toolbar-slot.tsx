@@ -46,8 +46,3 @@ export function useComposerHost() {
 
   return () => host !== undefined
 }
-
-/** Whether the Composer runs inside an extension host; false in a Storybook story. */
-export function useComposerHosted() {
-  return useContext(HostContext) !== undefined
-}

@@ -240,10 +240,6 @@ export function bindingCount(binding: StoredBinding | undefined): number {
   return binding.prompts.length + binding.skills.length + binding.commands.length
 }
 
-export function totalBindingsCount(bindings: Record<string, StoredBinding>): number {
-  return Object.values(bindings).reduce((sum, binding) => sum + bindingCount(binding), 0)
-}
-
 /**
  * TemporaryInput does not carry mcpBindings; custom MCP bindings must be saved
  * into a CustomProfile first so selections are never silently dropped.

@@ -19,10 +19,6 @@ export type FollowUpBehavior = Settings["general"]["followUpBehavior"]
 
 export type TabLayout = Settings["appearance"]["tabLayout"]
 
-export type NotificationSettings = Settings["notifications"]
-
-export type SoundSettings = Settings["sounds"]
-
 export const monoDefault = "IBM Plex Mono"
 
 export const sansDefault = "Inter"
