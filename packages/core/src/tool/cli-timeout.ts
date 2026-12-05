@@ -1,6 +1,6 @@
 export * as CliTimeout from "./cli-timeout"
 
-import { collectStream } from "../process"
+import { collectStream } from "@omnixa/util/process"
 import { Duration, Effect } from "effect"
 import { ChildProcess } from "effect/process"
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
