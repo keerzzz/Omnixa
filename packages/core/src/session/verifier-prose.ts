@@ -8,7 +8,7 @@ export interface Rule {
 
 // Data-driven prose mapping (DA5): compiler errors are matched mechanically
 // against known codebase principles; no LLM involved.
-export const RULES: ReadonlyArray<Rule> = [
+const RULES: ReadonlyArray<Rule> = [
   {
     pattern: /Cannot find module/,
     principle: "Self-export is the global default",

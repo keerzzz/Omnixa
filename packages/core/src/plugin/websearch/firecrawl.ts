@@ -6,7 +6,7 @@ import { HttpClient } from "effect/http"
 import { App } from "../../app.js"
 import { WebSearchMcp } from "./mcp.js"
 
-export const endpoint = "https://mcp.firecrawl.dev/v2/mcp"
+const endpoint = "https://mcp.firecrawl.dev/v2/mcp"
 
 const McpInput = Schema.Struct({
   query: Schema.String,

@@ -3,7 +3,7 @@ export * as ServerAuth from "./auth"
 import { Context, Layer, Option, Redacted } from "effect"
 import { createHmac, timingSafeEqual } from "node:crypto"
 
-export type DecodedCredentials = {
+type DecodedCredentials = {
   readonly username: string
   readonly password: Redacted.Redacted
 }

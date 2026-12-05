@@ -11,7 +11,7 @@ import { AgentProtocol } from "./protocol.js"
  * File-based agent definition.
  * Parsed from `.claude/agents/*.agent.md` YAML frontmatter + markdown body.
  */
-export interface FileAgent {
+interface FileAgent {
   readonly info: Agent.Info
   readonly sourcePath: string
 }

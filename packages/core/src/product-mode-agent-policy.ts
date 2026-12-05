@@ -30,18 +30,16 @@ export class CommandDeniedError extends Schema.TaggedError<CommandDeniedError>()
   }
 }
 
-export const META = "meta"
-export const CHAT_ORCHESTRATOR = "chat-orchestrator"
-export const WORK_ORCHESTRATOR = "work-orchestrator"
+const META = "meta"
+const CHAT_ORCHESTRATOR = "chat-orchestrator"
+const WORK_ORCHESTRATOR = "work-orchestrator"
 export const ASSISTANT_ORCHESTRATOR = "assistant-orchestrator"
 
-export type PrimaryPolicyVerdict =
+type PrimaryPolicyVerdict =
   | { readonly allowed: true }
   | { readonly allowed: false; readonly error: AgentNotAllowedError }
 
-export type CommandPolicyVerdict =
-  | { readonly allowed: true }
-  | { readonly allowed: false; readonly error: CommandDeniedError }
+type CommandPolicyVerdict = { readonly allowed: true } | { readonly allowed: false; readonly error: CommandDeniedError }
 
 /**
  * Check whether the given agent is valid as a root/primary agent for the mode.

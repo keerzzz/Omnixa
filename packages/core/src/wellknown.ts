@@ -15,8 +15,8 @@ export const Auth = Schema.Struct({
   env: Schema.String,
 }).annotate({ identifier: "WellKnown.Auth" })
 
-export interface RemoteConfig extends Schema.Schema.Type<typeof RemoteConfig> {}
-export const RemoteConfig = Schema.Struct({
+interface RemoteConfig extends Schema.Schema.Type<typeof RemoteConfig> {}
+const RemoteConfig = Schema.Struct({
   url: Schema.String,
   headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 }).annotate({ identifier: "WellKnown.RemoteConfig" })
@@ -31,7 +31,7 @@ export const Manifest = Schema.Struct({
   remote_config: Schema.optional(RemoteConfig),
 }).annotate({ identifier: "WellKnown.Manifest" })
 
-export interface ResolveInput {
+interface ResolveInput {
   readonly origin: string
   readonly variables?: Readonly<Record<string, string>>
 }

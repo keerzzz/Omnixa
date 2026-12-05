@@ -9,7 +9,7 @@ import { JsonObject, ProviderShared, optionalNull } from "./shared.js"
 import { MediaInput } from "./utils/media-input.js"
 
 const route = MediaProtocol.identity({ id: "meta-images", name: "Meta Images", provider: "meta" })
-export const DEFAULT_BASE_URL = "https://api.meta.ai/v1"
+const DEFAULT_BASE_URL = "https://api.meta.ai/v1"
 
 // ---------------------------------------------------------------------------
 // 1. Public model input
@@ -27,7 +27,7 @@ export type ImageOptions = {
   readonly [key: string]: unknown
 }
 
-export type Request = ImageRequestFor<ImageOptions>
+type Request = ImageRequestFor<ImageOptions>
 
 // ---------------------------------------------------------------------------
 // 2. Request body and response schemas
@@ -135,7 +135,7 @@ const decodeResponse = Effect.fn("MetaImages.decodeResponse")(function* (
 // 7. Protocol and route
 // ---------------------------------------------------------------------------
 
-export const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
+const protocol = MediaProtocol.inline<Request, ImageResponse>(route, {
   unsupported: ["mask", "aspectRatio", "seed"],
   body: { from: fromRequest },
   response: { decode: decodeResponse },

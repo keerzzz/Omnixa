@@ -109,7 +109,7 @@ type BlockStart =
   | { type: "backgrounded"; info: Info }
   | { type: "wait"; wait: BlockWait }
 
-export type StartInput = {
+type StartInput = {
   id: string
   type: string
   title?: string
@@ -119,24 +119,24 @@ export type StartInput = {
   run: Effect.Effect<string, unknown>
 }
 
-export type WaitInput = {
+type WaitInput = {
   id: string
   timeout?: number
 }
 
-export type WaitResult = {
+type WaitResult = {
   info?: Info
   timedOut: boolean
 }
 
-export type BlockInput = {
+type BlockInput = {
   id: string
   sessionID: SessionSchema.ID
 }
 
-export type BlockResult = { type: "finished"; info: Info } | { type: "backgrounded"; info: Info }
+type BlockResult = { type: "finished"; info: Info } | { type: "backgrounded"; info: Info }
 
-export type BackgroundAllInput = {
+type BackgroundAllInput = {
   sessionID: SessionSchema.ID
   type?: string
 }

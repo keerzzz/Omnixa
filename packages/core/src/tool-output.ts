@@ -12,7 +12,7 @@ import { State } from "./state.js"
 
 export const MAX_LINES = 2_000
 export const MAX_BYTES = 50 * 1024 // 50 KiB
-export const RETENTION = Duration.days(7)
+const RETENTION = Duration.days(7)
 export const DIRECTORY = "tool-output"
 
 export const fileName = (timestamp?: number) => "tool_" + Identifier.create(false, timestamp)

@@ -206,7 +206,7 @@ export function evaluateClaim(input: {
   })
 }
 
-export function summarizeClaims(claims: readonly ClaimEvidence[]): ClaimStatus {
+function summarizeClaims(claims: readonly ClaimEvidence[]): ClaimStatus {
   if (claims.some((item) => item.status === "failed")) return "failed"
   if (claims.length === 0 || claims.some((item) => item.status === "missing_evidence")) return "missing_evidence"
   return "passed"

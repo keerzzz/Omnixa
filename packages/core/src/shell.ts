@@ -30,7 +30,7 @@ export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Shell.No
 // Keep recent exited processes observable in memory, including their file-backed output.
 // The process-local cap complements the time-based sweep, which also cleans files left by restarts.
 const EXITED_LIMIT = 25
-export const RETENTION = Duration.days(7)
+const RETENTION = Duration.days(7)
 export const DIRECTORY = "shell"
 
 type Info = Shell.Info

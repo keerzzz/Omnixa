@@ -6,9 +6,9 @@ import { Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
 import { SessionTask } from "../session/task.js"
 
-export const name = "task_create"
+const name = "task_create"
 
-export const description =
+const description =
   "Append one or more tasks to the end of the current session's task list. Use this for incremental additions instead of rewriting the full list with taskwrite."
 
 export const Input = Schema.Struct({
@@ -18,7 +18,7 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

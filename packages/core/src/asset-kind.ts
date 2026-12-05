@@ -33,7 +33,7 @@ export interface AssetKindDef<K extends Asset.AssetKindId = Asset.AssetKindId> {
   readonly ownerDir: string
 }
 
-export interface AssetKindRegistryInterface {
+interface AssetKindRegistryInterface {
   readonly register: (def: AssetKindDef) => Effect.Effect<void, Asset.AssetError>
   readonly resolve: (kind: string) => Effect.Effect<AssetKindDef, Asset.AssetError>
   readonly list: () => ReadonlyArray<Asset.AssetKindId>

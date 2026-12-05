@@ -74,7 +74,7 @@ export type Output =
   | { readonly _tag: "FormAsk"; readonly form: FormEvent["data"]["form"]; readonly child?: ACPChild.Session }
   | { readonly _tag: "AskSettled"; readonly id: string }
 
-export type Folded = {
+type Folded = {
   readonly state: TurnState
   readonly outputs: ReadonlyArray<Output>
   readonly terminal?: Terminal

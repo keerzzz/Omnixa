@@ -22,7 +22,7 @@ import { MediaInput } from "./utils/media-input.js"
 import { ToolStream } from "./utils/tool-stream.js"
 
 const ADAPTER = "google-interactions"
-export const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 // =============================================================================
 // Public Model Input

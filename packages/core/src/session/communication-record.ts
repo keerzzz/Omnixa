@@ -20,9 +20,8 @@ export class Stored extends Schema.Class<Stored>("SessionCommunication.Stored")(
 const decode = Schema.decodeUnknownSync(Stored)
 const encode = Schema.encodeSync(Stored)
 const recordKey = (id: SessionCommunication.ID) => `session_share:communication:record:${id}`
-export const indexPrefix = (sessionID: SessionSchema.ID) => `session_share:communication:session:${sessionID}:`
-export const systemID = (inputID: SessionMessage.ID) =>
-  SessionCommunication.ID.make(`com_system_${Hash.sha256(inputID)}`)
+const indexPrefix = (sessionID: SessionSchema.ID) => `session_share:communication:session:${sessionID}:`
+const systemID = (inputID: SessionMessage.ID) => SessionCommunication.ID.make(`com_system_${Hash.sha256(inputID)}`)
 
 /** Owning callbacks pass their real provenance through the original synthetic admission. */
 export const prepareSystem = Effect.fn("CommunicationRecord.prepareSystem")(function* (

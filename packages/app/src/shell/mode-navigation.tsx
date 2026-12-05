@@ -39,7 +39,7 @@ const builtinIcons = {
   custom: "rail-custom",
 } satisfies Record<ProductMode.ID, IconName>
 
-export function RailNavButton(props: {
+function RailNavButton(props: {
   icon: IconName
   label: string
   active?: boolean

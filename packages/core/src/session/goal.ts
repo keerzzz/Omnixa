@@ -1408,7 +1408,7 @@ export const make = Effect.fn("SessionGoal.make")(function* () {
   }
 })
 
-export const layer = Layer.effect(Service, make())
+const layer = Layer.effect(Service, make())
 export const node = makeGlobalNode({
   service: Service,
   layer,

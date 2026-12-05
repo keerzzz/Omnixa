@@ -9,7 +9,7 @@ import type { CliAdapterValue } from "./cli-adapter.js"
 
 // Execution codecs follow the pinned codex-cli 0.162.1 protocol.
 
-export const UserInput = Schema.Union([
+const UserInput = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("text"),
     text: Schema.String,
@@ -44,9 +44,9 @@ export const UserInput = Schema.Union([
     path: Schema.String,
   }),
 ])
-export type UserInput = typeof UserInput.Type
+type UserInput = typeof UserInput.Type
 
-export const InitializeParams = Schema.Struct({
+const InitializeParams = Schema.Struct({
   clientInfo: Schema.Struct({
     name: Schema.String,
     version: Schema.String,
@@ -64,7 +64,7 @@ export const InitializeParams = Schema.Struct({
   ),
 })
 
-export const InitializeResponse = Schema.Struct({
+const InitializeResponse = Schema.Struct({
   userAgent: Schema.String,
 })
 
@@ -137,16 +137,16 @@ const ThreadResponse = Schema.Struct({
   thread: Thread,
 })
 
-export const ThreadStartParams = Schema.Struct({
+const ThreadStartParams = Schema.Struct({
   cwd: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.String),
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
   model: Schema.optional(Schema.String),
   sandbox: Schema.optional(Schema.Literal("read-only")),
 })
-export const ThreadStartResponse = ThreadResponse
+const ThreadStartResponse = ThreadResponse
 
-export const ThreadResumeParams = Schema.Struct({
+const ThreadResumeParams = Schema.Struct({
   threadId: Schema.String,
   cwd: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
@@ -154,28 +154,28 @@ export const ThreadResumeParams = Schema.Struct({
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
   sandbox: Schema.optional(Schema.Literal("read-only")),
 })
-export const ThreadResumeResponse = ThreadResponse
+const ThreadResumeResponse = ThreadResponse
 
-export const ThreadReadParams = Schema.Struct({
+const ThreadReadParams = Schema.Struct({
   threadId: Schema.String,
   includeTurns: Schema.optionalKey(Schema.Boolean),
 })
-export const ThreadReadResponse = Schema.Struct({ thread: Thread })
+const ThreadReadResponse = Schema.Struct({ thread: Thread })
 
-export const ThreadForkParams = Schema.Struct({
+const ThreadForkParams = Schema.Struct({
   threadId: Schema.String,
   lastTurnId: Schema.optional(Schema.NullOr(Schema.String)),
   cwd: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
 })
-export const ThreadForkResponse = ThreadResponse
+const ThreadForkResponse = ThreadResponse
 
-export const ThreadArchiveParams = Schema.Struct({ threadId: Schema.String })
-export const ThreadArchiveResponse = Schema.Struct({})
-export const ThreadDeleteParams = Schema.Struct({ threadId: Schema.String })
-export const ThreadDeleteResponse = Schema.Struct({})
+const ThreadArchiveParams = Schema.Struct({ threadId: Schema.String })
+const ThreadArchiveResponse = Schema.Struct({})
+const ThreadDeleteParams = Schema.Struct({ threadId: Schema.String })
+const ThreadDeleteResponse = Schema.Struct({})
 
-export const TurnStartParams = Schema.Struct({
+const TurnStartParams = Schema.Struct({
   sandboxPolicy: Schema.optional(SandboxPolicy),
   threadId: Schema.String,
   input: Schema.Array(UserInput),
@@ -183,38 +183,38 @@ export const TurnStartParams = Schema.Struct({
   approvalPolicy: Schema.optional(Schema.String),
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
 })
-export const TurnStartResponse = Schema.Struct({ turn: Turn })
+const TurnStartResponse = Schema.Struct({ turn: Turn })
 
-export const TurnSteerParams = Schema.Struct({
+const TurnSteerParams = Schema.Struct({
   threadId: Schema.String,
   expectedTurnId: Schema.String,
   input: Schema.Array(UserInput),
 })
-export const TurnSteerResponse = Schema.Struct({ turnId: Schema.String })
-export const TurnInterruptParams = Schema.Struct({ threadId: Schema.String, turnId: Schema.String })
-export const TurnInterruptResponse = Schema.Struct({})
+const TurnSteerResponse = Schema.Struct({ turnId: Schema.String })
+const TurnInterruptParams = Schema.Struct({ threadId: Schema.String, turnId: Schema.String })
+const TurnInterruptResponse = Schema.Struct({})
 
-export const CapabilitiesReadResponse = Schema.Struct({
+const CapabilitiesReadResponse = Schema.Struct({
   namespaceTools: Schema.Boolean,
   imageGeneration: Schema.Boolean,
   webSearch: Schema.Boolean,
 })
 
-export const AgentMessageDeltaNotification = Schema.Struct({
+const AgentMessageDeltaNotification = Schema.Struct({
   threadId: Schema.String,
   turnId: Schema.String,
   itemId: Schema.String,
   delta: Schema.String,
 })
-export const TurnStartedNotification = Schema.Struct({ threadId: Schema.String, turn: Turn })
-export const TurnCompletedNotification = Schema.Struct({ threadId: Schema.String, turn: Turn })
-export const ItemCompletedNotification = Schema.Struct({
+const TurnStartedNotification = Schema.Struct({ threadId: Schema.String, turn: Turn })
+const TurnCompletedNotification = Schema.Struct({ threadId: Schema.String, turn: Turn })
+const ItemCompletedNotification = Schema.Struct({
   completedAtMs: Schema.optional(Schema.Int),
   threadId: Schema.String,
   turnId: Schema.String,
   item: Schema.Unknown,
 })
-export const ErrorNotification = Schema.Struct({
+const ErrorNotification = Schema.Struct({
   error: Schema.Struct({
     message: Schema.String,
     additionalDetails: Schema.optional(Schema.NullOr(Schema.String)),
@@ -269,7 +269,7 @@ export class SteerError extends Schema.TaggedError<SteerError>()("CodexAppServer
   }
 }
 
-export const decodeNotification = (raw: {
+const decodeNotification = (raw: {
   method: string
   params: unknown
 }): Effect.Effect<CodexAppServerServerNotification | undefined, ProtocolError> => {
@@ -293,7 +293,7 @@ export const decodeNotification = (raw: {
   return Effect.succeed(undefined)
 }
 
-export type CodexAppServerClientRequest =
+type CodexAppServerClientRequest =
   | { readonly method: "initialize"; readonly params: typeof InitializeParams.Type }
   | { readonly method: "modelProvider/capabilities/read"; readonly params: Record<string, never> }
   | { readonly method: "thread/start"; readonly params: typeof ThreadStartParams.Type }
@@ -349,13 +349,13 @@ const request = <T>(
   responseSchema: Schema.Decoder<T>,
 ) => connection.request(input.method, input.params, responseSchema)
 
-export type CodexAppServerConnectionFactory = (input: {
+type CodexAppServerConnectionFactory = (input: {
   cwd: string
   resumeId?: string
   command?: string
 }) => Effect.Effect<CodexAppServerConnection, Error, Scope.Scope>
 
-export interface CodexAppServerNegotiation {
+interface CodexAppServerNegotiation {
   readonly supported: boolean
   readonly userAgent?: string
   readonly fallbackTransport?: "sdk" | "jsonl"
@@ -988,7 +988,7 @@ export function makeCodexAppServerAdapter(
 /**
  * Real production connection factory backed by ChildProcessSpawner and stdio.
  */
-export const resolveCodexAppServerCommand = (env: NodeJS.ProcessEnv = process.env) => {
+const resolveCodexAppServerCommand = (env: NodeJS.ProcessEnv = process.env) => {
   const delimiter = process.platform === "win32" ? ";" : ":"
   const pathValue = env.PATH ?? env.Path ?? ""
   const userPath = pathValue

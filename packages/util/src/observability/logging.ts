@@ -6,11 +6,11 @@ import { runID } from "./shared.js"
 // One log file is shared by every omnixa process on the machine and only ever appended to, so it
 // is bounded by compacting in place instead of rotating: once it passes LOG_MAX_BYTES the head is
 // dropped so roughly LOG_KEEP_BYTES remain, rounded forward to the next line boundary.
-export const LOG_MAX_BYTES = 50 * 1024 * 1024
-export const LOG_KEEP_BYTES = 25 * 1024 * 1024
-export const LOG_TRIM_INTERVAL = "1 hour"
+const LOG_MAX_BYTES = 50 * 1024 * 1024
+const LOG_KEEP_BYTES = 25 * 1024 * 1024
+const LOG_TRIM_INTERVAL = "1 hour"
 // A trim of a 1 GB log takes well under a second, so a lock older than this belongs to a dead process.
-export const LOG_TRIM_LOCK_STALE_MS = 5 * 60 * 1000
+const LOG_TRIM_LOCK_STALE_MS = 5 * 60 * 1000
 const LOG_TRIM_CHUNK = 64 * 1024
 
 function formatter(id: string = runID()) {
@@ -83,10 +83,7 @@ export function fileLogger(target = file(), id: string = runID()) {
 // Appenders are not coordinated with the final truncate, so a batch flushed by another process
 // between the last read and the truncate is lost. That window is a few milliseconds once per trim,
 // which is an accepted trade for not wrapping every log write in a cross-process lock.
-export const trim = Effect.fn("Logging.trim")(function* (
-  target: string,
-  options: { max?: number; keep?: number } = {},
-) {
+const trim = Effect.fn("Logging.trim")(function* (target: string, options: { max?: number; keep?: number } = {}) {
   const max = options.max ?? LOG_MAX_BYTES
   const keep = options.keep ?? LOG_KEEP_BYTES
   const fs = yield* FileSystem.FileSystem

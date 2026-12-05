@@ -60,7 +60,7 @@ export interface FindInput {
   readonly onEntry?: (entry: Entry) => Effect.Effect<void>
 }
 
-export interface GlobInput {
+interface GlobInput {
   readonly cwd: string
   readonly pattern: string
   readonly limit: number
@@ -69,7 +69,7 @@ export interface GlobInput {
   readonly signal?: AbortSignal
 }
 
-export interface GrepInput {
+interface GrepInput {
   readonly cwd: string
   readonly pattern: string
   readonly file?: string
@@ -99,7 +99,7 @@ const normalizePath = (value: string) =>
 const isInvalidPattern = (stderr: string) =>
   stderr.includes("regex parse error") || stderr.includes("error parsing regex")
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const environment = yield* Environment.Service

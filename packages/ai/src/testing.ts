@@ -30,9 +30,9 @@ export type Gate = Readonly<{ started: Effect.Effect<void>; release: Effect.Effe
 
 type ClientInterface = Context.Service.Shape<typeof LLMClient.Service>
 
-export type Responder = (request: LLMRequest) => Response
+type Responder = (request: LLMRequest) => Response
 
-export interface TestInterface extends ClientInterface {
+interface TestInterface extends ClientInterface {
   /** Returns a snapshot of requests observed at execution time. */
   readonly requests: () => Effect.Effect<readonly LLMRequest[]>
   readonly push: (...responses: readonly Response[]) => Effect.Effect<void>
@@ -57,7 +57,7 @@ export interface Interface {
   readonly client: ClientInterface
 }
 
-export interface LayerOptions {
+interface LayerOptions {
   readonly transformRequest?: (request: LLMRequest) => LLMRequest
   /** Used after the one-shot response queue is exhausted. Omit to defect on unexpected requests. */
   readonly fallback?: Response
@@ -255,5 +255,3 @@ export const push = (...responses: readonly Response[]) => Service.use((service)
 export const always = (response: Response) => Service.use((service) => service.always(response))
 
 export const wait = (count: number) => Service.use((service) => service.wait(count))
-
-export const gate = Service.use((service) => service.gate)

@@ -8,9 +8,9 @@ import { MCPS_DIR } from "../constants"
 
 export { MCPS_DIR }
 
-export const DISALLOWED_CHARS = /[<>:"/\\|?*]/
-export const CONTROL_CHARS = /[\x00-\x1F\x7F]/
-export const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
+const DISALLOWED_CHARS = /[<>:"/\\|?*]/
+const CONTROL_CHARS = /[\x00-\x1F\x7F]/
+const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
 
 export const SEGMENT_MIN_BYTES = 1
 export const SEGMENT_MAX_BYTES = 240

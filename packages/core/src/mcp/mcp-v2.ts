@@ -3,7 +3,7 @@ export * as McpV2 from "./mcp-v2"
 import { Context, Effect } from "effect"
 
 /** A discovered MCP tool definition, ready for registration. */
-export interface McpToolDef {
+interface McpToolDef {
   readonly name: string
   readonly description?: string
   readonly inputSchema: unknown

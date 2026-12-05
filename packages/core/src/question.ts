@@ -12,11 +12,11 @@ export const ID = Schema.String.check(Schema.isStartingWith("que")).pipe(
 )
 export type ID = typeof ID.Type
 
-export const Option = Schema.Struct({
+const Option = Schema.Struct({
   label: Schema.String.annotate({ description: "Display text (1-5 words, concise)" }),
   description: Schema.String.annotate({ description: "Explanation of choice" }),
 }).annotate({ identifier: "QuestionV2.Option" })
-export type Option = typeof Option.Type
+type Option = typeof Option.Type
 
 const base = {
   question: Schema.String.annotate({ description: "Complete question" }),
@@ -50,15 +50,8 @@ export const Request = Schema.Struct({
 }).annotate({ identifier: "QuestionV2.Request" })
 export type Request = typeof Request.Type
 
-export const Answer = Schema.Array(Schema.String).annotate({ identifier: "QuestionV2.Answer" })
-export type Answer = typeof Answer.Type
-
-export const Reply = Schema.Struct({
-  answers: Schema.Array(Answer).annotate({
-    description: "User answers in order of questions (each answer is an array of selected labels)",
-  }),
-}).annotate({ identifier: "QuestionV2.Reply" })
-export type Reply = typeof Reply.Type
+const Answer = Schema.Array(Schema.String).annotate({ identifier: "QuestionV2.Answer" })
+type Answer = typeof Answer.Type
 
 export const Event = {
   Asked: Bus.ephemeral({ type: "question.v2.asked", schema: Request.fields }),
@@ -95,7 +88,7 @@ export interface AskInput {
   readonly tool?: Tool
 }
 
-export interface ReplyInput {
+interface ReplyInput {
   readonly requestID: ID
   readonly answers: ReadonlyArray<Answer>
 }

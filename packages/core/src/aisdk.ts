@@ -49,14 +49,14 @@ type ToolResultContent = Extract<AssistantContent[number], { type: "tool-result"
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.MutableJson))
 
-export interface SDKEvent {
+interface SDKEvent {
   readonly model: RuntimeInfo
   readonly package: string
   readonly options: Record<string, any>
   sdk?: SDK
 }
 
-export interface LanguageEvent {
+interface LanguageEvent {
   readonly model: RuntimeInfo
   readonly sdk: SDK
   readonly options: Record<string, any>

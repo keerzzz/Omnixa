@@ -32,7 +32,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/ConfigPluginSource") {}
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const config = yield* Config.Service

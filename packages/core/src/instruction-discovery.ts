@@ -20,7 +20,7 @@ export const Event = {
   Updated: Bus.ephemeral({ type: "instruction-discovery.updated", schema: {} }),
 }
 
-export type Data = {
+type Data = {
   files: Map<string, Types.DeepMutable<File>>
   available: boolean
 }
@@ -52,7 +52,7 @@ export type Options = typeof Options.Type
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/InstructionDiscovery") {}
 
-export const layer = (options?: Options) =>
+const layer = (options?: Options) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {

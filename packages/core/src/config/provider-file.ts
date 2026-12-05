@@ -123,7 +123,7 @@ export const read = Effect.fn("ConfigProviderFile.read")(function* (
 })
 
 /** Patch leaf paths, so a redacted editor value never replaces an entire authored object. */
-export function patchText(file: File, edit: Edit) {
+function patchText(file: File, edit: Edit) {
   const formattingOptions = { tabSize: 2, insertSpaces: true }
   const set = (text: string, path: readonly string[], value: unknown) =>
     applyEdits(text, modify(text, [...path], value, { formattingOptions }))

@@ -51,7 +51,7 @@ export interface CreateInput {
 /**
  * A session attached to a meta agent, with its role.
  */
-export type AttachedSession = MetaAgent.AttachedSession
+type AttachedSession = MetaAgent.AttachedSession
 
 export interface CoordinationCapture {
   readonly agent?: Agent.ID

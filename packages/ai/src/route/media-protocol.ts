@@ -308,7 +308,7 @@ export const identity = (input: { readonly id: string; readonly name: string; re
 
 export type Identity = ReturnType<typeof identity>
 
-export type Output = Effect.Success<ReturnType<Identity["text"]>>
+type Output = Effect.Success<ReturnType<Identity["text"]>>
 
 /** Map a provider status string through the protocol's table; unknown values are an invalid provider document. */
 export const status = <Table extends Record<string, Status>>(

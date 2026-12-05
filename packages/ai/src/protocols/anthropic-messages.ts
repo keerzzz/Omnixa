@@ -36,7 +36,7 @@ import { ToolStream } from "./utils/tool-stream.js"
 const ADAPTER = "anthropic-messages"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 export const PATH = "/messages"
-export const DEFAULT_MAX_TOKENS = 32_000
+const DEFAULT_MAX_TOKENS = 32_000
 const MIN_THINKING_BUDGET = 1_024
 const DEFAULT_EFFORT = "high"
 
@@ -58,7 +58,7 @@ export type ThinkingInput = typeof Thinking.Encoded
 export type OptionsInput = ProviderOptions & typeof Options.Encoded
 export type ProviderOptionsInput = OptionsInput
 
-export const ContextManagement = Schema.Struct({
+const ContextManagement = Schema.Struct({
   edits: Schema.Array(
     Schema.Struct({
       type: Schema.Literal("compact_20260112"),
@@ -73,7 +73,7 @@ export const ContextManagement = Schema.Struct({
     }),
   ),
 })
-export type ContextManagement = typeof ContextManagement.Type
+type ContextManagement = typeof ContextManagement.Type
 
 // =============================================================================
 // Request Body Schema

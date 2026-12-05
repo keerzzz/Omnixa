@@ -14,17 +14,17 @@ export type ID = typeof ID.Type
 export const Info = PermissionSaved.Info
 export type Info = typeof Info.Type
 
-export const ListInput = Schema.Struct({
+const ListInput = Schema.Struct({
   projectID: Project.ID.pipe(Schema.optional),
 }).annotate({ identifier: "PermissionSaved.ListInput" })
-export type ListInput = typeof ListInput.Type
+type ListInput = typeof ListInput.Type
 
-export const AddInput = Schema.Struct({
+const AddInput = Schema.Struct({
   projectID: Project.ID,
   action: Schema.String,
   resources: Schema.Array(Schema.String),
 }).annotate({ identifier: "PermissionSaved.AddInput" })
-export type AddInput = typeof AddInput.Type
+type AddInput = typeof AddInput.Type
 
 export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<ReadonlyArray<Info>>

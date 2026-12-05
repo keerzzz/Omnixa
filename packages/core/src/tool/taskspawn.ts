@@ -9,7 +9,7 @@ import { SessionTask } from "../session/task.js"
 
 export const name = "task_spawn"
 
-export const description =
+const description =
   "Record a derived task from the current delegation: the task captures the originating message (spawnedFrom), optional DAG predecessors (dependsOn), and the owning agent. This milestone only records the task — it does not spawn an agent or run the content. To trigger execution later, attach a schedule via task_schedule or PATCH."
 
 export const Input = Schema.Struct({
@@ -30,7 +30,7 @@ export const Input = Schema.Struct({
   ),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   tasks: Schema.Array(SessionTask.Info),
 })
 

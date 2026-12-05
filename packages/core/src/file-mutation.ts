@@ -12,7 +12,7 @@ import type { FileAccess } from "./file-access.js"
 
 export type Target = Pick<FileAccess.Target, "absolute" | "resource">
 
-export interface WriteInput {
+interface WriteInput {
   readonly target: Target
   readonly content: string | Uint8Array
 }
@@ -30,11 +30,11 @@ export class StaleContentError extends Schema.TaggedError<StaleContentError>()("
   path: Schema.String,
 }) {}
 
-export interface ConditionalWriteInput extends WriteInput {
+interface ConditionalWriteInput extends WriteInput {
   readonly expected: Uint8Array
 }
 
-export interface WriteResult {
+interface WriteResult {
   readonly operation: "write"
   readonly target: string
   readonly resource: string
@@ -52,12 +52,12 @@ export interface RemoveResult {
   readonly existed: boolean
 }
 
-export interface AtomicWriteInput {
+interface AtomicWriteInput {
   readonly target: Target
   readonly content: string | Uint8Array
 }
 
-export interface AtomicWriteResult {
+interface AtomicWriteResult {
   readonly operation: "atomic_write"
   readonly target: string
   readonly resource: string

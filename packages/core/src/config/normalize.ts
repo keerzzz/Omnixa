@@ -28,7 +28,7 @@ import { ConfigMigrateV1 } from "../v1/config/migrate.js"
 import { PositiveInt } from "../schema.js"
 import { AgentProtocol } from "../agent/protocol.js"
 
-export interface Diagnostic {
+interface Diagnostic {
   readonly kind: "conflict" | "invalid" | "unsupported"
   readonly path: readonly string[]
   readonly message: string

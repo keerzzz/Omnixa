@@ -2,7 +2,7 @@ export * as ConfigProviderOptionsV1 from "./provider-options.js"
 
 type Options = Readonly<Record<string, unknown>>
 
-export interface ProviderResult {
+interface ProviderResult {
   readonly settings: Record<string, unknown>
   readonly headers?: Record<string, string>
   readonly body?: Record<string, unknown>

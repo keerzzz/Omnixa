@@ -12,8 +12,8 @@ import { AbsolutePath } from "./schema.js"
 import type { SessionErrors } from "./session/error.js"
 import type { Tool } from "./tool.js"
 
-export const Kind = Schema.Literals(["file", "directory"])
-export type Kind = typeof Kind.Type
+const Kind = Schema.Literals(["file", "directory"])
+type Kind = typeof Kind.Type
 
 export const ResolveInput = Schema.Struct({
   path: Schema.String,
@@ -39,7 +39,7 @@ export interface Target {
 
 export type Invocation = Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
 
-export interface ReadOptions {
+interface ReadOptions {
   /** A target already authorized by this invocation, used for filename recovery. */
   readonly siblingOf: Target
 }

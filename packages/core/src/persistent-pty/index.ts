@@ -366,7 +366,7 @@ const makeLayer = (options: Options = {}) =>
     }),
   )
 
-export const layer = makeLayer()
+const layer = makeLayer()
 export const configured = (options?: Options) =>
   makeGlobalNode({
     service: Service,

@@ -37,7 +37,7 @@ export type WatchInput =
   | { readonly path: string; readonly type: "entries"; readonly names: readonly string[] }
   | { readonly path: string; readonly type: "directory"; readonly ignore?: readonly string[] }
 
-export type Subscription = {
+type Subscription = {
   readonly unsubscribe: () => Promise<void>
   /** Backend name for logging, e.g. "node" or "fs-events". */
   readonly backend?: string
@@ -72,7 +72,7 @@ export type Options = typeof Options.Type
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Watcher") {}
 
-export interface TestInterface extends Interface {
+interface TestInterface extends Interface {
   /** Delivers one update to every active watch whose target covers `update.path`. */
   readonly emit: (update: Update) => Effect.Effect<void>
   /** Returns every subscribe call observed so far, in order. */
@@ -226,7 +226,7 @@ export const nativeLayer = Layer.succeed(
   }),
 )
 
-export const nativeNode = makeGlobalNode({ service: Native, layer: nativeLayer, deps: [] })
+const nativeNode = makeGlobalNode({ service: Native, layer: nativeLayer, deps: [] })
 
 export function configured(options?: Options) {
   return makeGlobalNode({ service: Service, layer: layer(options), deps: [nativeNode] })

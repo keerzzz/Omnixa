@@ -12,7 +12,7 @@ import type { CliAdapterValue, DelegationResult, SdkPermissionRequest } from "./
 import { DelegationParser } from "./delegation-parser.js"
 import { DelegationReceipt } from "../delegation/receipt.js"
 
-export interface ClaudeQuery
+interface ClaudeQuery
   extends AsyncIterable<{
     type: string
     result?: string

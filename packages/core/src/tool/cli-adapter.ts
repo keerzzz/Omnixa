@@ -12,7 +12,7 @@ import type { DelegationReceipt } from "../delegation/receipt"
 
 export type DelegationStatus = "success" | "partial" | "failed"
 
-export type DelegationReview =
+type DelegationReview =
   | {
       readonly status: "valid"
       readonly envelope: ReviewEnvelope

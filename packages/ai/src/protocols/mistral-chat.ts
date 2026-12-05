@@ -27,7 +27,7 @@ import { ToolStream } from "./utils/tool-stream.js"
 const ADAPTER = "mistral-chat"
 const DONE = "[DONE]" as const
 export const DEFAULT_BASE_URL = "https://api.mistral.ai/v1"
-export const PATH = "/chat/completions"
+const PATH = "/chat/completions"
 
 const MistralTextContent = Schema.Struct({
   type: Schema.Literal("text"),
@@ -112,7 +112,7 @@ const MistralOptions = Schema.Struct({
   promptCacheKey: Schema.optional(Schema.String),
 })
 
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {})
+type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | (string & {})
 
 export type ProviderOptionsInput = {
   readonly safePrompt?: boolean
@@ -384,7 +384,7 @@ const lowerTool = (tool: ToolDefinition): MistralTool => ({
   function: { name: tool.name, description: tool.description, parameters: tool.inputSchema, strict: false },
 })
 
-export const fromRequest = Effect.fn("MistralChat.fromRequest")(function* (request: LLMRequest) {
+const fromRequest = Effect.fn("MistralChat.fromRequest")(function* (request: LLMRequest) {
   const options = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(MistralOptions))(
     request.providerOptions ?? {},
   )
@@ -442,7 +442,7 @@ interface ActiveContent {
   readonly thinkingUnits?: MistralThinkingUnit[]
 }
 
-export interface ParserState {
+interface ParserState {
   readonly tools: ToolStream.State<ToolKey>
   readonly pendingTools: Partial<Record<ToolKey, PendingTool>>
   readonly toolIDs: ReadonlyMap<string, string>
@@ -769,7 +769,7 @@ export const protocol = Protocol.make({
 })
 
 export const framing = Framing.sseWithDone
-export const httpTransport = HttpTransport.sseJson.with<MistralBody>().with({ framing })
+const httpTransport = HttpTransport.sseJson.with<MistralBody>().with({ framing })
 
 export const route = Route.make({
   id: ADAPTER,

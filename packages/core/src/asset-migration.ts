@@ -8,12 +8,12 @@ import { Model } from "./model"
 import { FSUtil } from "@omnixa/util/fs-util"
 
 /** Project-local legacy source that can be parsed into an owned chat asset. */
-export interface LegacyFile {
+interface LegacyFile {
   readonly path: string
   readonly fallbackName: string
 }
 
-export interface LegacyEntry {
+interface LegacyEntry {
   readonly name: string
   readonly file: string
   readonly relativePath?: string

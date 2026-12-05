@@ -9,9 +9,9 @@ import { Flag } from "../flag/flag.js"
 import { PromptAssetPath } from "../prompt-asset/path.js"
 import { PromptAssetService } from "../prompt-asset-service.js"
 
-export const name = "propose_prompt_asset"
+const name = "propose_prompt_asset"
 
-export const description = `Propose a new prompt asset to be saved as a reusable template.
+const description = `Propose a new prompt asset to be saved as a reusable template.
 
 Call this tool after discussing the prompt requirements with the user. It validates the
 candidate, checks for conflicts in the current Project, and returns the target and proposal
@@ -28,7 +28,7 @@ export const Input = Schema.Struct({
   template: PromptAsset.Template,
 })
 
-export const Output = PromptAsset.Inspection
+const Output = PromptAsset.Inspection
 
 export const Plugin = {
   id: "omnixa.tool.propose_prompt_asset",

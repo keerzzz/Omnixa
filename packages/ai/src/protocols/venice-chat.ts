@@ -10,7 +10,7 @@ import { cacheControl } from "./utils/cache.js"
 // Public options and request body
 // ---------------------------------------------------------------------------
 
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | (string & {})
+type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | (string & {})
 
 const Parameters = Schema.Struct({
   enableWebSearch: Schema.optional(Schema.String),

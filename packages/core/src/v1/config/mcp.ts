@@ -3,7 +3,7 @@ export * as ConfigMCPV1 from "./mcp.js"
 import { Schema } from "effect"
 import { PositiveInt } from "../../schema.js"
 
-export const Local = Schema.Struct({
+const Local = Schema.Struct({
   type: Schema.Literal("local").annotate({ description: "Type of MCP server connection" }),
   command: Schema.mutable(Schema.Array(Schema.String)).annotate({
     description: "Command and arguments to run the MCP server",
@@ -21,9 +21,9 @@ export const Local = Schema.Struct({
     description: "Timeout in ms for MCP server requests. Defaults to 5000 (5 seconds) if not specified.",
   }),
 }).annotate({ identifier: "McpLocalConfig" })
-export type Local = Schema.Schema.Type<typeof Local>
+type Local = Schema.Schema.Type<typeof Local>
 
-export const OAuth = Schema.Struct({
+const OAuth = Schema.Struct({
   clientId: Schema.optional(Schema.String).annotate({
     description: "OAuth client ID. If not provided, dynamic client registration (RFC 7591) will be attempted.",
   }),
@@ -39,9 +39,9 @@ export const OAuth = Schema.Struct({
     description: "OAuth redirect URI (default: http://127.0.0.1:19876/mcp/oauth/callback).",
   }),
 }).annotate({ identifier: "McpOAuthConfig" })
-export type OAuth = Schema.Schema.Type<typeof OAuth>
+type OAuth = Schema.Schema.Type<typeof OAuth>
 
-export const Remote = Schema.Struct({
+const Remote = Schema.Struct({
   type: Schema.Literal("remote").annotate({ description: "Type of MCP server connection" }),
   url: Schema.String.annotate({ description: "URL of the remote MCP server" }),
   enabled: Schema.optional(Schema.Boolean).annotate({
@@ -57,7 +57,7 @@ export const Remote = Schema.Struct({
     description: "Timeout in ms for MCP server requests. Defaults to 5000 (5 seconds) if not specified.",
   }),
 }).annotate({ identifier: "McpRemoteConfig" })
-export type Remote = Schema.Schema.Type<typeof Remote>
+type Remote = Schema.Schema.Type<typeof Remote>
 
 export const Info = Schema.Union([Local, Remote]).annotate({ discriminator: "type" })
 export type Info = Schema.Schema.Type<typeof Info>

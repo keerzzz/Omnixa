@@ -29,10 +29,10 @@ export const Response = WebSearch.Response
 export type Response = WebSearch.Response
 
 export const ProviderKey = "websearch:provider"
-export const Selection = Schema.Union([ID, Schema.Literal("random"), Schema.Literal(false)])
-export type Selection = typeof Selection.Type
+const Selection = Schema.Union([ID, Schema.Literal("random"), Schema.Literal(false)])
+type Selection = typeof Selection.Type
 
-export interface ProviderImplementation extends Provider {
+interface ProviderImplementation extends Provider {
   readonly execute: (input: ProviderInput) => Effect.Effect<readonly Result[], unknown>
 }
 

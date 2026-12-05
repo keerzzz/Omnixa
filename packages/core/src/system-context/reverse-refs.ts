@@ -29,7 +29,7 @@ export class CodegraphError extends Schema.TaggedError<CodegraphError>()("Revers
   }
 }
 
-export interface CodegraphInterface {
+interface CodegraphInterface {
   readonly callers: (module: string) => Effect.Effect<readonly string[], CodegraphError>
 }
 

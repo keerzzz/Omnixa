@@ -9,7 +9,7 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 const DEFAULT_TTL = Duration.seconds(60)
 const CAPACITY = 10_000
 
-export const ConnectToken = PtyTicket.ConnectToken
+const ConnectToken = PtyTicket.ConnectToken
 
 export type Scope = {
   readonly ptyID: Pty.ID

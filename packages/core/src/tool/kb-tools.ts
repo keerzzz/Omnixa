@@ -19,12 +19,12 @@ import { recordAnswerRead } from "../session/answer-source"
  * (global scope) or <directory>/.omnixa/knowledge-base (project scope).
  */
 
-export const kbCreateName = "kb_create"
-export const kbSearchName = "kb_search"
-export const kbReadName = "kb_read"
-export const kbUpdateName = "kb_update"
-export const kbDeleteName = "kb_delete"
-export const kbListDanglingName = "kb_list_dangling"
+const kbCreateName = "kb_create"
+const kbSearchName = "kb_search"
+const kbReadName = "kb_read"
+const kbUpdateName = "kb_update"
+const kbDeleteName = "kb_delete"
+const kbListDanglingName = "kb_list_dangling"
 
 const NoteInput = Schema.Struct({
   title: KBNote.Title,

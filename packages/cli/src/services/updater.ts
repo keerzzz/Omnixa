@@ -13,9 +13,9 @@ import { errorMessage } from "../util/error"
 
 export const methods = ["curl", "npm", "pnpm", "bun", "yarn", "vp", "brew"] as const
 
-export type Method = (typeof methods)[number]
+type Method = (typeof methods)[number]
 export type RunResult = { readonly type: "available" | "installed"; readonly version: string }
-export type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
+type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
 
 export class UpgradeError extends Error {
   readonly title: string

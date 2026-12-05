@@ -52,7 +52,7 @@ export const Input = Schema.Struct({
   }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   sessionID: SessionSchema.ID,
   status: Schema.Literals(["completed", "running"]),
   output: Schema.String,

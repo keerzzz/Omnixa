@@ -309,7 +309,7 @@ const step = Effect.fnUntraced(function* (state: State, event: Event) {
   }
 })
 
-export const protocol = Protocol.make({
+const protocol = Protocol.make({
   id: ADAPTER,
   body: { schema: Body, from: fromRequest },
   stream: {

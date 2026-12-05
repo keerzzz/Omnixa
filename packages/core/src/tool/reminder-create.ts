@@ -7,7 +7,7 @@ import { DateTime, Effect, Schema } from "effect"
 import { Permission } from "../permission.js"
 import { ScheduleService } from "../session/schedule-service.js"
 
-export const name = "reminder_create"
+const name = "reminder_create"
 
 // Reject invalid/ambiguous timezones at the schema boundary — a typo'd zone
 // would silently arm the delivery at the wrong wall-clock time.
@@ -27,7 +27,7 @@ export const IanaTimezone = Schema.String.pipe(
   ),
 )
 
-export const description = `Create a reminder for the user. The reminder is persisted and delivered
+const description = `Create a reminder for the user. The reminder is persisted and delivered
 into the user's inbox when the absolute due time arrives (and caught up after an
 offline restart).
 
@@ -50,7 +50,7 @@ export const Input = Schema.Struct({
   timezone: IanaTimezone.annotate({ description: "User-confirmed IANA timezone" }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   content: Schema.String,

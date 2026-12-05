@@ -16,7 +16,7 @@ export class UnsupportedProductModeError extends Schema.TaggedError<UnsupportedP
   { httpApiStatus: 400 },
 ) {}
 
-export function parseCapabilities(header: string | undefined | null): Set<string> {
+function parseCapabilities(header: string | undefined | null): Set<string> {
   if (!header) return new Set()
   return new Set(
     header
@@ -44,7 +44,7 @@ export function isCustomModeEnabled(): boolean {
 export const CUSTOM_MODE_DISABLED_MESSAGE =
   "Custom mode is disabled on this server. Set OMNIXA_CUSTOM_MODE=true to enable it."
 
-export function isModeSupported(mode: string | undefined, header?: string | null): boolean {
+function isModeSupported(mode: string | undefined, header?: string | null): boolean {
   const resolved = mode ?? ProductMode.Default
   if (resolved === "custom") {
     return isCustomCapable(header)
@@ -118,7 +118,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export function extractSessionID(data: unknown): string | undefined {
+function extractSessionID(data: unknown): string | undefined {
   if (!isRecord(data)) return undefined
   if (typeof data.sessionID === "string") return data.sessionID
   if (typeof data.sessionId === "string") return data.sessionId
@@ -128,7 +128,7 @@ export function extractSessionID(data: unknown): string | undefined {
   return undefined
 }
 
-export function extractMode(data: unknown): string | undefined {
+function extractMode(data: unknown): string | undefined {
   if (!isRecord(data)) return undefined
   if (typeof data.mode === "string") return data.mode
   if (isRecord(data.info) && typeof data.info.mode === "string") return data.info.mode

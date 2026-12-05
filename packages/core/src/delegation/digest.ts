@@ -3,7 +3,7 @@ export * as DelegationDigest from "./digest"
 import { createHash } from "node:crypto"
 import type { ChangeKind } from "@omnixa/schema/delegation"
 
-export interface RevisionDigestInput {
+interface RevisionDigestInput {
   commitSha: string
   normalizedDiff: string
 }
@@ -17,7 +17,7 @@ export function calculateRevisionDigest(input: RevisionDigestInput): string {
   return `rev_${hash}`
 }
 
-export interface ClassifyChangeKindInput {
+interface ClassifyChangeKindInput {
   baseCommitSha: string
   targetCommitSha: string
   baseDiff: string

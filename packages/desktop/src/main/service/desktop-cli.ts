@@ -13,7 +13,7 @@ import { parseCliVersion } from "./cli-version"
 
 const execFileAsync = promisify(execFile)
 
-export interface Resolved {
+interface Resolved {
   readonly version: string
   readonly command: readonly string[]
   readonly binary?: string

@@ -9,9 +9,9 @@ import { Permission } from "../permission.js"
 import { ScheduleService } from "../session/schedule-service.js"
 import { IanaTimezone } from "./reminder-create.js"
 
-export const name = "reminder_update"
+const name = "reminder_update"
 
-export const description = `Update an existing pending reminder's content, absolute due time, or timezone.
+const description = `Update an existing pending reminder's content, absolute due time, or timezone.
 
 Call this tool ONLY after the user confirmed the new values. A terminal reminder
 (cancelled/completed/failed) cannot be updated — cancel + create a new one instead.
@@ -31,7 +31,7 @@ export const Input = Schema.Struct({
   timezone: Schema.optional(IanaTimezone),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   id: Schema.String,
   status: Schema.String,
   content: Schema.String,

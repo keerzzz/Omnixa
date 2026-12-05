@@ -9,9 +9,9 @@ import { Flag } from "../flag/flag.js"
 import { SkillAssetService } from "../skill-asset-service.js"
 import { SkillAssetPath } from "../skill-asset/path.js"
 
-export const name = "propose_skill_asset"
+const name = "propose_skill_asset"
 
-export const description = `Propose a new skill asset to be saved as a reusable skill.
+const description = `Propose a new skill asset to be saved as a reusable skill.
 
 Call this tool after discussing the skill requirements with the user. It validates the
 candidate name and content, checks for conflicts in the current Project, and returns
@@ -31,7 +31,7 @@ export const Input = Schema.Struct({
   content: Schema.String,
 })
 
-export const Output = SkillAsset.Inspection
+const Output = SkillAsset.Inspection
 
 export const Plugin = {
   id: "omnixa.tool.propose_skill_asset",

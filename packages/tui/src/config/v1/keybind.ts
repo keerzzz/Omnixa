@@ -25,20 +25,20 @@ const BindingObject = Schema.StructWithRest(
 )
 
 const BindingItem = Schema.Union([Schema.String, KeyStroke, BindingObject])
-export const BindingValueSchema = Schema.Union([
+const BindingValueSchema = Schema.Union([
   Schema.Literal(false),
   Schema.Literal("none"),
   BindingItem,
   Schema.Array(BindingItem),
 ])
-export type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
+type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
 
 type Definition = {
   default: BindingValueSchema
   description: string
 }
 
-export const LeaderDefault = "ctrl+x"
+const LeaderDefault = "ctrl+x"
 
 const keybind = (value: Definition["default"], description: string): Definition => ({ default: value, description })
 
@@ -419,7 +419,7 @@ const CommandDescriptions = Object.fromEntries(
   ]),
 ) as Record<string, string>
 
-export type Keybinds = { [K in KeybindName]: BindingValueSchema }
+type Keybinds = { [K in KeybindName]: BindingValueSchema }
 export type KeybindOverrides = Partial<Keybinds>
 export type BindingLookupView = {
   readonly bindings: readonly Binding<Renderable, KeyEvent>[]
@@ -451,7 +451,7 @@ export function parse(keybinds: KeybindOverrides): Keybinds {
   ) as Keybinds
 }
 
-export function unknownKeys(input: object) {
+function unknownKeys(input: object) {
   return Object.keys(input).filter((key) => !KeybindNames.has(key))
 }
 

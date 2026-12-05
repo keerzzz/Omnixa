@@ -9,9 +9,9 @@ import { CommandAssetService } from "../command-asset-service.js"
 import { CommandAssetPath } from "../command-asset/path.js"
 import { Flag } from "../flag/flag.js"
 
-export const name = "propose_command_asset"
+const name = "propose_command_asset"
 
-export const description = `Propose a new command asset to be saved as a reusable slash command.
+const description = `Propose a new command asset to be saved as a reusable slash command.
 
 Call this tool after discussing the command requirements with the user. It validates the
 candidate, checks for conflicts in the current Project, and returns the target and proposal
@@ -32,7 +32,7 @@ export const Input = Schema.Struct({
   source: CommandAsset.Source,
 })
 
-export const Output = CommandAsset.Inspection
+const Output = CommandAsset.Inspection
 
 export const Plugin = {
   id: "omnixa.tool.propose_command_asset",

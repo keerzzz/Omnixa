@@ -27,7 +27,7 @@ const stageFloor = 480
 const transitionDuration = 420
 const completionHold = 650
 
-export type Handle = {
+type Handle = {
   readonly begin: (from?: string) => boolean
   readonly loading: () => void
   readonly finish: () => Promise<undefined>

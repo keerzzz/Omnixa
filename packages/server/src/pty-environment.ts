@@ -9,7 +9,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/ServerPtyEnvironment") {}
 
-export const layer = Layer.succeed(
+const layer = Layer.succeed(
   Service,
   Service.of({
     get: () => Effect.succeed({}),

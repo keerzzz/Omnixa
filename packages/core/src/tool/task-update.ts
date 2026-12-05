@@ -10,7 +10,7 @@ import { SessionTask } from "../session/task.js"
 
 export const name = "task_update"
 
-export const description =
+const description =
   "Update a single task's content, priority, and/or status by id. Other tasks are untouched. Use this for incremental edits instead of rewriting the full list with taskwrite. Pass expectedRevision to reject stale writes."
 
 export const Input = Schema.Struct({

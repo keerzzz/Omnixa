@@ -240,7 +240,7 @@ export const transportFingerprint = (binding: McpServerBinding): Composition.Dig
       : { transport: binding.transport, url: binding.url },
   )
 
-export type ConnectError =
+type ConnectError =
   | InvalidConfigError
   | ProcessStartError
   | HandshakeTimeoutError
@@ -267,7 +267,7 @@ export type ConnectError =
   | McpDisabledError
   | HealthTransitionError
 
-export type CallToolError =
+type CallToolError =
   | UnknownToolError
   | NotConnectedError
   | ProtocolError

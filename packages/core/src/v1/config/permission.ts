@@ -18,8 +18,8 @@ export const Entries = <A, I>(value: Schema.Codec<A, I>) =>
     }),
   )
 
-export const Object = Entries(Action).annotate({ identifier: "PermissionObjectConfig" })
-export type Object = Schema.Schema.Type<typeof Object>
+const Object = Entries(Action).annotate({ identifier: "PermissionObjectConfig" })
+type Object = Schema.Schema.Type<typeof Object>
 
 export const Rule = Schema.Union([Action, Object]).annotate({ identifier: "PermissionRuleConfig" })
 export type Rule = Schema.Schema.Type<typeof Rule>

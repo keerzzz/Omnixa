@@ -6,8 +6,6 @@ import { SessionStore } from "../session/store"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { NotFoundError } from "../session/error"
 import { Bus } from "../bus"
-import { statics } from "../schema"
-import { Identifier } from "@omnixa/schema/identifier"
 
 // break-glass 租约时长（计划 §4.1）：每次 enable/renew 写入 60 秒，
 // 过期后读取即视为关闭并清理。
@@ -29,12 +27,6 @@ export const Event = {
     schema: { sessionID: SessionSchema.ID },
   }),
 }
-
-export const OverrideID = Schema.String.pipe(
-  Schema.brand("PermissionOverride.ID"),
-  statics((schema) => ({ create: () => schema.make("pov_" + Identifier.ascending()) })),
-)
-export type OverrideID = typeof OverrideID.Type
 
 export interface Interface {
   readonly get: (sessionID: SessionSchema.ID) => Effect.Effect<boolean, NotFoundError>

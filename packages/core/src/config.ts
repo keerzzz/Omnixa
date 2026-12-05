@@ -110,7 +110,7 @@ export type Options = typeof Options.Type
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Config") {}
 
-export interface TestInterface extends Interface {
+interface TestInterface extends Interface {
   /** Replaces the entries returned by subsequent entries() calls. */
   readonly setEntries: (entries: Entry[]) => Effect.Effect<void>
   /** Emits one filesystem update to every changes() subscriber. */
@@ -142,7 +142,7 @@ export const testLayer = (
     }),
   )
 
-export const layer = (options?: Options) =>
+const layer = (options?: Options) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {

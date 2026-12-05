@@ -9,7 +9,7 @@ function getHome(): string {
   return process.env.OMNIXA_TEST_HOME ?? os.homedir()
 }
 
-export interface BridgeEntry {
+interface BridgeEntry {
   readonly name: string
   readonly description: string
   readonly source: "claude-code" | "codex" | "cursor" | "zcode" | "kimi-code"

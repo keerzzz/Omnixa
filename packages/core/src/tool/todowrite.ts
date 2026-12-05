@@ -8,14 +8,14 @@ import { SessionTodo } from "../session/todo.js"
 
 export const name = "todowrite"
 
-export const description =
+const description =
   "Create and maintain a structured task list for the current coding session. Use it to track progress during multi-step work and keep todo statuses current."
 
 export const Input = Schema.Struct({
   todos: Schema.Array(SessionTodo.WriteItem).annotate({ description: "The updated todo list" }),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   todos: Schema.Array(SessionTodo.Info),
 })
 

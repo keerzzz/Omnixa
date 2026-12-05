@@ -8,9 +8,9 @@ import { KBLink } from "../kb/link.js"
 import { Permission } from "../permission.js"
 import { KBService } from "../session/kb-service.js"
 
-export const name = "propose_note"
+const name = "propose_note"
 
-export const description = `Propose a knowledge base note candidate for the user to review.
+const description = `Propose a knowledge base note candidate for the user to review.
 
 The candidate is NOT saved — it lands in a pending review state; the user
 confirms, edits, or rejects it before anything is written.
@@ -33,7 +33,7 @@ export const Input = Schema.Struct({
   format: Schema.optional(KBNote.NoteFormat),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   title: Schema.String,
   scope: KBNote.NoteScope,
   format: KBNote.NoteFormat,

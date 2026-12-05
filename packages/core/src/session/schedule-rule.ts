@@ -43,9 +43,9 @@ class ClaimConflict extends Schema.TaggedError<ClaimConflict>()("Schedule.ClaimC
 class ReminderCancelled extends Schema.TaggedError<ReminderCancelled>()("Schedule.ReminderCancelled", {}) {}
 class ToolCreate extends Schema.Class<ToolCreate>("Schedule.ToolCreate")({ id: Schedule.ID, digest: Schema.String }) {}
 
-export const defaultPolicy = new Schedule.ExecutionPolicy({ delivery: "queue", missed: "catch_up" })
+const defaultPolicy = new Schedule.ExecutionPolicy({ delivery: "queue", missed: "catch_up" })
 
-export const fromRow = (row: Row) =>
+const fromRow = (row: Row) =>
   new Schedule.Rule({
     id: row.id,
     sessionID: row.session_id,
@@ -97,12 +97,12 @@ const columns = (rule: Schedule.Rule) => ({
   time_updated: rule.updatedAt,
 })
 
-export const get = Effect.fn("ScheduleRule.get")(function* (db: ReadDatabase, id: Schedule.ID) {
+const get = Effect.fn("ScheduleRule.get")(function* (db: ReadDatabase, id: Schedule.ID) {
   const row = yield* db.select().from(ScheduleTable).where(eq(ScheduleTable.id, id)).get().pipe(Effect.orDie)
   return row ? fromRow(row) : undefined
 })
 
-export const occurrence = Effect.fn("ScheduleRule.occurrence")(function* (db: ReadDatabase, id: Schedule.OccurrenceID) {
+const occurrence = Effect.fn("ScheduleRule.occurrence")(function* (db: ReadDatabase, id: Schedule.OccurrenceID) {
   const row = yield* db
     .select({ data: ScheduleOccurrenceTable.data })
     .from(ScheduleOccurrenceTable)
@@ -112,7 +112,7 @@ export const occurrence = Effect.fn("ScheduleRule.occurrence")(function* (db: Re
   return row ? Schema.decodeUnknownSync(Schedule.Occurrence)(row.data) : undefined
 })
 
-export const storeOccurrence = Effect.fn("ScheduleRule.storeOccurrence")(function* (
+const storeOccurrence = Effect.fn("ScheduleRule.storeOccurrence")(function* (
   db: ReadDatabase,
   run: Schedule.Occurrence,
 ) {
@@ -144,14 +144,14 @@ export const storeOccurrence = Effect.fn("ScheduleRule.storeOccurrence")(functio
     .pipe(Effect.orDie)
 })
 
-export const projectCreated = Effect.fn("ScheduleRule.projectCreated")(function* (
+const projectCreated = Effect.fn("ScheduleRule.projectCreated")(function* (
   db: ReadDatabase,
   data: typeof Schedule.RuleCreated.Type.data,
 ) {
   yield* db.insert(ScheduleTable).values(columns(data.rule)).onConflictDoNothing().run().pipe(Effect.orDie)
 })
 
-export const projectChanged = Effect.fn("ScheduleRule.projectChanged")(function* (
+const projectChanged = Effect.fn("ScheduleRule.projectChanged")(function* (
   db: ReadDatabase,
   data: typeof Schedule.RuleChanged.Type.data,
   updatedAt: number,
@@ -177,7 +177,7 @@ export const projectChanged = Effect.fn("ScheduleRule.projectChanged")(function*
   yield* db.update(ScheduleTable).set(columns(updated)).where(eq(ScheduleTable.id, updated.id)).run().pipe(Effect.orDie)
 })
 
-export const projectClaimed = Effect.fn("ScheduleRule.projectClaimed")(function* (
+const projectClaimed = Effect.fn("ScheduleRule.projectClaimed")(function* (
   db: ReadDatabase,
   data: typeof Schedule.OccurrenceClaimed.Type.data,
 ) {
@@ -212,7 +212,7 @@ const terminal = (status: Schedule.OccurrenceStatus) =>
   status === "blocked" ||
   status === "skipped"
 
-export const projectOccurrenceChanged = Effect.fn("ScheduleRule.projectOccurrenceChanged")(function* (
+const projectOccurrenceChanged = Effect.fn("ScheduleRule.projectOccurrenceChanged")(function* (
   db: ReadDatabase,
   data: typeof Schedule.OccurrenceChanged.Type.data,
   updatedAt: number,

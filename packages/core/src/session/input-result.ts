@@ -34,7 +34,7 @@ export type Result = Evidence &
     | { readonly status: "interrupted" }
   )
 
-export type Membership = {
+type Membership = {
   readonly anchorInputID: SessionMessage.ID
   readonly inputs: ReadonlyArray<{
     readonly inputID: SessionMessage.ID

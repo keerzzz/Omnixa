@@ -94,13 +94,13 @@ export interface ProposeResult {
   readonly pathConflict: boolean
 }
 
-export interface ApplyInput {
+interface ApplyInput {
   candidate: SchemaCustomProfile.Candidate
   baseRevision: string | null
   overwrite: boolean
 }
 
-export interface DeleteInput {
+interface DeleteInput {
   relativePath: string
   baseRevision: string | null
 }
@@ -115,7 +115,7 @@ export type ApplyError =
   | ConcurrentModificationError
   | FSUtil.Error
 
-export type DeleteError =
+type DeleteError =
   | InvalidCandidateError
   | StaleRevisionError
   | WriteFailedError

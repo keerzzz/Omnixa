@@ -11,11 +11,11 @@ export const FileDiff = Schema.Struct({
 }).annotate({ identifier: "V2Snapshot.FileDiff" })
 export type FileDiff = typeof FileDiff.Type
 
-export const Patch = Schema.Struct({
+const Patch = Schema.Struct({
   hash: Schema.String,
   files: Schema.mutable(Schema.Array(Schema.String)),
 })
-export type Patch = typeof Patch.Type
+type Patch = typeof Patch.Type
 
 export interface Interface {
   readonly track: () => Effect.Effect<string | undefined>

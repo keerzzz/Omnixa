@@ -60,7 +60,7 @@ export const canonicalToolName = (serverName: string, toolName: string) => {
   return `mcp_${server}_${tool}_${Hash.sha256(`${serverName}\u0000${toolName}`).slice(0, HASH_LENGTH)}`
 }
 
-export type RegisterServerInput = {
+type RegisterServerInput = {
   readonly serverName: string
   readonly tools: Readonly<Record<string, Info>>
 }

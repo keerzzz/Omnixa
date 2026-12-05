@@ -77,7 +77,7 @@ export class TaskBinding extends Schema.Class<TaskBinding>("WorkflowRun.TaskBind
   source: Permission.ToolSource,
 }) {}
 
-export type Admission = {
+type Admission = {
   readonly run: WorkflowAsset.WorkflowRunInfo
   readonly snapshot?: Composition.SnapshotV2
   readonly taskBinding?: TaskBinding

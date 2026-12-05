@@ -12,7 +12,7 @@ const recordings = new WeakMap<CliRenderer, Timeline>()
  * module-side so the harness can use supported testing APIs without app
  * code carrying it around.
  */
-export interface Viewport {
+interface Viewport {
   readonly cols: number
   readonly rows: number
 }

@@ -25,13 +25,13 @@ const BindingObject = Schema.StructWithRest(
 )
 
 const BindingItem = Schema.Union([Schema.String, KeyStroke, BindingObject])
-export const BindingValueSchema = Schema.Union([
+const BindingValueSchema = Schema.Union([
   Schema.Literal(false),
   Schema.Literal("none"),
   BindingItem,
   Schema.Array(BindingItem),
 ]).annotate({ identifier: "TuiKeybind.BindingValue" })
-export type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
+type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
 
 type Definition = {
   default: BindingValueSchema
@@ -311,9 +311,10 @@ export const KeybindOverrides = Schema.Struct(
     ]),
   ),
 ).annotate({ description: "TUI keybinding overrides" })
-export const Descriptions = Object.fromEntries(
-  Object.entries(Definitions).map(([name, item]) => [name, item.description]),
-) as Record<KeybindName, string>
+
+function isKeybindName(key: string): key is KeybindName {
+  return KeybindNames.has(key)
+}
 
 export type Keybinds = { [K in KeybindName]: BindingValueSchema }
 export type KeybindOverrides = Partial<Keybinds>
@@ -353,7 +354,7 @@ export function unknownKeys(input: object) {
 
 export function bindingDefaults(): BindingDefaults<Renderable, KeyEvent> {
   return ({ command, binding }) => {
-    if (binding.desc !== undefined) return
-    return { desc: Descriptions[command as KeybindName] }
+    if (binding.desc !== undefined || !isKeybindName(command)) return undefined
+    return { desc: Definitions[command].description }
   }
 }

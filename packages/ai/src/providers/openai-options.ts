@@ -32,7 +32,7 @@ const openAIProviderOptions = (options: OpenAIOptionsInput | undefined): Provide
   return result
 }
 
-export const gpt5DefaultOptions = (modelID: string): ProviderOptions | undefined => {
+const gpt5DefaultOptions = (modelID: string): ProviderOptions | undefined => {
   const id = modelID.toLowerCase()
   if (!id.includes("gpt-5") || id.includes("gpt-5-chat") || id.includes("gpt-5-pro")) return undefined
   return openAIProviderOptions({
@@ -47,7 +47,7 @@ export const gpt5DefaultOptions = (modelID: string): ProviderOptions | undefined
   })
 }
 
-export const openAIDefaultOptions = (modelID: string): ProviderOptions | undefined =>
+const openAIDefaultOptions = (modelID: string): ProviderOptions | undefined =>
   mergeProviderOptions(openAIProviderOptions({ store: false }), gpt5DefaultOptions(modelID))
 
 export const withOpenAIOptions = <Options extends { readonly providerOptions?: ProviderOptions }>(

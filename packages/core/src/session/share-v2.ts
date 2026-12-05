@@ -32,7 +32,7 @@ import type { LayerNode } from "@omnixa/util/effect/layer-node"
  * - `result`: an exact saved Task result selected at the share Tool boundary
  */
 export const Scope = Schema.Literals(["text", "reference", "output", "full", "result"])
-export type ShareScope = typeof Scope.Type
+type ShareScope = typeof Scope.Type
 
 export const ResultSource = SessionCommunication.ResultSource
 export type ResultSource = SessionCommunication.ResultSource
@@ -69,7 +69,7 @@ type ShareBase = {
   readonly replyTo?: SessionCommunication.ID
 }
 
-export type ShareInput = ShareBase &
+type ShareInput = ShareBase &
   (
     | { readonly scope: Exclude<ShareScope, "text" | "result"> }
     | { readonly scope: "text"; readonly text: string }
@@ -123,7 +123,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/SessionShare") {}
 
 /** Exported for share-summary.ts to use without duplicating. */
-export function formatMessages(messages: ReadonlyArray<SessionMessage.Info>): string {
+function formatMessages(messages: ReadonlyArray<SessionMessage.Info>): string {
   return messages
     .flatMap((message) => {
       if (message.type === "user") return [`[User] ${message.text}`]

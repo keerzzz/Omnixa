@@ -58,7 +58,7 @@ export function create(options: Options) {
   return ServerFetch.make(serverOptions(options), { overrides: replacements(options) })
 }
 
-export function serverOptions(options: Options): ServerOptions {
+function serverOptions(options: Options): ServerOptions {
   return {
     app: options.app,
     password: options.password,
@@ -73,7 +73,7 @@ export function serverOptions(options: Options): ServerOptions {
 }
 
 /** The workerd replacement graph, applied after the standard server replacements. */
-export function replacements(options: Options): LayerNode.Replacements {
+function replacements(options: Options): LayerNode.Replacements {
   return [
     Database.node.replace(Database.configuredClient(sqliteLayer({ storage: options.storage }))),
     CrossSpawnSpawner.node.replace(EnvironmentUnavailable.layer),

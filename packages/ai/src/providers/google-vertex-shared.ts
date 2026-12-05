@@ -6,7 +6,7 @@ import { ProviderConfigurationError, ProviderID } from "../schema/index.js"
 const SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 const id = ProviderID.make("google-vertex")
 
-export const loadADCClient = async (project?: string) => {
+const loadADCClient = async (project?: string) => {
   const { GoogleAuth } = await import("google-auth-library")
   // google-auth-library 10.5.0 ignores CLOUDSDK_CONFIG during ADC file discovery.
   // Fix this in shipped AI code: a repository-level Bun dependency patch would not

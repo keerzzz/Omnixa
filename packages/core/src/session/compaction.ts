@@ -53,13 +53,13 @@ export type Editor = {
   configure: (settings: Partial<Settings>) => void
 }
 
-export type Trigger =
+type Trigger =
   /** `overflow`: the provider just rejected this context as too long. */
   | { readonly reason: "auto" | "overflow"; readonly context: SessionContext.Loaded }
   /** `inputID` is the `/compact` inbox item, whose message shows the outcome. */
   | { readonly reason: "manual"; readonly context: SessionContext.Loaded; readonly inputID: SessionMessage.ID }
 
-export type Outcome =
+type Outcome =
   /** Only `auto` skips: the context fits, or automatic compaction is off. */
   | { readonly status: "skipped" }
   | { readonly status: "completed" }
@@ -184,7 +184,7 @@ const NUDGE =
 /** Summaries written with the previous template carry this catch-all heading. */
 const LEGACY_HEADING = "## Additional Context"
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const agents = yield* Agent.Service

@@ -6,8 +6,6 @@ import { JsonObject, ProviderShared } from "./shared.js"
 import { cacheControl } from "./utils/cache.js"
 import { OpenResponsesOptions } from "./utils/open-responses-options.js"
 
-export type ReasoningEffort = OpenResponsesOptions.ReasoningEffort
-
 const Options = Schema.Struct({
   reasoningEffort: Schema.optional(OpenResponsesOptions.ReasoningEffort),
   enableThinking: Schema.optional(Schema.Boolean),

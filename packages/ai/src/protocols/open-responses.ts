@@ -53,7 +53,7 @@ const OpenResponsesInputVideo = Schema.Struct({
   video_url: Schema.String,
 })
 const MediaInput = Schema.Union([OpenResponsesInputImage, OpenResponsesInputFile])
-export type MediaInput = Schema.Schema.Type<typeof MediaInput>
+type MediaInput = Schema.Schema.Type<typeof MediaInput>
 const OpenResponsesInputContent = Schema.Union([OpenResponsesInputText, MediaInput])
 
 export const OpenResponsesOutputText = Schema.Struct({
@@ -64,7 +64,7 @@ export const OpenResponsesOutputText = Schema.Struct({
 export const MessagePhase = Schema.NullOr(Schema.Literals(["commentary", "final_answer"]))
 type MessagePhase = Schema.Schema.Type<typeof MessagePhase>
 
-export const MessageMetadata = Schema.Struct({
+const MessageMetadata = Schema.Struct({
   itemId: Schema.optional(Schema.String),
   status: Schema.optional(Schema.String),
   phase: Schema.optional(MessagePhase),
@@ -134,13 +134,13 @@ const OpenResponsesMCPCall = Schema.StructWithRest(
   [JsonObject],
 )
 
-export const HostedToolItem = Schema.Union([
+const HostedToolItem = Schema.Union([
   OpenResponsesWebSearchCall,
   OpenResponsesFileSearchCall,
   OpenResponsesCodeInterpreterCall,
   OpenResponsesMCPCall,
 ])
-export type HostedToolItem = Schema.Schema.Type<typeof HostedToolItem>
+type HostedToolItem = Schema.Schema.Type<typeof HostedToolItem>
 
 // `function_call_output.output` accepts either a plain string or an ordered
 // array of content items so tools can return images and files in addition to text.
@@ -164,20 +164,20 @@ export const CompactionItem = Schema.Struct({
 })
 
 // Kept out of the baseline `InputItem` union: only the OpenAI extension accepts it.
-export const ConfigurationUpdate = Schema.Struct({
+const ConfigurationUpdate = Schema.Struct({
   type: Schema.Literal("configuration_update"),
   reasoning: Schema.Struct({ effort: OpenResponsesOptions.ReasoningEffort }),
 })
-export type ConfigurationUpdate = Schema.Schema.Type<typeof ConfigurationUpdate>
+type ConfigurationUpdate = Schema.Schema.Type<typeof ConfigurationUpdate>
 
-export const HostedToolReplay = Schema.StructWithRest(
+const HostedToolReplay = Schema.StructWithRest(
   Schema.Struct({
     type: Schema.String,
     id: Schema.String,
   }),
   [JsonObject],
 )
-export type HostedToolReplayItem = Schema.Schema.Type<typeof HostedToolReplay>
+type HostedToolReplayItem = Schema.Schema.Type<typeof HostedToolReplay>
 
 export const InputItem = Schema.Union([
   CompactionItem,
@@ -234,13 +234,13 @@ export const Tool = Schema.Struct({
   strict: Schema.optional(Schema.Boolean),
 })
 
-export const HostedTool = Schema.StructWithRest(
+const HostedTool = Schema.StructWithRest(
   Schema.Struct({
     type: Schema.String,
   }),
   [JsonObject],
 )
-export type HostedTool = Schema.Schema.Type<typeof HostedTool>
+type HostedTool = Schema.Schema.Type<typeof HostedTool>
 
 export const ToolChoice = Schema.Union([
   Schema.Literals(["auto", "none", "required"]),
@@ -384,7 +384,7 @@ export const Event = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 )
 export type Event = Schema.Schema.Type<typeof Event>
-export type NormalizedEvent = Event & { readonly item?: OutputItem | null }
+type NormalizedEvent = Event & { readonly item?: OutputItem | null }
 
 const decodeEventValue = Schema.decodeUnknownEffect(Event)
 const decodeFrame = Schema.decodeUnknownEffect(ProviderShared.Json)
@@ -471,7 +471,7 @@ export const lowerTools = (tools: ReadonlyArray<ToolDefinition>, adapter: Provid
       tool.native !== undefined && adapter.nativeTool ? adapter.nativeTool(tool.native) : lowerTool(adapter.name, tool),
   )
 
-export const lowerToolChoice = (protocolName: string, toolChoice: NonNullable<LLMRequest["toolChoice"]>) =>
+const lowerToolChoice = (protocolName: string, toolChoice: NonNullable<LLMRequest["toolChoice"]>) =>
   ProviderShared.matchToolChoice(protocolName, toolChoice, {
     auto: () => "auto" as const,
     none: () => "none" as const,
@@ -803,7 +803,7 @@ export const lowerGeneration = (request: LLMRequest, options = OpenResponsesOpti
   }
 }
 
-export const resolveParallelToolCalls = (request: LLMRequest) => {
+const resolveParallelToolCalls = (request: LLMRequest) => {
   const configured = OpenResponsesOptions.resolve(request).parallelToolCalls
   if (configured !== undefined) return configured
   const disabled = request.toolChoice?.disableParallelToolUse
@@ -835,7 +835,7 @@ export const fromRequestWithAdapter = Effect.fn("OpenResponses.fromRequestWithAd
   }
 })
 
-export const fromRequest = (request: LLMRequest) => fromRequestWithAdapter(request, BASE_ADAPTER)
+const fromRequest = (request: LLMRequest) => fromRequestWithAdapter(request, BASE_ADAPTER)
 
 // =============================================================================
 // Stream Parsing
@@ -1020,7 +1020,7 @@ export const onReasoningDelta = (state: ParserState, event: Event, itemID: strin
 // Some compatible gateways emit a reasoning final without streaming any
 // deltas, mirroring `response.output_text.done`. Reconcile the complete text
 // as a single delta unless that summary index already streamed one.
-export const onReasoningDone = (state: ParserState, event: Event, itemID: string): StepResult => {
+const onReasoningDone = (state: ParserState, event: Event, itemID: string): StepResult => {
   const item = state.reasoningItems[itemID]
   if (!item || typeof event.text !== "string") return [state, NO_EVENTS]
   const index = event.summary_index ?? 0

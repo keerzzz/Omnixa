@@ -11,7 +11,7 @@ import { InstructionBlobTable, InstructionStateTable } from "./sql.js"
 
 type DatabaseService = Database.Interface["db"]
 
-export interface Observation extends Instructions.Admission {
+interface Observation extends Instructions.Admission {
   readonly sessionID: SessionSchema.ID
   readonly initial: boolean
   readonly previous: Instructions.Values

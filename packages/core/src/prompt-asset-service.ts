@@ -106,20 +106,20 @@ export interface ProposeResult {
   readonly pathConflict: boolean
 }
 
-export interface ApplyInput {
+interface ApplyInput {
   candidate: Candidate
   baseRevision: string | null
   overwrite: boolean
   target?: AssetPlacement.Target
 }
 
-export interface DeleteInput {
+interface DeleteInput {
   relativePath: string
   baseRevision: string | null
   target?: AssetPlacement.Target
 }
 
-export interface InspectInput {
+interface InspectInput {
   candidate: Candidate
   scope: AssetPlacement.Scope
 }

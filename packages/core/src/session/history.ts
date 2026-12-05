@@ -21,7 +21,7 @@ const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
  */
 export type Boundary = "latest" | "local" | SessionProviderContext.Provenance
 
-export type UpperBound = { readonly type: "before" | "through"; readonly seq: number }
+type UpperBound = { readonly type: "before" | "through"; readonly seq: number }
 
 const withinUpperBound = (upper: UpperBound | undefined) =>
   upper === undefined

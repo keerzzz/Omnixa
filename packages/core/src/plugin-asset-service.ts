@@ -84,13 +84,13 @@ export interface ProposeResult {
   readonly pathConflict: boolean
 }
 
-export interface ApplyInput {
+interface ApplyInput {
   readonly candidate: Candidate
   readonly baseRevision: string | null
   readonly overwrite: boolean
 }
 
-export interface DeleteInput {
+interface DeleteInput {
   readonly relativePath: string
   readonly baseRevision: string | null
 }
@@ -122,7 +122,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/PluginAssetService") {}
 
-export const locationLayer = Layer.effect(
+const locationLayer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service

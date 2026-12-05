@@ -104,7 +104,7 @@ export interface RecordInput {
   readonly sourceStepID?: string
 }
 
-export interface QueryInput {
+interface QueryInput {
   readonly projectID: Project.ID
   readonly factCategory?: FactCategory
 }

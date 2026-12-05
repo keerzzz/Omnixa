@@ -14,7 +14,7 @@ import { SimulationRenderer } from "./renderer"
 import { SimulationSemantics } from "./semantics"
 
 export type Action = SimulationProtocol.Frontend.Action
-export type Element = SimulationProtocol.Frontend.Element
+type Element = SimulationProtocol.Frontend.Element
 
 export interface Harness {
   readonly renderer: CliRenderer
@@ -95,7 +95,7 @@ export function createHarness(renderer: CliRenderer): Harness {
   }
 }
 
-export function elements(renderer: CliRenderer): Element[] {
+function elements(renderer: CliRenderer): Element[] {
   return all(renderer.root)
     .filter((renderable) => renderable.visible && !renderable.isDestroyed)
     .map((renderable) => {

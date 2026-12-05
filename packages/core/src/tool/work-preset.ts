@@ -10,9 +10,9 @@ import { SessionWorkSnapshot } from "../session/work-snapshot.js"
 import { WorkPresetRegistry } from "../session/work-preset.js"
 import { WorkPresetService } from "../work-preset-service.js"
 
-export const name = "work-preset"
+const name = "work-preset"
 
-export const description = `Load the guidance and clarifying questions for an official Work preset by id.
+const description = `Load the guidance and clarifying questions for an official Work preset by id.
 
 Call this tool at the start of a Work session to load the preset's guidance (injected as system guidance), the clarifying questions to ask the user, and the target artifact spec. The preset id comes from the official preset catalog shown in Work mode.
 
@@ -23,7 +23,7 @@ export const Input = Schema.Struct({
   presetID: Schema.String,
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   preset: WorkPreset.Preset,
 })
 

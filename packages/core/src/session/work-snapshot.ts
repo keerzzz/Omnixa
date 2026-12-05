@@ -42,7 +42,7 @@ export function coordinator(contract?: WorkContract.Snapshot) {
   return contract?.coordinator ?? "meta"
 }
 
-export interface PrepareInput {
+interface PrepareInput {
   readonly mode: ProductMode.ID
   readonly agent?: Agent.ID
   readonly presetCategoryId?: WorkPreset.Category
@@ -51,7 +51,7 @@ export interface PrepareInput {
   readonly linkedAssets?: ReadonlyArray<Composition.AssetRef>
 }
 
-export interface PreparedWorkAdoption {
+interface PreparedWorkAdoption {
   readonly presetCategoryId?: WorkPreset.Category
   readonly workContract?: WorkContract.Snapshot
   readonly frozenSnapshot?: WorkContract.FrozenSnapshot

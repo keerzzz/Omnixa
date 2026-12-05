@@ -33,7 +33,7 @@ const render = (skills: ReadonlyArray<Summary>) =>
         ]),
   ].join("\n")
 
-export type GuidanceOptions = {
+type GuidanceOptions = {
   readonly snapshot?: Composition.Snapshot
   /**
    * Which consumer's skills to advertise. Omitted means "unscoped" — correct for V1 and

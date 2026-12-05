@@ -23,8 +23,8 @@ const RAW_TTL_STEPS = 5
 export const Source = Schema.Literals(["user-correction", "reference-checker", "verifier"])
 export type Source = typeof Source.Type
 
-export const ExtractLayer = Schema.Union([Schema.Literal(1), Schema.Literal(2), Schema.Literal(3)])
-export type ExtractLayer = typeof ExtractLayer.Type
+const ExtractLayer = Schema.Union([Schema.Literal(1), Schema.Literal(2), Schema.Literal(3)])
+type ExtractLayer = typeof ExtractLayer.Type
 
 export class CorrectionEntry extends Schema.Class<CorrectionEntry>("CorrectionStore.CorrectionEntry")({
   key: Schema.String,

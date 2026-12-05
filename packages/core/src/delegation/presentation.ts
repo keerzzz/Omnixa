@@ -4,7 +4,7 @@ import type { DelegationFoldState } from "./fold"
 import { Delegation } from "@omnixa/schema/delegation"
 import { evaluateReviewBarrier, canComplete } from "./review"
 
-export const DEFAULT_SOFT_EXPIRY_DAYS = 7
+const DEFAULT_SOFT_EXPIRY_DAYS = 7
 
 export function softExpiryMs(value = process.env.OMNIXA_DELEGATION_SOFT_EXPIRY_DAYS) {
   const days = Number(value ?? DEFAULT_SOFT_EXPIRY_DAYS)

@@ -26,12 +26,12 @@ export interface CompareInput {
   readonly to: ID
 }
 
-export interface DiffInput extends CompareInput {
+interface DiffInput extends CompareInput {
   readonly context?: number
   readonly paths?: readonly RelativePath[]
 }
 
-export interface RestoreInput {
+interface RestoreInput {
   /** Paths are relative to the project root. */
   readonly files: ReadonlyMap<RelativePath, ID>
 }

@@ -15,8 +15,8 @@ import { Variant } from "./variant.js"
 import { KV } from "./kv.js"
 import snapshotText from "./models-dev/snapshot.txt" with { type: "text" }
 
-export const CatalogModelStatus = Schema.Literals(["alpha", "beta", "deprecated"])
-export type CatalogModelStatus = typeof CatalogModelStatus.Type
+const CatalogModelStatus = Schema.Literals(["alpha", "beta", "deprecated"])
+type CatalogModelStatus = typeof CatalogModelStatus.Type
 
 type Cost = {
   readonly input: Money.USDPerMillionTokens
@@ -333,7 +333,7 @@ export function bodyDigest(text: string) {
   return Hash.sha256(text)
 }
 
-export const layer = (options?: Options) =>
+const layer = (options?: Options) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {

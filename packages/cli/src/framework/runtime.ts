@@ -38,7 +38,7 @@ type ProvidedCommand = Command.Command<
   FileSystem.FileSystem | Global.Service | Npm.Service | Updater.Service | Config.Service | Scope.Scope
 >
 
-export type Handlers<Node extends Spec.Any> = keyof Node["commands"] extends never
+type Handlers<Node extends Spec.Any> = keyof Node["commands"] extends never
   ? Loader<Node>
   : { readonly $?: Loader<Node> } & { readonly [Key in keyof Node["commands"]]: Handlers<Node["commands"][Key]> }
 

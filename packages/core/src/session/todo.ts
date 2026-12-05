@@ -87,7 +87,7 @@ const fingerprint = (tasks: ReadonlyArray<{ readonly id: string; readonly revisi
 const maxRevision = (tasks: ReadonlyArray<{ readonly revision: number }>) =>
   tasks.reduce((max, task) => Math.max(max, task.revision), 0)
 
-export const layer = Layer.effect(
+const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const tasks = yield* SessionTask.Service

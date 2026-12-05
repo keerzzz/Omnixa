@@ -13,7 +13,7 @@ import { Skill } from "../skill.js"
 
 export const name = "list_assets"
 
-export const description = `List available chat mode assets (prompts, skills, MCP configs, commands, agents, workflows, plugins) in the current project.
+const description = `List available chat mode assets (prompts, skills, MCP configs, commands, agents, workflows, plugins) in the current project.
 
 Each asset entry includes its kind, name, and relative path in the .omnixa/ directory.
 The agent can then use "read" to view the full content of an asset by its relative path.
@@ -36,7 +36,7 @@ export const Input = Schema.Struct({
   kind: Schema.optional(Schema.String),
 })
 
-export const Output = Schema.Struct({
+const Output = Schema.Struct({
   assets: Schema.Array(
     Schema.Struct({
       kind: Schema.String,

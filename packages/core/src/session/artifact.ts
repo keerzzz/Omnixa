@@ -82,11 +82,11 @@ export class ReviewTransitionError extends Schema.TaggedError<ReviewTransitionEr
   }
 }
 
-export type ApplyInput = WorkArtifactSchema.ApplyInput & {
+type ApplyInput = WorkArtifactSchema.ApplyInput & {
   readonly sessionID: SessionSchema.ID
 }
 
-export interface ApplyResult {
+interface ApplyResult {
   readonly artifact: ArtifactRecord
   readonly existed: boolean
 }
@@ -97,7 +97,7 @@ export interface ArtifactSnapshot {
   readonly revision: WorkflowAsset.Revision
 }
 
-export type ApplyError =
+type ApplyError =
   | PathValidationError
   | ConflictError
   | CandidateError
@@ -107,7 +107,7 @@ export type ApplyError =
   | Environment.WrongKind
   | Environment.NotFound
 
-export type ReviewError = CandidateError | ReviewTransitionError
+type ReviewError = CandidateError | ReviewTransitionError
 
 export interface Interface {
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, ApplyError>
