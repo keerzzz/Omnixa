@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { $ } from "bun"
+import { Schema } from "effect"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -156,6 +157,16 @@ describe("release intent", () => {
       Release.route("workflow_dispatch", new Release.Event({}), "publish", "owner/repo", "refs/heads/main", source)
         .mode,
     ).toBe("desktop-draft")
+    expect(
+      Release.route(
+        "workflow_dispatch",
+        new Release.Event({ inputs: { release_mode: "prepare", bump: "major" } }),
+        "publish",
+        "owner/repo",
+        "refs/heads/main",
+        source,
+      ),
+    ).toEqual(new Release.Plan({ mode: "prepare", sha: source, version: "", reason: "manual" }))
     expect(
       Release.route(
         "workflow_dispatch",
@@ -428,6 +439,56 @@ describe("automatic planning", () => {
     expect(plan.reason).toContain("2.0.26")
     expect(plan.reason).toContain("0.0.8")
   })
+
+  test("manual prepare resolves major, minor, or explicit version bumps from aligned main", async () => {
+    const repo = await repository()
+    const client = github((url) => {
+      if (url.pathname.endsWith("/latest"))
+        return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: repo.base }))
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.2"))
+        return Response.json({ object: { type: "commit", sha: repo.base } })
+      return new Response(null, { status: 404 })
+    })
+    const major = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: repo.base, version: "", reason: "manual" }),
+      "publish",
+      "release-app[bot]",
+      "major",
+    )
+    expect(major).toEqual(
+      new Release.Plan({ mode: "prepare", sha: repo.base, version: "1.0.0", reason: "manual version PR" }),
+    )
+    const minor = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: repo.base, version: "", reason: "manual" }),
+      "publish",
+      "release-app[bot]",
+      "minor",
+    )
+    expect(minor.version).toBe("0.1.0")
+    const explicit = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: repo.base, version: "2.0.0", reason: "manual" }),
+      "publish",
+      "release-app[bot]",
+      "patch",
+    )
+    expect(explicit.version).toBe("2.0.0")
+    await expect(
+      Release.automatic(
+        repo.root,
+        client,
+        new Release.Plan({ mode: "prepare", sha: repo.base, version: "0.0.2", reason: "manual" }),
+        "publish",
+        "release-app[bot]",
+        "patch",
+      ),
+    ).rejects.toThrow("greater")
+  })
 })
 
 describe("GitHub release lifecycle", () => {
@@ -463,16 +524,40 @@ describe("GitHub release lifecycle", () => {
     }
   })
 
-  test("notes repair validates the body and source, reads it back and is idempotent", async () => {
-    const state = { value: release({ body: null }), writes: 0 }
+  test("notes repair and draft publication preserve draft tag_name across GitHub PATCH calls", async () => {
+    const state = { value: release({ body: null }), writes: 0, published: false }
     const client = github(async (url, request) => {
-      if (url.pathname.includes("/git/ref/")) return new Response(null, { status: 404 })
+      if (url.pathname.includes("/git/ref/"))
+        return state.published
+          ? Response.json({ object: { type: "commit", sha: source } })
+          : new Response(null, { status: 404 })
+      if (url.pathname.endsWith("/latest"))
+        return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: other }))
       if (request.method === "GET") return Response.json([state.value])
       expect(request.method).toBe("PATCH")
       expect(url.pathname).toBe("/repos/owner/repo/releases/1")
-      expect(await request.json()).toEqual({ body: notes })
+      const payload = Release.json(
+        Schema.Struct({
+          tag_name: Schema.optional(Schema.String),
+          target_commitish: Schema.optional(Schema.String),
+          draft: Schema.optional(Schema.Boolean),
+          body: Schema.optional(Schema.String),
+        }),
+        await request.text(),
+        "release patch",
+      )
+      // GitHub's Update Release API clears a draft's tag_name to "" when tag_name is omitted.
+      const nextTag = payload.tag_name ?? (state.value.draft ? "" : state.value.tag_name)
+      const nextDraft = payload.draft ?? state.value.draft
+      const nextBody = payload.body ? payload.body.replaceAll("\n", "\r\n") : state.value.body
       state.writes++
-      state.value = release({ body: notes.replaceAll("\n", "\r\n") })
+      state.published = !nextDraft
+      state.value = release({
+        tag_name: nextTag,
+        target_commitish: payload.target_commitish ?? state.value.target_commitish,
+        draft: nextDraft,
+        body: nextBody,
+      })
       return Response.json(state.value)
     })
     await expect(client.setNotes("0.0.3", source, copied)).rejects.toThrow("bilingual")
@@ -480,6 +565,10 @@ describe("GitHub release lifecycle", () => {
     await client.setNotes("0.0.3", source, notes)
     await client.setNotes("0.0.3", source, notes)
     expect(state.writes).toBe(1)
+    expect(state.value.tag_name).toBe("v0.0.3")
+    const published = await client.publish("0.0.3", source)
+    expect(published.draft).toBe(false)
+    expect(published.tag_name).toBe("v0.0.3")
   })
 
   test("a successful PATCH without persisted notes is not a successful repair", async () => {
