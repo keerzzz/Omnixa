@@ -8,9 +8,8 @@ export * as ProductModeAgentPolicy from "./product-mode-agent-policy"
  * - `shell`/`command` prompts are denied in `chat` and `work` modes.
  */
 
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import { PermissionTier } from "@omnixa/schema/permission-tier"
-import { ProductMode } from "@omnixa/schema/product-mode"
 
 export class AgentNotAllowedError extends Schema.TaggedError<AgentNotAllowedError>()("AgentNotAllowedError", {
   mode: Schema.String,
@@ -36,35 +35,6 @@ export const CHAT_ORCHESTRATOR = "chat-orchestrator"
 export const WORK_ORCHESTRATOR = "work-orchestrator"
 export const ASSISTANT_ORCHESTRATOR = "assistant-orchestrator"
 
-/**
- * 2026-08-11 决策（元智能体调度架构讨论总结 §3.4）: chat/work 的默认 agent 是
- * meta（chat/work orchestrator 保留为 meta 的 task 委派目标）；assistant 模式
- * 默认 assistant-orchestrator —— 个人事项的 fail-closed 执行者（计划 §3.3：
- * 提醒/记忆/知识库/笔记经 assistant 会话直接执行，不做宽权限继承）。
- */
-export function resolvePrimaryAgent(mode: string, agent?: string) {
-  if (agent) return agent
-  if (mode === "assistant") return ASSISTANT_ORCHESTRATOR
-  return META
-}
-
-/**
- * Resolve + check + fail on failure in one step. Returns the resolved agent
- * on success; fails with a typed error on any policy violation.
- * Use this at every session/turn entry-point instead of repeating the pattern.
- */
-export const enforcePrimary = (mode: string, agent?: string) =>
-  Effect.gen(function* () {
-    const resolved = resolvePrimaryAgent(mode, agent)
-    const verdict = checkPrimaryAgent(mode, resolved)
-    if (!verdict.allowed) return yield* verdict.error
-    return resolved
-  })
-
-export type PolicyVerdict =
-  | { readonly allowed: true }
-  | { readonly allowed: false; readonly error: AgentNotAllowedError | CommandDeniedError }
-
 export type PrimaryPolicyVerdict =
   | { readonly allowed: true }
   | { readonly allowed: false; readonly error: AgentNotAllowedError }
@@ -80,17 +50,6 @@ export type CommandPolicyVerdict =
  * chat/work: meta is the default primary; the mode orchestrator remains a valid
  * primary choice (and a task delegation target for meta).
  */
-/**
- * The modes where `agent` is a valid root/primary agent — the constructive inverse
- * of {@link checkPrimaryAgent}, iterated over the canonical mode list rather than a
- * second table, so the two can never drift. Chat/work/assistant therefore answer
- * [mode] for their own orchestrator and ["chat","work","assistant"] for meta,
- * coding answers ["coding"], and custom answers only for meta.
- */
-export function primaryModes(agent: string): ReadonlyArray<ProductMode.ID> {
-  return ProductMode.ID.literals.filter((mode) => checkPrimaryAgent(mode, agent).allowed)
-}
-
 export function checkPrimaryAgent(mode: string, agent?: string): PrimaryPolicyVerdict {
   if (mode === "chat") {
     if (agent !== META && agent !== CHAT_ORCHESTRATOR) {

@@ -402,59 +402,6 @@ export const negotiateCapabilities = (connection: CodexAppServerConnection): Eff
     }
   })
 
-const negotiationCache = new Map<string, Effect.Effect<CodexAppServerNegotiation, Error>>()
-
-const negotiateFor = (cwd: string) => {
-  const cached = negotiationCache.get(cwd)
-  if (cached) return cached
-  const effect = Effect.scoped(
-    Effect.gen(function* () {
-      const connection = yield* makeCodexAppServerProcessConnection({ cwd })
-      return yield* negotiateCapabilities(connection)
-    }),
-  ).pipe(Effect.cached, Effect.flatten)
-  negotiationCache.set(cwd, effect)
-  return effect
-}
-
-export function makeNegotiatedCodexAdapter(input: {
-  readonly appServer: CliAdapterValue<Error>
-  readonly fallbackSdk: CliAdapterValue<Error>
-  readonly fallbackJsonl: CliAdapterValue<Error>
-}): CliAdapterValue<Error> {
-  const resolve = (request: Parameters<NonNullable<CliAdapterValue<Error>["execute"]>>[0]) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const negotiation = yield* negotiateFor(request.cwd)
-        return negotiation.supported
-          ? input.appServer
-          : negotiation.resolveAdapter({ fallbackSdk: input.fallbackSdk, fallbackJsonl: input.fallbackJsonl })
-      }).pipe(Effect.orElseSucceed(() => input.fallbackSdk ?? input.fallbackJsonl)),
-    )
-  return {
-    ...input.appServer,
-    name: "codex",
-    detect: () => Effect.sync(() => which("codex") !== null),
-    execute: (request) =>
-      resolve(request).pipe(
-        Effect.flatMap((selected) => {
-          if (!selected.execute) return Effect.fail(new Error(`CLI adapter ${selected.name} has no execute method`))
-          return selected.execute(request)
-        }),
-        Effect.catch((error) =>
-          Effect.succeed({
-            status: "failed" as const,
-            summary: error instanceof Error ? error.message : String(error),
-            sessionId: request.resumeId ?? "",
-            errorCode: "app_server_negotiation_error",
-            recoveryRequired: true,
-          }),
-        ),
-      ),
-    cancel: (cwd, sessionId) => (input.appServer.cancel ? input.appServer.cancel(cwd, sessionId) : Effect.void),
-  }
-}
-
 interface ActiveTurnRecord {
   readonly conn: CodexAppServerConnection
   readonly threadId: string
