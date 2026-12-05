@@ -533,5 +533,3 @@ export function createProviderConnectionController(options: {
     },
   }
 }
-
-export type ProviderConnectionController = ReturnType<typeof createProviderConnectionController>
