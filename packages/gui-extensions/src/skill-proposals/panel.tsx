@@ -3,7 +3,9 @@ import type { AssetPlacement } from "@omnixa/schema/asset-placement"
 import type { MCPAsset } from "@omnixa/schema/mcp-asset"
 import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { ToolDisplay } from "@omnixa/session-ui/message-part"
+import { Badge } from "@omnixa/ui/badge"
 import { Button } from "@omnixa/ui/button"
+import { Icon } from "@omnixa/ui/icon"
 import { showToast } from "@omnixa/ui/toast"
 import { errorMessage } from "@omnixa/util/error"
 // Effect's value matcher collides with Solid's JSX Match.
@@ -89,17 +91,18 @@ function ProposalList(props: Props & { owner: Scope }) {
     { equals: (previous, next) => previous?.key === next?.key && previous?.stamp === next?.stamp },
   )
 
-  const select = async (key: string) => {
+  const select = (key: string) => {
     setSelectedKey(key)
     const candidate = props.candidateKey
 
     if (!candidate) return
+
     const target = contentTarget(props)
     const kind = props.kind ?? "skill"
     const stored = ctx.stores.responses(props.session)
 
     try {
-      await stored.update((draft) => {
+      stored.update((draft) => {
         const binding = draft.targets[kind]
 
         if (
@@ -108,10 +111,12 @@ function ProposalList(props: Props & { owner: Scope }) {
           binding.sessionID !== target.id
         )
           return
+
         binding.candidateKey = key
       })
     } catch (error) {
       if (ctx.signal.aborted || !sameScope(props.owner, ownerScope(props.session, contentTarget(props)))) return
+
       showToast({
         variant: "error",
         title: ctx.t("response.openError"),
@@ -120,29 +125,68 @@ function ProposalList(props: Props & { owner: Scope }) {
     }
   }
 
+  const iconName = () => {
+    const kind = props.kind ?? "skill"
+
+    if (kind === "command") return "console"
+
+    if (kind === "prompt") return "prompt"
+
+    if (kind === "agent") return "brain"
+
+    if (kind === "mcp") return "mcp"
+
+    if (kind === "plugin") return "cube"
+
+    if (kind === "workflow") return "branch"
+
+    return "post-skill"
+  }
+
   return (
     <section data-component={`${props.kind ?? "skill"}-proposals-panel`}>
-      <h2>{text("panel.title")}</h2>
-      <p>{text("panel.description")}</p>
+      <header data-slot="proposal-header">
+        <div data-slot="proposal-title-row">
+          <div data-slot="proposal-title-copy">
+            <Icon name={iconName()} size="small" />
+            <h2>{text("panel.title")}</h2>
+          </div>
+          <Badge>{entries().length}</Badge>
+        </div>
+        <p data-slot="proposal-description">{text("panel.description")}</p>
+      </header>
       <Show
         when={entries().length > 0}
-        fallback={<p role="status">{props.candidateKey ? ctx.t("response.candidateMissing") : text("panel.empty")}</p>}
+        fallback={
+          <div data-slot="proposal-empty-card">
+            <Icon name={iconName()} size="normal" />
+            <p role="status">{props.candidateKey ? ctx.t("response.candidateMissing") : text("panel.empty")}</p>
+          </div>
+        }
       >
-        <nav aria-label={text("panel.candidates")}>
+        <nav data-slot="proposal-candidates" aria-label={text("panel.candidates")}>
           <For each={entries()}>
             {(entry) => (
               <Button
                 size="small"
                 variant="outline"
                 aria-pressed={selected()?.key === entry.key}
-                onClick={() => void select(entry.key)}
+                onClick={() => select(entry.key)}
               >
                 {entry.name}
               </Button>
             )}
           </For>
         </nav>
-        <Show when={selected()} keyed fallback={<p role="status">{ctx.t("response.candidateMissing")}</p>}>
+        <Show
+          when={selected()}
+          keyed
+          fallback={
+            <div data-slot="proposal-empty-card">
+              <p role="status">{ctx.t("response.candidateMissing")}</p>
+            </div>
+          }
+        >
           {(entry) => <ProposalDetail {...props} entry={entry} />}
         </Show>
       </Show>
@@ -737,50 +781,58 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
 
   return (
     <div data-component="skill-candidate">
-      <dl>
-        <dt>{text("candidate.name")}</dt>
-        <dd>{props.proposal.candidate.name}</dd>
-        <dt>{text("candidate.description")}</dt>
-        <dd>{props.proposal.candidate.description}</dd>
-        <Show when={"invocation" in props.proposal.candidate ? props.proposal.candidate : undefined}>
-          {(candidate) => (
-            <>
-              <dt>{ctx.t("commands.candidate.invocation")}</dt>
-              <dd>{candidate().invocation}</dd>
-              <Show when={candidate().args !== undefined}>
-                <dt>{ctx.t("commands.candidate.args")}</dt>
-                <dd>{candidate().args}</dd>
-              </Show>
-            </>
-          )}
-        </Show>
-        <dt>{text("candidate.target")}</dt>
-        <dd>
-          <code>{props.proposal.candidate.relativePath}</code>
-        </dd>
-        <dt>{target() ? ctx.t("target.root") : text("candidate.location")}</dt>
-        <dd>
-          <code>{target()?.root ?? contentTarget(props).location?.directory}</code>
-        </dd>
-        <dt>{text("candidate.targetState")}</dt>
-        <dd>
-          {target()
-            ? ctx.t(props.proposal.facts.exists ? "target.existing" : "target.new")
-            : text(props.proposal.facts.exists ? "candidate.existing" : "candidate.new")}
-        </dd>
-      </dl>
+      <div data-slot="proposal-meta-card">
+        <dl>
+          <dt>{text("candidate.name")}</dt>
+          <dd>{props.proposal.candidate.name}</dd>
+          <dt>{text("candidate.description")}</dt>
+          <dd>{props.proposal.candidate.description}</dd>
+          <Show when={"invocation" in props.proposal.candidate ? props.proposal.candidate : undefined}>
+            {(candidate) => (
+              <>
+                <dt>{ctx.t("commands.candidate.invocation")}</dt>
+                <dd>{candidate().invocation}</dd>
+                <Show when={candidate().args !== undefined}>
+                  <dt>{ctx.t("commands.candidate.args")}</dt>
+                  <dd>{candidate().args}</dd>
+                </Show>
+              </>
+            )}
+          </Show>
+          <dt>{text("candidate.target")}</dt>
+          <dd>
+            <code>{props.proposal.candidate.relativePath}</code>
+          </dd>
+          <dt>{target() ? ctx.t("target.root") : text("candidate.location")}</dt>
+          <dd>
+            <code>{target()?.root ?? contentTarget(props).location?.directory}</code>
+          </dd>
+          <dt>{text("candidate.targetState")}</dt>
+          <dd>
+            <Badge>
+              {target()
+                ? ctx.t(props.proposal.facts.exists ? "target.existing" : "target.new")
+                : text(props.proposal.facts.exists ? "candidate.existing" : "candidate.new")}
+            </Badge>
+          </dd>
+        </dl>
+      </div>
       <Show when={props.proposal.facts.nameConflict}>
-        <p role="status">{text("error.nameConflict")}</p>
+        <p data-slot="proposal-alert" data-tone="error" role="status">
+          {text("error.nameConflict")}
+        </p>
       </Show>
       <Show when={props.proposal.facts.pathConflict}>
-        <p>{text("candidate.pathConflict")}</p>
+        <p data-slot="proposal-alert" data-tone="warning">
+          {text("candidate.pathConflict")}
+        </p>
       </Show>
       <Show when={"config" in props.proposal.candidate ? props.proposal.candidate : undefined}>
         {(candidate) => (
-          <>
+          <div data-slot="proposal-preview-card">
             <h3>{ctx.t("agents.candidate.config")}</h3>
             <pre>{candidate().config}</pre>
-          </>
+          </div>
         )}
       </Show>
       <Show when={"warnings" in props.proposal.facts ? props.proposal.facts.warnings : undefined}>
@@ -788,16 +840,20 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       </Show>
       <Show when={"configJson" in props.proposal.candidate ? props.proposal.candidate : undefined}>
         {(candidate) => (
-          <>
+          <div data-slot="proposal-preview-card">
             <McpConfiguration value={candidate()} />
-            <p>{ctx.t("mcps.candidate.environmentNotice")}</p>
-          </>
+            <p data-slot="proposal-description">{ctx.t("mcps.candidate.environmentNotice")}</p>
+          </div>
         )}
       </Show>
-      <h3>{text("candidate.content")}</h3>
-      <pre>{bodyOf(props.proposal.candidate)}</pre>
+      <div data-slot="proposal-preview-card">
+        <h3>{text("candidate.content")}</h3>
+        <pre>{bodyOf(props.proposal.candidate)}</pre>
+      </div>
       <Show when={!enabled()}>
-        <p role="status">{text("panel.unavailable")}</p>
+        <p data-slot="proposal-alert" data-tone="muted" role="status">
+          {text("panel.unavailable")}
+        </p>
       </Show>
       <Switch>
         <Match when={state().type === "idle"}>

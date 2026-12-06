@@ -19,6 +19,7 @@ export async function openSidePanel(page: Page, title: string) {
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
 
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
+
   // Review's visible and accessible title includes its current change count.
   const tab =
     title === "Review"
@@ -74,13 +75,20 @@ export async function attachSession(page: Page, input: { server: string; session
   ).toBeVisible()
 }
 
-export async function openAdvanced(page: Page) {
+export async function openCollaborationSection(
+  page: Page,
+  section: "Dispatch" | "Automation" | "Communications" | "Assets",
+) {
   await openSidePanel(page, "Task delegation")
 
-  const advanced = page.getByRole("region", { name: "Advanced management", exact: true })
+  const tab = page.getByRole("tablist", { name: "Delegation sections", exact: true }).getByRole("tab", {
+    name: section,
+    exact: true,
+  })
 
-  if (await advanced.count()) {
-    await expect(advanced).toBeVisible()
+  if (await tab.count()) {
+    await tab.click()
+    await expect(tab).toHaveAttribute("aria-selected", "true")
 
     return
   }
@@ -89,9 +97,15 @@ export async function openAdvanced(page: Page) {
 
   if (await back.count()) await back.click()
 
-  await page
-    .getByRole("region", { name: "Task delegation", exact: true })
-    .getByRole("button", { name: "Advanced management", exact: true })
-    .click()
+  await expect(tab).toBeVisible()
+  await tab.click()
+  await expect(tab).toHaveAttribute("aria-selected", "true")
+}
+
+export async function openAdvanced(page: Page) {
+  await openCollaborationSection(page, "Assets")
+
+  const advanced = page.getByRole("region", { name: "Advanced management", exact: true })
+
   await expect(advanced).toBeVisible()
 }

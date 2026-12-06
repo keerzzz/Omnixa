@@ -15,10 +15,12 @@ import {
   type SessionScreen,
   type SessionTargetRef,
 } from "../sdk"
-import { MetaCoordination } from "./meta-coordination"
+import type { DispatchInput } from "./meta-coordination"
+import { CollaborationSections } from "./collaboration-sections"
 import { MetaSchedule } from "./meta-schedule"
 import { MetaGoals } from "./meta-goals"
 import { MetaCommunication } from "./meta-communication"
+import { resolveCollaborationSection, type CollaborationSection } from "./panel-drafts"
 import type SessionManagement from "./index"
 
 type Props = {
@@ -27,6 +29,8 @@ type Props = {
   active: boolean
   pendingAgent?: (serverID: string, sessionID: string) => string | undefined
   onBack?: () => void
+  onSelectSection?: (section: CollaborationSection) => void
+  onOpenDispatch?: (input: DispatchInput) => void
   openSource: (input: { sessionID: string; source: SessionControllerSource; server?: ServerRef }) => void
   openSession: (input: {
     source: MountedSession
@@ -194,7 +198,23 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
       label: value === undefined ? ctx.t("session.meta.category.all") : ctx.t(`session.meta.category.${value}`),
     }))
 
-  async function load() {
+  const section = () => resolveCollaborationSection(ctx.stores.collaboration(props.session).value)
+  const inAssets = () => section() === "assets"
+
+  const selectSection = (next: CollaborationSection) => {
+    if (props.onSelectSection) {
+      props.onSelectSection(next)
+
+      return
+    }
+
+    ctx.stores.collaboration(props.session).update((draft) => {
+      draft.section = next
+      draft.view = undefined
+    })
+  }
+
+  async function load(includeAssets = inAssets()) {
     if (ctx.signal.aborted || !lifecycle.active || !props.active || !props.target.server.connected || !stored.value)
       return
     const value = owner()
@@ -209,7 +229,8 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
       }
 
       data().session.meta.invalidate(value.sessionID)
-      data().session.projectMemory.invalidate(value.sessionID)
+
+      if (includeAssets) data().session.projectMemory.invalidate(value.sessionID)
       await Promise.all([
         data().session.meta.sync(value.sessionID),
         data().session.identity.sync(value.sessionID),
@@ -217,13 +238,15 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
         data()
           .location.model.group.definition.sync(props.target.location)
           .catch(() => undefined),
-        data().session.projectMemory.sync(value.sessionID, {
-          category: category(),
-          keyword: keyword().trim() || undefined,
-        }),
+        includeAssets
+          ? data().session.projectMemory.sync(value.sessionID, {
+              category: category(),
+              keyword: keyword().trim() || undefined,
+            })
+          : Promise.resolve(),
       ])
 
-      if (!current(value) || read !== lifecycle.read) return
+      if (!current(value) || read !== lifecycle.read || !includeAssets) return
 
       // The Meta roster contains identities and roles; each saved Session owns its controller and outcome.
       const sessions = await Promise.allSettled(
@@ -266,20 +289,26 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
     }
   }
 
-  // Reads follow the visible panel and the existing server generation; closing the view keeps mutation state.
+  // Reads follow the visible panel, section, and existing server generation; closing the view keeps mutation state.
   createKeyed(
-    () => props.active && stored.value && owner(),
-    (value) => {
-      void load()
+    () => (props.active && stored.value ? { owner: owner(), assets: inAssets() } : undefined),
+    (entry) => {
+      void load(entry.assets)
       onCleanup(
-        value.data.listen(({ details }) => {
+        entry.owner.data.listen(({ details }) => {
           if (details.type !== "session.step.ended" && details.type !== "session.usage.updated") return
           const sessionID = details.data.sessionID
 
-          if (sessionID === value.sessionID || meta()?.sessions.some((session) => session.sessionID === sessionID))
-            void load()
+          if (
+            sessionID === entry.owner.sessionID ||
+            meta()?.sessions.some((session) => session.sessionID === sessionID)
+          )
+            void load(entry.assets)
         }),
       )
+    },
+    {
+      equals: (prior, next) => prior?.owner === next?.owner && prior?.assets === next?.assets,
     },
   )
   onCleanup(() => {
@@ -303,16 +332,29 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
             />
           </Show>
           <h3>{ctx.t("session.meta.advanced")}</h3>
-          <Button
-            type="button"
-            size="small"
-            variant="ghost"
-            disabled={state.loading || state.pending || !props.target.server.connected}
-            onClick={() => void load()}
-          >
-            {ctx.t("session.meta.refresh")}
-          </Button>
+          <div data-slot="task-form-actions">
+            <Button
+              type="button"
+              size="small"
+              variant="ghost"
+              disabled={state.loading || state.pending || !props.target.server.connected}
+              onClick={() => void load(inAssets())}
+            >
+              {ctx.t("session.meta.refresh")}
+            </Button>
+            <Button
+              type="button"
+              size="small"
+              variant="neutral"
+              disabled={!props.target.server.connected || !capable()}
+              title={capable() ? ctx.t("session.coordination.send") : ctx.t("session.coordination.historyOnly")}
+              onClick={() => props.onOpenDispatch?.({ target: props.target })}
+            >
+              {ctx.t("session.coordination.send")}
+            </Button>
+          </div>
         </div>
+        <CollaborationSections selected={section()} onSelect={selectSection} />
         <Show when={error()}>
           {(error) => (
             <p data-slot="task-error" role="alert">
@@ -328,212 +370,302 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
             {ctx.t("session.collaboration.status.disconnected")}
           </p>
         </Show>
-        <MetaGoals session={props.session} target={props.target} active={props.active} capable={capable()} />
-        <MetaCommunication
-          session={props.session}
-          target={props.target}
-          active={props.active}
-          capable={capable()}
-          openSession={props.openSession}
-        />
-        <MetaSchedule session={props.session} target={props.target} active={props.active} capable={capable()} />
-        <MetaCoordination
-          session={props.session}
-          target={props.target}
-          screen={props.screen}
-          active={props.active}
-          capable={capable()}
-          openSession={props.openSession}
-        />
-        <Collapsible variant="ghost" data-slot="meta-recorded-details">
-          <Collapsible.Trigger type="button">
-            <Collapsible.Arrow />
-            <span>{ctx.t("session.collaboration.details")}</span>
-          </Collapsible.Trigger>
-          <Collapsible.Content class="min-w-0 pb-2">
-            <Show when={controller()}>
-              {(relation) => (
-                <div data-slot="task-form-actions">
-                  <span>{ctx.t("session.meta.root")}</span>
-                  <code>{relation().rootSessionID}</code>
-                  <Show when={relation().rootSessionID !== props.target.id}>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      onClick={() =>
-                        ctx.sessions.open({
-                          source: props.session,
-                          server: props.target.server,
-                          sessionID: relation().rootSessionID,
-                        })
-                      }
-                    >
-                      {ctx.t("session.meta.openRoot")}
-                    </Button>
-                  </Show>
-                </div>
-              )}
-            </Show>
-            <Show when={child()}>
-              {(relation) => (
-                <MetaSource
-                  source={relation().source}
-                  sessionID={data().session.get(props.target.id)?.parentID}
-                  open={(input) => props.openSource({ ...input, server: props.target.server })}
-                />
-              )}
-            </Show>
-            <Show when={meta()?.owner}>
-              {(metaOwner) => (
-                <>
-                  <h4>{metaOwner().title}</h4>
-                  <div data-slot="task-metadata">
-                    <code>{metaOwner().id}</code>
-                    <span>{metaOwner().agent}</span>
-                    <span>{modelLabel(metaOwner().model)}</span>
-                    <Show when={modelVariant(metaOwner().model)}>{(variant) => <span>{variant()}</span>}</Show>
-                  </div>
-                  <Show when={child()}>
-                    {(controller) => (
-                      <p>
-                        {ctx.t("session.meta.executor")}: {controller().executor.agent} ·{" "}
-                        {modelLabel(controller().executor.model)} · {controller().executor.source}
-                      </p>
-                    )}
-                  </Show>
-                  <Show when={meta()?.stats}>
-                    {(stats) => (
-                      <>
-                        <p>{ctx.t("session.meta.recorded")}</p>
-                        <dl data-slot="meta-statistics">
-                          <dt>{ctx.t("session.meta.sessions")}</dt>
-                          <dd>{stats().totalSessions}</dd>
-                          <dt>{ctx.t("session.meta.totalTokens")}</dt>
-                          <dd>
-                            {stats().totalTokens?.toLocaleString(ctx.locale.locale()) ?? ctx.t("session.meta.unknown")}
-                          </dd>
-                          <dt>{ctx.t("session.meta.recordedTokens")}</dt>
-                          <dd>{stats().recordedTokens.toLocaleString(ctx.locale.locale())}</dd>
-                          <dt>{ctx.t("session.meta.unknownSessions")}</dt>
-                          <dd>{stats().unknownTokenSessionCount}</dd>
-                          <dt>{ctx.t("session.meta.steps")}</dt>
-                          <dd>{stats().stepCount}</dd>
-                          <dt>{ctx.t("session.meta.unknownSteps")}</dt>
-                          <dd>{stats().unknownStepCount}</dd>
-                          <dt>{ctx.t("session.meta.attemptCoverage")}</dt>
-                          <dd>{ctx.t("session.meta.unknown")}</dd>
-                        </dl>
-                      </>
-                    )}
-                  </Show>
-                  <ul data-slot="task-list">
-                    <For
-                      each={meta()?.sessions}
-                      fallback={<p data-slot="task-empty">{ctx.t("session.meta.sessions.empty")}</p>}
-                    >
-                      {(attached) => {
-                        const saved = () => data().session.get(attached.sessionID)
-
-                        const relation = createMemo(() => {
-                          const value = saved()?.controller
-
-                          return value?.kind === "child" ? value : undefined
-                        })
-
-                        const status = () => {
-                          const session = saved()
-
-                          if (!session) return undefined
-
-                          if (!props.target.server.connected) return "disconnected"
-
-                          if (
-                            (data().session.permission.list(session.id)?.length ?? 0) > 0 ||
-                            (data().session.form.list(session.id)?.length ?? 0) > 0
-                          )
-                            return "waiting"
-
-                          if (data().session.status(session.id) === "running") return "running"
-
-                          if (session.time.archived !== undefined) return "archived"
-
-                          if (session.outcome === "succeeded") return "completed"
-
-                          if (session.outcome === "failed") return "failed"
-
-                          if (session.outcome === "interrupted") return "cancelled"
-
-                          return "idle"
+        <Show when={section() === "automation"}>
+          <MetaGoals
+            session={props.session}
+            target={props.target}
+            active={props.active && section() === "automation"}
+            capable={capable()}
+          />
+          <MetaSchedule
+            session={props.session}
+            target={props.target}
+            active={props.active && section() === "automation"}
+            capable={capable()}
+          />
+        </Show>
+        <Show when={section() === "comms"}>
+          <MetaCommunication
+            session={props.session}
+            target={props.target}
+            active={props.active && section() === "comms"}
+            capable={capable()}
+            openSession={props.openSession}
+          />
+        </Show>
+        <Show when={section() === "assets"}>
+          <Collapsible variant="ghost" data-slot="meta-recorded-details">
+            <Collapsible.Trigger type="button">
+              <Collapsible.Arrow />
+              <span>{ctx.t("session.collaboration.details")}</span>
+            </Collapsible.Trigger>
+            <Collapsible.Content class="min-w-0 pb-2">
+              <Show when={controller()}>
+                {(relation) => (
+                  <div data-slot="task-form-actions">
+                    <span>{ctx.t("session.meta.root")}</span>
+                    <code>{relation().rootSessionID}</code>
+                    <Show when={relation().rootSessionID !== props.target.id}>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        onClick={() =>
+                          ctx.sessions.open({
+                            source: props.session,
+                            server: props.target.server,
+                            sessionID: relation().rootSessionID,
+                          })
                         }
+                      >
+                        {ctx.t("session.meta.openRoot")}
+                      </Button>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+              <Show when={child()}>
+                {(relation) => (
+                  <MetaSource
+                    source={relation().source}
+                    sessionID={data().session.get(props.target.id)?.parentID}
+                    open={(input) => props.openSource({ ...input, server: props.target.server })}
+                  />
+                )}
+              </Show>
+              <Show when={meta()?.owner}>
+                {(metaOwner) => (
+                  <>
+                    <h4>{metaOwner().title}</h4>
+                    <div data-slot="task-metadata">
+                      <code>{metaOwner().id}</code>
+                      <span>{metaOwner().agent}</span>
+                      <span>{modelLabel(metaOwner().model)}</span>
+                      <Show when={modelVariant(metaOwner().model)}>{(variant) => <span>{variant()}</span>}</Show>
+                    </div>
+                    <Show when={child()}>
+                      {(controller) => (
+                        <p>
+                          {ctx.t("session.meta.executor")}: {controller().executor.agent} ·{" "}
+                          {modelLabel(controller().executor.model)} · {controller().executor.source}
+                        </p>
+                      )}
+                    </Show>
+                    <Show when={meta()?.stats}>
+                      {(stats) => (
+                        <>
+                          <p>{ctx.t("session.meta.recorded")}</p>
+                          <dl data-slot="meta-statistics">
+                            <dt>{ctx.t("session.meta.sessions")}</dt>
+                            <dd>{stats().totalSessions}</dd>
+                            <dt>{ctx.t("session.meta.totalTokens")}</dt>
+                            <dd>
+                              {stats().totalTokens?.toLocaleString(ctx.locale.locale()) ??
+                                ctx.t("session.meta.unknown")}
+                            </dd>
+                            <dt>{ctx.t("session.meta.recordedTokens")}</dt>
+                            <dd>{stats().recordedTokens.toLocaleString(ctx.locale.locale())}</dd>
+                            <dt>{ctx.t("session.meta.unknownSessions")}</dt>
+                            <dd>{stats().unknownTokenSessionCount}</dd>
+                            <dt>{ctx.t("session.meta.steps")}</dt>
+                            <dd>{stats().stepCount}</dd>
+                            <dt>{ctx.t("session.meta.unknownSteps")}</dt>
+                            <dd>{stats().unknownStepCount}</dd>
+                            <dt>{ctx.t("session.meta.attemptCoverage")}</dt>
+                            <dd>{ctx.t("session.meta.unknown")}</dd>
+                          </dl>
+                        </>
+                      )}
+                    </Show>
+                    <ul data-slot="task-list">
+                      <For
+                        each={meta()?.sessions}
+                        fallback={<p data-slot="task-empty">{ctx.t("session.meta.sessions.empty")}</p>}
+                      >
+                        {(attached) => {
+                          const saved = () => data().session.get(attached.sessionID)
 
-                        return (
-                          <li
-                            data-slot="task-row"
-                            aria-label={ctx.t("session.content.session", { id: attached.sessionID })}
-                          >
-                            <div data-slot="task-row-content">
-                              <code>{attached.sessionID}</code>
-                              <p>{ctx.t(`session.meta.role.${attached.role}`)}</p>
-                              <Show when={status()}>
-                                {(value) => (
-                                  <p>
-                                    {ctx.t("session.collaboration.sessionStatus", {
-                                      status: ctx.t(`session.collaboration.status.${value()}`),
-                                    })}
-                                  </p>
-                                )}
-                              </Show>
-                              <Show when={!saved()}>
-                                <p data-slot="task-progress">
-                                  {ctx.t(
-                                    state.loading
-                                      ? "session.collaboration.childLoading"
-                                      : "session.collaboration.childUnavailable",
-                                  )}
-                                </p>
-                              </Show>
-                              <Show when={relation()}>
-                                {(value) => (
-                                  <>
-                                    <div data-slot="task-metadata">
-                                      <span>{ctx.t("session.meta.root")}</span>
-                                      <code>{value().rootSessionID}</code>
-                                    </div>
+                          const relation = createMemo(() => {
+                            const value = saved()?.controller
+
+                            return value?.kind === "child" ? value : undefined
+                          })
+
+                          const status = () => {
+                            const session = saved()
+
+                            if (!session) return undefined
+
+                            if (!props.target.server.connected) return "disconnected"
+
+                            if (
+                              (data().session.permission.list(session.id)?.length ?? 0) > 0 ||
+                              (data().session.form.list(session.id)?.length ?? 0) > 0
+                            )
+                              return "waiting"
+
+                            if (data().session.status(session.id) === "running") return "running"
+
+                            if (session.time.archived !== undefined) return "archived"
+
+                            if (session.outcome === "succeeded") return "completed"
+
+                            if (session.outcome === "failed") return "failed"
+
+                            if (session.outcome === "interrupted") return "cancelled"
+
+                            return "idle"
+                          }
+
+                          return (
+                            <li
+                              data-slot="task-row"
+                              aria-label={ctx.t("session.content.session", { id: attached.sessionID })}
+                            >
+                              <div data-slot="task-row-content">
+                                <code>{attached.sessionID}</code>
+                                <p>{ctx.t(`session.meta.role.${attached.role}`)}</p>
+                                <Show when={status()}>
+                                  {(value) => (
                                     <p>
-                                      {ctx.t("session.meta.executor")}: {value().executor.agent} ·{" "}
-                                      {modelLabel(value().executor.model)} · {value().executor.source}
+                                      {ctx.t("session.collaboration.sessionStatus", {
+                                        status: ctx.t(`session.collaboration.status.${value()}`),
+                                      })}
                                     </p>
-                                    <MetaSource
-                                      source={value().source}
-                                      sessionID={saved()?.parentID}
-                                      open={(input) => props.openSource({ ...input, server: props.target.server })}
-                                    />
-                                  </>
-                                )}
-                              </Show>
-                              <Show when={attached.resultSummary}>{(result) => <pre>{result()}</pre>}</Show>
-                            </div>
-                            <div data-slot="task-form-actions">
-                              <Show when={saved()}>
+                                  )}
+                                </Show>
+                                <Show when={!saved()}>
+                                  <p data-slot="task-progress">
+                                    {ctx.t(
+                                      state.loading
+                                        ? "session.collaboration.childLoading"
+                                        : "session.collaboration.childUnavailable",
+                                    )}
+                                  </p>
+                                </Show>
+                                <Show when={relation()}>
+                                  {(value) => (
+                                    <>
+                                      <div data-slot="task-metadata">
+                                        <span>{ctx.t("session.meta.root")}</span>
+                                        <code>{value().rootSessionID}</code>
+                                      </div>
+                                      <p>
+                                        {ctx.t("session.meta.executor")}: {value().executor.agent} ·{" "}
+                                        {modelLabel(value().executor.model)} · {value().executor.source}
+                                      </p>
+                                      <MetaSource
+                                        source={value().source}
+                                        sessionID={saved()?.parentID}
+                                        open={(input) => props.openSource({ ...input, server: props.target.server })}
+                                      />
+                                    </>
+                                  )}
+                                </Show>
+                                <Show when={attached.resultSummary}>{(result) => <pre>{result()}</pre>}</Show>
+                              </div>
+                              <div data-slot="task-form-actions">
+                                <Show when={saved()}>
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      props.openSession({
+                                        source: props.session,
+                                        target: ctx.sessions.target({
+                                          server: props.target.server,
+                                          sessionID: attached.sessionID,
+                                        }),
+                                        interaction: saved()?.parentID ? "readonly" : "interactive",
+                                      })
+                                    }
+                                  >
+                                    {ctx.t("session.collaboration.viewSession")}
+                                  </Button>
+                                </Show>
                                 <Button
                                   type="button"
                                   size="small"
                                   variant="ghost"
                                   onClick={() =>
-                                    props.openSession({
+                                    ctx.sessions.open({
                                       source: props.session,
-                                      target: ctx.sessions.target({
-                                        server: props.target.server,
-                                        sessionID: attached.sessionID,
-                                      }),
-                                      interaction: saved()?.parentID ? "readonly" : "interactive",
+                                      server: props.target.server,
+                                      sessionID: attached.sessionID,
                                     })
                                   }
                                 >
-                                  {ctx.t("session.collaboration.viewSession")}
+                                  {ctx.t("session.collaboration.openSession")}
                                 </Button>
-                              </Show>
+                              </div>
+                            </li>
+                          )
+                        }}
+                      </For>
+                    </ul>
+                  </>
+                )}
+              </Show>
+            </Collapsible.Content>
+          </Collapsible>
+          <section aria-label={ctx.t("session.meta.facts")}>
+            <h4>{ctx.t("session.meta.facts")}</h4>
+            <p>{ctx.t("session.meta.projectScope", { id: data().session.get(props.target.id)?.projectID ?? "" })}</p>
+            <form
+              data-slot="task-form-actions"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void load()
+              }}
+            >
+              <TextField
+                label={ctx.t("session.meta.search")}
+                value={keyword()}
+                onChange={(keyword) => {
+                  setState({ keyword })
+                  stored.update((draft) => {
+                    draft.keyword = keyword
+                  })
+                }}
+              />
+              <Select
+                aria-label={ctx.t("session.meta.category")}
+                options={categories()}
+                current={categories().find((item) => item.value === category())}
+                value={(item) => item.value ?? "all"}
+                label={(item) => item.label}
+                onSelect={(item) => {
+                  if (!item) return
+                  setState({ category: item.value, categoryEdited: true })
+                  stored.update((draft) => {
+                    draft.category = item.value
+                  })
+                }}
+              />
+              <Button type="submit" size="small" variant="ghost" disabled={state.loading || state.pending}>
+                {ctx.t("session.meta.search")}
+              </Button>
+            </form>
+            <Show when={state.acknowledged}>
+              <p role="status">{ctx.t("session.meta.removed")}</p>
+            </Show>
+            <Show when={facts()}>
+              {(items) => (
+                <ul data-slot="task-list">
+                  <For each={items()} fallback={<p data-slot="task-empty">{ctx.t("session.meta.empty")}</p>}>
+                    {(fact) => (
+                      <li data-slot="task-row">
+                        <div data-slot="task-row-content">
+                          <p>{fact.content}</p>
+                          <div data-slot="task-metadata">
+                            <code>{fact.id}</code>
+                            <span>{ctx.t(`session.meta.category.${fact.factCategory}`)}</span>
+                            <code>{fact.metaAgentID}</code>
+                            <Show when={fact.sourceStepID}>{(id) => <code>{id()}</code>}</Show>
+                          </div>
+                          <Show when={fact.sourceSessionID}>
+                            {(id) => (
                               <Button
                                 type="button"
                                 size="small"
@@ -542,130 +674,49 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
                                   ctx.sessions.open({
                                     source: props.session,
                                     server: props.target.server,
-                                    sessionID: attached.sessionID,
+                                    sessionID: id(),
                                   })
                                 }
                               >
-                                {ctx.t("session.collaboration.openSession")}
+                                {ctx.t("session.meta.openSource")}
                               </Button>
-                            </div>
-                          </li>
-                        )
-                      }}
-                    </For>
-                  </ul>
-                </>
+                            )}
+                          </Show>
+                        </div>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={state.pending}
+                          onClick={() => setState({ removal: fact.id })}
+                        >
+                          {ctx.t("session.tasks.remove")}
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
               )}
             </Show>
-          </Collapsible.Content>
-        </Collapsible>
-        <section aria-label={ctx.t("session.meta.facts")}>
-          <h4>{ctx.t("session.meta.facts")}</h4>
-          <p>{ctx.t("session.meta.projectScope", { id: data().session.get(props.target.id)?.projectID ?? "" })}</p>
-          <form
-            data-slot="task-form-actions"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void load()
-            }}
-          >
-            <TextField
-              label={ctx.t("session.meta.search")}
-              value={keyword()}
-              onChange={(keyword) => {
-                setState({ keyword })
-                stored.update((draft) => {
-                  draft.keyword = keyword
-                })
-              }}
-            />
-            <Select
-              aria-label={ctx.t("session.meta.category")}
-              options={categories()}
-              current={categories().find((item) => item.value === category())}
-              value={(item) => item.value ?? "all"}
-              label={(item) => item.label}
-              onSelect={(item) => {
-                if (!item) return
-                setState({ category: item.value, categoryEdited: true })
-                stored.update((draft) => {
-                  draft.category = item.value
-                })
-              }}
-            />
-            <Button type="submit" size="small" variant="ghost" disabled={state.loading || state.pending}>
-              {ctx.t("session.meta.search")}
-            </Button>
-          </form>
-          <Show when={state.acknowledged}>
-            <p role="status">{ctx.t("session.meta.removed")}</p>
-          </Show>
-          <Show when={facts()}>
-            {(items) => (
-              <ul data-slot="task-list">
-                <For each={items()} fallback={<p data-slot="task-empty">{ctx.t("session.meta.empty")}</p>}>
-                  {(fact) => (
-                    <li data-slot="task-row">
-                      <div data-slot="task-row-content">
-                        <p>{fact.content}</p>
-                        <div data-slot="task-metadata">
-                          <code>{fact.id}</code>
-                          <span>{ctx.t(`session.meta.category.${fact.factCategory}`)}</span>
-                          <code>{fact.metaAgentID}</code>
-                          <Show when={fact.sourceStepID}>{(id) => <code>{id()}</code>}</Show>
-                        </div>
-                        <Show when={fact.sourceSessionID}>
-                          {(id) => (
-                            <Button
-                              type="button"
-                              size="small"
-                              variant="ghost"
-                              onClick={() =>
-                                ctx.sessions.open({
-                                  source: props.session,
-                                  server: props.target.server,
-                                  sessionID: id(),
-                                })
-                              }
-                            >
-                              {ctx.t("session.meta.openSource")}
-                            </Button>
-                          )}
-                        </Show>
-                      </div>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="ghost"
-                        disabled={state.pending}
-                        onClick={() => setState({ removal: fact.id })}
-                      >
-                        {ctx.t("session.tasks.remove")}
-                      </Button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            )}
-          </Show>
-          <Show when={state.removal}>
-            <div data-slot="task-form-actions">
-              <p>{ctx.t("session.meta.removeConfirm")}</p>
-              <Button
-                type="button"
-                size="small"
-                variant="contrast"
-                disabled={state.pending}
-                onClick={() => void remove()}
-              >
-                {ctx.t("session.meta.remove")}
-              </Button>
-              <Button type="button" size="small" variant="ghost" onClick={() => setState({ removal: "" })}>
-                {ctx.t("session.tasks.cancel")}
-              </Button>
-            </div>
-          </Show>
-        </section>
+            <Show when={state.removal}>
+              <div data-slot="task-form-actions">
+                <p>{ctx.t("session.meta.removeConfirm")}</p>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="contrast"
+                  disabled={state.pending}
+                  onClick={() => void remove()}
+                >
+                  {ctx.t("session.meta.remove")}
+                </Button>
+                <Button type="button" size="small" variant="ghost" onClick={() => setState({ removal: "" })}>
+                  {ctx.t("session.tasks.cancel")}
+                </Button>
+              </div>
+            </Show>
+          </section>
+        </Show>
       </section>
     </Show>
   )

@@ -1755,30 +1755,34 @@ test.describe("session management", () => {
       await expect(technical).toHaveAttribute("aria-expanded", "true")
     }
 
+    const showTopology = async () => {
+      const toggle = collaboration
+        .getByRole("group", { name: "Monitor view", exact: true })
+        .getByRole("button", { name: "Topology", exact: true })
+
+      if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click()
+
+      await expect(toggle).toHaveAttribute("aria-pressed", "true")
+    }
+
     await openTechnical()
-    const node = collaboration.locator('[data-slot="monitor-node"]')
+    await showTopology()
+    const node = collaboration.locator('[data-slot="monitor-diagram"] [data-slot="dag-node-button"]')
+    const indicator = collaboration.locator('[data-slot="delegation-row"] [data-slot="task-running-indicator"]')
     const runningTab = page.getByRole("tab", { name: "Task delegation", exact: true })
     await expect(node).toHaveCount(1)
     await expect(node).toHaveAttribute("data-running", "false")
     value.participants[0].runtimeStatus = "running"
     await page.reload()
+    await openTechnical()
+    await showTopology()
     await expect(node).toHaveAttribute("data-running", "true")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveText("1")
     await expect
-      .poll(() =>
-        node
-          .locator('[data-slot="monitor-node-disc"]')
-          .evaluate((element) => getComputedStyle(element, "::after").animationName),
-      )
+      .poll(() => indicator.evaluate((element) => getComputedStyle(element).animationName))
       .toBe("delegation-orbit")
     await page.emulateMedia({ reducedMotion: "reduce" })
-    await expect
-      .poll(() =>
-        node
-          .locator('[data-slot="monitor-node-disc"]')
-          .evaluate((element) => getComputedStyle(element, "::after").animationName),
-      )
-      .toBe("none")
+    await expect.poll(() => indicator.evaluate((element) => getComputedStyle(element).animationName)).toBe("none")
     await page.emulateMedia({ reducedMotion: "no-preference" })
     await workspace.push([
       {
@@ -1810,6 +1814,7 @@ test.describe("session management", () => {
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveText("1")
     value.delegation.status = "completed"
     await page.reload()
+    await showTopology()
     await expect(node).toHaveAttribute("data-running", "false")
     await expect(runningTab.locator('[data-slot="session-management-tab-status"]')).toHaveCount(0)
     // Completed ownership wins even if the participant's last runtime observation is still running.
@@ -3062,7 +3067,7 @@ test.describe("session management", () => {
               },
             },
           },
-          [sessionKey(directory, viewID, "extension.session-management.collaboration")]: { view: "advanced" },
+          [sessionKey(directory, viewID, "extension.session-management.collaboration")]: { section: "assets" },
           [sessionKey(directory, viewID, "extension.session-management.meta")]: {
             keyword: "",
             target: { serverID: REMOTE_SERVER, sessionID: parentID },

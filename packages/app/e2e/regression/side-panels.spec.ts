@@ -41,7 +41,7 @@ import {
 import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, mockRemoteServer, mockWorkspace, openSession, switchMetaToBuild } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
-import { attachSession, openAdvanced, openSidePanel } from "../utils/side-panel"
+import { attachSession, openAdvanced, openCollaborationSection, openSidePanel } from "../utils/side-panel"
 import {
   mockServers,
   type MockCommunicationMutation,
@@ -374,10 +374,7 @@ test("new tab launcher keeps one placeholder and opens advanced management insid
   await expect(delegation).toHaveAttribute("aria-selected", "true")
   await expect(delegation).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath("panel-launcher-wide.png") })
-  await side
-    .getByRole("region", { name: "Task delegation", exact: true })
-    .getByRole("button", { name: "Advanced management", exact: true })
-    .click()
+  await openCollaborationSection(page, "Assets")
   await expect(delegation).toHaveAttribute("aria-selected", "true")
   await expect(advanced).toHaveCount(0)
 
@@ -404,7 +401,7 @@ test("new tab launcher keeps one placeholder and opens advanced management insid
   await expect(
     side
       .getByRole("region", { name: "Task delegation", exact: true })
-      .getByRole("button", { name: "Advanced management", exact: true }),
+      .getByRole("tablist", { name: "Delegation sections", exact: true }),
   ).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath("panel-launcher-meta-hidden.png") })
   await page.locator('[data-component="composer-editor"]').click()
@@ -517,6 +514,12 @@ test("restores the old Meta tab as task delegation and preserves explicit advanc
   await expect(delegation).toHaveCount(1)
   await expect(delegation).toHaveAttribute("aria-selected", "true")
   await expect(advanced).toHaveCount(0)
+  await expect(
+    side
+      .getByRole("tablist", { name: "Delegation sections", exact: true })
+      .getByRole("tab", { name: "Automation", exact: true }),
+  ).toHaveAttribute("aria-selected", "true")
+  await openAdvanced(page)
   await expect(search).toHaveValue(draft)
   await expect(rootTab).toHaveAttribute("data-value", rootKey)
 
@@ -1304,7 +1307,7 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
       return goal
     },
   })
-  await openAdvanced(page)
+  await openCollaborationSection(page, "Automation")
   const side = page.locator("#review-panel")
   const panel = side.getByRole("region", { name: "Goals", exact: true })
   await expect(panel.getByRole("button", { name: "Finish the saved Goal", exact: true })).toBeVisible()
@@ -1312,7 +1315,7 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
   await panel.getByRole("textbox", { name: "Objective", exact: true }).fill("Unsent Goal draft")
   const tab = side.getByRole("tab", { name: "Task delegation", exact: true })
   await tab.locator("..").getByRole("button", { name: "Close tab", exact: true }).click()
-  await openAdvanced(page)
+  await openCollaborationSection(page, "Automation")
   await expect(panel.getByRole("textbox", { name: "Objective", exact: true })).toHaveValue("Unsent Goal draft")
   expect(mutations).toEqual([])
   await panel.getByRole("button", { name: "Cancel", exact: true }).click()
@@ -1734,7 +1737,7 @@ test("MP03 Communications retain exact replies across SSE, failed acknowledgemen
     .locator("..")
     .getByRole("button", { name: "Close tab", exact: true })
     .click()
-  await openAdvanced(page)
+  await openCollaborationSection(page, "Communications")
   await expect(form.getByRole("textbox", { name: "Target session ID", exact: true })).toHaveValue(thirdID)
   await expect(form.getByRole("textbox", { name: "Content source session ID", exact: true })).toHaveValue(contentID)
   await expect(scope).toHaveText("Latest saved output")
@@ -2195,9 +2198,15 @@ test("MP03 Schedule keeps the saved target through revision edits and separates 
       return new InvalidRequestError({ message: "This scenario does not create or cancel an occurrence" })
     },
   })
-  await openAdvanced(page)
+  await openCollaborationSection(page, "Automation")
   const side = page.locator("#review-panel")
-  const coordination = side.getByRole("region", { name: "Main session coordination", exact: true })
+  await side
+    .getByRole("region", { name: "Advanced management", exact: true })
+    .getByRole("button", { name: "Dispatch Task", exact: true })
+    .click()
+  const dispatchDialog = page.getByRole("dialog", { name: "Main session coordination", exact: true })
+  const coordination = dispatchDialog.getByRole("region", { name: "Main session coordination", exact: true })
+  await coordination.getByRole("button", { name: "Advanced options", exact: true }).click()
   const coordinationAgent = coordination.getByRole("group", { name: "Target agent", exact: true }).getByRole("button")
   await expect(coordinationAgent).toBeEnabled()
   await coordinationAgent.click()
@@ -2225,6 +2234,8 @@ test("MP03 Schedule keeps the saved target through revision edits and separates 
   await page.getByRole("option", { name: "Coding", exact: true }).click()
   await expect(coordinationAgent).toContainText("Build")
   await expect(coordinationModel).toContainText("MP03 normal model")
+  await dispatchDialog.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(dispatchDialog).toHaveCount(0)
   const panel = side.getByRole("region", { name: "Schedules", exact: true })
   await expect(panel.getByRole("button", { name: "Review the saved work", exact: true })).toBeVisible()
   await panel.getByRole("button", { name: "Edit schedule", exact: true }).click()
@@ -2263,7 +2274,7 @@ test("MP03 Schedule keeps the saved target through revision edits and separates 
   await panel.getByRole("textbox", { name: "Scheduled content", exact: true }).fill("Revised scheduled work")
   const tab = side.getByRole("tab", { name: "Task delegation", exact: true })
   await tab.locator("..").getByRole("button", { name: "Close tab", exact: true }).click()
-  await openAdvanced(page)
+  await openCollaborationSection(page, "Automation")
   await expect(panel.getByRole("textbox", { name: "Scheduled content", exact: true })).toHaveValue(
     "Revised scheduled work",
   )
@@ -3683,7 +3694,9 @@ test("SC06 asset draft freezes the exact cross-server side response and Location
   await expectSessionTitle(page, "New session")
   await openSidePanel(page, "Skill proposals")
   const panel = page.locator('[data-component="skill-proposals-panel"]')
-  await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(body.content)
+  await expect(
+    panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+  ).toHaveText(body.content)
   expect(api.calls).toEqual([])
   await panel.getByRole("button", { name: "Review save", exact: true }).click()
   const confirmation = panel.getByRole("group", { name: "Confirm skill save", exact: true })
@@ -3746,7 +3759,9 @@ test.describe("basic Skill proposal panel", () => {
     await openSidePanel(page, "Skill proposals")
     await expect(panel).toBeVisible()
     await expect(panel.locator('[data-component="tool-part-wrapper"]')).toBeVisible()
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(body.content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(body.content)
     await expect(panel.getByRole("button", { name: "Project", exact: true })).toHaveAttribute("aria-pressed", "true")
     await expect(panel).toContainText(target.root)
     expect(api.inspections[0]?.body).toMatchObject({ scope: "project" })
@@ -3807,7 +3822,9 @@ test.describe("basic Skill proposal panel", () => {
 
     await page.reload()
     await expectSessionTitle(page, "Skill GUI")
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(body.content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(body.content)
     await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeVisible()
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
     expect(api.calls).toHaveLength(1)
@@ -4290,7 +4307,9 @@ test.describe("basic Skill proposal panel", () => {
     await expect(text.getByRole("button", { name: "Save as asset", exact: true })).toHaveCount(0)
     await text.getByRole("button", { name: "Prompt proposals", exact: true }).click()
     const promptPanel = page.locator('[data-component="prompt-proposals-panel"]')
-    await expect(promptPanel.locator('[data-component="skill-candidate"] > pre')).toHaveText(promptBody.template)
+    await expect(
+      promptPanel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(promptBody.template)
     expect(promptApi.calls).toHaveLength(0)
     expect(generated).toHaveLength(0)
     expect(used).toHaveLength(0)
@@ -4301,7 +4320,9 @@ test.describe("basic Skill proposal panel", () => {
     await text.hover()
     await text.getByRole("button", { name: "Skill proposals", exact: true }).click()
     const panel = page.locator('[data-component="skill-proposals-panel"]')
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(SkillAssets.body().content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(SkillAssets.body().content)
     await expect(panel.getByRole("button", { name: "LatestReview", exact: true })).toBeVisible()
     await expectPath(page, sessionHref(sourceID))
     await expectSessionTitle(page, sourceTitle)
@@ -4355,7 +4376,9 @@ test.describe("basic Skill proposal panel", () => {
     await expect(targetShell).toHaveCount(0)
     await expect(sideTab).toHaveCount(0)
     await expect(side).toHaveCount(0)
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(SkillAssets.body().content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(SkillAssets.body().content)
     await expect(panel.getByRole("button", { name: "LatestReview", exact: true })).toBeVisible()
     await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
     expect(api.inspections).toHaveLength(2)
@@ -4368,7 +4391,9 @@ test.describe("basic Skill proposal panel", () => {
     await expect(confirmation.getByRole("button", { name: "Save skill", exact: true })).toBeEnabled()
     await confirmation.getByRole("button", { name: "Cancel", exact: true }).click()
     await expect(confirmation).toHaveCount(0)
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(SkillAssets.body().content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(SkillAssets.body().content)
     expect(api.calls).toHaveLength(0)
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await confirmation.getByRole("button", { name: "Save skill", exact: true }).click()
@@ -4656,19 +4681,25 @@ test.describe("basic Skill proposal panel", () => {
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toBeVisible()
     await panel.getByRole("button", { name: "NextSkill", exact: true }).click()
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(next.content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(next.content)
 
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await page.locator("[data-titlebar-tab-slot]", { hasText: "Beta skills" }).click()
     await expectSessionTitle(page, "Beta skills")
     await openSidePanel(page, "Skill proposals")
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(beta.content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(beta.content)
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
 
     await page.reload()
     await expectSessionTitle(page, "Beta skills")
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(beta.content)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(beta.content)
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
     expect(api.calls).toHaveLength(0)
   })
@@ -4706,9 +4737,9 @@ test.describe("basic Skill proposal panel", () => {
       await page.locator("[data-titlebar-tab-slot]", { hasText: "Pending Beta" }).click()
       await expectSessionTitle(page, "Pending Beta")
       await openSidePanel(page, "Skill proposals")
-      await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(
-        SkillAssets.body("BetaSkill").content,
-      )
+      await expect(
+        panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+      ).toHaveText(SkillAssets.body("BetaSkill").content)
     } finally {
       reply.resolve({ status: 200, json: SkillAssets.info("a", undefined, target) })
     }
@@ -4757,7 +4788,9 @@ test.describe("Command proposal panel", () => {
     await openSidePanel(page, "Command proposals")
     const panel = page.locator('[data-component="command-proposals-panel"]')
     await expect(panel).toBeVisible()
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText(body.source)
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText(body.source)
     await expect(panel.getByRole("button", { name: "Legacy location", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -5406,10 +5439,9 @@ test.describe("Command proposal panel", () => {
           await openSidePanel(page, "Command proposals")
         }
 
-        await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-          "textContent",
-          beta.source,
-        )
+        await expect(
+          panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+        ).toHaveJSProperty("textContent", beta.source)
         await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
         await expect(panel.getByRole("group", { name: "Confirm command save", exact: true })).toHaveCount(0)
       } finally {
@@ -5420,10 +5452,9 @@ test.describe("Command proposal panel", () => {
       }
 
       await expect.poll(() => api.replies.length).toBe(1)
-      await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-        "textContent",
-        beta.source,
-      )
+      await expect(
+        panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+      ).toHaveJSProperty("textContent", beta.source)
       await expect(panel.locator('[data-component="skill-save-result"]')).toHaveCount(0)
       await expect(panel.getByRole("button", { name: "Review delete", exact: true })).toHaveCount(0)
       await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
@@ -5867,7 +5898,7 @@ test.describe("Command proposal panel", () => {
           .getByRole("button", { name: "Command proposals", exact: true })
           .click()
         const panel = page.locator('[data-component="command-proposals-panel"]')
-        const content = panel.locator('[data-component="skill-candidate"] > pre')
+        const content = panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre')
         await expect(content).toHaveJSProperty("textContent", source)
         await expect(panel.getByText(project.root, { exact: true })).toBeVisible()
         await panel.getByRole("button", { name: "Global", exact: true }).press("Enter")
@@ -5959,7 +5990,11 @@ test.describe("Prompt proposal panel", () => {
     await expect(panel.getByText(target.root, { exact: true })).toBeVisible()
     await expect(panel.getByRole("button", { name: "Legacy location", exact: true })).toHaveCount(0)
     await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
-    expect(await panel.locator('[data-component="skill-candidate"] > pre').textContent()).toBe(body.template)
+    expect(
+      await panel
+        .locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre')
+        .textContent(),
+    ).toBe(body.template)
     expect(api.inspections).toHaveLength(1)
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await expect(panel.getByRole("group", { name: "Confirm prompt save", exact: true })).toBeVisible()
@@ -6786,10 +6821,9 @@ test.describe("Prompt proposal panel", () => {
           await openSidePanel(page, "Prompt proposals")
         }
 
-        await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-          "textContent",
-          beta.template,
-        )
+        await expect(
+          panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+        ).toHaveJSProperty("textContent", beta.template)
         await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
         await expect(panel.getByRole("group", { name: "Confirm prompt save", exact: true })).toHaveCount(0)
         await workspace.editor.fill("Other Prompt draft")
@@ -6798,10 +6832,9 @@ test.describe("Prompt proposal panel", () => {
       }
 
       await expect.poll(() => api.replies.length).toBe(1)
-      await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-        "textContent",
-        beta.template,
-      )
+      await expect(
+        panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+      ).toHaveJSProperty("textContent", beta.template)
       await expect(panel.locator('[data-component="skill-save-result"]')).toHaveCount(0)
       await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toHaveCount(0)
       await expect(workspace.editor).toHaveText("Other Prompt draft")
@@ -6974,7 +7007,9 @@ test.describe("Agent proposal panel", () => {
     await workspace.editor.fill("Keep this draft")
     await openSidePanel(page, "Agent proposals")
     const panel = page.locator('[data-component="agent-proposals-panel"]')
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveText([body.config, body.source])
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveText([body.config, body.source])
     const warning = panel.getByRole("region", { name: "Permission warnings", exact: true })
     await expect(warning).toContainText("Broad permission allowed: read for *.")
     await expect(warning).toContainText("Sensitive action allowed: bash for *.")
@@ -7273,10 +7308,9 @@ test.describe("Plugin proposal panel", () => {
     await workspace.editor.fill("Keep this plugin draft")
     await openSidePanel(page, "Plugin proposals")
     const panel = page.locator('[data-component="plugin-proposals-panel"]')
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-      "textContent",
-      body.content,
-    )
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveJSProperty("textContent", body.content)
     await expect(panel).toContainText("Changes in the shared plugin directory may reload existing plugins.")
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     const confirm = panel.getByRole("group", { name: "Confirm plugin declaration save", exact: true })
@@ -7415,15 +7449,16 @@ test.describe("Workflow proposal panel", () => {
     await workspace.editor.fill("Keep this workflow draft")
     await openSidePanel(page, "Plugin proposals")
     await expect(
-      page.locator('[data-component="plugin-proposals-panel"] [data-component="skill-candidate"] > pre'),
+      page.locator(
+        '[data-component="plugin-proposals-panel"] [data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre',
+      ),
     ).toHaveJSProperty("textContent", PluginAssets.body().content)
     await openSidePanel(page, "Workflow proposals")
     const panel = page.locator('[data-component="workflow-proposals-panel"]')
     await expect(panel.locator('[data-component="skill-candidate"]')).toHaveCount(1)
-    await expect(panel.locator('[data-component="skill-candidate"] > pre')).toHaveJSProperty(
-      "textContent",
-      body.content,
-    )
+    await expect(
+      panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
+    ).toHaveJSProperty("textContent", body.content)
     await expect(panel).toContainText("Review.plugin.yaml")
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     const confirm = panel.getByRole("group", { name: "Confirm workflow declaration save", exact: true })
@@ -7617,7 +7652,10 @@ test("dispatch task list keeps records visible while group and item details coll
   await openSidePanel(page, "Task delegation")
   const panel = page.locator('[data-slot="dispatch-monitor"]')
   await expect(panel).toContainText("18 of 18 tasks completed")
-  await expect(panel.getByText("Showing 6 of 18 records", { exact: true })).toBeVisible()
+  await expect(
+    panel.getByRole("group", { name: "Monitor view", exact: true }).getByRole("button", { name: "List", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true")
+  await expect(panel.locator('[data-slot="monitor-diagram"]')).toHaveCount(0)
   const list = panel.locator('[data-slot="monitor-task-list"]')
   const group = list.getByRole("button", { name: "Tasks", exact: true })
   await expect(group).toHaveAttribute("aria-expanded", "true")
@@ -7638,6 +7676,11 @@ test("dispatch task list keeps records visible while group and item details coll
   await group.press("Enter")
   await expect(group).toHaveAttribute("aria-expanded", "false")
   await expect(first).toBeHidden()
+  await panel
+    .getByRole("group", { name: "Monitor view", exact: true })
+    .getByRole("button", { name: "Topology", exact: true })
+    .click()
+  await expect(panel.locator('[data-slot="monitor-diagram"][data-layout="dag"]')).toBeVisible()
   await panel
     .locator('[data-slot="monitor-diagram"]')
     .getByRole("button", { name: `View task: ${tasks[0].content}`, exact: true })

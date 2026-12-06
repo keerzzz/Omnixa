@@ -27,7 +27,8 @@ import {
   type Setup,
 } from "../sdk"
 import type definition from "./index"
-import { isChildSession } from "./panel-drafts"
+import { isChildSession, resolveCollaborationSection, type CollaborationSection } from "./panel-drafts"
+import type { DispatchInput } from "./meta-coordination"
 import { delegationRunning, executionStatus, operationRunning } from "./execution-status"
 import { SessionProgressIndicatorV2 } from "@omnixa/session-ui/v2/session-progress-indicator-v2"
 import delegationStyles from "./delegation-panel.css?inline"
@@ -46,6 +47,7 @@ const setup: Setup<typeof definition> = (ctx) => {
   ctx.add(Style, compositionStyles)
   const Collaborations = lazy(() => import("./delegation-panel"))
   const Meta = lazy(() => import("./meta-agent-panel"))
+  const Coordination = lazy(() => import("./meta-coordination"))
   const Workflow = lazy(() => import("./workflow-run-panel"))
   const Artifacts = lazy(() => import("./work-artifact-panel"))
   const SessionContent = lazy(() => import("./session-panel"))
@@ -57,7 +59,12 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   const pendingAgent = (serverID: string, sessionID: string) => draftAgents[`${serverID}\n${sessionID}`]?.read()
 
-  const openMeta = async (input: { source: MountedSession; target: SessionTargetRef; toggle?: boolean }) => {
+  const openMeta = async (input: {
+    source: MountedSession
+    target: SessionTargetRef
+    section?: CollaborationSection
+    toggle?: boolean
+  }) => {
     const stored = ctx.stores.meta(input.source)
     const target = stored.value?.target
     const panel = `${ctx.id}:collaborations`
@@ -77,15 +84,14 @@ const setup: Setup<typeof definition> = (ctx) => {
     try {
       stored.update((draft) => {
         draft.target = { serverID: input.target.server.id, sessionID: input.target.id }
-        draft.taskID = undefined
-        draft.workerSessionID = undefined
         draft.communicationID = undefined
       })
 
       if (ctx.signal.aborted) return
 
       ctx.stores.collaboration(input.source).update((draft) => {
-        draft.view = "advanced"
+        draft.section = input.section ?? "automation"
+        draft.view = undefined
       })
 
       if (ctx.signal.aborted) return
@@ -343,6 +349,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
       if (child)
         ctx.stores.collaboration(input.source).update((draft) => {
+          draft.section = "dispatch"
           draft.view = undefined
         })
 
@@ -453,6 +460,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
       try {
         ctx.stores.collaboration(source).update((draft) => {
+          draft.section = "dispatch"
           draft.view = undefined
           draft.source = undefined
           draft.task = {
@@ -501,13 +509,12 @@ const setup: Setup<typeof definition> = (ctx) => {
         ctx.stores.meta(source).update((draft) => {
           draft.target = { serverID: target.server.id, sessionID: target.sessionID }
           draft.communicationID = target.communicationID
-          draft.taskID = undefined
-          draft.workerSessionID = undefined
         })
 
         if (ctx.signal.aborted) return
         ctx.stores.collaboration(source).update((draft) => {
-          draft.view = "advanced"
+          draft.section = "comms"
+          draft.view = undefined
         })
 
         if (ctx.signal.aborted) return
@@ -542,6 +549,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   const pendingSessionTabs = new Map<string, Map<string, PanelTab>>()
   onCleanup(onIdle(() => void SessionContent.preload()))
+  onCleanup(onIdle(() => void Coordination.preload()))
   createKeyed(
     () => ctx.sessions.list().some((session) => ctx.layout.stored(session).some((id) => id.startsWith("session-"))),
     () => void SessionContent.preload(),
@@ -795,7 +803,8 @@ const setup: Setup<typeof definition> = (ctx) => {
                     if (module.id === "collaborations" && input.id === "advanced") {
                       if (!isWork(input.session) || !ctx.stores.views(input.session).value?.selected)
                         ctx.stores.collaboration(input.session).update((draft) => {
-                          draft.view = "advanced"
+                          draft.section = "automation"
+                          draft.view = undefined
                         })
 
                       return "collaborations"
@@ -883,6 +892,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
                 if (source.kind !== "workflow")
                   ctx.stores.collaboration(session).update((draft) => {
+                    draft.section = "dispatch"
                     draft.view = undefined
                     draft.task = undefined
                     draft.source = { sessionID: input.sessionID, source, serverID: input.server?.id }
@@ -899,29 +909,61 @@ const setup: Setup<typeof definition> = (ctx) => {
                 ctx.layout.open(`${ctx.id}:${panel}`, session)
               }
 
-              if (module.id === "collaborations")
+              if (module.id === "collaborations") {
+                const section = () => resolveCollaborationSection(ctx.stores.collaboration(props.session).value)
+
+                const selectSection = (next: CollaborationSection, target?: SessionTargetRef) => {
+                  if (next === "dispatch") {
+                    ctx.stores.collaboration(props.session).update((draft) => {
+                      draft.section = "dispatch"
+                      draft.view = undefined
+                    })
+
+                    return
+                  }
+
+                  void openMeta({
+                    source: props.session,
+                    target:
+                      target ??
+                      ctx.sessions.target({
+                        server: props.session.server,
+                        sessionID: props.session.id,
+                      }),
+                    section: next,
+                  })
+                }
+
+                const openDispatch = (input: DispatchInput) =>
+                  ctx.dialogs.open((dialog) => (
+                    <Suspense>
+                      <Coordination
+                        session={props.session}
+                        target={input.target}
+                        screen={props.screen}
+                        active={frame.visible()}
+                        pendingAgent={pendingAgent}
+                        replace={input.replace}
+                        followup={input.followup}
+                        onDispatched={() => dialog.close()}
+                        openSession={openSession}
+                      />
+                    </Suspense>
+                  ))
+
                 return (
                   <Suspense>
                     <Show
-                      when={
-                        ctx.stores.display.value.meta &&
-                        ctx.stores.collaboration(props.session).value?.view === "advanced"
-                      }
+                      when={ctx.stores.display.value.meta && section() !== "dispatch"}
                       fallback={
                         <Collaborations
                           session={props.session}
                           screen={props.screen}
                           active={frame.visible()}
                           pendingAgent={pendingAgent}
-                          openAdvanced={() =>
-                            void openMeta({
-                              source: props.session,
-                              target: ctx.sessions.target({
-                                server: props.session.server,
-                                sessionID: props.session.id,
-                              }),
-                            })
-                          }
+                          openAdvanced={() => selectSection("automation")}
+                          onSelectSection={selectSection}
+                          onOpenDispatch={openDispatch}
                           openSession={openSession}
                         />
                       }
@@ -932,16 +974,15 @@ const setup: Setup<typeof definition> = (ctx) => {
                         active={frame.visible()}
                         pendingAgent={pendingAgent}
                         openSource={(input) => void openSource(input)}
-                        onBack={() =>
-                          ctx.stores.collaboration(props.session).update((draft) => {
-                            draft.view = undefined
-                          })
-                        }
+                        onSelectSection={selectSection}
+                        onOpenDispatch={openDispatch}
+                        onBack={() => selectSection("dispatch")}
                         openSession={openSession}
                       />
                     </Show>
                   </Suspense>
                 )
+              }
 
               if (module.id === "workflow")
                 return (
@@ -1014,6 +1055,7 @@ const setup: Setup<typeof definition> = (ctx) => {
               draft.selected = undefined
             })
             ctx.stores.collaboration(session).update((draft) => {
+              draft.section = "dispatch"
               draft.view = undefined
               draft.task = undefined
               draft.source = undefined
@@ -1056,6 +1098,7 @@ const setup: Setup<typeof definition> = (ctx) => {
               draft.selected = undefined
             })
             ctx.stores.collaboration(current).update((draft) => {
+              draft.section = "dispatch"
               draft.view = undefined
               draft.task = undefined
               draft.source = undefined
