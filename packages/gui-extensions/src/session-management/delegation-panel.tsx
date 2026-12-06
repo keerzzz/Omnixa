@@ -1,6 +1,7 @@
 import {
   type DelegationDeliveryInfo,
   type DelegationLegacyState,
+  type SessionGoalInfo,
   type SessionTaskInfo,
   type SessionTaskOperationInfo,
 } from "@omnixa/client/promise"
@@ -31,12 +32,20 @@ import type definition from "./index"
 import { TaskDetails } from "./task-details"
 import { SessionPanel } from "./session-panel"
 import { delegationRunning, executionStatus, operationRunning } from "./execution-status"
+import type { CollaborationSection } from "./panel-drafts"
+import type { DispatchInput } from "./meta-coordination"
+import { CollaborationSections } from "./collaboration-sections"
+import { communicationDraft } from "./communication-draft"
 
 type DelegationAction = "interrupt" | "close" | "reconcile" | "retry"
 
 type DelegationControl =
   | { action: Exclude<DelegationAction, "retry">; value: DelegationLegacyState }
   | { action: "retry"; value: DelegationLegacyState; participantID: string; turnID: string }
+
+type SubagentFilter = "all" | "running" | "attention" | "completed"
+
+type MonitorView = "list" | "dag"
 
 type DelegationPanelState = {
   loading: boolean
@@ -49,6 +58,9 @@ type DelegationPanelState = {
   resultOwner: (() => boolean) | undefined
   results: Record<string, { pending?: boolean; text?: string; error?: string } | undefined>
   monitor?: { scope: string; filter: MonitorFilter; selected: string | undefined; collapsed?: boolean }
+  confirming?: string
+  monitorView?: { scope: string; view: MonitorView }
+  subagentFilter?: { scope: string; filter: SubagentFilter }
 }
 
 type MonitorFilter = "all" | "running" | "attention" | "completed"
@@ -64,6 +76,8 @@ type Props = {
   active: boolean
   childrenOnly?: boolean
   openAdvanced: () => void
+  onSelectSection?: (section: CollaborationSection, target?: SessionTargetRef) => void
+  onOpenDispatch?: (input: DispatchInput) => void
   pendingAgent?: (serverID: string, sessionID: string) => string | undefined
   openSession: (input: {
     source: MountedSession
@@ -78,6 +92,7 @@ export function DelegationPanel(props: Props) {
 
   const server = () => {
     const source = ctx.stores.collaboration(props.session).value?.source
+
     const id =
       source && (work() || (source.source.kind === "subagent") === !!props.childrenOnly) ? source.serverID : undefined
 
@@ -120,7 +135,7 @@ export function DelegationPanel(props: Props) {
           binding={binding}
           workInspector={work()}
           onBack={() =>
-            void ctx.stores.views(props.session).update((draft) => {
+            ctx.stores.views(props.session).update((draft) => {
               draft.selected = undefined
             })
           }
@@ -151,11 +166,13 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   const ctx = useExtension<typeof definition>()
   const stored = () => ctx.stores.collaboration(props.session)
   const work = () => props.session.server.data.session.get(props.session.id)?.mode === "work"
+
   const source = () => {
     const value = stored().value?.source
 
     return value && (work() || (value.source.kind === "subagent") === !!props.childrenOnly) ? value : undefined
   }
+
   const targetID = () => source()?.sessionID ?? props.session.id
   const target = () => ctx.sessions.target({ server: props.server, sessionID: targetID() })
   const tasks = createMemo(() => props.server.data.session.task.list(targetID()) ?? [])
@@ -274,6 +291,73 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     return Array.from(groups, ([key, items]) => ({ key, childID: items[0]?.childID, calls: items }))
   })
 
+  const capable = () => {
+    const pending = props.pendingAgent?.(props.server.id, targetID())
+    const identity = props.server.data.session.identity.get(targetID())
+
+    return (!pending || pending === identity?.agent) && identity?.coordination?.available === true
+  }
+
+  const subagentFilter = (): SubagentFilter =>
+    state().subagentFilter?.scope === target().key ? (state().subagentFilter?.filter ?? "all") : "all"
+
+  const setSubagentFilter = (filter: SubagentFilter) =>
+    memory()[1]((draft) => {
+      draft.subagentFilter = { scope: target().key, filter }
+    })
+
+  const subagentStatusOf = (group: { childID: string | undefined; calls: ReturnType<typeof calls> }) => {
+    const id = group.childID
+    const child = id ? props.server.data.session.get(id) : undefined
+    const owned = child?.parentID === targetID()
+    const value = sessionStatus(owned ? id : undefined)
+    const toolState = group.calls.at(-1)?.tool.state
+
+    if (child?.outcome === "failed" || toolState?.status === "error") return "failed" as const
+
+    // A call whose child is not loaded yet still reports its own progress.
+    if (value === undefined && (toolState?.status === "running" || toolState?.status === "streaming"))
+      return "running" as const
+
+    const finished =
+      !!response(owned ? id : undefined) ||
+      (toolState?.status === "completed" && toolState.metadata?.status === "completed")
+
+    if ((value === "idle" || value === undefined) && finished) return "completed" as const
+
+    return value
+  }
+
+  const subagentMatches = (status: ReturnType<typeof subagentStatusOf>, selected: SubagentFilter) => {
+    if (selected === "all") return true
+
+    if (selected === "running") return status === "running"
+
+    if (selected === "attention") return status === "waiting" || status === "failed"
+
+    return status === "completed"
+  }
+
+  const subagentRank = (status: ReturnType<typeof subagentStatusOf>) => {
+    if (status === "waiting" || status === "failed") return 0
+
+    if (status === "running") return 1
+
+    return 2
+  }
+
+  const sortedSubagents = createMemo(() => {
+    const items = subagents()
+
+    if (!props.childrenOnly) return items
+
+    const activeFilter = subagentFilter()
+
+    return items
+      .filter((group) => subagentMatches(subagentStatusOf(group), activeFilter))
+      .toSorted((left, right) => subagentRank(subagentStatusOf(left)) - subagentRank(subagentStatusOf(right)))
+  })
+
   const family = createMemo(() => {
     if (!props.active || source()) return []
 
@@ -323,6 +407,15 @@ function DelegationContent(props: Props & { server: ServerRef }) {
 
     return family().filter((item) => descendants.has(item.id) && !represented.has(item.id))
   })
+
+  const subagentRunningCount = createMemo(() => {
+    const callRunning = subagents().filter((group) => subagentStatusOf(group) === "running").length
+    const relatedRunning = related().filter((child) => sessionStatus(child.id) === "running").length
+
+    return callRunning + relatedRunning
+  })
+
+  const subagentTotalCount = createMemo(() => subagents().length + related().length)
 
   const sourceFound = () => {
     const selected = source()?.source
@@ -379,6 +472,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   })
 
   const filter = () => (state().monitor?.scope === target().key ? state().monitor?.filter : undefined) ?? "all"
+
   const setMonitor = (filter: MonitorFilter, selected: string | undefined) =>
     memory()[1]((draft) => {
       draft.monitor = {
@@ -388,6 +482,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
         collapsed: draft.monitor?.scope === target().key ? draft.monitor.collapsed : false,
       }
     })
+
   const nodes = createMemo(() => {
     const taskNodes = tasks().map<MonitorNode>((task) => ({
       kind: "task",
@@ -434,19 +529,27 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   })
 
   const nodeTitle = (node: MonitorNode) =>
-    node.kind === "task"
-      ? node.task.content
-      : node.kind === "operation"
-        ? (node.operation.request.description ?? ctx.t("session.operation.title"))
-        : node.delegation.delegation.title
+    Match.value(node).pipe(
+      Match.when({ kind: "task" }, (value) => value.task.content),
+      Match.when(
+        { kind: "operation" },
+        (value) => value.operation.request.description ?? ctx.t("session.operation.title"),
+      ),
+      Match.when({ kind: "delegation" }, (value) => value.delegation.delegation.title),
+      Match.exhaustive,
+    )
 
   const nodeStatus = (node: MonitorNode) =>
     ctx.t(
-      node.kind === "task"
-        ? `session.tasks.status.${node.task.status}`
-        : node.kind === "operation"
-          ? `session.operation.phase.${node.operation.phase}`
-          : `session.collaboration.status.${node.delegation.delegation.status}`,
+      Match.value(node).pipe(
+        Match.when({ kind: "task" }, (value) => `session.tasks.status.${value.task.status}` as const),
+        Match.when({ kind: "operation" }, (value) => `session.operation.phase.${value.operation.phase}` as const),
+        Match.when(
+          { kind: "delegation" },
+          (value) => `session.collaboration.status.${value.delegation.delegation.status}` as const,
+        ),
+        Match.exhaustive,
+      ),
     )
 
   const waitingForInput = (node: MonitorNode) => {
@@ -470,9 +573,12 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     const operation = monitorOperation(node)
 
     if (waitingForInput(node)) return true
+
     if (node.kind === "task" && node.task.status === "failed") return true
+
     if (operation && ["permission_pending", "blocked", "failed", "recovery_required"].includes(operation.phase))
       return true
+
     if (operation?.sourceSettlement === "conflict") return true
 
     return (
@@ -492,18 +598,22 @@ function DelegationContent(props: Props & { server: ServerRef }) {
 
   const monitorRunning = (node: MonitorNode) => {
     if (node.kind === "delegation") return delegationRunning(node.delegation, sessionStatus)
+
     return node.operation ? operationRunning(node.operation, sessionStatus) : false
   }
 
   const matches = (node: MonitorNode, selected: MonitorFilter) => {
     if (selected === "all") return true
+
     if (selected === "attention") return needsAttention(node)
+
     if (selected === "running")
-      return node.kind === "task"
-        ? node.task.status === "in_progress"
-        : node.kind === "operation"
-          ? node.operation.phase === "running"
-          : node.delegation.delegation.status === "running"
+      return Match.value(node).pipe(
+        Match.when({ kind: "task" }, (value) => value.task.status === "in_progress"),
+        Match.when({ kind: "operation" }, (value) => value.operation.phase === "running"),
+        Match.when({ kind: "delegation" }, (value) => value.delegation.delegation.status === "running"),
+        Match.exhaustive,
+      )
 
     // A recorded dispatch result never completes its associated Task.
     return node.kind === "task"
@@ -512,6 +622,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   }
 
   const visibleNodes = createMemo(() => nodes().filter((node) => matches(node, filter())))
+
   const nodeDepth = createMemo(() => {
     if (!work()) return new Map<string, number>()
 
@@ -523,6 +634,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
       ).map((row) => [row.item.key, row.depth]),
     )
   })
+
   // Ordered by the persisted parent links; the list still iterates the original node objects.
   const taskStages = createMemo(() => {
     const visible = visibleNodes()
@@ -531,8 +643,9 @@ function DelegationContent(props: Props & { server: ServerRef }) {
 
     return [...nodeDepth().keys()].flatMap((key) => visible.find((node) => node.key === key) ?? [])
   })
+
   const requestOwners = createMemo(() => {
-    if (!work() || !props.active) return []
+    if (!props.active) return []
 
     const ids = new Set([
       targetID(),
@@ -542,6 +655,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
         item.participants.flatMap((participant) => (participant.childSessionID ? [participant.childSessionID] : [])),
       ),
     ])
+
     const data = props.server.data.session
 
     return [...ids].flatMap((id) => {
@@ -552,26 +666,118 @@ function DelegationContent(props: Props & { server: ServerRef }) {
       return info && (permissions || forms) ? [{ id, title: info.title, permissions, forms }] : []
     })
   })
+
+  const confirmableGoals = createMemo(() => {
+    if (!props.active || props.childrenOnly) return []
+
+    return (props.server.data.session.goal.list(targetID()) ?? []).filter(
+      (goal) =>
+        goal.status === "active" &&
+        goal.conditions.some(
+          (condition) => condition.kind === "human_acceptance" && !goal.satisfiedConditionIDs.includes(condition.id),
+        ),
+    )
+  })
+
+  const attentionOperations = createMemo(() => {
+    if (!props.active || props.childrenOnly) return []
+
+    return nodes().filter((node) => {
+      const op = monitorOperation(node)
+
+      return !!op && ["failed", "blocked", "recovery_required"].includes(op.phase)
+    })
+  })
+
+  const hasAttentionRail = () =>
+    requestOwners().length > 0 || confirmableGoals().length > 0 || attentionOperations().length > 0
+
+  async function confirmGoal(goal: SessionGoalInfo) {
+    const location = target().location
+
+    if (!connected() || !props.active || !location || state().confirming) return
+
+    memory()[1]((draft) => {
+      draft.confirming = goal.id
+    })
+
+    try {
+      await props.server.data.session.goal.confirm({
+        sessionID: targetID(),
+        goalID: goal.id,
+        directory: location.directory,
+        workspace: location.workspaceID,
+        expectedRevision: goal.revision,
+        evidenceIDs: goal.currentEvidenceIDs ?? [],
+        evidenceSetDigest: goal.evidenceSetDigest,
+      })
+
+      if (!ctx.signal.aborted && props.active) void loadCollaborations()
+    } catch (error) {
+      if (!ctx.signal.aborted)
+        memory()[1]((draft) => {
+          draft.error = errorMessage(error, ctx.t("session.tasks.error.unknown"))
+        })
+    } finally {
+      if (!ctx.signal.aborted)
+        memory()[1]((draft) => {
+          draft.confirming = undefined
+        })
+    }
+  }
+
+  async function cancelOperation(operationID: string) {
+    if (!connected() || !props.active) return
+
+    try {
+      await props.server.data.session.task.operation.cancel({ sessionID: targetID(), operationID })
+
+      if (!ctx.signal.aborted && props.active) void loadCollaborations()
+    } catch (error) {
+      if (!ctx.signal.aborted)
+        memory()[1]((draft) => {
+          draft.error = errorMessage(error, ctx.t("session.tasks.error.unknown"))
+        })
+    }
+  }
+
+  function steerTargetSession(targetSessionID: string) {
+    const root = target()
+
+    communicationDraft(ctx.storage, root).update((draft) => {
+      draft.open = true
+      draft.replyTo = undefined
+      draft.targetSessionID = targetSessionID
+      draft.contentKind = "text"
+      draft.contentSessionID = root.id
+      draft.scope = "reference"
+      draft.text = ""
+      draft.delivery = "steer"
+      draft.trigger = true
+      draft.request = undefined
+      draft.acknowledged = undefined
+    })
+    props.onSelectSection?.("comms", root)
+  }
+
   const selectedNode = () =>
     state().monitor?.scope === target().key ? nodes().find((node) => node.key === state().monitor?.selected) : undefined
 
-  const diagram = createMemo(() => {
-    const visible = visibleNodes()
-    const selected = selectedNode()
-    const overview = visible.slice(0, 6)
-    const shown =
-      selected &&
-      visible.some((node) => node.key === selected.key) &&
-      !overview.some((node) => node.key === selected.key)
-        ? [...overview.slice(0, 5), selected]
-        : overview
+  const monitorView = (): MonitorView =>
+    state().monitorView?.scope === target().key ? (state().monitorView?.view ?? "list") : "list"
 
-    return shown.map((node, index) => {
-      const angle = shown.length === 2 ? Math.PI + index * Math.PI : -Math.PI / 2 + (index * Math.PI * 2) / shown.length
-
-      return { node, x: 50 + Math.cos(angle) * 32, y: 50 + Math.sin(angle) * 28 }
+  const setMonitorView = (view: MonitorView) =>
+    memory()[1]((draft) => {
+      draft.monitorView = { scope: target().key, view }
     })
-  })
+
+  const dagRows = createMemo(() =>
+    stageRows(
+      visibleNodes(),
+      (node) => (node.kind === "task" ? node.task.id : node.key),
+      (node) => (node.kind === "task" ? node.task.parentID : undefined),
+    ),
+  )
 
   const nodeOwner = (node: MonitorNode) => {
     if (node.kind === "delegation")
@@ -581,9 +787,12 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     const info = id ? props.server.data.session.get(id) : undefined
 
     if (info) return info.title
+
     if (operation?.request.target.type === "new_root")
       return operation.request.target.title ?? ctx.t("session.coordination.target.new_root")
+
     if (operation) return ctx.t("session.coordination.target.existing_root")
+
     if (node.kind === "task" && node.task.agentID)
       return ctx.t("session.dispatchMonitor.agent", { name: node.task.agentID })
 
@@ -591,6 +800,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
   }
 
   const listOpen = () => state().monitor?.scope !== target().key || !state().monitor?.collapsed
+
   const setListOpen = (open: boolean) =>
     memory()[1]((draft) => {
       draft.monitor = { scope: target().key, filter: filter(), selected: selectedNode()?.key, collapsed: !open }
@@ -603,9 +813,12 @@ function DelegationContent(props: Props & { server: ServerRef }) {
     setMonitor(filter(), key)
     overview?.focus({ preventScroll: true })
   }
+
   const sourceTitle = () =>
     props.server.data.session.get(targetID())?.title ?? ctx.t("session.dispatchMonitor.sourceSession")
+
   const runningExecutions = () => nodes().filter((node) => monitorRunning(node)).length
+
   const nodeIcon = (node: MonitorNode) =>
     node.kind === "delegation"
       ? "task"
@@ -723,22 +936,28 @@ function DelegationContent(props: Props & { server: ServerRef }) {
         server.data.session.task.sync(sessionID),
         server.data.session.task.operation.sync(sessionID),
         server.data.session.identity.sync(sessionID),
+        !props.childrenOnly ? server.data.session.goal.sync(sessionID).catch(() => undefined) : Promise.resolve(),
       ])
 
       if (signal.aborted) return
+
       if (work() && !source()) {
         const data = server.data.session
         const seen = new Set([sessionID])
         // A cold readback returns immediate children. Follow persisted edges in the shared family cache.
         const queue = related().map((item) => item.id)
+
         for (const id of queue) {
           if (signal.aborted || server.client !== client || server.attempt !== attempt || targetID() !== sessionID)
             return
+
           if (seen.has(id)) continue
           seen.add(id)
           await data.readback(id, { children: true })
+
           for (const child of data.family(id)) if (data.get(child)?.parentID === id) queue.push(child)
         }
+
         if (signal.aborted) return
         // The Work tree reports pending input, so it reads each stage's requests instead of assuming the open Session
         // already synced them.
@@ -921,6 +1140,14 @@ function DelegationContent(props: Props & { server: ServerRef }) {
       <div data-slot="task-toolbar">
         <h3>{ctx.t(props.childrenOnly ? "tab.subagents" : "session.collaboration.title")}</h3>
         <div data-slot="task-form-actions">
+          <Show when={props.childrenOnly && subagentTotalCount() > 0}>
+            <span data-slot="subagent-summary">
+              {ctx.t("session.subagents.summary", {
+                total: subagentTotalCount(),
+                running: subagentRunningCount(),
+              })}
+            </span>
+          </Show>
           <IconButton
             type="button"
             size="small"
@@ -932,33 +1159,119 @@ function DelegationContent(props: Props & { server: ServerRef }) {
             icon={<Icon name="refresh" size="small" />}
           />
           <Show when={!props.childrenOnly && ctx.stores.display.value.meta}>
-            <Button type="button" size="small" variant="ghost" onClick={props.openAdvanced}>
-              {ctx.t("session.meta.advanced")}
+            <Button
+              type="button"
+              size="small"
+              variant="neutral"
+              disabled={!connected() || !capable()}
+              title={capable() ? ctx.t("session.coordination.send") : ctx.t("session.coordination.historyOnly")}
+              onClick={() => props.onOpenDispatch?.({ target: target() })}
+            >
+              {ctx.t("session.coordination.send")}
             </Button>
           </Show>
         </div>
       </div>
-      <Show when={requestOwners().length > 0}>
-        <section data-slot="work-collaboration-requests" aria-label={ctx.t("session.collaboration.requests")}>
-          <h3>{ctx.t("session.collaboration.requests")}</h3>
-          <For each={requestOwners()}>
-            {(owner) => (
+      <Show when={!props.childrenOnly && ctx.stores.display.value.meta}>
+        <CollaborationSections
+          selected="dispatch"
+          onSelect={(item) => {
+            if (item === "dispatch") return
+
+            if (props.onSelectSection) {
+              props.onSelectSection(item)
+
+              return
+            }
+
+            props.openAdvanced()
+          }}
+        />
+      </Show>
+      <Show when={props.childrenOnly && subagents().length > 0}>
+        <div data-slot="monitor-filters" role="group" aria-label={ctx.t("session.subagents.filterTitle")}>
+          <For each={["all", "running", "attention", "completed"] as const}>
+            {(value) => (
               <Button
                 type="button"
                 size="small"
                 variant="ghost"
-                onClick={() => ctx.sessions.open({ source: props.session, server: props.server, sessionID: owner.id })}
+                aria-label={ctx.t(`session.subagents.filter.${value}`)}
+                aria-pressed={subagentFilter() === value}
+                onClick={() => setSubagentFilter(value)}
               >
-                <Icon name="circle-exclamation" size="small" />
-                {owner.title}:{" "}
-                {ctx.t(
-                  owner.permissions && owner.forms
-                    ? "session.collaboration.request.both"
-                    : owner.permissions
-                      ? "session.collaboration.request.permission"
-                      : "session.collaboration.request.form",
-                )}
+                <span>{ctx.t(`session.subagents.filter.${value}`)}</span>
+                <span data-slot="monitor-filter-count">
+                  {subagents().filter((group) => subagentMatches(subagentStatusOf(group), value)).length}
+                </span>
               </Button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={hasAttentionRail()}>
+        <section data-slot="work-collaboration-requests" aria-label={ctx.t("session.collaboration.requests")}>
+          <h3>{ctx.t("session.collaboration.requests")}</h3>
+          <For each={requestOwners()}>
+            {(owner) => (
+              <Show
+                when={work() || owner.id !== targetID()}
+                fallback={
+                  <p data-slot="attention-current-hint" role="status">
+                    {ctx.t("session.dispatchMonitor.currentRequests", {
+                      count: owner.permissions + owner.forms,
+                    })}
+                  </p>
+                }
+              >
+                <Button
+                  type="button"
+                  size="small"
+                  variant="ghost"
+                  onClick={() =>
+                    ctx.sessions.open({ source: props.session, server: props.server, sessionID: owner.id })
+                  }
+                >
+                  <Icon name="circle-exclamation" size="small" />
+                  {owner.title}:{" "}
+                  {ctx.t(
+                    owner.permissions && owner.forms
+                      ? "session.collaboration.request.both"
+                      : owner.permissions
+                        ? "session.collaboration.request.permission"
+                        : "session.collaboration.request.form",
+                  )}
+                </Button>
+              </Show>
+            )}
+          </For>
+          <For each={confirmableGoals()}>
+            {(goal) => (
+              <div data-slot="attention-row">
+                <span>{goal.objective}</span>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="neutral"
+                  disabled={!connected() || !!state().confirming}
+                  aria-busy={state().confirming === goal.id}
+                  onClick={() => void confirmGoal(goal)}
+                >
+                  {ctx.t("session.goal.confirm", { revision: goal.revision })}
+                </Button>
+              </div>
+            )}
+          </For>
+          <For each={attentionOperations()}>
+            {(node) => (
+              <div data-slot="attention-row">
+                <span>
+                  {nodeTitle(node)} · {nodeStatus(node)}
+                </span>
+                <Button type="button" size="small" variant="ghost" onClick={() => selectNode(node.key)}>
+                  {ctx.t("session.dispatchMonitor.locate")}
+                </Button>
+              </div>
             )}
           </For>
         </section>
@@ -983,127 +1296,109 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               </span>
             </Show>
           </div>
-          <div data-slot="monitor-filters" role="group" aria-label={ctx.t("session.dispatchMonitor.filterTitle")}>
-            <For each={["all", "running", "attention", "completed"] as const}>
-              {(value) => (
-                <Button
-                  type="button"
-                  size="small"
-                  variant="ghost"
-                  aria-label={ctx.t(`session.dispatchMonitor.filter.${value}`)}
-                  aria-pressed={filter() === value}
-                  onClick={() => setMonitor(value, undefined)}
-                >
-                  <span>{ctx.t(`session.dispatchMonitor.filter.${value}`)}</span>
-                  <span data-slot="monitor-filter-count">{nodes().filter((node) => matches(node, value)).length}</span>
-                </Button>
-              )}
-            </For>
-          </div>
-          <Show when={!work()}>
-            <section
-              data-slot="monitor-diagram"
-              data-layout={diagram().length > 2 ? "orbit" : "pair"}
-              data-live={props.active && connected() && runningExecutions() > 0 ? "true" : "false"}
-              aria-label={ctx.t("session.dispatchMonitor.relationships")}
-            >
-              <svg data-slot="monitor-network" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <circle cx="50" cy="50" r="17" />
-                <circle cx="50" cy="50" r="28" />
-                <circle cx="50" cy="50" r="39" data-slot="monitor-outer-ring" />
-                <For each={diagram()}>
-                  {(point) => {
-                    const parent = () => {
-                      const node = point.node
-
-                      return node.kind === "task" && node.task.parentID
-                        ? diagram().find(
-                            (candidate) =>
-                              candidate.node.kind === "task" && candidate.node.task.id === node.task.parentID,
-                          )
-                        : undefined
-                    }
-
-                    return (
-                      <line
-                        x1={parent()?.x ?? 50}
-                        y1={parent()?.y ?? 50}
-                        x2={point.x}
-                        y2={point.y}
-                        data-state={nodeTone(point.node)}
-                        data-running={monitorRunning(point.node) ? "true" : "false"}
-                        vector-effect="non-scaling-stroke"
-                      />
-                    )
-                  }}
-                </For>
-                <For each={diagram()}>
-                  {(point) => (
-                    <Show when={point.node.kind === "task" ? point.node.task.dependsOn : undefined}>
-                      {(dependencies) => (
-                        <For each={dependencies()}>
-                          {(id) => (
-                            <Show
-                              when={diagram().find(
-                                (source) => source.node.kind === "task" && source.node.task.id === id,
-                              )}
-                            >
-                              {(source) => (
-                                <line
-                                  x1={source().x}
-                                  y1={source().y}
-                                  x2={point.x}
-                                  y2={point.y}
-                                  data-slot="monitor-dependency"
-                                  vector-effect="non-scaling-stroke"
-                                />
-                              )}
-                            </Show>
-                          )}
-                        </For>
-                      )}
-                    </Show>
-                  )}
-                </For>
-              </svg>
-              <div data-slot="monitor-coordinator">
-                <span data-slot="monitor-coordinator-disc">
-                  <Icon name="brain" size="normal" />
-                </span>
-                <strong>{ctx.t("session.dispatchMonitor.coordinator")}</strong>
-                <span title={sourceTitle()}>{sourceTitle()}</span>
-              </div>
-              <For each={diagram()}>
-                {(point) => (
+          <div data-slot="monitor-controls-bar">
+            <div data-slot="monitor-filters" role="group" aria-label={ctx.t("session.dispatchMonitor.filterTitle")}>
+              <For each={["all", "running", "attention", "completed"] as const}>
+                {(value) => (
                   <Button
                     type="button"
+                    size="small"
                     variant="ghost"
-                    data-slot="monitor-node"
-                    data-state={nodeTone(point.node)}
-                    data-running={monitorRunning(point.node) ? "true" : "false"}
-                    aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(point.node) })}
-                    aria-pressed={selectedNode()?.key === point.node.key}
-                    title={`${nodeTitle(point.node)} · ${nodeStatus(point.node)}`}
-                    style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                    onClick={() => selectNode(point.node.key)}
+                    aria-label={ctx.t(`session.dispatchMonitor.filter.${value}`)}
+                    aria-pressed={filter() === value}
+                    onClick={() => setMonitor(value, undefined)}
                   >
-                    <span data-slot="monitor-node-disc">
-                      <Icon name={nodeIcon(point.node)} size="normal" />
+                    <span>{ctx.t(`session.dispatchMonitor.filter.${value}`)}</span>
+                    <span data-slot="monitor-filter-count">
+                      {nodes().filter((node) => matches(node, value)).length}
                     </span>
-                    <span data-slot="monitor-node-name">{nodeTitle(point.node)}</span>
-                    <span data-slot="monitor-node-state">{nodeStatus(point.node)}</span>
-                    <Show when={needsAttention(point.node)}>
-                      <Icon name="circle-exclamation" size="small" data-slot="monitor-attention-mark" />
-                    </Show>
                   </Button>
                 )}
               </For>
+            </div>
+            <Show when={!work()}>
+              <div data-slot="monitor-view-switch" role="group" aria-label={ctx.t("session.dispatchMonitor.viewTitle")}>
+                <For each={["list", "dag"] as const}>
+                  {(view) => (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      aria-pressed={monitorView() === view}
+                      onClick={() => setMonitorView(view)}
+                    >
+                      {ctx.t(`session.dispatchMonitor.view.${view}`)}
+                    </Button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+          <Show when={!work() && monitorView() === "dag"}>
+            <section
+              data-slot="monitor-diagram"
+              data-layout="dag"
+              data-live={props.active && connected() && runningExecutions() > 0 ? "true" : "false"}
+              aria-label={ctx.t("session.dispatchMonitor.relationships")}
+            >
+              <div data-slot="dag-coordinator">
+                <Icon name="brain" size="small" />
+                <strong>{ctx.t("session.dispatchMonitor.coordinator")}</strong>
+                <span title={sourceTitle()}>{sourceTitle()}</span>
+              </div>
+              <Show when={dagRows().length > 0} fallback={<p data-slot="task-empty">{ctx.t("session.tasks.empty")}</p>}>
+                <ul data-slot="dag-tree">
+                  <For each={dagRows()}>
+                    {(row) => {
+                      const deps = () =>
+                        row.item.kind === "task" && row.item.task.dependsOn?.length
+                          ? row.item.task.dependsOn
+                              .map((id) => tasks().find((item) => item.id === id)?.content ?? id)
+                              .join(", ")
+                          : undefined
+
+                      return (
+                        <li data-slot="dag-node-item" style={row.depth ? { "--dag-depth": row.depth } : undefined}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            data-slot="dag-node-button"
+                            data-state={nodeTone(row.item)}
+                            data-running={monitorRunning(row.item) ? "true" : "false"}
+                            aria-label={ctx.t("session.dispatchMonitor.viewTask", { title: nodeTitle(row.item) })}
+                            aria-pressed={selectedNode()?.key === row.item.key}
+                            onClick={() => {
+                              setMonitorView("list")
+                              selectNode(row.item.key)
+                            }}
+                          >
+                            <Icon name={nodeIcon(row.item)} size="small" />
+                            <span data-slot="dag-node-copy">
+                              <span data-slot="dag-node-title">
+                                <strong>{nodeTitle(row.item)}</strong>
+                                <Badge>{nodeStatus(row.item)}</Badge>
+                              </span>
+                              <Show when={deps()}>
+                                {(text) => (
+                                  <span data-slot="dag-node-deps">
+                                    {ctx.t("session.dispatchMonitor.dependsOn", { deps: text() })}
+                                  </span>
+                                )}
+                              </Show>
+                            </span>
+                            <Show when={needsAttention(row.item)}>
+                              <Icon name="circle-exclamation" size="small" />
+                            </Show>
+                          </Button>
+                        </li>
+                      )
+                    }}
+                  </For>
+                </ul>
+              </Show>
             </section>
             <div data-slot="monitor-map-caption">
               <span>{ctx.plural("session.dispatchMonitor.executions", runningExecutions())}</span>
-              <span>
-                {ctx.plural("session.dispatchMonitor.shown", visibleNodes().length, { shown: diagram().length })}
-              </span>
             </div>
             <p data-slot="monitor-map-hint">{ctx.t("session.dispatchMonitor.relationshipsHint")}</p>
           </Show>
@@ -1209,12 +1504,15 @@ function DelegationContent(props: Props & { server: ServerRef }) {
 
                                       return selected.kind === "task" ? selected.task : undefined
                                     }
+
                                     const operation = () => monitorOperation(node())
+
                                     const delegation = () => {
                                       const selected = node()
 
                                       return selected.kind === "delegation" ? selected.delegation : undefined
                                     }
+
                                     const targetSession = () => operation()?.targetSessionID
 
                                     return (
@@ -1246,6 +1544,28 @@ function DelegationContent(props: Props & { server: ServerRef }) {
                                                 <span>{ctx.t("session.operation.title")}</span>
                                                 <Badge>{operationStatus(value())}</Badge>
                                               </div>
+                                              <div data-slot="operation-stepper" role="list">
+                                                <For each={operationProgressSteps(value())}>
+                                                  {(step) => (
+                                                    <span
+                                                      role="listitem"
+                                                      data-slot="operation-step"
+                                                      data-state={step.state}
+                                                    >
+                                                      {ctx.t(`session.dispatchMonitor.step.${step.key}`)}
+                                                    </span>
+                                                  )}
+                                                </For>
+                                              </div>
+                                              <Show when={value().phase === "settled"}>
+                                                <p data-slot="monitor-evidence">
+                                                  {ctx.t(
+                                                    (value().consumers?.length ?? 0) > 0
+                                                      ? "session.dispatchMonitor.consumed"
+                                                      : "session.dispatchMonitor.awaitingConsumption",
+                                                  )}
+                                                </p>
+                                              </Show>
                                               <Show when={value().error}>
                                                 {(error) => (
                                                   <p data-slot="task-error" role="alert">
@@ -1438,6 +1758,71 @@ function DelegationContent(props: Props & { server: ServerRef }) {
                                               {ctx.t("session.collaboration.openTool")}
                                             </Button>
                                           </Show>
+                                          <Show
+                                            when={
+                                              ctx.stores.display.value.meta &&
+                                              operation()?.targetSessionID &&
+                                              !operationTerminal(operation())
+                                            }
+                                          >
+                                            <Button
+                                              type="button"
+                                              size="small"
+                                              variant="ghost"
+                                              onClick={() => {
+                                                const id = operation()?.targetSessionID
+
+                                                if (id) steerTargetSession(id)
+                                              }}
+                                            >
+                                              {ctx.t("session.dispatchMonitor.steer")}
+                                            </Button>
+                                          </Show>
+                                          <Show
+                                            when={
+                                              ctx.stores.display.value.meta &&
+                                              capable() &&
+                                              !operationTerminal(operation()) &&
+                                              operation()
+                                            }
+                                          >
+                                            {(op) => (
+                                              <Button
+                                                type="button"
+                                                size="small"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                  props.onOpenDispatch?.({
+                                                    target: target(),
+                                                    replace: { operationID: op().operationID, request: op().request },
+                                                  })
+                                                }
+                                              >
+                                                {ctx.t("session.dispatchMonitor.replace")}
+                                              </Button>
+                                            )}
+                                          </Show>
+                                          <Show
+                                            when={
+                                              operation() &&
+                                              !operation()?.cancelIntent &&
+                                              !operationTerminal(operation())
+                                            }
+                                          >
+                                            <Button
+                                              type="button"
+                                              size="small"
+                                              variant="ghost"
+                                              disabled={!connected()}
+                                              onClick={() => {
+                                                const op = operation()
+
+                                                if (op) void cancelOperation(op.operationID)
+                                              }}
+                                            >
+                                              {ctx.t("session.operation.cancel")}
+                                            </Button>
+                                          </Show>
                                           <Show when={node().kind !== "delegation"}>
                                             <Button
                                               type="button"
@@ -1494,7 +1879,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               size="small"
               variant="ghost"
               onClick={() =>
-                void stored().update((draft) => {
+                stored().update((draft) => {
                   draft.source = undefined
                 })
               }
@@ -1533,11 +1918,14 @@ function DelegationContent(props: Props & { server: ServerRef }) {
           </p>
         )}
       </Show>
-      <Show when={(props.childrenOnly || (work() && !!subagentSource())) && subagents().length > 0}>
+      <Show when={props.childrenOnly && subagents().length > 0 && sortedSubagents().length === 0}>
+        <p data-slot="task-empty">{ctx.t("session.subagents.filterEmpty")}</p>
+      </Show>
+      <Show when={(props.childrenOnly || (work() && !!subagentSource())) && sortedSubagents().length > 0}>
         <section data-slot="subagent-group" aria-label={ctx.t("session.collaboration.subagents")}>
-          <For each={subagents().map((group) => group.key)}>
+          <For each={sortedSubagents().map((group) => group.key)}>
             {(key) => {
-              const group = createMemo(() => subagents().find((group) => group.key === key))
+              const group = createMemo(() => sortedSubagents().find((group) => group.key === key))
               const childID = () => group()?.childID
 
               const child = () => {
@@ -1584,8 +1972,10 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               })
 
               const status = () => sessionStatus(owned() ? childID() : undefined)
+
               const agentCoreColor = () => {
                 const session = owned() ? child() : undefined
+
                 const agent = session?.agent
                   ? props.server.data.location.agent
                       .list(session.location)
@@ -1752,6 +2142,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
           <For each={related()}>
             {(child) => {
               const depth = () => relatedDepth().get(child.id) ?? 0
+
               const source = createMemo(() =>
                 props.active && connected()
                   ? {
@@ -1776,6 +2167,7 @@ function DelegationContent(props: Props & { server: ServerRef }) {
               })
 
               const status = () => sessionStatus(child.id)
+
               const agentCoreColor = () => {
                 const agent = child.agent
                   ? props.server.data.location.agent
@@ -2331,28 +2723,89 @@ function stageRows<T>(
 ) {
   const byParent = new Map<string | undefined, T[]>()
   const known = new Set(items.map(id))
+
   if (root) known.add(root)
+
   for (const item of items) {
     const owner = parent(item)
     const key = owner && known.has(owner) ? owner : undefined
     const siblings = byParent.get(key)
+
     if (siblings) siblings.push(item)
+
     if (!siblings) byParent.set(key, [item])
   }
+
   const rows: { item: T; depth: number }[] = []
   const visited = new Set(root ? [root] : [])
+
   const visit = (item: T, depth: number) => {
     const key = id(item)
+
     if (visited.has(key)) return
     visited.add(key)
     rows.push({ item, depth })
+
     for (const child of byParent.get(key) ?? []) visit(child, depth + 1)
   }
+
   for (const item of byParent.get(root) ?? []) visit(item, 0)
+
   // Retained tasks with missing or invalid parent links stay visible without a fabricated edge.
   if (root === undefined) for (const item of items) visit(item, 0)
 
   return rows
+}
+
+function operationTerminal(operation: SessionTaskOperationInfo | undefined) {
+  return (
+    !!operation &&
+    (operation.phase === "settled" ||
+      operation.phase === "failed" ||
+      operation.phase === "cancelled" ||
+      operation.phase === "blocked" ||
+      operation.phase === "superseded")
+  )
+}
+
+function operationProgressSteps(operation: SessionTaskOperationInfo) {
+  const steps = ["approval", "prepare", "admitted", "running", "settled"] as const
+  const reached = operationStepIndex(operation)
+
+  return steps.map((key, index) => ({ key, state: operationStepState(index, reached, operation.phase) }))
+}
+
+function operationStepIndex(operation: SessionTaskOperationInfo) {
+  const phase = operation.phase
+
+  if (phase === "settled") return 4
+
+  if (phase === "running") return 3
+
+  if (phase === "admitted") return 2
+
+  if (phase === "created" || phase === "prepared") return 1
+
+  if (phase === "waiting" || phase === "reserved" || phase === "permission_pending") return 0
+
+  // An operation that stopped early keeps the furthest step its durable record proves.
+  if (operation.admission) return 3
+
+  if (operation.prepared || operation.targetSessionID) return 1
+
+  return 0
+}
+
+function operationStepState(index: number, reached: number, phase: SessionTaskOperationInfo["phase"]) {
+  if (phase === "settled" || index < reached) return "done"
+
+  if (index > reached) return "pending"
+
+  if (phase === "cancelled" || phase === "superseded") return "stopped"
+
+  if (phase === "failed" || phase === "blocked" || phase === "recovery_required") return "error"
+
+  return "active"
 }
 
 function monitorOperation(node: MonitorNode) {
@@ -2362,8 +2815,11 @@ function monitorOperation(node: MonitorNode) {
 function monitorTone(node: MonitorNode) {
   if (node.kind === "task") {
     if (node.task.status === "completed") return "completed"
+
     if (node.task.status === "in_progress") return "running"
+
     if (node.task.status === "failed") return "failed"
+
     if (node.task.status === "cancelled") return "cancelled"
 
     return "waiting"
@@ -2371,18 +2827,26 @@ function monitorTone(node: MonitorNode) {
 
   if (node.kind === "operation") {
     if (node.operation.phase === "settled") return "ready"
+
     if (node.operation.phase === "running") return "running"
+
     if (node.operation.phase === "failed") return "failed"
+
     if (["cancelled", "superseded"].includes(node.operation.phase)) return "cancelled"
+
     if (["permission_pending", "blocked", "recovery_required"].includes(node.operation.phase)) return "attention"
 
     return "waiting"
   }
 
   if (node.delegation.delegation.status === "completed") return "completed"
+
   if (node.delegation.delegation.status === "running") return "running"
+
   if (node.delegation.delegation.status === "failed") return "failed"
+
   if (["cancelled", "archived"].includes(node.delegation.delegation.status)) return "cancelled"
+
   if (["waiting_review", "changes_requested", "recovery_required"].includes(node.delegation.delegation.status))
     return "attention"
 

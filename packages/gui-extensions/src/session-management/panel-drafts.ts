@@ -2,8 +2,13 @@ import { Schema } from "effect"
 import type { SessionInfo } from "@omnixa/client/promise"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
 
+export const CollaborationSection = Schema.Literals(["dispatch", "automation", "comms", "assets"])
+
+export type CollaborationSection = typeof CollaborationSection.Type
+
 export class CollaborationDraft extends Schema.Class<CollaborationDraft>("SessionManagement.CollaborationDraft")({
   view: Schema.optional(Schema.Literal("advanced")),
+  section: Schema.optional(CollaborationSection),
   task: Schema.optional(
     Schema.Struct({
       serverID: Schema.String,
@@ -21,11 +26,19 @@ export class CollaborationDraft extends Schema.Class<CollaborationDraft>("Sessio
   ),
 }) {}
 
+export function resolveCollaborationSection(
+  draft: Pick<CollaborationDraft, "section" | "view"> | undefined,
+): CollaborationSection {
+  if (draft?.section) return draft.section
+
+  if (draft?.view === "advanced") return "automation"
+
+  return "dispatch"
+}
+
 export class MetaDraft extends Schema.Class<MetaDraft>("SessionManagement.MetaDraft")({
   target: Schema.optional(Schema.Struct({ serverID: Schema.String, sessionID: Schema.String })),
   communicationID: Schema.optional(Schema.String),
-  taskID: Schema.optional(Schema.String),
-  workerSessionID: Schema.optional(Schema.String),
   keyword: Schema.String,
   category: Schema.optional(Schema.Literals(["code_trap", "protocol", "api", "workflow"])),
 }) {}

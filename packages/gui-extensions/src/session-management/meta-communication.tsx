@@ -6,41 +6,12 @@ import { Checkbox } from "@omnixa/ui/checkbox"
 import { Select } from "@omnixa/ui/select"
 import { TextField } from "@omnixa/ui/text-field"
 import { errorMessage } from "@omnixa/util/error"
-import { Option, Schema } from "effect"
+import { Option } from "effect"
 import { For, Show, createMemo, onCleanup } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { createLatest, useExtension, type MountedSession, type SessionTargetRef } from "../sdk"
+import { communicationDraft, decodeRequest } from "./communication-draft"
 import type definition from "./index"
-
-class SendRequest extends Schema.Class<SendRequest>("SessionManagement.CommunicationSendRequest")({
-  kind: Schema.Literal("send"),
-  payload: Schema.toEncoded(SessionCommunication.Send),
-}) {}
-
-class ReplyRequest extends Schema.Class<ReplyRequest>("SessionManagement.CommunicationReplyRequest")({
-  kind: Schema.Literal("reply"),
-  communicationID: Schema.toEncoded(SessionCommunication.ID),
-  payload: Schema.toEncoded(SessionCommunication.Reply),
-}) {}
-
-const Request = Schema.Union([Schema.Struct(SendRequest.fields), Schema.Struct(ReplyRequest.fields)])
-
-const decodeRequest = Schema.decodeUnknownOption(Request)
-
-class CommunicationDraft extends Schema.Class<CommunicationDraft>("SessionManagement.CommunicationDraft")({
-  selected: Schema.optional(Schema.String),
-  open: Schema.Boolean,
-  replyTo: Schema.optional(Schema.String),
-  targetSessionID: Schema.String,
-  contentKind: Schema.Literals(["text", "session"]),
-  text: Schema.String,
-  contentSessionID: Schema.String,
-  scope: Schema.Literals(["reference", "output", "full"]),
-  delivery: Schema.Literals(["queue", "steer"]),
-  trigger: Schema.Boolean,
-  request: Schema.optional(Request),
-  acknowledged: Schema.optional(Schema.String),
-}) {}
 
 type State = {
   read: number
@@ -66,19 +37,7 @@ export function MetaCommunication(props: {
 }) {
   const ctx = useExtension<typeof definition>()
 
-  const stored = ctx.storage.store(`communication.${props.target.key}`, {
-    schema: Schema.Struct(CommunicationDraft.fields),
-    initial: {
-      open: false,
-      targetSessionID: "",
-      contentKind: "text",
-      text: "",
-      contentSessionID: props.target.id,
-      scope: "reference",
-      delivery: "queue",
-      trigger: true,
-    },
-  })
+  const stored = communicationDraft(ctx.storage, props.target)
 
   const [state, write] = ctx.storage.memory<State>(`communication.${props.target.key}`, {
     initial: {
@@ -216,12 +175,12 @@ export function MetaCommunication(props: {
     const value = owner()
 
     if (!value) return
-    await stored.update((draft) => {
+    stored.update((draft) => {
       draft.selected = id
     })
 
     if (!mutationCurrent(value)) return
-    await ctx.stores.meta(source).update((draft) => {
+    ctx.stores.meta(source).update((draft) => {
       if (draft.target?.serverID === value.serverID && draft.target.sessionID === value.sessionID)
         draft.communicationID = id
     })
@@ -233,7 +192,7 @@ export function MetaCommunication(props: {
     if (!value || busy() || (parent ? !canReply() : !canSend())) return
 
     if (parent && parent.targetSessionID !== value.sessionID) return
-    await stored.update((draft) => {
+    stored.update((draft) => {
       draft.open = true
       draft.replyTo = parent?.id
       draft.targetSessionID = parent?.actor.sessionID ?? ""
@@ -290,7 +249,7 @@ export function MetaCommunication(props: {
 
     try {
       if (!captured.request) {
-        await stored.update((draft) => {
+        stored.update((draft) => {
           draft.request = request
         })
 
@@ -313,7 +272,7 @@ export function MetaCommunication(props: {
           : await value.data.session.communication.send({ ...input, payload: request.payload }, { signal: ctx.signal })
 
       if (!current() || state.token !== token) return
-      await stored.update((draft) => {
+      stored.update((draft) => {
         draft.acknowledged = receipt.id
         draft.selected = receipt.id
       })
@@ -357,7 +316,7 @@ export function MetaCommunication(props: {
   }
 
   function time(value: SessionCommunicationMessage["createdAt"]) {
-    const date = new Date(Number(value))
+    const date = new Date(value)
 
     return Number.isFinite(date.getTime()) ? date.toISOString() : ctx.t("session.meta.unknown")
   }
@@ -577,7 +536,7 @@ export function MetaCommunication(props: {
                       disabled={busy()}
                       onSelect={(session) => {
                         if (session)
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.targetSessionID = session.id
                           })
                       }}
@@ -588,7 +547,7 @@ export function MetaCommunication(props: {
                       value={draft().targetSessionID}
                       disabled={busy()}
                       onChange={(id) =>
-                        void stored.update((draft) => {
+                        stored.update((draft) => {
                           draft.targetSessionID = id
                         })
                       }
@@ -612,7 +571,7 @@ export function MetaCommunication(props: {
                 disabled={busy()}
                 onSelect={(kind) => {
                   if (kind)
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.contentKind = kind
                     })
                 }}
@@ -625,7 +584,7 @@ export function MetaCommunication(props: {
                   value={draft().text}
                   disabled={busy()}
                   onChange={(text) =>
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.text = text
                     })
                   }
@@ -638,7 +597,7 @@ export function MetaCommunication(props: {
                   value={draft().contentSessionID}
                   disabled={busy()}
                   onChange={(id) =>
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.contentSessionID = id
                     })
                   }
@@ -652,7 +611,7 @@ export function MetaCommunication(props: {
                   disabled={busy()}
                   onSelect={(scope) => {
                     if (scope)
-                      void stored.update((draft) => {
+                      stored.update((draft) => {
                         draft.scope = scope
                       })
                   }}
@@ -667,7 +626,7 @@ export function MetaCommunication(props: {
                 disabled={busy()}
                 onSelect={(delivery) => {
                   if (delivery)
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.delivery = delivery
                     })
                 }}
@@ -676,7 +635,7 @@ export function MetaCommunication(props: {
                 checked={draft().trigger}
                 disabled={busy()}
                 onChange={(trigger) =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.trigger = trigger
                   })
                 }
@@ -740,7 +699,7 @@ export function MetaCommunication(props: {
                 variant="ghost"
                 disabled={busy()}
                 onClick={() =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.open = false
                   })
                 }

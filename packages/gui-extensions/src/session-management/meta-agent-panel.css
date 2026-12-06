@@ -141,6 +141,17 @@
     line-height: var(--line-height-base);
   }
 
+  [data-slot="meta-coordination-advanced-fields"] {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    min-width: 0;
+  }
+
+  &[data-slot="meta-dispatch-dialog-body"] {
+    padding: 0;
+    height: auto;
+  }
+
   @media (max-width: 480px) {
     button {
       min-height: 44px;

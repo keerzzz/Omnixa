@@ -17,6 +17,7 @@ import {
   type SessionTargetRef,
 } from "../sdk"
 import type definition from "./index"
+import type { DispatchInput } from "./meta-coordination"
 import type { CollaborationDraft } from "./panel-drafts"
 
 type Props = {
@@ -25,6 +26,7 @@ type Props = {
   active: boolean
   pendingAgent?: (serverID: string, sessionID: string) => string | undefined
   binding: NonNullable<CollaborationDraft["task"]>
+  onOpenDispatch?: (input: DispatchInput) => void
   openSession: (input: {
     source: MountedSession
     target: SessionTargetRef
@@ -485,18 +487,17 @@ function TaskDetailsContent(props: Props) {
                     type="button"
                     size="small"
                     variant="ghost"
-                    onClick={async () => {
-                      await ctx.stores.meta(props.session).update((draft) => {
-                        draft.target = { serverID: props.binding.serverID, sessionID: sourceID() }
-                        draft.taskID = taskID()
-                        draft.workerSessionID = selected().targetSessionID
-                      })
-                      await ctx.stores.collaboration(props.session).update((draft) => {
-                        draft.view = "advanced"
-                      })
+                    disabled={!server() || !taskID() || !selected().targetSessionID}
+                    onClick={() => {
+                      const current = server()
+                      const task = taskID()
+                      const workerSessionID = selected().targetSessionID
 
-                      if (ctx.signal.aborted) return
-                      ctx.layout.open(`${ctx.id}:collaborations`, props.session)
+                      if (!current || !task || !workerSessionID) return
+                      props.onOpenDispatch?.({
+                        target: ctx.sessions.target({ server: current, sessionID: sourceID() }),
+                        followup: { taskID: task, workerSessionID },
+                      })
                     }}
                   >
                     {ctx.t("session.operation.followup")}

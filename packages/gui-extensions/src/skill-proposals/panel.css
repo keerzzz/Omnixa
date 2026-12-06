@@ -9,90 +9,157 @@
 ) {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   height: 100%;
   min-height: 0;
-  padding: 16px;
-  overflow: auto;
+  min-width: 0;
+  padding: calc(var(--spacing) * 3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--v2-text-text-base);
-  font-size: 13px;
+  font-size: var(--font-size-small);
   line-height: var(--line-height-base);
-}
 
-:is(
-    [data-component="skill-proposals-panel"],
-    [data-component="command-proposals-panel"],
-    [data-component="prompt-proposals-panel"],
-    [data-component="agent-proposals-panel"],
-    [data-component="mcp-proposals-panel"],
-    [data-component="plugin-proposals-panel"],
-    [data-component="workflow-proposals-panel"]
-  )
   :is(h2, h3, p) {
-  margin: 0;
-}
+    margin: 0;
+  }
 
-:is(
-    [data-component="skill-proposals-panel"],
-    [data-component="command-proposals-panel"],
-    [data-component="prompt-proposals-panel"],
-    [data-component="agent-proposals-panel"],
-    [data-component="mcp-proposals-panel"],
-    [data-component="plugin-proposals-panel"],
-    [data-component="workflow-proposals-panel"]
-  )
   h2 {
-  font-size: 16px;
-  font-weight: 600;
-}
+    font-size: var(--font-size-base);
+    font-weight: 600;
+    line-height: var(--line-height-compact);
+  }
 
-:is(
-    [data-component="skill-proposals-panel"],
-    [data-component="command-proposals-panel"],
-    [data-component="prompt-proposals-panel"],
-    [data-component="agent-proposals-panel"],
-    [data-component="mcp-proposals-panel"],
-    [data-component="plugin-proposals-panel"],
-    [data-component="workflow-proposals-panel"]
-  )
   h3 {
-  font-size: 13px;
-  font-weight: 600;
+    font-size: var(--font-size-small);
+    font-weight: 600;
+    color: var(--v2-text-text-base);
+  }
+
+  [data-slot="proposal-header"] {
+    display: grid;
+    gap: calc(var(--spacing) * 1.5);
+    padding-block-end: calc(var(--spacing) * 2.5);
+    border-block-end: 1px solid var(--v2-border-border-base);
+  }
+
+  [data-slot="proposal-title-row"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--spacing) * 2);
+    min-width: 0;
+  }
+
+  [data-slot="proposal-title-copy"] {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2);
+    min-width: 0;
+  }
+
+  [data-slot="proposal-description"] {
+    color: var(--v2-text-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="proposal-empty-card"] {
+    display: grid;
+    justify-items: center;
+    gap: calc(var(--spacing) * 2);
+    padding: calc(var(--spacing) * 6) calc(var(--spacing) * 4);
+    border: 1px dashed var(--v2-border-border-base);
+    border-radius: var(--radius-md);
+    background: var(--v2-background-background-subtle);
+    color: var(--v2-text-text-muted);
+    text-align: center;
+  }
+
+  [data-slot="proposal-candidates"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing);
+    padding: var(--spacing);
+    border: 1px solid var(--v2-border-border-base);
+    border-radius: var(--radius-md);
+    background: var(--v2-background-background-subtle);
+
+    button[aria-pressed="true"] {
+      border-color: var(--v2-border-border-focus);
+      background: var(--v2-background-background-base);
+      color: var(--v2-text-text-base);
+      font-weight: 600;
+    }
+  }
+
+  [data-slot="proposal-meta-card"],
+  [data-slot="proposal-preview-card"] {
+    display: grid;
+    gap: calc(var(--spacing) * 2);
+    padding: calc(var(--spacing) * 2.5);
+    border: 1px solid var(--v2-border-border-base);
+    border-radius: var(--radius-md);
+    background: var(--v2-background-background-subtle);
+    min-width: 0;
+  }
+
+  [data-slot="proposal-alert"] {
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--v2-border-border-base);
+    background: var(--v2-background-background-subtle);
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="proposal-alert"][data-tone="error"] {
+    border-color: var(--v2-state-border-danger);
+    color: var(--v2-state-fg-danger);
+  }
+
+  [data-slot="proposal-alert"][data-tone="warning"] {
+    border-color: var(--v2-border-border-strong);
+    color: var(--v2-text-text-base);
+  }
+
+  [data-slot="proposal-alert"][data-tone="muted"] {
+    color: var(--v2-text-text-muted);
+  }
 }
 
-:is(
-    [data-component="skill-proposals-panel"],
-    [data-component="command-proposals-panel"],
-    [data-component="prompt-proposals-panel"],
-    [data-component="agent-proposals-panel"],
-    [data-component="mcp-proposals-panel"],
-    [data-component="plugin-proposals-panel"],
-    [data-component="workflow-proposals-panel"]
-  )
-  nav,
 [data-slot="skill-actions"] {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 [data-component="skill-proposal"],
 [data-component="skill-target-review"],
-[data-component="skill-candidate"],
+[data-component="skill-candidate"] {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 2.5);
+  min-width: 0;
+}
+
 [data-component="skill-save-confirm"],
 [data-component="skill-overwrite-confirm"],
 [data-component="skill-save-result"] {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 2.5);
+  border: 1px solid var(--v2-border-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--v2-background-background-subtle);
   min-width: 0;
 }
 
 [data-component="skill-candidate"] dl {
   display: grid;
-  grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
-  gap: 4px 12px;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
   margin: 0;
+  align-items: baseline;
 }
 
 [data-component="skill-candidate"] :is(dt, dd) {
@@ -101,15 +168,25 @@
 }
 
 [data-component="skill-candidate"] dt {
-  color: var(--v2-text-text-weak);
+  color: var(--v2-text-text-muted);
 }
 
 [data-component="skill-candidate"] pre {
   margin: 0;
-  padding: 12px;
-  border-radius: 6px;
-  background: var(--v2-background-bg-layer-01);
-  font: 13px / var(--line-height-base) var(--font-family-mono);
+  max-height: calc(var(--spacing) * 64);
+  overflow: auto;
+  padding: calc(var(--spacing) * 2.5);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--radius-sm);
+  background: var(--v2-background-background-base);
+  font: var(--font-size-small) / var(--line-height-base) var(--font-family-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 380px) {
+  [data-component="skill-candidate"] dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing);
+  }
 }

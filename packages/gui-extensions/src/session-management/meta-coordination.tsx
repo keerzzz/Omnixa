@@ -7,6 +7,7 @@ import { Model } from "@omnixa/schema/model"
 import { Button } from "@omnixa/ui/button"
 import { Collapsible } from "@omnixa/ui/collapsible"
 import { Checkbox } from "@omnixa/ui/checkbox"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
 import { Select } from "@omnixa/ui/select"
 import { TextField } from "@omnixa/ui/text-field"
 import { errorMessage } from "@omnixa/util/error"
@@ -28,9 +29,33 @@ class CoordinationDraft extends Schema.Class<CoordinationDraft>("SessionManageme
   prompt: Schema.String,
   delivery: SessionInbox.Delivery,
   resume: Schema.Boolean,
+  replacesOperationID: Schema.optional(Schema.toEncoded(SessionTask.OperationID)),
   request: Schema.optional(Schema.toEncoded(SessionTask.OperationRequest)),
   acknowledged: Schema.optional(Schema.toEncoded(SessionTask.OperationID)),
 }) {}
+
+/** Opens the dispatch dialog for `target`, optionally replacing an unfinished operation or following up a Task. */
+export type DispatchInput = {
+  target: SessionTargetRef
+  replace?: { operationID: string; request: SessionTaskOperationRequest }
+  followup?: { taskID: string; workerSessionID: string }
+}
+
+type CoordinationProps = {
+  session: MountedSession
+  target: SessionTargetRef
+  screen: SessionScreen
+  active: boolean
+  pendingAgent?: (serverID: string, sessionID: string) => string | undefined
+  replace?: DispatchInput["replace"]
+  followup?: DispatchInput["followup"]
+  onDispatched?: () => void
+  openSession: (input: {
+    source: MountedSession
+    target: SessionTargetRef
+    interaction: "interactive" | "readonly"
+  }) => void
+}
 
 type State = {
   token: symbol | undefined
@@ -42,38 +67,35 @@ type State = {
   planOwner: (() => boolean) | undefined
 }
 
-export function MetaCoordination(props: {
-  session: MountedSession
-  target: SessionTargetRef
-  screen: SessionScreen
-  active: boolean
-  capable?: boolean
-  openSession: (input: {
-    source: MountedSession
-    target: SessionTargetRef
-    interaction: "interactive" | "readonly"
-  }) => void
-}) {
+/** The dispatch form inside its dialog; the default export so the renderer can load it lazily. */
+export default function DispatchDialog(props: CoordinationProps) {
   const ctx = useExtension<typeof definition>()
-  const panel = () => ctx.stores.meta(props.session).value
 
-  const stored = ctx.storage.store(`coordination.${props.target.key}`, {
+  return (
+    <Dialog>
+      <DialogHeader>
+        <DialogTitleGroup title={ctx.t("session.coordination.title")} />
+      </DialogHeader>
+      <DialogBody>
+        <div data-component="meta-agent-panel" data-slot="meta-dispatch-dialog-body">
+          <MetaCoordination {...props} />
+        </div>
+      </DialogBody>
+    </Dialog>
+  )
+}
+
+function MetaCoordination(props: CoordinationProps) {
+  const ctx = useExtension<typeof definition>()
+  // A replacement edits its own draft, seeded from the replaced request, so the target's unsent draft survives.
+  const key = props.replace ? `coordination.replace.${props.replace.operationID}` : `coordination.${props.target.key}`
+
+  const stored = ctx.storage.store(key, {
     schema: Schema.Struct(CoordinationDraft.fields),
-    initial: {
-      targetKind: "new_root",
-      mode: "coding",
-      workerSessionID: "",
-      directory: "",
-      agent: "",
-      title: "",
-      profilePath: "",
-      prompt: "",
-      delivery: "queue",
-      resume: true,
-    },
+    initial: props.replace ? replacementDraft(props.replace) : emptyDraft,
   })
 
-  const [state, write] = ctx.storage.memory<State>(`coordination.${props.target.key}`, {
+  const [state, write] = ctx.storage.memory<State>(key, {
     initial: {
       token: undefined,
       pendingOwner: undefined,
@@ -92,12 +114,19 @@ export function MetaCoordination(props: {
 
   const draft = () => stored.value
   const identity = () => props.target.server.data.session.identity.get(props.target.id)
-  const available = () => props.active && props.capable !== false && identity()?.coordination?.available === true
+  const pendingAgent = () => props.pendingAgent?.(props.target.server.id, props.target.id)
+
+  const available = () =>
+    props.active &&
+    (!pendingAgent() || pendingAgent() === identity()?.agent) &&
+    identity()?.coordination?.available === true
+
   const pending = () => state.pendingOwner?.() === true && state.pending
   const previewing = () => state.planOwner?.() === true && state.previewing
   const busy = () => pending() || previewing()
-  const workerSessionID = () => draft()?.workerSessionID || panel()?.workerSessionID || ""
-  const targetKind = () => (panel()?.taskID && panel()?.workerSessionID ? "existing_root" : draft()?.targetKind)
+  const taskID = () => props.followup?.taskID ?? props.replace?.request.taskID
+  const workerSessionID = () => props.followup?.workerSessionID || draft()?.workerSessionID || ""
+  const targetKind = () => (props.followup ? "existing_root" : draft()?.targetKind)
 
   const owner = createMemo(
     () =>
@@ -259,7 +288,7 @@ export function MetaCoordination(props: {
     const selectedPlan = plan() ? structuredClone(unwrap(plan())) : undefined
     const kind = targetKind()
     const workerID = workerSessionID()
-    const taskID = panel()?.taskID
+    const boundTaskID = taskID()
 
     if (!value || !input || busy() || !available()) return
 
@@ -282,15 +311,15 @@ export function MetaCoordination(props: {
     })
 
     try {
-      if (taskID && !edited.request) {
+      if (boundTaskID && !edited.request) {
         value.data.session.task.invalidate(value.target.id)
         await value.data.session.task.sync(value.target.id)
 
         if (!current()) return
       }
 
-      const task = taskID
-        ? value.data.session.task.list(value.target.id)?.find((task) => task.id === taskID)
+      const task = boundTaskID
+        ? value.data.session.task.list(value.target.id)?.find((task) => task.id === boundTaskID)
         : undefined
 
       const request =
@@ -299,7 +328,8 @@ export function MetaCoordination(props: {
           Schema.decodeUnknownSync(Schema.toCodecJson(SessionTask.OperationRequest))({
             operationID: SessionTask.OperationID.create(),
             inputID: SessionMessage.ID.create(),
-            taskID,
+            replacesOperationID: edited.replacesOperationID,
+            taskID: boundTaskID,
             expectedRevision: task?.revision,
             target:
               kind === "existing_root"
@@ -349,7 +379,7 @@ export function MetaCoordination(props: {
       } satisfies SessionTaskOperationRequest
 
       if (!edited.request) {
-        await stored.update((draft) => {
+        stored.update((draft) => {
           draft.request = payload
           draft.acknowledged = undefined
         })
@@ -364,12 +394,13 @@ export function MetaCoordination(props: {
 
       if (!current() || state.token !== token) return
 
-      await stored.update((draft) => {
+      stored.update((draft) => {
         draft.acknowledged = operation.operationID
       })
 
       if (!current() || !live || !props.active || state.token !== token) return
 
+      props.onDispatched?.()
       ctx.sessions.openTask({
         source,
         target: {
@@ -393,6 +424,12 @@ export function MetaCoordination(props: {
     }
   }
 
+  const targetTitle = () => {
+    const title = props.target.server.data.session.get(props.target.id)?.title
+
+    return title !== props.target.id ? title : undefined
+  }
+
   function inspect(operationID: string) {
     ctx.sessions.openTask({
       source: props.session,
@@ -404,10 +441,17 @@ export function MetaCoordination(props: {
     <section aria-label={ctx.t("session.coordination.title")}>
       <h4>{ctx.t("session.coordination.title")}</h4>
       <div data-slot="task-metadata">
-        <span>{props.target.server.data.session.get(props.target.id)?.title ?? props.target.id}</span>
+        <Show when={targetTitle()}>{(title) => <span>{title()}</span>}</Show>
         <code>{props.target.id}</code>
         <span>{props.target.server.name}</span>
       </div>
+      <Show when={draft()?.replacesOperationID}>
+        {(replacedID) => (
+          <p data-slot="task-progress" role="status">
+            {ctx.t("session.coordination.replacing", { id: replacedID() })}
+          </p>
+        )}
+      </Show>
       <Show when={available() && draft()}>
         <form
           data-slot="meta-coordination-form"
@@ -423,10 +467,10 @@ export function MetaCoordination(props: {
               current={targetKind()}
               value={(value) => value}
               label={(value) => ctx.t(`session.coordination.target.${value}`)}
-              disabled={busy() || !!panel()?.taskID}
+              disabled={busy() || !!props.followup}
               onSelect={(value) => {
                 if (value)
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.targetKind = value
                   })
               }}
@@ -441,7 +485,7 @@ export function MetaCoordination(props: {
                 disabled={busy()}
                 onSelect={(session) => {
                   if (session)
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.workerSessionID = session.id
                     })
                 }}
@@ -452,7 +496,7 @@ export function MetaCoordination(props: {
                 disabled={busy()}
                 required
                 onChange={(id) =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.workerSessionID = id.trim()
                   })
                 }
@@ -468,70 +512,11 @@ export function MetaCoordination(props: {
                 disabled={busy()}
                 onSelect={(mode) => {
                   if (mode)
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.mode = mode
                     })
                 }}
               />
-              <TextField
-                label={ctx.t("session.coordination.directory")}
-                value={draft()?.directory ?? ""}
-                placeholder={props.target.location?.directory}
-                disabled={busy()}
-                onChange={(directory) =>
-                  void stored.update((draft) => {
-                    draft.directory = directory
-                  })
-                }
-              />
-              <Select
-                aria-label={ctx.t("session.coordination.model")}
-                options={modelOptions()}
-                current={selectedModel()}
-                value={(model) => JSON.stringify([model.providerID, model.id])}
-                label={(model) => model.name}
-                disabled={busy() || choices.loading}
-                onSelect={(model) => {
-                  if (model)
-                    void stored.update((draft) => {
-                      draft.model = model.id ? { id: model.id, providerID: model.providerID } : undefined
-                    })
-                }}
-              />
-              <Show when={selectedModel()?.variants.length}>
-                <Select
-                  aria-label={ctx.t("session.coordination.variant")}
-                  options={variants()}
-                  current={variants().find((variant) => variant.id === (draft()?.model?.variant ?? ""))}
-                  value={(variant) => variant.id}
-                  label={(variant) => variant.name}
-                  disabled={busy()}
-                  onSelect={(variant) => {
-                    if (variant)
-                      void stored.update((draft) => {
-                        if (draft.model) draft.model.variant = variant.id || undefined
-                      })
-                  }}
-                />
-              </Show>
-              <Show when={draft()?.mode !== "custom"}>
-                <Select
-                  aria-label={ctx.t("session.coordination.agent")}
-                  options={[{ id: "", name: ctx.t("common.default") }, ...agents()]}
-                  current={[{ id: "", name: ctx.t("common.default") }, ...agents()].find(
-                    (agent) => agent.id === draft()?.agent,
-                  )}
-                  value={(agent) => agent.id}
-                  label={(agent) => agent.name}
-                  disabled={busy() || choices.loading}
-                  onSelect={(agent) => {
-                    if (agent)
-                      void stored.update((draft) => {
-                        draft.agent = agent.id
-                      })
-                  }}
-                />
-              </Show>
               <Show when={draft()?.mode === "custom"}>
                 <Select
                   aria-label={ctx.t("session.coordination.profile")}
@@ -542,7 +527,7 @@ export function MetaCoordination(props: {
                   disabled={busy() || choices.loading}
                   onSelect={(profile) => {
                     if (profile)
-                      void stored.update((draft) => {
+                      stored.update((draft) => {
                         draft.profilePath = profile.relativePath
                       })
                   }}
@@ -575,7 +560,7 @@ export function MetaCoordination(props: {
               value={draft()?.title ?? ""}
               disabled={busy()}
               onChange={(title) =>
-                void stored.update((draft) => {
+                stored.update((draft) => {
                   draft.title = title
                 })
               }
@@ -587,36 +572,107 @@ export function MetaCoordination(props: {
               required
               disabled={busy()}
               onChange={(prompt) =>
-                void stored.update((draft) => {
+                stored.update((draft) => {
                   draft.prompt = prompt
                 })
               }
             />
-            <Select
-              aria-label={ctx.t("session.coordination.delivery")}
-              options={["queue", "steer"] as const}
-              current={draft()?.delivery}
-              value={(delivery) => delivery}
-              label={(delivery) => ctx.t(`session.operation.delivery.${delivery}`)}
-              disabled={busy()}
-              onSelect={(delivery) => {
-                if (delivery)
-                  void stored.update((draft) => {
-                    draft.delivery = delivery
-                  })
-              }}
-            />
-            <Checkbox
-              checked={draft()?.resume}
-              disabled={busy()}
-              onChange={(resume) =>
-                void stored.update((draft) => {
-                  draft.resume = resume
-                })
-              }
-            >
-              {ctx.t("session.coordination.resume")}
-            </Checkbox>
+            <Collapsible variant="ghost" data-slot="meta-coordination-advanced">
+              <Collapsible.Trigger type="button">
+                <Collapsible.Arrow />
+                <span>{ctx.t("session.coordination.advancedOptions")}</span>
+              </Collapsible.Trigger>
+              <Collapsible.Content class="min-w-0 pb-2">
+                <div data-slot="meta-coordination-advanced-fields">
+                  <Show when={targetKind() === "new_root"}>
+                    <TextField
+                      label={ctx.t("session.coordination.directory")}
+                      value={draft()?.directory ?? ""}
+                      placeholder={props.target.location?.directory}
+                      disabled={busy()}
+                      onChange={(directory) =>
+                        stored.update((draft) => {
+                          draft.directory = directory
+                        })
+                      }
+                    />
+                    <Select
+                      aria-label={ctx.t("session.coordination.model")}
+                      options={modelOptions()}
+                      current={selectedModel()}
+                      value={(model) => JSON.stringify([model.providerID, model.id])}
+                      label={(model) => model.name}
+                      disabled={busy() || choices.loading}
+                      onSelect={(model) => {
+                        if (model)
+                          stored.update((draft) => {
+                            draft.model = model.id ? { id: model.id, providerID: model.providerID } : undefined
+                          })
+                      }}
+                    />
+                    <Show when={selectedModel()?.variants.length}>
+                      <Select
+                        aria-label={ctx.t("session.coordination.variant")}
+                        options={variants()}
+                        current={variants().find((variant) => variant.id === (draft()?.model?.variant ?? ""))}
+                        value={(variant) => variant.id}
+                        label={(variant) => variant.name}
+                        disabled={busy()}
+                        onSelect={(variant) => {
+                          if (variant)
+                            stored.update((draft) => {
+                              if (draft.model) draft.model.variant = variant.id || undefined
+                            })
+                        }}
+                      />
+                    </Show>
+                    <Show when={draft()?.mode !== "custom"}>
+                      <Select
+                        aria-label={ctx.t("session.coordination.agent")}
+                        options={[{ id: "", name: ctx.t("common.default") }, ...agents()]}
+                        current={[{ id: "", name: ctx.t("common.default") }, ...agents()].find(
+                          (agent) => agent.id === draft()?.agent,
+                        )}
+                        value={(agent) => agent.id}
+                        label={(agent) => agent.name}
+                        disabled={busy() || choices.loading}
+                        onSelect={(agent) => {
+                          if (agent)
+                            stored.update((draft) => {
+                              draft.agent = agent.id
+                            })
+                        }}
+                      />
+                    </Show>
+                  </Show>
+                  <Select
+                    aria-label={ctx.t("session.coordination.delivery")}
+                    options={["queue", "steer"] as const}
+                    current={draft()?.delivery}
+                    value={(delivery) => delivery}
+                    label={(delivery) => ctx.t(`session.operation.delivery.${delivery}`)}
+                    disabled={busy()}
+                    onSelect={(delivery) => {
+                      if (delivery)
+                        stored.update((draft) => {
+                          draft.delivery = delivery
+                        })
+                    }}
+                  />
+                  <Checkbox
+                    checked={draft()?.resume}
+                    disabled={busy()}
+                    onChange={(resume) =>
+                      stored.update((draft) => {
+                        draft.resume = resume
+                      })
+                    }
+                  >
+                    {ctx.t("session.coordination.resume")}
+                  </Checkbox>
+                </div>
+              </Collapsible.Content>
+            </Collapsible>
           </Show>
           <Show when={request()}>
             {(saved) => (
@@ -672,7 +728,7 @@ export function MetaCoordination(props: {
                   variant="ghost"
                   disabled={busy()}
                   onClick={() =>
-                    void stored.update((draft) => {
+                    stored.update((draft) => {
                       draft.request = undefined
                       draft.acknowledged = undefined
                       draft.prompt = ""
@@ -721,4 +777,37 @@ export function MetaCoordination(props: {
       </ul>
     </section>
   )
+}
+
+const emptyDraft = {
+  targetKind: "new_root",
+  mode: "coding",
+  workerSessionID: "",
+  directory: "",
+  agent: "",
+  title: "",
+  profilePath: "",
+  prompt: "",
+  delivery: "queue",
+  resume: true,
+} as const
+
+function replacementDraft(replace: NonNullable<DispatchInput["replace"]>) {
+  const target = replace.request.target
+  const created = target.type === "new_root" ? target : undefined
+
+  return {
+    ...emptyDraft,
+    targetKind: target.type,
+    mode: created?.mode ?? "coding",
+    workerSessionID: target.type === "existing_root" ? target.sessionID : "",
+    directory: created?.location?.directory ?? "",
+    agent: created?.agent ?? "",
+    model: created?.model && "id" in created.model ? created.model : undefined,
+    title: replace.request.description ?? "",
+    prompt: replace.request.prompt,
+    delivery: replace.request.delivery,
+    resume: replace.request.resume,
+    replacesOperationID: replace.operationID,
+  }
 }
