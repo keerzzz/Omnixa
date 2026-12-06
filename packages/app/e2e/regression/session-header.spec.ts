@@ -15,10 +15,22 @@ import { Composition } from "@omnixa/schema/composition"
 import { SessionEvent } from "@omnixa/schema/session-event"
 import { WorkflowEvent } from "@omnixa/schema/workflow-event"
 import { timelinePresets } from "@omnixa/session-ui/timeline/detail"
+import { base64Encode } from "@omnixa/util/encode"
 import { expect, test, type Page } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 import { Schema } from "effect"
-import { provider, REMOTE_SERVER, seed, session, sessionHref, SERVER } from "../utils/app"
+import {
+  holdRoute,
+  project,
+  provider,
+  REMOTE_SERVER,
+  seed,
+  session,
+  sessionHref,
+  sessionKey,
+  SERVER,
+} from "../utils/app"
+import { mockServers, type MockServerConfig } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { homeModeSessions, waitForHomeModeList } from "../utils/home-mode"
@@ -2850,6 +2862,464 @@ test.describe("session management", () => {
         "Cancelled",
       )
       expect(calls).toHaveLength(2)
+    })
+  }
+
+  for (const pendingInput of [false, true] as const) {
+    test(`MC09 Workflow keeps its remote source through reload, retry selection, late reads, and navigation${pendingInput ? " with pending input" : ""}`, async ({
+      page,
+    }, testInfo) => {
+      const directory = "/workflow/shared"
+      const viewID = "ses_workflow_source_view"
+      const parentID = "ses_workflow_remote_parent"
+      const childID = "ses_workflow_remote_child"
+      const runID = "wfr_same_on_both_servers"
+      const stepID = "swr_same_on_both_servers"
+      const inputID = "msg_same_on_both_servers"
+      const rootID = "wfr_remote_retry_parent"
+      const localActions: string[] = []
+      const remoteActions: string[] = []
+      const reads: { server: string; sessionID: string; runID?: string }[] = []
+
+      const current: WorkflowAssetWorkflowStatusResponse = {
+        run: {
+          id: "wfr_local_view_current",
+          sessionID: viewID,
+          snapshotDigest: "a".repeat(64),
+          workflowName: "Local current workflow",
+          workflowRevision: "b".repeat(64),
+          status: "running",
+          revision: 7,
+          timeCreated: 1,
+          timeUpdated: 2,
+        },
+        steps: [],
+      }
+
+      const config = (label: string): MockServerConfig => {
+        const input: SessionMessageInfo = {
+          id: inputID,
+          type: "user",
+          text: `${label} exact worker input中文\nOriginal second line.`,
+          time: { created: 10 },
+        }
+
+        const historical: WorkflowAssetWorkflowStatusResponse = {
+          run: {
+            id: runID,
+            sessionID: parentID,
+            snapshotDigest: "c".repeat(64),
+            workflowName: `${label} historical workflow`,
+            workflowRevision: "d".repeat(64),
+            status: "failed",
+            revision: 3,
+            parentRunID: rootID,
+            rootRunID: rootID,
+            retryOfStepRunID: "swr_remote_retry_parent",
+            source: { type: "tool", messageID: "msg_workflow_source_tool", id: "call_workflow_source" },
+            timeCreated: 10,
+            timeUpdated: 20,
+            timeCompleted: 20,
+          },
+          steps: [
+            {
+              id: stepID,
+              runId: runID,
+              stepId: "build",
+              agentId: "builder",
+              status: "failed",
+              attempt: 1,
+              revision: 2,
+              childSessionId: childID,
+              outputDigest: `${label} historical step result`,
+              timeCreated: 10,
+              timeCompleted: 20,
+            },
+          ],
+        }
+
+        return {
+          directory,
+          project: project({ id: "proj_workflow_source", directory }),
+          provider: provider(),
+          sessions: [
+            session({ id: parentID, directory, title: `${label} Workflow parent`, mode: "work", agent: "meta" }),
+            session({
+              id: childID,
+              directory,
+              title: `${label} Workflow worker`,
+              parentID,
+              controller: {
+                kind: "child",
+                metaAgentID: "mag_workflow_source",
+                rootSessionID: parentID,
+                executor: { agent: "builder", model: { providerID: "fixture", id: "fixture" }, source: "tool" },
+                source: { kind: "workflow", runID, stepRunID: stepID, inputID },
+              },
+            }),
+          ],
+          pageMessages: (id) => ({ items: id === childID && !pendingInput ? [input] : [] }),
+          message: (id, messageID) => (id === childID && messageID === inputID && !pendingInput ? input : undefined),
+          inbox: pendingInput
+            ? [
+                {
+                  id: inputID,
+                  sessionID: childID,
+                  type: "user",
+                  payload: { text: input.text },
+                  delivery: "steer",
+                  time: input.time,
+                },
+              ]
+            : [],
+          workflowHistory: [
+            historical,
+            {
+              run: {
+                ...historical.run!,
+                id: rootID,
+                parentRunID: undefined,
+                rootRunID: undefined,
+                retryOfStepRunID: undefined,
+              },
+              steps: [
+                {
+                  ...historical.steps[0],
+                  id: "swr_remote_retry_parent",
+                  runId: rootID,
+                  outputDigest: `${label} retry parent result`,
+                },
+              ],
+            },
+          ],
+          meta: {
+            [parentID]: {
+              owner: {
+                id: "mag_workflow_source",
+                title: `${label} Meta owner`,
+                agent: "meta",
+                model: { providerID: "fixture", id: "fixture" },
+                time: { created: 1, updated: 2 },
+              },
+              sessions: [
+                { sessionID: parentID, role: "orchestrator" },
+                { sessionID: childID, role: "worker" },
+              ],
+            },
+          },
+          onWorkflowRead(input) {
+            reads.push({ server: label, ...input })
+
+            return undefined
+          },
+        }
+      }
+
+      const local = config("Local")
+      const remote = config("Remote")
+
+      const servers = await mockServers(page, {
+        [SERVER]: {
+          ...local,
+          sessions: [
+            session({ id: viewID, directory, title: "Workflow source workspace", mode: "work", agent: "meta" }),
+            ...local.sessions,
+          ],
+          workflows: { [viewID]: current },
+          onWorkflowAction(action, input) {
+            localActions.push(action)
+            expect(input).toMatchObject({
+              sessionID: viewID,
+              runID: "wfr_local_view_current",
+              body: { expectedRunRevision: 7 },
+            })
+
+            if (current.run) current.run = { ...current.run, status: "cancelled", revision: 8, timeCompleted: 30 }
+
+            return current
+          },
+        },
+        [REMOTE_SERVER]: {
+          ...remote,
+          onWorkflowAction(action) {
+            remoteActions.push(action)
+
+            return new InvalidRequestError({ message: "The remote source is read-only" })
+          },
+        },
+      })
+
+      await seed(page, {
+        servers: [REMOTE_SERVER],
+        tabs: [viewID],
+        panes: { [viewID]: { review: true } },
+        storage: {
+          "omnixa.global.dat:layout": {
+            sessionTabs: {
+              [`local\u0000${base64Encode(directory)}/${viewID}`]: {
+                all: ["session-management:collaborations"],
+                active: "session-management:collaborations",
+              },
+            },
+          },
+          [sessionKey(directory, viewID, "extension.session-management.collaboration")]: { view: "advanced" },
+          [sessionKey(directory, viewID, "extension.session-management.meta")]: {
+            keyword: "",
+            target: { serverID: REMOTE_SERVER, sessionID: parentID },
+          },
+        },
+      })
+      const meta = page.getByRole("region", { name: "Advanced management", exact: true })
+
+      const details = meta
+        .locator('[data-slot="meta-recorded-details"]')
+        .getByRole("button", { name: "Execution details", exact: true })
+
+      const inventory = await holdRoute(
+        page,
+        (url) => url.origin === REMOTE_SERVER && url.pathname === "/api/session",
+        {
+          method: "GET",
+        },
+      )
+
+      const identity = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).origin === REMOTE_SERVER &&
+          new URL(response.url()).pathname.endsWith(`/session/${parentID}/identity`),
+      )
+
+      try {
+        await page.goto(sessionHref(viewID))
+        await expectSessionTitle(page, "Workflow source workspace")
+        await expect(meta).toBeVisible()
+        await details.click()
+        await expect(details).toHaveAttribute("aria-expanded", "true")
+        await expect(meta.getByRole("heading", { name: "Remote Meta owner", exact: true })).toBeVisible()
+        const response = await identity
+        expect(new URL(response.url()).searchParams.get("directory")).toBe(directory)
+        expect(response.ok()).toBe(true)
+      } finally {
+        inventory.release()
+      }
+
+      const sourceAction = meta
+        .getByRole("listitem", { name: `Session: ${childID}`, exact: true })
+        .getByRole("button", { name: "Open Workflow source", exact: true })
+
+      await expect(sourceAction).toBeEnabled()
+      await sourceAction.click()
+      const workflow = page.getByRole("region", { name: "Workflow run", exact: true })
+      const selected = workflow.getByRole("region", { name: "Selected workflow source", exact: true })
+      const sourceInput = workflow.getByRole("region", { name: "Source input", exact: true })
+      const step = workflow.getByRole("listitem", { name: "Step build · attempt 1", exact: true })
+      await expect(workflow.getByText("Remote historical workflow", { exact: true })).toBeVisible()
+
+      for (const id of [parentID, runID, stepID, inputID])
+        await expect(selected.getByText(id, { exact: true })).toBeVisible()
+      await expect(step).toHaveAttribute("aria-current", "step")
+      await expect(sourceInput.locator("pre")).toHaveText("Remote exact worker input中文\nOriginal second line.")
+      await expect(workflow.getByRole("button", { name: "Cancel workflow", exact: true })).toHaveCount(0)
+      expect(reads.filter((read) => read.runID)).toEqual([{ server: "Remote", sessionID: parentID, runID }])
+      await page.screenshot({ path: testInfo.outputPath("workflow-remote-source.png") })
+
+      await page.reload()
+      await expectSessionTitle(page, "Workflow source workspace")
+      await openSidePanel(page, "Workflow run")
+      await expect(sourceInput.locator("pre")).toHaveText("Remote exact worker input中文\nOriginal second line.")
+      const updated = remote.workflowHistory?.find((status) => status.run?.id === runID)
+
+      if (!updated?.run || !updated.steps[0]) throw new Error("The remote workflow fixture is missing its source")
+      await servers[REMOTE_SERVER].transport.waitForConnection()
+      updated.steps[0].outputDigest = "Remote historical result after event"
+      updated.run = { ...updated.run, revision: 4, timeUpdated: 21 }
+      await servers[REMOTE_SERVER].transport.send({
+        id: "evt_remote_workflow_source",
+        type: "workflow.run.updated",
+        created: 21,
+        durable: { aggregateID: runID, seq: 1, version: 1 },
+        location: { directory },
+        data: { runID, sessionID: parentID, status: "failed", revision: 4, timeUpdated: 21 },
+      })
+      await expect(step.getByText("Remote historical result after event", { exact: true })).toBeVisible()
+      const runDetails = workflow.getByRole("button", { name: "Recorded run details", exact: true })
+      await runDetails.click()
+      await expect(runDetails).toHaveAttribute("aria-expanded", "true")
+
+      const isHistoricalRead = (url: URL) =>
+        url.origin === REMOTE_SERVER &&
+        url.pathname.endsWith(`/session/${parentID}/workflow`) &&
+        url.searchParams.get("runID") === runID
+
+      const held = await holdRoute(page, isHistoricalRead, { method: "GET" })
+
+      const late = page.waitForResponse(
+        (response) => response.request().method() === "GET" && isHistoricalRead(new URL(response.url())),
+      )
+
+      await workflow.getByRole("button", { name: "Reload workflow", exact: true }).click()
+      await held.arrived
+
+      try {
+        await workflow.getByRole("button", { name: "Open retried step", exact: true }).click()
+        await expect(selected.getByText(rootID, { exact: true })).toBeVisible()
+        await expect(step).toHaveAttribute("aria-current", "step")
+        await expect(step.getByText("Remote retry parent result", { exact: true })).toBeVisible()
+      } finally {
+        held.release()
+      }
+
+      await (await late).finished()
+      await expect(step.getByText("Remote retry parent result", { exact: true })).toBeVisible()
+      await expect(sourceInput).toHaveCount(0)
+      await openSidePanel(page, "Task delegation")
+      await expect(meta).toBeVisible()
+
+      if ((await details.getAttribute("aria-expanded")) !== "true") await details.click()
+      await expect(details).toHaveAttribute("aria-expanded", "true")
+      await sourceAction.click()
+      await expect(sourceInput.locator("pre")).toHaveText("Remote exact worker input中文\nOriginal second line.")
+      await workflow
+        .getByRole("button", { name: pendingInput ? "Open pending input" : "Open input message", exact: true })
+        .click()
+      await expect(page).toHaveURL(sessionHref(childID, REMOTE_SERVER))
+      await expectSessionTitle(page, "Remote Workflow worker")
+      await page.goBack()
+      await expectSessionTitle(page, "Workflow source workspace")
+      await openSidePanel(page, "Workflow run")
+      await expect(workflow.getByText("Remote historical workflow", { exact: true })).toBeVisible()
+      await workflow.getByRole("button", { name: "View session", exact: true }).click()
+      await expect(
+        page
+          .getByRole("region", { name: "Session views", exact: true })
+          .getByRole("heading", { name: "Remote Workflow worker", exact: true }),
+      ).toBeVisible()
+      await expect(page).toHaveURL(sessionHref(viewID))
+      await openSidePanel(page, "Workflow run")
+      await workflow.getByRole("button", { name: "Open worker session", exact: true }).click()
+      await expect(page).toHaveURL(sessionHref(childID, REMOTE_SERVER))
+      await expectSessionTitle(page, "Remote Workflow worker")
+      await page.goBack()
+      await expectSessionTitle(page, "Workflow source workspace")
+      await openSidePanel(page, "Workflow run")
+      await workflow.getByRole("button", { name: "Show current run", exact: true }).click()
+      await expect(workflow.getByText("Local current workflow", { exact: true })).toBeVisible()
+
+      const cancelling = page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          new URL(request.url()).pathname.endsWith("/workflow/wfr_local_view_current/cancel"),
+      )
+
+      await workflow.getByRole("button", { name: "Cancel workflow", exact: true }).click()
+      await expect(workflow.getByRole("status")).toContainText("Workflow cancellation acknowledged.")
+      const cancellation = new URL((await cancelling).url())
+      expect(cancellation.origin).toBe(SERVER)
+      expect(cancellation.searchParams.get("directory")).toBe(directory)
+      expect(localActions).toEqual(["cancelRun"])
+      expect(remoteActions).toEqual([])
+      expect(
+        reads.filter((read) => read.runID).every((read) => read.server === "Remote" && read.sessionID === parentID),
+      ).toBe(true)
+    })
+  }
+
+  for (const restored of [
+    { serverID: undefined, desktop: false },
+    { serverID: "http://127.0.0.1:4098", desktop: false },
+    { serverID: "http://127.0.0.1:4098", desktop: true },
+  ]) {
+    test(`MC09 Workflow restores ${restored.serverID ? "an unavailable server without reading the local source" : "a legacy source without a server ID"}${restored.desktop ? " with delayed desktop storage" : ""}`, async ({
+      page,
+    }) => {
+      const directory = "/workflow/restored"
+      const sessionID = "ses_workflow_restored"
+      const runID = "wfr_workflow_restored"
+      const reads: (string | undefined)[] = []
+      await mockWorkspace(page, {
+        name: "Restored Workflow source",
+        directory,
+        sessions: [
+          {
+            id: sessionID,
+            title: "Restored Workflow source",
+            mode: "work",
+            agent: "meta",
+            controller: { kind: "root", metaAgentID: "mag_workflow_restored", rootSessionID: sessionID },
+          },
+        ],
+        seed: {
+          panes: { [sessionID]: { review: true } },
+          storage: {
+            [sessionKey(directory, sessionID, "extension.session-management.workflow")]: {
+              source: { serverID: restored.serverID, sessionID, runID },
+            },
+          },
+        },
+        workflowHistory: [
+          {
+            run: {
+              id: runID,
+              sessionID,
+              snapshotDigest: "a".repeat(64),
+              workflowName: "Saved local workflow",
+              workflowRevision: "b".repeat(64),
+              status: "failed",
+              revision: 1,
+              timeCreated: 1,
+              timeUpdated: 2,
+              timeCompleted: 2,
+            },
+            steps: [],
+          },
+        ],
+        onWorkflowRead(input) {
+          reads.push(input.runID)
+
+          return undefined
+        },
+      })
+      await page.goto(
+        restored.desktop
+          ? `/e2e/utils/settings-wsl.html?${new URLSearchParams({
+              server: SERVER,
+              mode: "stopped",
+              storage: "async",
+              hold: "extension.session-management.workflow",
+              path: sessionHref(sessionID, "sidecar"),
+            })}`
+          : sessionHref(sessionID),
+      )
+      await expectSessionTitle(page, "Restored Workflow source")
+      await openSidePanel(page, "Workflow run")
+      const panel = page.locator("#session-side-panel-workflow-tabpanel")
+
+      if (restored.desktop) {
+        await expect(panel.getByRole("status")).toHaveText("Loading workflow…")
+        expect(reads).toEqual([])
+        await page.getByRole("button", { name: "Load held storage", exact: true }).click()
+      }
+
+      if (restored.serverID) {
+        await expect(panel.getByRole("status")).toHaveText("The selected workflow run is unavailable.")
+        await expect(panel.getByText("Saved local workflow", { exact: true })).toHaveCount(0)
+        expect(reads).toEqual([])
+        await panel.getByRole("button", { name: "Show current run", exact: true }).click()
+        await expect(panel.getByRole("region", { name: "Workflow run", exact: true })).toHaveAttribute(
+          "aria-busy",
+          "false",
+        )
+        await expect(panel.getByText("The selected workflow run is unavailable.", { exact: true })).toHaveCount(0)
+
+        return
+      }
+
+      await expect(panel.getByText("Saved local workflow", { exact: true })).toBeVisible()
+      await expect(
+        panel.getByRole("region", { name: "Selected workflow source", exact: true }).getByText(runID, { exact: true }),
+      ).toBeVisible()
+      expect(reads).toEqual([runID])
     })
   }
 

@@ -29,6 +29,14 @@ export function workspaceKey(directory: string, key: string) {
   return `omnixa.workspace.${head}.${checksum(directory) ?? "0"}.dat:workspace:${key}`
 }
 
+// Session extension stores use the encoded directory on the default server.
+export function sessionKey(directory: string, sessionID: string, key: string) {
+  const encoded = base64Encode(directory)
+  const head = encoded.slice(0, 12).replace(/[^a-zA-Z0-9._-]/g, "-")
+
+  return `omnixa.workspace.${head}.${checksum(encoded) ?? "0"}.dat:session:${sessionID}:${key}`
+}
+
 export async function expectPath(page: Page, href: string) {
   await expect(page).toHaveURL(new RegExp(`${href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))
 }

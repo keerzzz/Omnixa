@@ -202,6 +202,12 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
     setState({ loading: true, readError: "" })
 
     try {
+      if (!data().session.get(value.sessionID)) {
+        await data().session.readback(value.sessionID)
+
+        if (!current(value) || read !== lifecycle.read) return
+      }
+
       data().session.meta.invalidate(value.sessionID)
       data().session.projectMemory.invalidate(value.sessionID)
       await Promise.all([
@@ -568,7 +574,7 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
               value={keyword()}
               onChange={(keyword) => {
                 setState({ keyword })
-                void stored.update((draft) => {
+                stored.update((draft) => {
                   draft.keyword = keyword
                 })
               }}
@@ -582,7 +588,7 @@ function MetaAgentContent(props: Props & { target: SessionTargetRef }) {
               onSelect={(item) => {
                 if (!item) return
                 setState({ category: item.value, categoryEdited: true })
-                void stored.update((draft) => {
+                stored.update((draft) => {
                   draft.category = item.value
                 })
               }}
