@@ -1803,6 +1803,17 @@ const dict = {
   "home.assistant.view": "Assistant home view",
   "home.assistant.view.sessions": "Sessions first",
   "home.assistant.view.schedule": "Schedule first",
+  "home.chat.view": "Chat home view",
+  "home.chat.view.sessions": "Sessions",
+  "home.chat.view.assets": "Asset library",
+  "home.chat.assets.noDirectory": "Select or add a project directory on the left to browse and manage assets.",
+  "home.chat.assets.new.agent": "New Agent in Chat",
+  "home.chat.assets.new.prompt": "New Prompt in Chat",
+  "home.chat.assets.new.skill": "New Skill in Chat",
+  "home.chat.assets.new.command": "New Command in Chat",
+  "home.chat.assets.new.workflow": "New Workflow in Chat",
+  "home.chat.assets.new.mcp": "New MCP in Chat",
+  "home.chat.assets.new.plugin": "New Plugin in Chat",
   "home.notebook.title": "Research Notebooks",
   "home.notebook.newTitle": "New notebook title",
   "home.notebook.create": "Create notebook",
@@ -2149,6 +2160,25 @@ const dict = {
   "home.custom.assets.detailEmpty": "Select an asset to inspect its content, references, and actions.",
   "home.custom.assets.backToList": "Back to list",
   "home.custom.assets.editInChat": "Edit in Chat",
+  "home.custom.assets.useInChat": "Use in Chat",
+  "home.custom.assets.usingInChat": "Preparing…",
+  "home.custom.assets.fixInChat": "Fix in Chat",
+  "home.custom.assets.openInCustom": "Open in Custom",
+  "home.custom.assets.invalidBadge": "Invalid · {{reason}}",
+  "home.custom.assets.skillUnavailableNotice":
+    'Skill "{{name}}" is not active in this directory (it may be overridden by a higher-priority scope).',
+  "home.custom.assets.draft.create":
+    "Create a new {{kind}} asset using {{tool}}.\n\nDirectory: {{directory}}\n\nAsk me for any missing details or draft an initial proposal for review.",
+  "home.custom.assets.draft.createScoped":
+    'Create a new {{kind}} asset in {{scope}} scope using {{tool}}.\n\nTarget scope: {{scope}}\nTarget directory: {{targetRoot}}\n\nPass scope: "{{scope}}" when calling {{tool}}.',
+  "home.custom.assets.draft.edit":
+    'Review and update the existing {{kind}} asset "{{name}}" in place using {{tool}}.\n\nTarget file: {{path}}\nCurrent revision: {{revision}}\n\nWhen calling {{tool}}, pass relativePath: "{{path}}" and baseRevision: "{{revision}}" so the update stays pinned to this file.\n\nCurrent content:\n{{content}}',
+  "home.custom.assets.draft.editScoped":
+    'Review and update the existing {{kind}} asset "{{name}}" in place using {{tool}}.\n\nTarget scope: {{scope}}\nTarget directory: {{targetRoot}}\nTarget file: {{path}}\nCurrent revision: {{revision}}\n\nWhen calling {{tool}}, pass scope: "{{scope}}", relativePath: "{{path}}", and baseRevision: "{{revision}}" so the update stays pinned to this file.\n\nCurrent content:\n{{content}}',
+  "home.custom.assets.draft.fix":
+    'Repair the invalid {{kind}} asset at {{path}} (validation issue: {{reason}}) in place using {{tool}}.\n\nTarget file: {{path}}\nCurrent revision: {{revision}}\nValidation issue: {{reason}}\n\nFix the file structure and call {{tool}} with relativePath: "{{path}}" and baseRevision: "{{revision}}" to replace the broken file in place.\n\nCurrent raw file:\n{{content}}',
+  "home.custom.assets.draft.fixScoped":
+    'Repair the invalid {{kind}} asset at {{path}} (validation issue: {{reason}}) in place using {{tool}}.\n\nTarget scope: {{scope}}\nTarget directory: {{targetRoot}}\nTarget file: {{path}}\nCurrent revision: {{revision}}\nValidation issue: {{reason}}\n\nFix the file structure and call {{tool}} with scope: "{{scope}}", relativePath: "{{path}}", and baseRevision: "{{revision}}" to replace the broken file in place.\n\nCurrent raw file:\n{{content}}',
   "home.custom.assets.checkRefs": "Check references",
   "home.custom.assets.checkingRefs": "Checking references…",
   "home.custom.assets.refsError": "Could not load references.",

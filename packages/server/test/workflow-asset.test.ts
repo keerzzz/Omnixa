@@ -17,6 +17,7 @@ import { WorkflowAsset } from "@omnixa/core/workflow-asset"
 import { WorkflowAssetService } from "@omnixa/core/workflow-asset-service"
 import { WorkflowRunTable, WorkflowStepRunTable } from "@omnixa/core/workflow/sql"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import {
   BaseRevision,
@@ -586,6 +587,32 @@ it.live("round-trips Workflow content, branches, defaults and nested input throu
       yield* assertNoWorkflowExecution(fixture)
     }),
   ),
+)
+
+it.live("serves read-only /workflow-asset/source snapshots for valid and invalid files", () =>
+  Effect.gen(function* () {
+    const brokenYaml = "kind: workflow\nname: [broken\n"
+    const fixture = yield* setup([
+      { relativePath: "review.yaml", content },
+      { relativePath: "nested/broken.yaml", content: brokenYaml },
+    ])
+
+    const validSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(yield* fixture.request("/workflow-asset/source?path=review.yaml")),
+    )
+    expect(validSource.status).toBe("valid")
+    expect(validSource.content).toBe(content)
+
+    const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(yield* fixture.request("/workflow-asset/source?path=nested%2Fbroken.yaml")),
+    )
+    expect(brokenSource.status).toBe("invalid")
+    expect(brokenSource.errorTag).toBe("parse_error")
+    expect(brokenSource.content).toBe(brokenYaml)
+    expect((yield* fixture.request("/workflow-asset/content?path=nested%2Fbroken.yaml")).status).toBe(400)
+    expect((yield* fixture.request("/workflow-asset/source?path=missing.yaml")).status).toBe(400)
+    expect((yield* fixture.request("/workflow-asset/source?path=..%2Fescape.yaml")).status).toBe(400)
+  }),
 )
 
 function readBody(response: Response) {

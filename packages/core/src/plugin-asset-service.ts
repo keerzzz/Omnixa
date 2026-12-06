@@ -132,7 +132,7 @@ const locationLayer = Layer.effect(
     const readBytes = (absolute: string) =>
       fs.readFile(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)))
     const resolveTarget = (relativePath: string) =>
-      PluginAssetPath.resolveSafeTarget(relativePath, mutation).pipe(
+      PluginAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
         Effect.mapError((error) =>
           error instanceof PluginAssetPath.PathValidationError || error instanceof LocationMutation.PathError
             ? new InvalidCandidateError({ reason: error.reason })
@@ -147,14 +147,30 @@ const locationLayer = Layer.effect(
       if (parsed.value.name !== input.name || parsed.value.description !== input.description)
         return yield* new InvalidCandidateError({ reason: "Candidate name or description does not match its YAML" })
 
+      const derivedPath = (() => {
+        try {
+          return PluginAssetPath.validateRelativePath(path.basename(PluginAssetPath.nameToRelativePath(input.name)))
+        } catch {
+          return undefined
+        }
+      })()
+      const explicitPath =
+        input.relativePath !== undefined && input.relativePath !== "" ? input.relativePath : undefined
       const relativePath = yield* Effect.try({
-        try: () => PluginAssetPath.validateRelativePath(path.basename(PluginAssetPath.nameToRelativePath(input.name))),
+        try: () => {
+          if (explicitPath !== undefined) return PluginAssetPath.validateRelativePath(explicitPath)
+          if (!derivedPath) throw new Error("Invalid plugin name or path")
+          return derivedPath
+        },
         catch: () => new InvalidCandidateError({ reason: "Invalid plugin name or path" }),
       })
-      if (input.relativePath !== undefined && input.relativePath !== "" && input.relativePath !== relativePath)
-        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
 
-      return { relativePath, declaration: parsed.value, target: yield* resolveTarget(relativePath) }
+      return {
+        relativePath,
+        inPlaceOnly: relativePath !== derivedPath,
+        declaration: parsed.value,
+        target: yield* resolveTarget(relativePath),
+      }
     })
 
     const rollback = Effect.fnUntraced(function* (
@@ -212,13 +228,15 @@ const locationLayer = Layer.effect(
         Effect.gen(function* () {
           yield* registry.reload()
           const bytes = yield* readBytes(prepared.target.absolute)
-          const existingName = yield* registry.findByName(input.name)
+          if (prepared.inPlaceOnly && bytes === null)
+            return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
+          const nameConflict = yield* registry.hasNameConflict(input.name, prepared.relativePath)
           const existingPath = yield* registry.getByPath(prepared.relativePath).pipe(Effect.option)
           return {
             relativePath: prepared.relativePath,
             exists: bytes !== null,
             revision: bytes === null ? null : Hash.sha256(Buffer.from(bytes)),
-            nameConflict: existingName !== undefined && existingName.relativePath !== prepared.relativePath,
+            nameConflict,
             pathConflict: bytes !== null && Option.isSome(existingPath) && existingPath.value.name !== input.name,
           } satisfies ProposeResult
         }),
@@ -227,6 +245,8 @@ const locationLayer = Layer.effect(
 
     const apply = Effect.fn("PluginAssetService.apply")(function* (input: ApplyInput) {
       const prepared = yield* prepare(input.candidate)
+      if (prepared.inPlaceOnly && input.baseRevision === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
       const relativePath = prepared.relativePath
       const target = prepared.target
       return yield* files.withLock([target.absolute])(

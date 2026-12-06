@@ -5,6 +5,7 @@ import path from "path"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { LocationMutation } from "../location-mutation"
 import { WORKFLOWS_DIR } from "../constants"
+import { AssetPlacement } from "../asset-placement"
 
 export { WORKFLOWS_DIR }
 
@@ -81,6 +82,7 @@ export function resolveOwnerRoot(locationDirectory: string): string {
 export function resolveSafeTarget(
   relativePath: string,
   mutation: LocationMutation.Interface,
+  fs?: FSUtil.Interface,
 ): Effect.Effect<LocationMutation.Target, PathValidationError | LocationMutation.PathError | FSUtil.Error> {
   return Effect.gen(function* () {
     const validated = yield* Effect.try({
@@ -91,6 +93,16 @@ export function resolveSafeTarget(
           : new PathValidationError({ reason: String(error), path: relativePath }),
     })
     const resource = path.posix.join(WORKFLOWS_DIR, validated)
+    if (fs) {
+      const location = yield* mutation.resolve({ path: ".", kind: "directory" })
+      return yield* AssetPlacement.resolveWithin(location.absolute, resource, { fs, mutation }).pipe(
+        Effect.mapError((error) =>
+          error instanceof AssetPlacement.PathError
+            ? new PathValidationError({ reason: error.reason, path: relativePath })
+            : error,
+        ),
+      )
+    }
     const target = yield* mutation.resolve({ path: resource })
     const canonicalResource = target.resource.replaceAll("\\", "/")
     if (target.externalDirectory || canonicalResource !== resource) {

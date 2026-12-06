@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import type {
   CommandAssetListOutput,
   PromptAssetListOutput,
+  SkillAssetInfo,
   SkillAssetListOutput,
   SkillInfo,
   SessionMessageInfo,
@@ -7983,4 +7984,226 @@ test("WK13–14 Work keeps every persisted stage in one collaboration tree, stee
   await expect(restored).toHaveAttribute("aria-selected", "true")
   await expect(side.getByRole("tab", { name: "Subagents", exact: true })).toHaveCount(0)
   await expect(stagesSection.locator('[data-slot="collaboration-related-session"]')).toHaveCount(10)
+})
+
+test("Skill proposals lock pinned Global scope, repair invalid nested source via CAS overwrite, and surface disabled status", async ({
+  page,
+}) => {
+  const sessionID = "ses_skill_pinned_invalid_repair"
+  const globalTarget = { scope: "global" as const, root: "/global/config/skills" }
+  const revA = "a".repeat(64)
+  const revB = "b".repeat(64)
+  const revC = "c".repeat(64)
+  const rawBroken = '---\nkind: skill\nname: ""\n---\nBroken global skill body.\n'
+  const rawBrokenV2 = '---\nkind: skill\nname: ""\n---\nExternally edited broken body.\n'
+  const candidateBody = SkillAssets.body("RepairedSkill")
+  const saved: SkillAssetInfo = {
+    ...SkillAssets.info("c", candidateBody.content, globalTarget),
+    name: "RepairedSkill",
+    relativePath: "shared/broken.md",
+    revision: revC,
+    triggers: ["manual"],
+    tags: ["quality"],
+  }
+
+  let currentRev = revA
+  let currentRaw = rawBroken
+  let isSaved = false
+  let inspectMode: "normal" | "moved" | "deleted" = "normal"
+
+  const api = await SkillAssets.mock(page, {
+    inspect: () => {
+      if (inspectMode === "moved") {
+        return {
+          status: 200,
+          json: {
+            relativePath: "shared/broken.md",
+            exists: true,
+            revision: currentRev,
+            nameConflict: false,
+            pathConflict: true,
+            target: { scope: "global" as const, root: "/other-global/.omnixa/skills" },
+          },
+        }
+      }
+      if (inspectMode === "deleted") {
+        return {
+          status: 200,
+          json: {
+            relativePath: "shared/broken.md",
+            exists: false,
+            revision: null,
+            nameConflict: false,
+            pathConflict: false,
+            target: globalTarget,
+          },
+        }
+      }
+      return {
+        status: 200,
+        json: {
+          relativePath: "shared/broken.md",
+          exists: true,
+          revision: isSaved ? revC : currentRev,
+          nameConflict: false,
+          pathConflict: true,
+          target: globalTarget,
+        },
+      }
+    },
+    catalog: () =>
+      isSaved
+        ? {
+            assets: [
+              {
+                kind: "skill",
+                name: saved.name,
+                description: saved.description,
+                relativePath: saved.relativePath,
+                revision: saved.revision,
+                slash: saved.slash,
+                triggers: [],
+                tags: [],
+              },
+            ],
+            invalid: [],
+            target: globalTarget,
+          }
+        : {
+            assets: [],
+            invalid: [{ relativePath: "shared/broken.md", errorTag: "bad_frontmatter" }],
+            target: globalTarget,
+          },
+    content: () =>
+      isSaved
+        ? { status: 200, json: saved }
+        : {
+            status: 404,
+            json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "Skill asset not found" } }),
+          },
+    source: () => ({
+      status: 200,
+      json: {
+        relativePath: "shared/broken.md",
+        revision: currentRev,
+        content: currentRaw,
+        status: isSaved ? "valid" : "invalid",
+        ...(isSaved ? {} : { errorTag: "bad_frontmatter" }),
+        target: globalTarget,
+      },
+    }),
+    apply: (_call, attempt) => {
+      if (attempt === 1)
+        return {
+          status: 400,
+          json: new InvalidRequestError({ message: "Chat asset creation is disabled", kind: "disabled" }),
+        }
+      if (attempt === 2 || attempt === 3)
+        return {
+          status: 409,
+          json: new ConflictError({ resource: "shared/broken.md", message: "Overwrite confirmation required" }),
+        }
+      if (attempt === 4) {
+        currentRev = revB
+        currentRaw = rawBrokenV2
+        return {
+          status: 409,
+          json: new ConflictError({ resource: "shared/broken.md", message: "Base revision is stale" }),
+        }
+      }
+      isSaved = true
+      return { status: 200, json: saved }
+    },
+  })
+
+  await openSession(page, {
+    name: "SkillPinnedRepair",
+    directory: "/skill/project/app",
+    sessions: [{ id: sessionID, title: "Pinned skill repair" }],
+    pageMessages: pageMessagesFrom({
+      [sessionID]: SkillAssets.history(
+        "pinned",
+        { ...candidateBody, scope: "global", relativePath: "shared/broken.md", baseRevision: revA },
+        {
+          relativePath: "shared/broken.md",
+          exists: true,
+          revision: revA,
+          nameConflict: false,
+          pathConflict: true,
+          pinned: true,
+          target: globalTarget,
+        },
+      ),
+    }),
+  })
+
+  await openSidePanel(page, "Skill proposals")
+  const panel = page.locator('[data-component="skill-proposals-panel"]')
+  const globalButton = panel.getByRole("button", { name: "Global", exact: true })
+  await expect(globalButton).toHaveAttribute("aria-pressed", "true")
+  await expect(globalButton).toBeDisabled()
+  await expect(panel.getByRole("button", { name: "Project", exact: true })).toHaveCount(0)
+  await expect(panel.getByRole("button", { name: "Legacy location", exact: true })).toHaveCount(0)
+  await expect(panel.getByText(globalTarget.root, { exact: true })).toBeVisible()
+
+  const confirmation = panel.getByRole("group", { name: "Confirm skill save", exact: true })
+  const replacement = panel.getByRole("group", { name: "Confirm skill replacement", exact: true })
+  const recheckButton = panel.getByRole("button", { name: "Recheck target", exact: true })
+
+  // Pinned re-inspection blocks same-scope moved root and deleted target instead of redirecting or degrading into new creation.
+  inspectMode = "moved"
+  await recheckButton.click()
+  await expect(panel).toContainText(
+    "This pinned proposal's target directory changed. Ask the assistant for a new proposal.",
+  )
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+
+  inspectMode = "deleted"
+  await recheckButton.click()
+  await expect(panel).toContainText("The pinned target file was removed. Ask the assistant for a new proposal.")
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+
+  inspectMode = "normal"
+  await recheckButton.click()
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeVisible()
+
+  // Attempt 1: server returns InvalidRequestError(kind: "disabled") -> maps to error.disabled.
+  await panel.getByRole("button", { name: "Review save", exact: true }).click()
+  await confirmation.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(panel).toContainText("Asset saving is disabled on this server.")
+  expect(api.calls).toHaveLength(1)
+
+  // Attempt 2: 409 loads /source (since /content is 404) and displays invalid errorTag + raw broken source; Cancel does not write.
+  await panel.getByRole("button", { name: "Review again", exact: true }).click()
+  await panel.getByRole("button", { name: "Review save", exact: true }).click()
+  await confirmation.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(replacement).toContainText("bad_frontmatter")
+  await expect(replacement.locator("pre")).toHaveJSProperty("textContent", rawBroken)
+  expect(api.calls).toHaveLength(2)
+  await replacement.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(replacement).toHaveCount(0)
+  expect(api.calls).toHaveLength(2)
+
+  // Attempt 3 -> 4: stale revision reloads the new invalid source instead of overwriting blindly; attempt 5 saves with revB.
+  await panel.getByRole("button", { name: "Review save", exact: true }).click()
+  await confirmation.getByRole("button", { name: "Save skill", exact: true }).click()
+  await replacement.getByRole("button", { name: "Replace skill", exact: true }).click()
+  await expect(replacement.locator("pre")).toHaveJSProperty("textContent", rawBrokenV2)
+  expect(api.calls).toHaveLength(4)
+  expect(api.calls[3]?.body).toEqual({
+    candidate: { ...candidateBody, relativePath: "shared/broken.md", triggers: [], tags: [] },
+    target: globalTarget,
+    baseRevision: revA,
+    overwrite: true,
+  })
+
+  await replacement.getByRole("button", { name: "Replace skill", exact: true }).click()
+  await expect(panel).toContainText("Saved.")
+  expect(api.calls).toHaveLength(5)
+  expect(api.calls[4]?.body).toEqual({
+    candidate: { ...candidateBody, relativePath: "shared/broken.md", triggers: [], tags: [] },
+    target: globalTarget,
+    baseRevision: revB,
+    overwrite: true,
+  })
 })

@@ -4,12 +4,14 @@ import { Context, Deferred, Effect, Fiber, Layer, Scope } from "effect"
 import { systemError } from "effect/PlatformError"
 import os from "os"
 import path from "path"
+import { ToolFailure } from "@omnixa/ai"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Location } from "../src/location"
 import { LocationMutation } from "../src/location-mutation"
 import { PromptAsset } from "../src/prompt-asset"
 import { SkillAsset } from "../src/skill-asset"
 import { SkillAssetService } from "../src/skill-asset-service"
+import { ProposeSkillAssetTool } from "../src/tool/propose-skill-asset"
 import { AssetPlacement } from "../src/asset-placement"
 import { Candidate, Revision } from "@omnixa/schema/skill-asset"
 import { FileMutation } from "../src/file-mutation"
@@ -982,4 +984,177 @@ it.live("uses the original loader's duplicate-name decision and rolls back only 
     expect(yield* view.listInvalid()).toEqual([])
     expect((yield* view.findByName("review"))?.relativePath).toBe("original.md")
   }),
+)
+
+it.live(
+  "repairs nested invalid Skill files in place, enforces pinned baseRevision, and resolves dual name_conflict",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const globalView = yield* graph.registry.select("global")
+      const projectView = yield* graph.registry.select("project")
+
+      const malformed = "---\nkind: skill\nname: [unterminated\n---\nBroken skill\n"
+      yield* graph.fs.writeWithDirs(path.join(globalView.target.root, "shared/broken.md"), malformed)
+      const source = yield* globalView.readSource("shared/broken.md")
+      expect(source.status).toBe("invalid")
+      expect(source.errorTag).toBe("parse_error")
+      expect(source.content).toBe(malformed)
+
+      const proposed = yield* ProposeSkillAssetTool.propose(
+        {
+          name: "repaired-skill",
+          description: "Repaired global skill",
+          slash: true,
+          content: "Follow the repaired skill.\n",
+          scope: "global",
+          relativePath: "shared/broken.md",
+          baseRevision: source.revision,
+        },
+        graph.service,
+      )
+      expect(proposed.output.target).toEqual(globalView.target)
+      expect(proposed.metadata).toMatchObject({
+        relativePath: "shared/broken.md",
+        exists: true,
+        revision: source.revision,
+        pinned: true,
+      })
+      expect(
+        yield* ProposeSkillAssetTool.propose(
+          {
+            name: "repaired-skill",
+            description: "Wrong scope",
+            slash: false,
+            content: "Should fail",
+            scope: "project",
+            relativePath: "shared/broken.md",
+            baseRevision: source.revision,
+          },
+          graph.service,
+        ).pipe(Effect.flip),
+      ).toBeInstanceOf(ToolFailure)
+
+      const fixed = yield* graph.service.apply({
+        candidate: Candidate.make({
+          name: "repaired-skill",
+          description: "Repaired global skill",
+          slash: true,
+          content: "Follow the repaired skill.\n",
+          triggers: [],
+          tags: [],
+          relativePath: "shared/broken.md",
+        }),
+        target: globalView.target,
+        baseRevision: Revision.make(source.revision),
+        overwrite: true,
+      })
+      expect(fixed.relativePath).toBe("shared/broken.md")
+      expect(yield* globalView.listInvalid()).toEqual([])
+      expect((yield* globalView.getByPath("shared/broken.md")).name).toBe("repaired-skill")
+
+      // Editing an existing valid Skill via basic Chat proposal (empty candidate triggers/tags) preserves existing triggers and tags.
+      const taggedSkill = [
+        "---",
+        'name: "tagged-review"',
+        'description: "Original description"',
+        "triggers:",
+        "  - manual",
+        "  - pull_request",
+        "tags:",
+        "  - quality",
+        "  - security",
+        "---",
+        "Original tagged instructions.\n",
+      ].join("\n")
+      yield* graph.fs.writeWithDirs(path.join(projectView.target.root, "tagged-review.md"), taggedSkill)
+      yield* projectView.reload()
+      const beforeEdit = yield* projectView.getByPath("tagged-review.md")
+      expect(beforeEdit.triggers).toEqual(["manual", "pull_request"])
+      expect(beforeEdit.tags).toEqual(["quality", "security"])
+
+      const editProposal = yield* ProposeSkillAssetTool.propose(
+        {
+          name: "tagged-review",
+          description: "Updated description",
+          slash: false,
+          content: "Updated tagged instructions.\n",
+          scope: "project",
+          relativePath: "tagged-review.md",
+          baseRevision: beforeEdit.revision,
+        },
+        graph.service,
+      )
+      expect(editProposal.metadata).toMatchObject({
+        relativePath: "tagged-review.md",
+        exists: true,
+        revision: beforeEdit.revision,
+        pinned: true,
+      })
+
+      const editedSkill = yield* graph.service.apply({
+        candidate: Candidate.make({
+          name: "tagged-review",
+          description: "Updated description",
+          slash: false,
+          content: "Updated tagged instructions.\n",
+          triggers: [],
+          tags: [],
+          relativePath: "tagged-review.md",
+        }),
+        target: projectView.target,
+        baseRevision: beforeEdit.revision,
+        overwrite: true,
+      })
+      expect(editedSkill.description).toBe("Updated description")
+      expect(editedSkill.content).toBe("Updated tagged instructions.\n")
+      expect(editedSkill.triggers).toEqual(["manual", "pull_request"])
+      expect(editedSkill.tags).toEqual(["quality", "security"])
+      const diskAfterEdit = yield* graph.fs.readFileString(path.join(projectView.target.root, "tagged-review.md"))
+      expect(diskAfterEdit).toContain('triggers:\n- "manual"\n- "pull_request"')
+      expect(diskAfterEdit).toContain('tags:\n- "quality"\n- "security"')
+
+      const dup = '---\nkind: skill\nname: "dup-skill"\ndescription: "Dup"\n---\nBody\n'
+      yield* graph.fs.writeWithDirs(path.join(projectView.target.root, "one.md"), dup)
+      yield* graph.fs.writeWithDirs(path.join(projectView.target.root, "two.md"), dup)
+      yield* projectView.reload()
+      expect((yield* projectView.listInvalid()).map((item) => item.errorTag)).toEqual([
+        "name_conflict",
+        "name_conflict",
+      ])
+      const stillDup = yield* graph.service.inspect({
+        candidate: Candidate.make({
+          name: "dup-skill",
+          description: "Dup",
+          slash: false,
+          content: "Body\n",
+          triggers: [],
+          tags: [],
+          relativePath: "two.md",
+        }),
+        scope: "project",
+      })
+      expect(stillDup.nameConflict).toBe(true)
+      yield* graph.service.apply({
+        candidate: Candidate.make({
+          name: "second-skill",
+          description: "Dup resolved",
+          slash: false,
+          content: "Body\n",
+          triggers: [],
+          tags: [],
+          relativePath: "two.md",
+        }),
+        target: projectView.target,
+        baseRevision: stillDup.revision,
+        overwrite: true,
+      })
+      expect(yield* projectView.listInvalid()).toEqual([])
+      expect((yield* projectView.list()).map((item) => item.name).toSorted()).toEqual([
+        "dup-skill",
+        "second-skill",
+        "tagged-review",
+      ])
+    }),
 )

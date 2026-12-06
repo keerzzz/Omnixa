@@ -25,6 +25,7 @@ Usage:
 - description: What this agent does (max 300 chars)
 - config: Full agent configuration content (max 100000 bytes)
 - source: Optional source documentation string
+- relativePath, baseRevision: Optional fields for editing or repairing an existing agent asset in place
 
 To import an existing user-defined Config agent, pass only configAgentID. The tool
 loads and merges its declarations and captures the complete candidate for review.`
@@ -35,6 +36,8 @@ export const Input = Schema.Union([
     description: AgentAsset.Description,
     config: AgentAsset.Config,
     source: AgentAsset.Source,
+    relativePath: Schema.optional(Schema.String),
+    baseRevision: Schema.optional(Schema.String),
   }),
   Schema.Struct({ configAgentID: Agent.ID }),
 ])
@@ -48,6 +51,67 @@ const Output = Schema.Struct({
   warnings: Schema.Array(AgentAsset.Warning),
   candidate: optional(AgentAsset.Candidate),
 })
+
+export function propose(
+  input: Extract<typeof Input.Type, { readonly name: string }>,
+  service: AgentAssetService.Interface,
+) {
+  return Effect.gen(function* () {
+    const explicitPath =
+      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    if (input.baseRevision !== undefined && explicitPath === undefined)
+      return yield* new AgentAssetService.InvalidCandidateError({
+        reason: "baseRevision requires an explicit relativePath",
+      })
+    const candidate = AgentAsset.Candidate.make({
+      name: input.name,
+      description: input.description,
+      config: input.config,
+      source: input.source,
+      relativePath: explicitPath ?? "",
+    })
+    const result = yield* service.propose(candidate)
+    if (input.baseRevision !== undefined) {
+      if (!result.exists)
+        return yield* new AgentAssetService.InvalidCandidateError({
+          reason: `Target agent asset "${result.relativePath}" does not exist`,
+        })
+      if (result.revision !== input.baseRevision)
+        return yield* new AgentAssetService.InvalidCandidateError({
+          reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
+        })
+    }
+    const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+    const output = {
+      relativePath: result.relativePath,
+      exists: result.exists,
+      revision: result.revision ?? undefined,
+      nameConflict: result.nameConflict,
+      pathConflict: result.pathConflict,
+      warnings: result.warnings.map((warning) => new AgentAsset.Warning(warning)),
+    }
+    return {
+      output,
+      // Durable metadata needs JSON objects, not Warning class instances.
+      metadata: {
+        ...Schema.encodeSync(Output)(output),
+        revision: result.revision,
+        ...(pinned ? { pinned: true } : {}),
+      },
+      content: output.nameConflict
+        ? `Name conflicts with an existing agent. Choose a different name.`
+        : output.pathConflict
+          ? `Path conflict. Choose a different name.`
+          : output.exists
+            ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
+            : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+    }
+  }).pipe(
+    Effect.mapError(
+      (err) => new ToolFailure({ message: `Proposal failed: ${err instanceof Error ? err.message : String(err)}` }),
+    ),
+  )
+}
 
 export const Plugin = {
   id: "omnixa.tool.propose_agent_asset",
@@ -69,50 +133,48 @@ export const Plugin = {
           input: Input,
           output: Output,
           execute: (input) =>
-            Effect.gen(function* () {
-              const candidate =
-                "configAgentID" in input
-                  ? yield* ConfigAgentPlugin.candidate(input.configAgentID).pipe(
-                      Effect.provideService(Agent.Service, agents),
-                      Effect.provideService(Config.Service, config),
-                      Effect.provideService(FSUtil.Service, fs),
-                      Effect.provideService(Global.Service, global),
-                    )
-                  : AgentAsset.Candidate.make({ ...input, relativePath: "" })
-              if (!candidate)
-                return yield* new ToolFailure({
-                  message: "The user-defined Config agent is unavailable or cannot be imported",
-                })
-              const result = yield* service.propose(candidate)
-              const output = {
-                relativePath: result.relativePath,
-                exists: result.exists,
-                revision: result.revision ?? undefined,
-                nameConflict: result.nameConflict,
-                pathConflict: result.pathConflict,
-                warnings: result.warnings.map((warning) => new AgentAsset.Warning(warning)),
-                ...("configAgentID" in input
-                  ? { candidate: new AgentAsset.Candidate({ ...candidate, relativePath: result.relativePath }) }
-                  : {}),
-              }
-              return {
-                output,
-                // Durable metadata needs JSON objects, not Warning class instances.
-                metadata: { ...Schema.encodeSync(Output)(output), revision: result.revision },
-                content: output.nameConflict
-                  ? `Name conflicts with an existing agent. Choose a different name.`
-                  : output.pathConflict
-                    ? `Path conflict. Choose a different name.`
-                    : output.exists
-                      ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
-                      : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
-              }
-            }).pipe(
-              Effect.mapError(
-                (err) =>
-                  new ToolFailure({ message: `Proposal failed: ${err instanceof Error ? err.message : String(err)}` }),
-              ),
-            ),
+            "configAgentID" in input
+              ? Effect.gen(function* () {
+                  const candidate = yield* ConfigAgentPlugin.candidate(input.configAgentID).pipe(
+                    Effect.provideService(Agent.Service, agents),
+                    Effect.provideService(Config.Service, config),
+                    Effect.provideService(FSUtil.Service, fs),
+                    Effect.provideService(Global.Service, global),
+                  )
+                  if (!candidate)
+                    return yield* new ToolFailure({
+                      message: "The user-defined Config agent is unavailable or cannot be imported",
+                    })
+                  const result = yield* service.propose(candidate)
+                  const output = {
+                    relativePath: result.relativePath,
+                    exists: result.exists,
+                    revision: result.revision ?? undefined,
+                    nameConflict: result.nameConflict,
+                    pathConflict: result.pathConflict,
+                    warnings: result.warnings.map((warning) => new AgentAsset.Warning(warning)),
+                    candidate: new AgentAsset.Candidate({ ...candidate, relativePath: result.relativePath }),
+                  }
+                  return {
+                    output,
+                    metadata: { ...Schema.encodeSync(Output)(output), revision: result.revision },
+                    content: output.nameConflict
+                      ? `Name conflicts with an existing agent. Choose a different name.`
+                      : output.pathConflict
+                        ? `Path conflict. Choose a different name.`
+                        : output.exists
+                          ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
+                          : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                  }
+                }).pipe(
+                  Effect.mapError(
+                    (err) =>
+                      new ToolFailure({
+                        message: `Proposal failed: ${err instanceof Error ? err.message : String(err)}`,
+                      }),
+                  ),
+                )
+              : propose(input, service),
         }),
       )
       .pipe(Effect.orDie)

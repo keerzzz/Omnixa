@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { Session } from "@omnixa/schema/session"
 import { Schema } from "effect"
@@ -62,6 +63,19 @@ export const WorkflowAssetGroup = HttpApiGroup.make("workflow-asset")
         identifier: "workflow-asset.content",
         summary: "Get workflow-asset asset content",
         description: "Get the full content of a asset by path.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("workflow-asset.source", `${root}/source`, {
+      query: WorkflowAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "WorkflowAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "workflow-asset.source",
+        summary: "Get workflow-asset raw source",
+        description: "Get raw UTF-8 source, revision, and validation status for a Workflow asset file at the Location.",
       }),
     ),
   )

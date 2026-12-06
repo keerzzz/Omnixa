@@ -251,6 +251,23 @@ export interface MockServerConfig {
     scope?: string
     targetRoot?: string
   }) => MockAnswer | Promise<MockAnswer>
+  onAssetSource?: (input: {
+    kind: "agent" | "prompt" | "skill" | "command" | "workflow" | "mcp" | "plugin"
+    directory: string
+    path: string
+    scope?: string
+  }) =>
+    | {
+        relativePath: string
+        revision: string
+        content: string
+        status: "valid" | "invalid"
+        errorTag?: string
+        target?: { scope: string; root: string }
+      }
+    | ApiNotFoundError
+    | InvalidRequestError
+    | undefined
   onAssetRemove?: (input: {
     kind: "agent" | "prompt" | "skill" | "command" | "workflow" | "mcp" | "plugin"
     directory: string
@@ -395,7 +412,11 @@ export interface MockServerConfig {
     | ConflictError
     | Promise<WorkReviewReview | InvalidRequestError | ConflictError>
   promptAssets?: Resolvable<PromptAssetInfo[]>
+  promptAssetInvalid?: Resolvable<
+    { relativePath: string; errorTag: string; target?: { scope: string; root: string } }[]
+  >
   skillAssets?: Resolvable<SkillAssetInfo[]>
+  skillAssetInvalid?: Resolvable<{ relativePath: string; errorTag: string; target?: { scope: string; root: string } }[]>
   commandAssets?: Resolvable<CommandAssetInfo[]>
   mcpAssets?: Resolvable<MCPAssetInfo[]>
   pluginAssets?: Resolvable<PluginAssetInfo[]>
@@ -1779,6 +1800,26 @@ function mockHandlers(
           return asset
         }),
       )
+      .handle("agent-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "agent",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.agentAssets ?? []).find((item) => item.relativePath === query.path)
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Agent asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.source ?? "",
+            status: "valid",
+          }
+        }),
+      )
       .handle("agent-asset.remove", ({ query, payload }) =>
         Effect.gen(function* () {
           const result = yield* Effect.promise(() =>
@@ -1800,7 +1841,9 @@ function mockHandlers(
           assets: resolve(config.promptAssets ?? []).filter(
             (asset) => !query.scope || !asset.target || asset.target.scope === query.scope,
           ),
-          invalid: [],
+          invalid: resolve(config.promptAssetInvalid ?? [])
+            .filter((entry) => !query.scope || !entry.target || entry.target.scope === query.scope)
+            .map(({ relativePath, errorTag }) => ({ relativePath, errorTag })),
           ...(query.scope
             ? {
                 target: {
@@ -1825,6 +1868,31 @@ function mockHandlers(
           return asset
         }),
       )
+      .handle("prompt-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "prompt",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+            scope: query.scope,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.promptAssets ?? []).find(
+            (item) =>
+              item.relativePath === query.path && (!query.scope || !item.target || item.target.scope === query.scope),
+          )
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Prompt asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.template,
+            status: "valid",
+            target: asset.target,
+          }
+        }),
+      )
       .handle("prompt-asset.remove", ({ query, payload }) =>
         Effect.gen(function* () {
           const result = yield* Effect.promise(() =>
@@ -1847,7 +1915,9 @@ function mockHandlers(
           assets: resolve(config.skillAssets ?? []).filter(
             (asset) => !query.scope || !asset.target || asset.target.scope === query.scope,
           ),
-          invalid: [],
+          invalid: resolve(config.skillAssetInvalid ?? [])
+            .filter((entry) => !query.scope || !entry.target || entry.target.scope === query.scope)
+            .map(({ relativePath, errorTag }) => ({ relativePath, errorTag })),
           ...(query.scope
             ? {
                 target: {
@@ -1870,6 +1940,31 @@ function mockHandlers(
           )
           if (!asset) return yield* new InvalidRequestError({ message: "Skill asset not found" })
           return asset
+        }),
+      )
+      .handle("skill-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "skill",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+            scope: query.scope,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.skillAssets ?? []).find(
+            (item) =>
+              item.relativePath === query.path && (!query.scope || !item.target || item.target.scope === query.scope),
+          )
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Skill asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.content,
+            status: "valid",
+            target: asset.target,
+          }
         }),
       )
       .handle("skill-asset.remove", ({ query, payload }) =>
@@ -1919,6 +2014,31 @@ function mockHandlers(
           return asset
         }),
       )
+      .handle("command-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "command",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+            scope: query.scope,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.commandAssets ?? []).find(
+            (item) =>
+              item.relativePath === query.path && (!query.scope || !item.target || item.target.scope === query.scope),
+          )
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Command asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.source,
+            status: "valid",
+            target: asset.target,
+          }
+        }),
+      )
       .handle("command-asset.remove", ({ query, payload }) =>
         Effect.gen(function* () {
           const result = yield* Effect.promise(() =>
@@ -1957,6 +2077,26 @@ function mockHandlers(
           return asset
         }),
       )
+      .handle("workflow-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "workflow",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.workflowAssets ?? []).find((item) => item.relativePath === query.path)
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Workflow asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.content,
+            status: "valid",
+          }
+        }),
+      )
       .handle("workflow-asset.remove", ({ query, payload }) =>
         Effect.gen(function* () {
           const result = yield* Effect.promise(() =>
@@ -1990,6 +2130,26 @@ function mockHandlers(
           const asset = resolve(config.mcpAssets ?? []).find((asset) => asset.relativePath === query.path)
           if (!asset) return yield* new InvalidRequestError({ message: "MCP asset not found" })
           return asset
+        }),
+      )
+      .handle("mcp-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "mcp",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.mcpAssets ?? []).find((item) => item.relativePath === query.path)
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "MCP asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.configJson,
+            status: "valid",
+          }
         }),
       )
       .handle("mcp-asset.remove", ({ query, payload }) =>
@@ -2028,6 +2188,26 @@ function mockHandlers(
           const asset = resolve(config.pluginAssets ?? []).find((asset) => asset.relativePath === query.path)
           if (!asset) return yield* new InvalidRequestError({ message: "Plugin asset not found" })
           return asset
+        }),
+      )
+      .handle("plugin-asset.source", ({ query }) =>
+        Effect.gen(function* () {
+          const custom = config.onAssetSource?.({
+            kind: "plugin",
+            directory: query.directory ?? config.directory,
+            path: query.path,
+          })
+          if (custom instanceof ApiNotFoundError || custom instanceof InvalidRequestError) return yield* custom
+          if (custom) return custom
+          const asset = resolve(config.pluginAssets ?? []).find((item) => item.relativePath === query.path)
+          if (!asset)
+            return yield* new ApiNotFoundError({ name: "NotFoundError", data: { message: "Plugin asset not found" } })
+          return {
+            relativePath: asset.relativePath,
+            revision: asset.revision,
+            content: asset.content,
+            status: "valid",
+          }
         }),
       )
       .handle("plugin-asset.remove", ({ query, payload }) =>

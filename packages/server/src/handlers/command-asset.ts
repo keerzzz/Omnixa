@@ -46,6 +46,15 @@ export const CommandAssetHandler = HttpApiBuilder.group(Api, "command-asset", (h
           }).pipe(Effect.mapError(commandAssetReadError), Effect.map(decodeInfo)),
         ),
       )
+      .handle("command-asset.source", ({ query }) =>
+        scope.atLocation(
+          Effect.gen(function* () {
+            const registry = yield* CommandAsset.Service
+            const view = query.scope === undefined ? registry : yield* registry.select(query.scope)
+            return yield* view.readSource(query.path)
+          }).pipe(Effect.mapError(commandAssetReadError)),
+        ),
+      )
       .handle("command-asset.inspect", ({ params, payload }) =>
         scope.atSessionLocation(
           params.sessionID,

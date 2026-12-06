@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/core/asset-placement"
 import { MCPAsset } from "@omnixa/core/mcp-asset"
 import { MCPAssetService } from "@omnixa/core/mcp-asset-service"
 import { Flag } from "@omnixa/core/flag/flag"
@@ -35,18 +36,15 @@ export const McpAssetHandler = HttpApiBuilder.group(Api, "mcp-asset", (handlers)
       .handle("mcp-asset.content", ({ query }) =>
         scope.atLocation(
           MCPAsset.Service.use((registry) =>
-            registry.getByPath(query.path).pipe(
-              Effect.mapError(
-                (error) =>
-                  new InvalidRequestError({
-                    message: `MCP asset not found: ${error.relativePath}`,
-                    field: "path",
-                    kind: "not_found",
-                  }),
-              ),
-              Effect.map(Schema.decodeUnknownSync(Info)),
-            ),
+            registry
+              .getByPath(query.path)
+              .pipe(Effect.mapError(mcpAssetReadError), Effect.map(Schema.decodeUnknownSync(Info))),
           ),
+        ),
+      )
+      .handle("mcp-asset.source", ({ query }) =>
+        scope.atLocation(
+          MCPAsset.Service.use((registry) => registry.readSource(query.path).pipe(Effect.mapError(mcpAssetReadError))),
         ),
       )
       .handle("mcp-asset.apply", ({ params, payload }) =>
@@ -90,6 +88,20 @@ export const McpAssetHandler = HttpApiBuilder.group(Api, "mcp-asset", (handlers)
       )
   }),
 )
+
+function mcpAssetReadError(error: MCPAsset.ReadError) {
+  if (error instanceof MCPAsset.NotFoundError)
+    return new InvalidRequestError({
+      message: `MCP asset not found: ${error.relativePath}`,
+      field: "path",
+      kind: "not_found",
+    })
+  return new InvalidRequestError({
+    message: error instanceof Error ? error.message : String(error),
+    field: "path",
+    kind: error instanceof AssetPlacement.PathError ? "invalid_target" : "read_failed",
+  })
+}
 
 function mcpAssetWriteError(error: MCPAssetService.ApplyError | MCPAssetService.DeleteError) {
   if (error instanceof MCPAssetService.InvalidCandidateError)

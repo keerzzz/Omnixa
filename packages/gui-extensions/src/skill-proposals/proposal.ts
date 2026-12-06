@@ -2,6 +2,7 @@ import type {
   AgentAssetApplyOutput,
   AgentAssetContentOutput,
   AgentAssetListOutput,
+  AssetPlacementSourceSnapshot,
   CommandAssetApplyOutput,
   CommandAssetContentOutput,
   CommandAssetListOutput,
@@ -62,6 +63,8 @@ const decodeWorkflowInput = Schema.decodeUnknownOption(SkillProposalContract.Wor
 const decodeFacts = Schema.decodeUnknownOption(SkillProposalContract.Facts)
 
 const decodeTarget = Schema.decodeUnknownOption(AssetPlacement.Target)
+
+const decodeSourceSnapshot = Schema.decodeUnknownOption(AssetPlacement.SourceSnapshot)
 
 const decodeInspection = Schema.decodeUnknownOption(SkillAsset.Inspection)
 
@@ -248,6 +251,19 @@ export function read(tool: SessionMessageAssistantTool) {
   if (!facts || facts.exists !== (facts.revision !== null) || (facts.pathConflict && !facts.exists))
     return { kind: "invalid", issue: "proposal.factsInvalid" } as const
 
+  if (facts.relativePath.includes("/") && !facts.exists)
+    return { kind: "invalid", issue: "proposal.factsInvalid" } as const
+
+  const requestedPath =
+    input.value.relativePath !== undefined && input.value.relativePath.trim() !== ""
+      ? input.value.relativePath.trim().replaceAll("\\", "/")
+      : undefined
+
+  if (requestedPath !== undefined && requestedPath !== facts.relativePath)
+    return { kind: "invalid", issue: "proposal.factsInvalid" } as const
+
+  if (facts.pinned === true && !facts.exists) return { kind: "invalid", issue: "proposal.factsInvalid" } as const
+
   // Plugin and Workflow candidates share a shape; the persisted tool name owns their identity.
   if (input.assetKind === "workflow")
     return {
@@ -297,6 +313,11 @@ export function read(tool: SessionMessageAssistantTool) {
     placement.target = target
   }
 
+  if (facts.pinned === true && !placement.target) return { kind: "invalid", issue: "proposal.factsInvalid" } as const
+
+  if (input.value.scope !== undefined && placement.target && placement.target.scope !== input.value.scope)
+    return { kind: "invalid", issue: "proposal.factsInvalid" } as const
+
   if (input.assetKind === "prompt")
     return {
       kind: "ready",
@@ -332,6 +353,46 @@ export function read(tool: SessionMessageAssistantTool) {
 
 export type Ready = Extract<ReturnType<typeof read>, { kind: "ready" }>
 
+export type PinnedInspectionIssue = "target.pinnedMoved" | "target.pinnedMissing"
+
+export function pinnedInspectionIssue(
+  proposal: Extract<Ready, { assetKind: "skill" | "command" | "prompt" }>,
+  // SAFETY: Inspects untrusted HTTP payloads only after checking own Inspection fields and decoding via Schema.
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- see SAFETY above
+  response: unknown,
+  requestedScope: AssetPlacement.Scope,
+): PinnedInspectionIssue | undefined {
+  if (proposal.facts.pinned !== true) return undefined
+
+  if (!proposal.target || requestedScope !== proposal.target.scope) return "target.pinnedMoved"
+
+  if (
+    !Predicate.isObject(response) ||
+    !Object.keys(
+      Match.value(proposal.assetKind).pipe(
+        Match.when("prompt", () => PromptAsset.Inspection.fields),
+        Match.when("command", () => CommandAsset.Inspection.fields),
+        Match.orElse(() => SkillAsset.Inspection.fields),
+      ),
+    ).every((key) => Object.hasOwn(response, key))
+  )
+    return undefined
+
+  const inspection = Match.value(proposal.assetKind).pipe(
+    Match.when("prompt", () => Option.getOrUndefined(decodePromptInspection(response))),
+    Match.when("command", () => Option.getOrUndefined(decodeCommandInspection(response))),
+    Match.orElse(() => Option.getOrUndefined(decodeInspection(response))),
+  )
+
+  if (!inspection) return undefined
+
+  if (!sameTarget(proposal.target, inspection.target)) return "target.pinnedMoved"
+
+  if (!inspection.exists || inspection.revision === null) return "target.pinnedMissing"
+
+  return undefined
+}
+
 export function inspected(
   proposal: Extract<Ready, { assetKind: "skill" | "command" | "prompt" }>,
   // SAFETY: This HTTP reply parser checks own fields and the family's canonical Inspection/Facts before returning a review.
@@ -357,21 +418,49 @@ export function inspected(
     Match.orElse(() => Option.getOrUndefined(decodeInspection(response))),
   )
 
+  if (
+    proposal.facts.pinned === true &&
+    (!proposal.target ||
+      !inspection ||
+      requestedScope !== proposal.target.scope ||
+      !sameTarget(proposal.target, inspection.target) ||
+      !inspection.exists ||
+      inspection.revision === null)
+  )
+    return undefined
+
   const reviewed = Match.value(proposal).pipe(
     Match.when({ assetKind: "prompt" }, (selected) => {
       const facts = Option.getOrUndefined(decodePromptFacts(response))
 
-      return facts ? { ...selected, facts } : undefined
+      if (!facts) return undefined
+
+      return {
+        ...selected,
+        facts:
+          selected.facts.pinned === true ? new SkillProposalContract.PromptFacts({ ...facts, pinned: true }) : facts,
+      }
     }),
     Match.when({ assetKind: "command" }, (selected) => {
       const facts = Option.getOrUndefined(decodeCommandFacts(response))
 
-      return facts ? { ...selected, facts } : undefined
+      if (!facts) return undefined
+
+      return {
+        ...selected,
+        facts:
+          selected.facts.pinned === true ? new SkillProposalContract.CommandFacts({ ...facts, pinned: true }) : facts,
+      }
     }),
     Match.when({ assetKind: "skill" }, (selected) => {
       const facts = Option.getOrUndefined(decodeFacts(response))
 
-      return facts ? { ...selected, facts } : undefined
+      if (!facts) return undefined
+
+      return {
+        ...selected,
+        facts: selected.facts.pinned === true ? new SkillProposalContract.Facts({ ...facts, pinned: true }) : facts,
+      }
     }),
     Match.exhaustive,
   )
@@ -487,6 +576,69 @@ export function current(
   return { kind: "ready", current: info } as const
 }
 
+export function currentInvalid(
+  proposal: Ready,
+  source: AssetPlacementSourceSnapshot,
+  catalog:
+    | SkillAssetListOutput
+    | CommandAssetListOutput
+    | PromptAssetListOutput
+    | AgentAssetListOutput
+    | McpAssetListOutput
+    | PluginAssetListOutput
+    | WorkflowAssetListOutput,
+) {
+  const candidate = proposal.candidate
+  const snapshot = Option.getOrUndefined(decodeSourceSnapshot(source))
+
+  const inventory = Match.value(proposal.assetKind).pipe(
+    Match.when("workflow", () => Option.getOrUndefined(decodeWorkflowCatalog(catalog))),
+    Match.when("plugin", () => Option.getOrUndefined(decodePluginCatalog(catalog))),
+    Match.when("mcp", () => Option.getOrUndefined(decodeMCPCatalog(catalog))),
+    Match.when("agent", () => Option.getOrUndefined(decodeAgentCatalog(catalog))),
+    Match.when("prompt", () => Option.getOrUndefined(decodePromptCatalog(catalog))),
+    Match.when("command", () => Option.getOrUndefined(decodeCommandCatalog(catalog))),
+    Match.orElse(() => Option.getOrUndefined(decodeCatalog(catalog))),
+  )
+
+  if (
+    !snapshot ||
+    !inventory ||
+    snapshot.status !== "invalid" ||
+    snapshot.relativePath !== candidate.relativePath ||
+    inventory.assets.some((entry) => entry.relativePath === candidate.relativePath)
+  )
+    return { kind: "blocked", issue: "error.current" } as const
+
+  const invalidEntry = inventory.invalid.find((entry) => entry.relativePath === candidate.relativePath)
+
+  if (!invalidEntry) return { kind: "blocked", issue: "error.changed" } as const
+
+  if (
+    (proposal.assetKind === "skill" || proposal.assetKind === "command" || proposal.assetKind === "prompt") &&
+    (!sameTarget(proposal.target, snapshot.target) ||
+      !sameTarget(proposal.target, "target" in inventory ? inventory.target : undefined))
+  )
+    return { kind: "blocked", issue: "error.current" } as const
+
+  if (inventory.assets.some((entry) => entry.name === candidate.name && entry.relativePath !== candidate.relativePath))
+    return { kind: "blocked", issue: "error.nameConflict" } as const
+
+  return {
+    kind: "ready",
+    current: {
+      relativePath: snapshot.relativePath,
+      revision: snapshot.revision,
+      content: snapshot.content,
+      errorTag: snapshot.errorTag ?? invalidEntry.errorTag,
+    },
+  } as const
+}
+
+export type SkillReplacementExpectation =
+  | { readonly kind: "valid"; readonly triggers: readonly string[]; readonly tags: readonly string[] }
+  | { readonly kind: "invalid" }
+
 export function applied(
   proposal: Ready,
   response:
@@ -497,6 +649,7 @@ export function applied(
     | McpAssetApplyOutput
     | PluginAssetApplyOutput
     | WorkflowAssetApplyOutput,
+  skillReplacement?: SkillReplacementExpectation,
 ) {
   if (proposal.assetKind === "agent") {
     const candidate = proposal.candidate
@@ -592,9 +745,22 @@ export function applied(
     info.kind !== "skill" ||
     !sameTarget(proposal.target, info.target) ||
     info.content !== proposal.candidate.content ||
-    info.slash ||
-    info.triggers.length !== 0 ||
-    info.tags.length !== 0
+    info.slash
+  )
+    return undefined
+
+  if (!skillReplacement) {
+    if (info.triggers.length !== 0 || info.tags.length !== 0) return undefined
+
+    return info
+  }
+
+  if (
+    skillReplacement.kind === "valid" &&
+    (info.triggers.length !== skillReplacement.triggers.length ||
+      info.triggers.some((value, index) => value !== skillReplacement.triggers[index]) ||
+      info.tags.length !== skillReplacement.tags.length ||
+      info.tags.some((value, index) => value !== skillReplacement.tags[index]))
   )
     return undefined
 

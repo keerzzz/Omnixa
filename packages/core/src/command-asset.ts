@@ -46,7 +46,9 @@ interface InvalidEntry {
 export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, NotFoundError>
+  readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
   readonly findByName: (name: string) => Effect.Effect<Info | undefined>
+  readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean>
   readonly listInvalid: () => Effect.Effect<ReadonlyArray<InvalidEntry>>
   readonly getInvalid: (relativePath: string) => Effect.Effect<InvalidEntry | undefined>
   readonly reload: () => Effect.Effect<void, FSUtil.Error>
@@ -60,7 +62,9 @@ export interface Selected {
   readonly target: AssetPlacement.Target
   readonly list: () => Effect.Effect<ReadonlyArray<Info>, SelectError>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, ReadError>
+  readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
   readonly findByName: (name: string) => Effect.Effect<Info | undefined, SelectError>
+  readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean, SelectError>
   readonly listInvalid: () => Effect.Effect<ReadonlyArray<InvalidEntry>, SelectError>
   readonly getInvalid: (relativePath: string) => Effect.Effect<InvalidEntry | undefined, SelectError>
   readonly reload: () => Effect.Effect<void, SelectError>
@@ -77,7 +81,10 @@ export function loadDir<E = never>(
     readonly target: AssetPlacement.Target
     readonly validate: (relativePath: string, file: string) => Effect.Effect<unknown, E>
   },
-): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error | E> {
+): Effect.Effect<
+  { assets: Map<string, Info>; invalid: Map<string, InvalidEntry>; byName: Map<string, string[]> },
+  FSUtil.Error | E
+> {
   return Effect.gen(function* () {
     const assets = new Map<string, Info>()
     const invalid = new Map<string, InvalidEntry>()
@@ -158,7 +165,7 @@ export function loadDir<E = never>(
       })
     }
 
-    return { assets, invalid }
+    return { assets, invalid, byName }
   })
 }
 
@@ -174,6 +181,7 @@ export const layer = Layer.effect(
     const ownerRoot = path.resolve(location.directory, COMMANDS_DIR)
     let assets = new Map<string, Info>()
     let invalid = new Map<string, InvalidEntry>()
+    let byName = new Map<string, string[]>()
     let initialized = false
     const reloadLock = KeyedMutex.makeUnsafe<string>()
     const migration = yield* Effect.cached(
@@ -199,6 +207,7 @@ export const layer = Layer.effect(
           const result = yield* loadDir(fs, ownerRoot)
           assets = result.assets
           invalid = result.invalid
+          byName = result.byName
           initialized = true
         }),
       )
@@ -216,9 +225,29 @@ export const layer = Layer.effect(
       return entry
     })
 
+    const readSource = Effect.fn("CommandAsset.readSource")(function* (relativePath: string) {
+      return yield* AssetPlacement.readSource({
+        fs,
+        baseDirectory: location.directory,
+        ownerSubdir: COMMANDS_DIR,
+        relativePath,
+        validatePath: CommandAssetPath.validateRelativePath,
+        notFound: (validated) => new NotFoundError({ relativePath: validated }),
+        loadCatalog: () => reload().pipe(Effect.map(() => ({ assets, invalid }))),
+      })
+    })
+
     const findByName = Effect.fn("CommandAsset.findByName")(function* (name: string) {
       if (!initialized) yield* reload().pipe(Effect.orDie)
       return Array.from(assets.values()).find((entry) => entry.name === name)
+    })
+
+    const hasNameConflict = Effect.fn("CommandAsset.hasNameConflict")(function* (
+      name: string,
+      excludeRelativePath: string,
+    ) {
+      if (!initialized) yield* reload().pipe(Effect.orDie)
+      return (byName.get(name) ?? []).some((p) => p !== excludeRelativePath)
     })
 
     const listInvalid = Effect.fn("CommandAsset.listInvalid")(function* () {
@@ -250,8 +279,23 @@ export const layer = Layer.effect(
             if (!entry) return yield* new NotFoundError({ relativePath })
             return entry
           }),
+        readSource: (relativePath) =>
+          Effect.gen(function* () {
+            yield* CommandAssetPath.resolveSelectedTarget(relativePath, target, mutation, fs)
+            return yield* AssetPlacement.readSource({
+              fs,
+              baseDirectory: target.root,
+              relativePath,
+              validatePath: CommandAssetPath.validateRelativePath,
+              notFound: (validated) => new NotFoundError({ relativePath: validated }),
+              loadCatalog: read,
+              target,
+            })
+          }),
         findByName: (name) =>
           read().pipe(Effect.map((result) => Array.from(result.assets.values()).find((entry) => entry.name === name))),
+        hasNameConflict: (name, excludeRelativePath) =>
+          read().pipe(Effect.map((result) => (result.byName.get(name) ?? []).some((p) => p !== excludeRelativePath))),
         listInvalid: () => read().pipe(Effect.map((result) => Array.from(result.invalid.values()))),
         getInvalid: (relativePath) =>
           Effect.gen(function* () {
@@ -283,7 +327,17 @@ export const layer = Layer.effect(
     }
 
     // Selected activation stays read-only; the first legacy consumer performs the existing import.
-    return Service.of({ list, getByPath, findByName, listInvalid, getInvalid, reload, select })
+    return Service.of({
+      list,
+      getByPath,
+      readSource,
+      findByName,
+      hasNameConflict,
+      listInvalid,
+      getInvalid,
+      reload,
+      select,
+    })
   }),
 )
 

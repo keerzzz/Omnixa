@@ -16,6 +16,7 @@ import { MCPAssetPath } from "./mcp-asset/path"
 import { Hash } from "@omnixa/util/hash"
 import { Watcher } from "./filesystem/watcher"
 import { MCPS_DIR } from "./constants"
+import { AssetPlacement } from "./asset-placement"
 
 export { MCPS_DIR }
 
@@ -40,10 +41,14 @@ interface InvalidEntry {
   readonly errorTag: "parse_error" | "bad_frontmatter" | "name_conflict"
 }
 
+export type ReadError = AssetPlacement.Error | NotFoundError
+
 export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, NotFoundError>
+  readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
   readonly findByName: (name: string) => Effect.Effect<Info | undefined>
+  readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean>
   readonly listInvalid: () => Effect.Effect<ReadonlyArray<InvalidEntry>>
   readonly getInvalid: (relativePath: string) => Effect.Effect<InvalidEntry | undefined>
   readonly reload: () => Effect.Effect<void, FSUtil.Error>
@@ -55,7 +60,10 @@ export function loadDir<E = never>(
   fs: FSUtil.Interface,
   ownerRoot: string,
   validate?: (relativePath: string, file: string) => Effect.Effect<unknown, E>,
-): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error | E> {
+): Effect.Effect<
+  { assets: Map<string, Info>; invalid: Map<string, InvalidEntry>; byName: Map<string, string[]> },
+  FSUtil.Error | E
+> {
   return Effect.gen(function* () {
     const assets = new Map<string, Info>()
     const invalid = new Map<string, InvalidEntry>()
@@ -115,7 +123,7 @@ export function loadDir<E = never>(
       })
     }
 
-    return { assets, invalid }
+    return { assets, invalid, byName }
   })
 }
 
@@ -129,6 +137,7 @@ export const layer = Layer.effect(
     const ownerRoot = path.resolve(location.directory, MCPS_DIR)
     let assets = new Map<string, Info>()
     let invalid = new Map<string, InvalidEntry>()
+    let byName = new Map<string, string[]>()
     const reloadLock = KeyedMutex.makeUnsafe<string>()
 
     const reload = Effect.fn("MCPAsset.reload")(function* () {
@@ -137,6 +146,7 @@ export const layer = Layer.effect(
           const result = yield* loadDir(fs, ownerRoot)
           assets = result.assets
           invalid = result.invalid
+          byName = result.byName
         }),
       )
     })
@@ -151,11 +161,30 @@ export const layer = Layer.effect(
       return entry
     })
 
+    const readSource = Effect.fn("MCPAsset.readSource")(function* (relativePath: string) {
+      return yield* AssetPlacement.readSource({
+        fs,
+        baseDirectory: location.directory,
+        ownerSubdir: MCPS_DIR,
+        relativePath,
+        validatePath: MCPAssetPath.validateRelativePath,
+        notFound: (validated) => new NotFoundError({ relativePath: validated }),
+        loadCatalog: () => reload().pipe(Effect.map(() => ({ assets, invalid }))),
+      })
+    })
+
     const findByName = Effect.fn("MCPAsset.findByName")(function* (name: string) {
       for (const entry of assets.values()) {
         if (entry.name === name) return entry
       }
       return undefined
+    })
+
+    const hasNameConflict = Effect.fn("MCPAsset.hasNameConflict")(function* (
+      name: string,
+      excludeRelativePath: string,
+    ) {
+      return (byName.get(name) ?? []).some((p) => p !== excludeRelativePath)
     })
 
     const listInvalid = Effect.fn("MCPAsset.listInvalid")(function* () {
@@ -193,7 +222,16 @@ export const layer = Layer.effect(
     }
     yield* reload().pipe(Effect.orDie)
 
-    return Service.of({ list, getByPath, findByName, listInvalid, getInvalid, reload })
+    return Service.of({
+      list,
+      getByPath,
+      readSource,
+      findByName,
+      hasNameConflict,
+      listInvalid,
+      getInvalid,
+      reload,
+    })
   }),
 )
 

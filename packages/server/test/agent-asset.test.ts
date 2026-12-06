@@ -11,6 +11,7 @@ import { AgentAsset } from "@omnixa/core/agent-asset"
 import { AgentAssetService } from "@omnixa/core/agent-asset-service"
 import { ProposeAgentAssetTool } from "@omnixa/core/tool/propose-agent-asset"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import {
   ApplyResult,
   BaseRevision,
@@ -367,6 +368,33 @@ it.live("reports invalid Agent files and rejects unsafe HTTP mutation targets", 
       expect(yield* fixture.llm.requests()).toEqual([])
     }),
   ),
+)
+
+it.live("serves read-only /agent-asset/source snapshots for valid and invalid files", () =>
+  Effect.gen(function* () {
+    const validRaw = '---\nkind: agent\nname: "reviewer"\ndescription: "Review agent"\n---\nReview carefully.\n'
+    const brokenRaw = "---\nkind: agent\nname: [broken\n---\nBroken agent.\n"
+    const fixture = yield* setup([
+      { relativePath: "reviewer.md", content: validRaw },
+      { relativePath: "team/broken.md", content: brokenRaw },
+    ])
+
+    const validSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(yield* fixture.request("/agent-asset/source?path=reviewer.md")),
+    )
+    expect(validSource.status).toBe("valid")
+    expect(validSource.content).toBe(validRaw)
+
+    const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(yield* fixture.request("/agent-asset/source?path=team%2Fbroken.md")),
+    )
+    expect(brokenSource.status).toBe("invalid")
+    expect(brokenSource.errorTag).toBe("parse_error")
+    expect(brokenSource.content).toBe(brokenRaw)
+    expect((yield* fixture.request("/agent-asset/content?path=team%2Fbroken.md")).status).toBe(400)
+    expect((yield* fixture.request("/agent-asset/source?path=missing.md")).status).toBe(400)
+    expect((yield* fixture.request("/agent-asset/source?path=..%2Fescape.md")).status).toBe(400)
+  }),
 )
 
 function proposal(messages: readonly SessionMessage.Info[], id: string) {

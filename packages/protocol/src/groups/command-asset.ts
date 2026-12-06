@@ -79,6 +79,20 @@ export const CommandAssetGroup = HttpApiGroup.make("command-asset")
     ),
   )
   .add(
+    HttpApiEndpoint.get("command-asset.source", `${root}/source`, {
+      query: CommandAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "CommandAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "command-asset.source",
+        summary: "Get command-asset raw source",
+        description:
+          "Get raw UTF-8 source, revision, and validation status for a Command asset file from one selected owner.",
+      }),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("command-asset.inspect", `${sessionRoot}/inspect`, {
       params: { sessionID: Session.ID },
       query: Schema.Struct(WorkspaceRoutingQueryFields),

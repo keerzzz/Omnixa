@@ -1,16 +1,19 @@
 import { describe, expect, test } from "bun:test"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { Skill } from "@omnixa/schema/skill"
 import type { CompositionSnapshotV2 } from "@omnixa/client/promise"
 import {
   buildFirstPromptPayload,
   buildProfileCandidate,
+  buildSkillDraftPrompt,
   composeDraftFromProfile,
   composeDraftFromSnapshot,
   diagnoseWorkflowSteps,
   findDanglingBindingConsumers,
   initialComposeDraft,
   isScopedAssetKind,
+  matchNativeSkillAsset,
   nextInputIDAfterEdit,
   preparePendingTaskStart,
   requiresProfileForMcp,
@@ -372,5 +375,105 @@ describe("custom workspace draft helpers", () => {
     expect(built.candidate?.profile.mcpBindings).toHaveLength(1)
     expect(built.candidate?.profile.workflow?.relativePath).toBe("release.yaml")
     expect(built.candidate?.profile.bindings.orchestrator?.prompts[0]?.relativePath).toBe("review.md")
+  })
+
+  test("matches native Skill provenance across all four fields and rejects overridden entries", () => {
+    const target = { scope: "global" as const, root: "/global/.omnixa/skills" }
+    const asset = {
+      relativePath: "shared/review.md",
+      name: "review",
+      description: "Global review skill",
+      content: "Inspect every changed line.\n",
+      target,
+    }
+    const skills = [
+      {
+        id: "skl_project_override",
+        name: "review",
+        description: "Project override with same name",
+        path: "/repo/.omnixa/skills/review.md",
+        content: "Different project instructions.\n",
+      },
+      {
+        id: "skl_global_exact",
+        name: "review",
+        description: "Global review skill",
+        path: "\\global\\.omnixa\\skills\\shared\\review.md",
+        content: "Inspect every changed line.\n",
+      },
+    ]
+
+    expect(matchNativeSkillAsset(asset, "/repo", skills)?.id).toBe("skl_global_exact")
+    expect(matchNativeSkillAsset({ ...asset, description: "Altered description" }, "/repo", skills)).toBeUndefined()
+    expect(matchNativeSkillAsset({ ...asset, content: "Altered body" }, "/repo", skills)).toBeUndefined()
+    expect(
+      matchNativeSkillAsset({ ...asset, target: { scope: "location", root: "/repo/.omnixa/skills" } }, "/repo", skills),
+    ).toBeUndefined()
+
+    expect(buildSkillDraftPrompt({ id: "skl_global_exact", name: "review" })).toEqual([
+      {
+        type: "skill",
+        id: Skill.ID.make("skl_global_exact"),
+        name: Skill.Name.make("review"),
+        content: "@skl_global_exact",
+        start: 0,
+        end: 17,
+      },
+      { type: "text", content: " ", start: 17, end: 18 },
+    ])
+  })
+
+  test("matches nested SKILL.md without frontmatter name using native SkillFile parent-directory identity", () => {
+    const nestedAsset = {
+      relativePath: "review-helper/SKILL.md",
+      name: "SKILL",
+      description: "Nested SKILL.md without frontmatter name",
+      content: "Run the review helper checklist.\n",
+      target: { scope: "project" as const, root: "/repo/.omnixa/skills" },
+    }
+    const deepNestedAsset = {
+      relativePath: "tools/lint/SKILL.md",
+      name: "SKILL",
+      description: "Deep nested SKILL.md",
+      content: "Run lint rules.\n",
+      target: { scope: "global" as const, root: "/global/config/skills" },
+    }
+    const nativeSkills = [
+      {
+        id: "review-helper",
+        name: "review-helper",
+        description: "Nested SKILL.md without frontmatter name",
+        path: "/repo/.omnixa/skills/review-helper/SKILL.md",
+        content: "Run the review helper checklist.\n",
+      },
+      {
+        id: "lint",
+        name: "lint",
+        description: "Deep nested SKILL.md",
+        path: "/global/config/skills/tools/lint/SKILL.md",
+        content: "Run lint rules.\n",
+      },
+    ]
+
+    const matched = matchNativeSkillAsset(nestedAsset, "/repo", nativeSkills)
+    if (!matched) throw new Error("Expected nested SKILL.md to match native SkillInfo")
+    expect(matched.id).toBe("review-helper")
+    expect(buildSkillDraftPrompt(matched)).toEqual([
+      {
+        type: "skill",
+        id: Skill.ID.make("review-helper"),
+        name: Skill.Name.make("review-helper"),
+        content: "@review-helper",
+        start: 0,
+        end: 14,
+      },
+      { type: "text", content: " ", start: 14, end: 15 },
+    ])
+    expect(matchNativeSkillAsset(deepNestedAsset, "/repo", nativeSkills)?.id).toBe("lint")
+
+    // Rejects when disk frontmatter added an explicit name that differs from the asset snapshot.
+    expect(
+      matchNativeSkillAsset(nestedAsset, "/repo", [{ ...nativeSkills[0], name: "explicitly-renamed-on-disk" }]),
+    ).toBeUndefined()
   })
 })

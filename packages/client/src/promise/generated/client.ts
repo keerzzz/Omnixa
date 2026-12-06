@@ -331,6 +331,8 @@ import type {
   PromptAssetListOutput,
   PromptAssetContentInput,
   PromptAssetContentOutput,
+  PromptAssetSourceInput,
+  PromptAssetSourceOutput,
   PromptAssetInspectInput,
   PromptAssetInspectOutput,
   PromptAssetApplyInput,
@@ -343,6 +345,8 @@ import type {
   SkillAssetListOutput,
   SkillAssetContentInput,
   SkillAssetContentOutput,
+  SkillAssetSourceInput,
+  SkillAssetSourceOutput,
   SkillAssetInspectInput,
   SkillAssetInspectOutput,
   SkillAssetApplyInput,
@@ -355,6 +359,8 @@ import type {
   McpAssetListOutput,
   McpAssetContentInput,
   McpAssetContentOutput,
+  McpAssetSourceInput,
+  McpAssetSourceOutput,
   McpAssetApplyInput,
   McpAssetApplyOutput,
   McpAssetDeleteInput,
@@ -365,6 +371,8 @@ import type {
   CommandAssetListOutput,
   CommandAssetContentInput,
   CommandAssetContentOutput,
+  CommandAssetSourceInput,
+  CommandAssetSourceOutput,
   CommandAssetInspectInput,
   CommandAssetInspectOutput,
   CommandAssetApplyInput,
@@ -377,6 +385,8 @@ import type {
   AgentAssetListOutput,
   AgentAssetContentInput,
   AgentAssetContentOutput,
+  AgentAssetSourceInput,
+  AgentAssetSourceOutput,
   AgentAssetApplyInput,
   AgentAssetApplyOutput,
   AgentAssetDeleteInput,
@@ -387,6 +397,8 @@ import type {
   PluginAssetListOutput,
   PluginAssetContentInput,
   PluginAssetContentOutput,
+  PluginAssetSourceInput,
+  PluginAssetSourceOutput,
   PluginAssetApplyInput,
   PluginAssetApplyOutput,
   PluginAssetDeleteInput,
@@ -397,6 +409,8 @@ import type {
   WorkflowAssetListOutput,
   WorkflowAssetContentInput,
   WorkflowAssetContentOutput,
+  WorkflowAssetSourceInput,
+  WorkflowAssetSourceOutput,
   WorkflowAssetApplyInput,
   WorkflowAssetApplyOutput,
   WorkflowAssetDeleteInput,
@@ -30800,6 +30814,23 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      source: (input: PromptAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<PromptAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/prompt-asset/source`,
+            query: {
+              directory: input["directory"],
+              workspace: input["workspace"],
+              path: input["path"],
+              scope: input["scope"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       inspect: (input: PromptAssetInspectInput, requestOptions?: RequestOptions) =>
         request<PromptAssetInspectOutput>(
           {
@@ -30881,6 +30912,23 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/skill-asset/content`,
+            query: {
+              directory: input["directory"],
+              workspace: input["workspace"],
+              path: input["path"],
+              scope: input["scope"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      source: (input: SkillAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<SkillAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/skill-asset/source`,
             query: {
               directory: input["directory"],
               workspace: input["workspace"],
@@ -30976,6 +31024,18 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      source: (input: McpAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<McpAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/mcp-asset/source`,
+            query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       apply: (input: McpAssetApplyInput, requestOptions?: RequestOptions) =>
         request<McpAssetApplyOutput>(
           {
@@ -31039,6 +31099,23 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/command-asset/content`,
+            query: {
+              directory: input["directory"],
+              workspace: input["workspace"],
+              path: input["path"],
+              scope: input["scope"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      source: (input: CommandAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<CommandAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/command-asset/source`,
             query: {
               directory: input["directory"],
               workspace: input["workspace"],
@@ -31134,6 +31211,18 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      source: (input: AgentAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<AgentAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/agent-asset/source`,
+            query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       apply: (input: AgentAssetApplyInput, requestOptions?: RequestOptions) =>
         request<AgentAssetApplyOutput>(
           {
@@ -31199,6 +31288,18 @@ export function make(options: ClientOptions) {
           },
           requestOptions,
         ),
+      source: (input: PluginAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<PluginAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/plugin-asset/source`,
+            query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
       apply: (input: PluginAssetApplyInput, requestOptions?: RequestOptions) =>
         request<PluginAssetApplyOutput>(
           {
@@ -31257,6 +31358,18 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/workflow-asset/content`,
+            query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+            successStatus: 200,
+            declaredStatuses: [400, 401, 404],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      source: (input: WorkflowAssetSourceInput, requestOptions?: RequestOptions) =>
+        request<WorkflowAssetSourceOutput>(
+          {
+            method: "GET",
+            path: `/workflow-asset/source`,
             query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404],

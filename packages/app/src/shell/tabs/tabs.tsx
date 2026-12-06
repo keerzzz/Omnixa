@@ -17,6 +17,7 @@ import {
   createDraftComposerState,
   createMemoryComposerState,
   type ComposerState,
+  type Prompt,
   type PromptModel,
 } from "@/composer/state"
 import { appendPrompt, promptLength } from "@/composer/prompt-parts"
@@ -287,7 +288,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
         return tab
       },
-      async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, model?: PromptModel) {
+      async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string | Prompt, model?: PromptModel) {
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
 
@@ -301,14 +302,12 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           composer.set(composer.current(), composer.cursor())
         }
 
-        await startTransition(() => {
-          setStore(
-            produce((tabs) => {
-              tabs.push(tab)
-            }),
-          )
-          navigate(draftHref(draftID))
-        })
+        setStore(
+          produce((tabs) => {
+            tabs.push(tab)
+          }),
+        )
+        navigate(draftHref(draftID))
 
         return tab
       },

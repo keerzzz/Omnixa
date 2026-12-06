@@ -1368,6 +1368,123 @@ it.live("isolates an invalid fallback Skill name from public catalog reads", () 
   }),
 )
 
+it.live(
+  "reads /skill-asset/source snapshots for valid and invalid files and preserves triggers/tags on Chat in-place apply",
+  () =>
+    withEnv({ OMNIXA_EXPERIMENTAL_CHAT_ASSET: "true" }, () =>
+      Effect.gen(function* () {
+        const brokenRaw = "---\nname: [broken\n---\nBroken nested skill.\n"
+        const taggedRaw = [
+          "---",
+          'name: "tagged-skill"',
+          'description: "Original tagged skill"',
+          "triggers:",
+          "  - manual",
+          "  - review",
+          "tags:",
+          "  - quality",
+          "---",
+          "Original instructions.\n",
+        ].join("\n")
+        const fixture = yield* setup([], prepareProject)
+        const projectDir = path.join(fixture.directory, ".omnixa/skills")
+        yield* Effect.promise(() => mkdir(path.join(projectDir, "shared"), { recursive: true }))
+        yield* Effect.promise(() => Bun.write(path.join(projectDir, "shared/broken.md"), brokenRaw))
+        yield* Effect.promise(() => Bun.write(path.join(projectDir, "tagged.md"), taggedRaw))
+
+        const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+          yield* readBody(
+            yield* fixture.request("/skill-asset/source?scope=project&path=shared%2Fbroken.md", {
+              directory: fixture.directory,
+            }),
+          ),
+        )
+        expect(brokenSource.status).toBe("invalid")
+        expect(brokenSource.errorTag).toBe("parse_error")
+        expect(brokenSource.content).toBe(brokenRaw)
+        expect(
+          (yield* fixture.request("/skill-asset/content?scope=project&path=shared%2Fbroken.md", {
+            directory: fixture.directory,
+          })).status,
+        ).toBe(400)
+        expect(
+          (yield* fixture.request("/skill-asset/source?scope=project&path=missing.md", {
+            directory: fixture.directory,
+          })).status,
+        ).toBe(400)
+        expect(
+          (yield* fixture.request("/skill-asset/source?scope=project&path=..%2Fescape.md", {
+            directory: fixture.directory,
+          })).status,
+        ).toBe(400)
+
+        const taggedSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+          yield* readBody(
+            yield* fixture.request("/skill-asset/source?scope=project&path=tagged.md", {
+              directory: fixture.directory,
+            }),
+          ),
+        )
+        expect(taggedSource.status).toBe("valid")
+        expect(taggedSource.content).toBe(taggedRaw)
+
+        const session = yield* fixture.sessions.create({
+          title: "Edit tagged skill",
+          mode: "chat",
+          location: locationRefForRoute({ directory: fixture.directory }),
+          agent: Agent.defaultID,
+          model,
+          permissions: [{ action: "*", resource: "*", effect: "allow" }],
+        })
+        yield* fixture.llm.push(
+          TestLLM.tool("propose-tagged-edit", "propose_skill_asset", {
+            name: "tagged-skill",
+            description: "Updated tagged skill",
+            slash: false,
+            content: "Updated instructions.\n",
+            scope: "project",
+            relativePath: "tagged.md",
+            baseRevision: taggedSource.revision,
+          }),
+          TestLLM.text("Proposed in-place update", "edit-ready"),
+        )
+        const prompted = yield* fixture.request(`/api/session/${session.id}/prompt`, {
+          directory: fixture.directory,
+          body: { text: "Update tagged.md description and body" },
+        })
+        const firstInput = Schema.decodeUnknownSync(promptResponse)(yield* readBody(prompted))
+        yield* awaitWithTimeout(fixture.llm.wait(2), "Tagged skill proposer did not finish", "10 seconds")
+        yield* awaitInputCompletion(fixture, session.id, firstInput.data.id, "Tagged proposal input did not complete")
+
+        const applied = Schema.decodeUnknownSync(Info)(
+          yield* readBody(
+            yield* fixture.request(`/session/${session.id}/skill-asset/apply`, {
+              directory: fixture.directory,
+              body: {
+                candidate: {
+                  name: "tagged-skill",
+                  description: "Updated tagged skill",
+                  slash: false,
+                  content: "Updated instructions.\n",
+                  triggers: [],
+                  tags: [],
+                  relativePath: "tagged.md",
+                },
+                target: taggedSource.target,
+                baseRevision: taggedSource.revision,
+                overwrite: true,
+              },
+            }),
+          ),
+        )
+        expect(applied.description).toBe("Updated tagged skill")
+        expect(applied.content).toBe("Updated instructions.\n")
+        expect(applied.triggers).toEqual(["manual", "review"])
+        expect(applied.tags).toEqual(["quality"])
+      }),
+    ),
+)
+
 async function prepareProject(directory: string) {
   await initRepo(directory)
   await Promise.all(

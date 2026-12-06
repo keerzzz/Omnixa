@@ -142,39 +142,46 @@ const locationLayer = Layer.effect(
 
     const locks = KeyedMutex.makeUnsafe<string>()
 
-    const propose = Effect.fn("MCPAssetService.propose")(function* (input: Candidate) {
-      let filename: string
-      try {
-        const relPath = MCPAssetPath.nameToRelativePath(input.name)
-        MCPAssetPath.validateRelativePath(relPath)
-        filename = path.basename(relPath)
-      } catch (e) {
-        return yield* new InvalidCandidateError({ reason: `Invalid name or path: ${failureMessage(e)}` })
-      }
+    const resolveCandidatePath = (input: Candidate) =>
+      Effect.try({
+        try: () => {
+          const derived = (() => {
+            try {
+              const relPath = MCPAssetPath.nameToRelativePath(input.name)
+              return MCPAssetPath.validateRelativePath(path.basename(relPath))
+            } catch {
+              return undefined
+            }
+          })()
+          if (input.relativePath !== "") {
+            const relativePath = MCPAssetPath.validateRelativePath(input.relativePath)
+            return { relativePath, inPlaceOnly: relativePath !== derived }
+          }
+          if (!derived) throw new Error("MCP name is not a valid file segment")
+          return { relativePath: derived, inPlaceOnly: false }
+        },
+        catch: (e) => new InvalidCandidateError({ reason: `Invalid name or path: ${failureMessage(e)}` }),
+      })
 
-      const target = yield* MCPAssetPath.resolveSafeTarget(filename, locationMutation).pipe(
+    const propose = Effect.fn("MCPAssetService.propose")(function* (input: Candidate) {
+      const resolved = yield* resolveCandidatePath(input)
+      const filename = resolved.relativePath
+
+      const target = yield* MCPAssetPath.resolveSafeTarget(filename, locationMutation, fs).pipe(
         Effect.mapError((error) => new InvalidCandidateError({ reason: failureMessage(error) })),
       )
-      const fileExists = yield* fs.exists(target.absolute)
+      yield* registry.reload()
+      const bytes = yield* fs
+        .readFile(target.absolute)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
+      if (resolved.inPlaceOnly && !bytes)
+        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
 
-      const existingName = yield* registry.findByName(input.name)
+      const nameConflict = yield* registry.hasNameConflict(input.name, filename)
       const existingPath = yield* registry.getByPath(filename).pipe(Effect.option)
-      const nameConflict = existingName !== undefined && existingName.relativePath !== filename
       const pathConflict = Option.isSome(existingPath) && existingPath.value.name !== input.name
 
-      if (fileExists) {
-        const bytes = yield* fs
-          .readFile(target.absolute)
-          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
-        if (!bytes) {
-          return {
-            relativePath: filename,
-            exists: false,
-            revision: null,
-            nameConflict,
-            pathConflict,
-          } satisfies ProposeResult
-        }
+      if (bytes) {
         const currentRevision = Hash.sha256(Buffer.from(bytes))
         return {
           relativePath: filename,
@@ -195,19 +202,12 @@ const locationLayer = Layer.effect(
     })
 
     const apply = Effect.fn("MCPAssetService.apply")(function* (input: ApplyInput) {
-      let relativePath: string
-      try {
-        const relPath = MCPAssetPath.nameToRelativePath(input.candidate.name)
-        MCPAssetPath.validateRelativePath(relPath)
-        relativePath = path.basename(relPath)
-      } catch (e) {
-        return yield* new InvalidCandidateError({ reason: `Invalid name or path: ${failureMessage(e)}` })
-      }
-
-      if (input.candidate.relativePath !== "" && input.candidate.relativePath !== relativePath)
+      const resolved = yield* resolveCandidatePath(input.candidate)
+      if (resolved.inPlaceOnly && input.baseRevision === null)
         return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
+      const relativePath = resolved.relativePath
 
-      const target = yield* MCPAssetPath.resolveSafeTarget(relativePath, locationMutation).pipe(
+      const target = yield* MCPAssetPath.resolveSafeTarget(relativePath, locationMutation, fs).pipe(
         Effect.mapError((error) => new InvalidCandidateError({ reason: failureMessage(error) })),
       )
 
@@ -323,7 +323,7 @@ const locationLayer = Layer.effect(
         })
       }
 
-      const target = yield* MCPAssetPath.resolveSafeTarget(relativePath, locationMutation).pipe(
+      const target = yield* MCPAssetPath.resolveSafeTarget(relativePath, locationMutation, fs).pipe(
         Effect.mapError((error) => new InvalidCandidateError({ reason: failureMessage(error) })),
       )
 

@@ -39,8 +39,11 @@ type Asset = NonNullable<ReturnType<typeof SkillProposal.applied>>
 
 type CurrentAsset = Extract<ReturnType<typeof SkillProposal.current>, { kind: "ready" }>["current"]
 
+type CurrentInvalidAsset = Extract<ReturnType<typeof SkillProposal.currentInvalid>, { kind: "ready" }>["current"]
+
 type Failure =
   | "error.save"
+  | "error.disabled"
   | "error.placement"
   | "error.current"
   | "error.changed"
@@ -49,12 +52,19 @@ type Failure =
   | "error.target"
   | "error.delete"
 
+class PinnedTargetError extends Error {
+  constructor(readonly issue: SkillProposal.PinnedInspectionIssue) {
+    super(issue)
+  }
+}
+
 type State =
   | { type: "idle" }
   | { type: "confirm" }
   | { type: "saving" }
   | { type: "loading-conflict" }
   | { type: "overwrite"; current: CurrentAsset }
+  | { type: "overwrite-invalid"; current: CurrentInvalidAsset }
   | { type: "failed"; issue: Failure }
   | { type: "saved"; info: Asset; refreshing: boolean; refreshError: boolean }
   | { type: "delete-confirm"; info: Extract<Asset, { kind: "command" }> }
@@ -294,7 +304,13 @@ function TargetReview(
 
       const proposal = SkillProposal.inspected(props.proposal, response, selected.scope)
 
-      if (!proposal) throw new Error("Invalid target inspection")
+      if (!proposal) {
+        const pinnedIssue = SkillProposal.pinnedInspectionIssue(props.proposal, response, selected.scope)
+
+        if (pinnedIssue) throw new PinnedTargetError(pinnedIssue)
+
+        throw new Error("Invalid target inspection")
+      }
 
       return { token: selected.token, proposal, confirm: selected.confirm }
     },
@@ -307,32 +323,51 @@ function TargetReview(
       : undefined,
   )
 
+  const pinned = () => props.proposal.facts.pinned === true && !!props.proposal.target
+
+  const scopeLabel = (scope: AssetPlacement.Scope) => {
+    if (scope === "project") return ctx.t("target.project")
+
+    if (scope === "global") return ctx.t("target.global")
+
+    return ctx.t("target.location")
+  }
+
   return (
     <div data-component="skill-target-review">
       <div role="group" aria-label={ctx.t("target.title")} data-slot="skill-actions">
-        <For each={["project", "global"] as const}>
-          {(scope) => (
+        <Show
+          when={!pinned()}
+          fallback={
+            <Button size="small" variant="outline" aria-pressed={true} disabled>
+              {scopeLabel(request().scope)}
+            </Button>
+          }
+        >
+          <For each={["project", "global"] as const}>
+            {(scope) => (
+              <Button
+                size="small"
+                variant="outline"
+                aria-pressed={request().scope === scope}
+                disabled={!enabled()}
+                onClick={() => setRequest({ scope, token: Symbol(), confirm: false })}
+              >
+                {ctx.t(scope === "project" ? "target.project" : "target.global")}
+              </Button>
+            )}
+          </For>
+          <Show when={!props.proposal.target || props.proposal.target.scope === "location"}>
             <Button
               size="small"
               variant="outline"
-              aria-pressed={request().scope === scope}
+              aria-pressed={request().scope === "location"}
               disabled={!enabled()}
-              onClick={() => setRequest({ scope, token: Symbol(), confirm: false })}
+              onClick={() => setRequest({ scope: "location", token: Symbol(), confirm: false })}
             >
-              {ctx.t(scope === "project" ? "target.project" : "target.global")}
+              {ctx.t("target.location")}
             </Button>
-          )}
-        </For>
-        <Show when={!props.proposal.target || props.proposal.target.scope === "location"}>
-          <Button
-            size="small"
-            variant="outline"
-            aria-pressed={request().scope === "location"}
-            disabled={!enabled()}
-            onClick={() => setRequest({ scope: "location", token: Symbol(), confirm: false })}
-          >
-            {ctx.t("target.location")}
-          </Button>
+          </Show>
         </Show>
         <Button
           size="small"
@@ -343,6 +378,9 @@ function TargetReview(
           {ctx.t("target.recheck")}
         </Button>
       </div>
+      <Show when={pinned()}>
+        <p>{ctx.t("target.pinnedNotice")}</p>
+      </Show>
       <p>
         {EffectMatch.value(request().scope).pipe(
           EffectMatch.when("global", () => text("target.globalNotice")),
@@ -355,7 +393,11 @@ function TargetReview(
         keyed
         fallback={
           <p role="status">
-            {!enabled() ? text("panel.unavailable") : ctx.t(inspection.error ? "target.failed" : "target.checking")}
+            {!enabled()
+              ? text("panel.unavailable")
+              : inspection.error instanceof PinnedTargetError
+                ? ctx.t(inspection.error.issue)
+                : ctx.t(inspection.error ? "target.failed" : "target.checking")}
           </p>
         }
       >
@@ -407,6 +449,12 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     const value = state()
 
     return value.type === "overwrite" ? value.current : undefined
+  }
+
+  const overwriteInvalid = () => {
+    const value = state()
+
+    return value.type === "overwrite-invalid" ? value.current : undefined
   }
 
   const currentAgent = () => {
@@ -495,20 +543,34 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       !location ||
       props.proposal.facts.nameConflict ||
       (before.type === "overwrite" && before.current.kind === "agent" && before.current.handoffs.length > 0) ||
-      (before.type !== "confirm" && before.type !== "overwrite")
+      (before.type !== "confirm" && before.type !== "overwrite" && before.type !== "overwrite-invalid")
     )
       return
 
     const proposal = props.proposal
     const placement = { directory: location.directory, workspace: location.workspaceID }
-    const revision = before.type === "overwrite" ? before.current.revision : proposal.facts.revision
+    const isOverwrite = before.type === "overwrite" || before.type === "overwrite-invalid"
+    const revision = isOverwrite ? before.current.revision : proposal.facts.revision
+
+    if (proposal.facts.pinned === true && revision === null) {
+      setState({ type: "failed", issue: "error.current" })
+
+      return
+    }
+
+    const skillReplacement: SkillProposal.SkillReplacementExpectation | undefined =
+      before.type === "overwrite" && before.current.kind === "skill"
+        ? { kind: "valid", triggers: before.current.triggers, tags: before.current.tags }
+        : before.type === "overwrite-invalid" && proposal.assetKind === "skill"
+          ? { kind: "invalid" }
+          : undefined
     setState({ type: "saving" })
 
     try {
       const input = {
         sessionID: contentTarget(props).id,
         ...placement,
-        overwrite: before.type === "overwrite",
+        overwrite: isOverwrite,
       }
 
       // The HTTP contract accepts an optional String; null is the owner's new-target fact, not an HTTP value.
@@ -562,7 +624,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
 
       if (!live()) return
 
-      const info = SkillProposal.applied(proposal, answer)
+      const info = SkillProposal.applied(proposal, answer, skillReplacement)
 
       if (!info) {
         setState({ type: "failed", issue: "error.readback" })
@@ -573,6 +635,17 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       setState({ type: "saved", info, refreshing: false, refreshError: false })
     } catch (cause) {
       if (!live()) return
+
+      if (
+        cause instanceof Error &&
+        cause.name === "InvalidRequestError" &&
+        "kind" in cause &&
+        cause.kind === "disabled"
+      ) {
+        setState({ type: "failed", issue: "error.disabled" })
+
+        return
+      }
 
       if (
         (proposal.assetKind === "skill" || proposal.assetKind === "command" || proposal.assetKind === "prompt") &&
@@ -632,7 +705,45 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
 
         if (!live()) return
 
-        if (catalog.status !== "fulfilled" || content.status !== "fulfilled") {
+        if (catalog.status !== "fulfilled") {
+          setState({ type: "failed", issue: "error.current" })
+
+          return
+        }
+
+        if (
+          content.status !== "fulfilled" &&
+          catalog.value.invalid.some((entry) => entry.relativePath === proposal.candidate.relativePath)
+        ) {
+          try {
+            const rawSource = await assets.source(
+              { ...selected, path: proposal.candidate.relativePath },
+              { signal: controller.signal },
+            )
+
+            if (!live()) return
+
+            const invalidNext = SkillProposal.currentInvalid(proposal, rawSource, catalog.value)
+
+            if (invalidNext.kind === "blocked") {
+              setState({ type: "failed", issue: invalidNext.issue })
+
+              return
+            }
+
+            setState({ type: "overwrite-invalid", current: invalidNext.current })
+
+            return
+          } catch {
+            if (!live()) return
+
+            setState({ type: "failed", issue: "error.current" })
+
+            return
+          }
+        }
+
+        if (content.status !== "fulfilled") {
           setState({ type: "failed", issue: "error.current" })
 
           return
@@ -913,6 +1024,24 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
                   disabled={!enabled() || (currentAgent()?.handoffs.length ?? 0) > 0}
                   onClick={() => void apply()}
                 >
+                  {text("overwrite.replace")}
+                </Button>
+                <Button size="small" variant="outline" onClick={() => setState({ type: "idle" })}>
+                  {text("confirm.cancel")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </Match>
+        <Match when={overwriteInvalid()}>
+          {(current) => (
+            <div role="group" aria-label={text("overwrite.title")} data-component="skill-overwrite-confirm">
+              <p>{text("overwrite.invalidMessage")}</p>
+              <p>{ctx.t("overwrite.invalidReason", { reason: current().errorTag })}</p>
+              <h3>{ctx.t("overwrite.invalidCurrent")}</h3>
+              <pre>{current().content}</pre>
+              <div data-slot="skill-actions">
+                <Button size="small" disabled={!enabled()} onClick={() => void apply()}>
                   {text("overwrite.replace")}
                 </Button>
                 <Button size="small" variant="outline" onClick={() => setState({ type: "idle" })}>

@@ -3,9 +3,11 @@ import { describe, expect, test } from "bun:test"
 import { $ } from "bun"
 import { Context, Deferred, Effect, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { systemError } from "effect/PlatformError"
+import { ToolFailure } from "@omnixa/ai"
 import { Candidate, Revision } from "@omnixa/schema/prompt-asset"
 import { PromptAssetService } from "@omnixa/core/prompt-asset-service"
 import { PromptAsset } from "@omnixa/core/prompt-asset"
+import { ProposePromptAssetTool } from "@omnixa/core/tool/propose-prompt-asset"
 import { AssetPlacement } from "@omnixa/core/asset-placement"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Environment } from "@omnixa/core/environment/index"
@@ -1816,3 +1818,149 @@ for (const mode of ["legacy", "project"] as const) {
     )
   }
 }
+
+it.live(
+  "reads valid and invalid Prompt sources, repairs nested or mismatched-name files in place, and resolves dual name_conflict",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const fs = yield* FSUtil.Service
+      const child = path.join(tmp.path, "packages/app")
+      yield* fs.makeDirectory(child, { recursive: true })
+      yield* Effect.promise(() => initRepo(tmp.path))
+      const graph = yield* openLocation(child)
+      const projectView = yield* graph.registry.select("project")
+      const globalView = yield* graph.registry.select("global")
+      const locationView = yield* graph.registry.select("location")
+
+      // Non-existent nested paths stay rejected for new creation.
+      expect(
+        yield* graph.service
+          .inspect({ candidate: candidate("new nested", "shared/missing.md"), scope: "project" })
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(PromptAssetService.InvalidCandidateError)
+
+      const brokenRaw = '---\nkind: prompt\nname: ""\n---\nBroken nested prompt\n'
+      yield* fs.writeWithDirs(path.join(globalView.target.root, "shared/broken.md"), brokenRaw)
+      const aliasRaw =
+        '---\nkind: prompt\nname: "custom-review"\ndescription: "Alias file"\n---\nOriginal alias template\n'
+      yield* fs.writeWithDirs(path.join(locationView.target.root, "legacy-file.md"), aliasRaw)
+
+      const brokenSource = yield* globalView.readSource("shared/broken.md")
+      expect(brokenSource).toEqual({
+        relativePath: "shared/broken.md",
+        revision: Hash.sha256(Buffer.from(brokenRaw)),
+        content: brokenRaw,
+        status: "invalid",
+        errorTag: "bad_frontmatter",
+        target: globalView.target,
+      })
+      expect(yield* globalView.readSource("shared/missing.md").pipe(Effect.flip)).toBeInstanceOf(
+        PromptAsset.NotFoundError,
+      )
+      expect(yield* globalView.readSource("../broken.md").pipe(Effect.flip)).toBeInstanceOf(AssetPlacement.PathError)
+
+      // Pinned tool proposal targets global scope in place and fails on missing or stale targets instead of falling back.
+      const pinned = yield* ProposePromptAssetTool.propose(
+        Schema.decodeUnknownSync(ProposePromptAssetTool.Input)({
+          name: "repaired-nested",
+          description: "Repaired nested global prompt",
+          template: "Repaired {{CODE}}",
+          scope: "global",
+          relativePath: "shared/broken.md",
+          baseRevision: brokenSource.revision,
+        }),
+        graph.service,
+      )
+      expect(pinned.output.target).toEqual(globalView.target)
+      expect(pinned.output.relativePath).toBe("shared/broken.md")
+      expect(pinned.metadata).toMatchObject({
+        relativePath: "shared/broken.md",
+        exists: true,
+        revision: brokenSource.revision,
+        pinned: true,
+        target: { scope: "global", root: globalView.target.root },
+      })
+      expect(
+        yield* ProposePromptAssetTool.propose(
+          Schema.decodeUnknownSync(ProposePromptAssetTool.Input)({
+            name: "repaired-nested",
+            description: "Stale revision",
+            template: "Repaired {{CODE}}",
+            scope: "global",
+            relativePath: "shared/broken.md",
+            baseRevision: "0".repeat(64),
+          }),
+          graph.service,
+        ).pipe(Effect.flip),
+      ).toBeInstanceOf(ToolFailure)
+      expect(
+        yield* ProposePromptAssetTool.propose(
+          Schema.decodeUnknownSync(ProposePromptAssetTool.Input)({
+            name: "repaired-nested",
+            description: "Missing in project",
+            template: "Repaired {{CODE}}",
+            scope: "project",
+            relativePath: "shared/broken.md",
+            baseRevision: brokenSource.revision,
+          }),
+          graph.service,
+        ).pipe(Effect.flip),
+      ).toBeInstanceOf(ToolFailure)
+
+      const repairedGlobal = yield* graph.service.apply({
+        candidate: candidate("Repaired {{CODE}}", "shared/broken.md", "repaired-nested"),
+        target: globalView.target,
+        baseRevision: Revision.make(brokenSource.revision),
+        overwrite: true,
+      })
+      expect(repairedGlobal.relativePath).toBe("shared/broken.md")
+      expect(repairedGlobal.name).toBe("repaired-nested")
+      expect(yield* globalView.listInvalid()).toEqual([])
+      expect((yield* globalView.readSource("shared/broken.md")).status).toBe("valid")
+      expect(yield* fs.exists(path.join(globalView.target.root, "repaired-nested.md"))).toBe(false)
+
+      const aliasSource = yield* locationView.readSource("legacy-file.md")
+      const updatedAlias = yield* graph.service.apply({
+        candidate: candidate("Updated alias {{CODE}}", "legacy-file.md", "custom-review"),
+        target: locationView.target,
+        baseRevision: Revision.make(aliasSource.revision),
+        overwrite: true,
+      })
+      expect(updatedAlias.relativePath).toBe("legacy-file.md")
+      expect((yield* locationView.getByPath("legacy-file.md")).template).toBe("Updated alias {{CODE}}")
+      expect(yield* fs.exists(path.join(locationView.target.root, "custom-review.md"))).toBe(false)
+
+      // Dual name_conflict: both files evicted to invalid, still detected by inspect, and both recover once one is renamed.
+      const dupContent = '---\nkind: prompt\nname: "dup"\ndescription: "Duplicate"\n---\nBody\n'
+      yield* fs.writeWithDirs(path.join(projectView.target.root, "a.md"), dupContent)
+      yield* fs.writeWithDirs(path.join(projectView.target.root, "b.md"), dupContent)
+      yield* projectView.reload()
+      expect(yield* projectView.list()).toEqual([])
+      expect((yield* projectView.listInvalid()).map((entry) => entry.errorTag)).toEqual([
+        "name_conflict",
+        "name_conflict",
+      ])
+      const dupInspect = yield* graph.service.inspect({
+        candidate: candidate("Body", "b.md", "dup"),
+        scope: "project",
+      })
+      expect(dupInspect.nameConflict).toBe(true)
+      const renamedInspect = yield* graph.service.inspect({
+        candidate: candidate("Renamed body", "b.md", "unique"),
+        scope: "project",
+      })
+      expect(renamedInspect.nameConflict).toBe(false)
+      yield* graph.service.apply({
+        candidate: candidate("Renamed body", "b.md", "unique"),
+        target: projectView.target,
+        baseRevision: renamedInspect.revision,
+        overwrite: true,
+      })
+      expect(yield* projectView.listInvalid()).toEqual([])
+      expect((yield* projectView.list()).map((item) => `${item.relativePath}:${item.name}`).toSorted()).toEqual([
+        "a.md:dup",
+        "b.md:unique",
+      ])
+    }),
+)

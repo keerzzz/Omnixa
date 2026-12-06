@@ -41,7 +41,8 @@
 }
 
 [data-component="assistant-home-header"],
-[data-component="assistant-home-tools"] {
+[data-component="assistant-home-tools"],
+[data-component="chat-home-header"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -49,7 +50,8 @@
   padding-block: 8px;
 }
 
-[data-component="assistant-home-header"] {
+[data-component="assistant-home-header"],
+[data-component="chat-home-header"] {
   justify-content: space-between;
   padding-top: 16px;
 }
@@ -58,7 +60,8 @@
   border-block-start: 1px solid var(--border-weak-base);
 }
 
-[data-slot="assistant-view"] {
+[data-slot="assistant-view"],
+[data-slot="chat-view"] {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;

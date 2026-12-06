@@ -20,9 +20,16 @@ Saving a declaration does not run its steps or start its triggers.
 Usage:
 - \`name\`: Short descriptive name (1-80 chars), matching the YAML name
 - \`description\`: What this workflow does (max 300 chars), matching the YAML description
-- \`content\`: The full workflow YAML content`
+- \`content\`: The full workflow YAML content
+- \`relativePath\`, \`baseRevision\`: Optional fields for editing or repairing an existing workflow asset in place`
 
-export const Input = Schema.Struct({ name: Name, description: Description, content: Content })
+export const Input = Schema.Struct({
+  name: Name,
+  description: Description,
+  content: Content,
+  relativePath: Schema.optional(Schema.String),
+  baseRevision: Schema.optional(Schema.String),
+})
 
 const Output = Schema.Struct({
   relativePath: Schema.String,
@@ -33,14 +40,38 @@ const Output = Schema.Struct({
 })
 
 export function propose(input: typeof Input.Type, service: WorkflowAssetService.Interface) {
-  return service
-    .propose(Candidate.make(input))
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new ToolFailure({ message: `Proposal failed: ${error instanceof Error ? error.message : String(error)}` }),
-      ),
+  return Effect.gen(function* () {
+    const explicitPath =
+      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    if (input.baseRevision !== undefined && explicitPath === undefined)
+      return yield* new WorkflowAssetService.InvalidCandidateError({
+        reason: "baseRevision requires an explicit relativePath",
+      })
+    const result = yield* service.propose(
+      Candidate.make({
+        name: input.name,
+        description: input.description,
+        content: input.content,
+        ...(explicitPath === undefined ? {} : { relativePath: explicitPath }),
+      }),
     )
+    if (input.baseRevision !== undefined) {
+      if (!result.exists)
+        return yield* new WorkflowAssetService.InvalidCandidateError({
+          reason: `Target workflow asset "${result.relativePath}" does not exist`,
+        })
+      if (result.revision !== input.baseRevision)
+        return yield* new WorkflowAssetService.InvalidCandidateError({
+          reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
+        })
+    }
+    return result
+  }).pipe(
+    Effect.mapError(
+      (error) =>
+        new ToolFailure({ message: `Proposal failed: ${error instanceof Error ? error.message : String(error)}` }),
+    ),
+  )
 }
 
 /**
@@ -78,17 +109,22 @@ export const Plugin = {
           output: Output,
           execute: (input) =>
             propose(input, service).pipe(
-              Effect.map((result) => ({
-                output: { ...result, revision: result.revision ?? undefined },
-                metadata: { ...result },
-                content: result.nameConflict
-                  ? `Name conflicts with an existing workflow asset. Choose a different name.`
-                  : result.pathConflict
-                    ? `The target file has another workflow name. Review it before replacing it.`
-                    : result.exists
-                      ? `Workflow asset exists at "${result.relativePath}". Ask user to review before overwriting.`
-                      : `Candidate is valid at "${result.relativePath}". Ask user to apply.`,
-              })),
+              Effect.map((result) => {
+                const pinned =
+                  (input.relativePath !== undefined && input.relativePath.trim() !== "") ||
+                  input.baseRevision !== undefined
+                return {
+                  output: { ...result, revision: result.revision ?? undefined },
+                  metadata: pinned ? { ...result, pinned: true } : { ...result },
+                  content: result.nameConflict
+                    ? `Name conflicts with an existing workflow asset. Choose a different name.`
+                    : result.pathConflict
+                      ? `The target file has another workflow name. Review it before replacing it.`
+                      : result.exists
+                        ? `Workflow asset exists at "${result.relativePath}". Ask user to review before overwriting.`
+                        : `Candidate is valid at "${result.relativePath}". Ask user to apply.`,
+                }
+              }),
             ),
         }),
       )

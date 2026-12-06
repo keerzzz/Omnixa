@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { PluginAsset } from "@omnixa/schema/plugin-asset"
 import { Session } from "@omnixa/schema/session"
 import { optional } from "@omnixa/schema/schema"
@@ -64,6 +65,19 @@ export const PluginAssetGroup = HttpApiGroup.make("plugin-asset")
         identifier: "plugin-asset.content",
         summary: "Get plugin-asset asset content",
         description: "Get the full content of a asset by path.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("plugin-asset.source", `${root}/source`, {
+      query: PluginAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "PluginAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "plugin-asset.source",
+        summary: "Get plugin-asset raw source",
+        description: "Get raw UTF-8 source, revision, and validation status for a Plugin asset file at the Location.",
       }),
     ),
   )

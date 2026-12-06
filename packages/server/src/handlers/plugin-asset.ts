@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/core/asset-placement"
 import { PluginAsset } from "@omnixa/core/plugin-asset"
 import { PluginAssetService } from "@omnixa/core/plugin-asset-service"
 import { Flag } from "@omnixa/core/flag/flag"
@@ -46,17 +47,16 @@ export const PluginAssetHandler = HttpApiBuilder.group(Api, "plugin-asset", (han
       .handle("plugin-asset.content", ({ query }) =>
         scope.atLocation(
           PluginAsset.Service.use((registry) =>
-            registry.getByPath(query.path).pipe(
-              Effect.mapError(
-                (error) =>
-                  new InvalidRequestError({
-                    message: `Plugin asset not found: ${error.relativePath}`,
-                    field: "path",
-                    kind: "not_found",
-                  }),
-              ),
-              Effect.map(Schema.decodeUnknownSync(Info)),
-            ),
+            registry
+              .getByPath(query.path)
+              .pipe(Effect.mapError(pluginAssetReadError), Effect.map(Schema.decodeUnknownSync(Info))),
+          ),
+        ),
+      )
+      .handle("plugin-asset.source", ({ query }) =>
+        scope.atLocation(
+          PluginAsset.Service.use((registry) =>
+            registry.readSource(query.path).pipe(Effect.mapError(pluginAssetReadError)),
           ),
         ),
       )
@@ -101,6 +101,20 @@ export const PluginAssetHandler = HttpApiBuilder.group(Api, "plugin-asset", (han
       )
   }),
 )
+
+function pluginAssetReadError(error: PluginAsset.ReadError) {
+  if (error instanceof PluginAsset.NotFoundError)
+    return new InvalidRequestError({
+      message: `Plugin asset not found: ${error.relativePath}`,
+      field: "path",
+      kind: "not_found",
+    })
+  return new InvalidRequestError({
+    message: error instanceof Error ? error.message : String(error),
+    field: "path",
+    kind: error instanceof AssetPlacement.PathError ? "invalid_target" : "read_failed",
+  })
+}
 
 function pluginAssetWriteError(error: PluginAssetService.ApplyError | PluginAssetService.DeleteError) {
   if (error instanceof PluginAssetService.InvalidCandidateError)
