@@ -18,7 +18,14 @@ import { Match, Option, Schema } from "effect"
 import { For, Show, createMemo, onCleanup } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { errorMessage } from "@omnixa/util/error"
-import { createKeyed, createLatest, useExtension, type MountedSession, type SessionTargetRef } from "../sdk"
+import {
+  createKeyed,
+  createLatest,
+  useExtension,
+  type MountedSession,
+  type ServerRef,
+  type SessionTargetRef,
+} from "../sdk"
 import type SessionManagement from "./index"
 
 type WorkWorkflowPayload = NonNullable<SessionPromptInput["workWorkflow"]>
@@ -48,15 +55,19 @@ function recordedWorkResult(
 ) {
   if (message?.type !== "assistant" || message.id !== owner.messageID) return undefined
   const tool = message.content.find((part) => part.type === "tool" && part.name === "task" && part.id === owner.toolID)
+
   if (tool?.type !== "tool" || tool.state.status !== "completed" || tool.state.metadata?.workflowRunID !== owner.runID)
     return undefined
   const output = tool.state.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
   const prefix = "<workflow_result>\n"
   const suffix = "\n</workflow_result>"
+
   if (!output.startsWith(prefix) || !output.endsWith(suffix)) return undefined
   const result = Option.getOrUndefined(decodeResultReceipt(output.slice(prefix.length, -suffix.length)))
+
   if (result?.runID !== owner.runID || result.source.messageID !== owner.messageID || result.source.id !== owner.toolID)
     return undefined
+
   return result.steps
 }
 
@@ -118,27 +129,68 @@ type Props = {
 }
 
 export function WorkflowRunPanel(props: Props) {
+  const ctx = useExtension<typeof SessionManagement>()
+
+  const server = () => {
+    const stored = ctx.stores.workflow(props.session).value
+
+    if (!stored) return undefined
+    const id = stored.source?.serverID
+
+    return id ? ctx.servers.get(id) : props.session.server
+  }
+
   return (
     <Show when={props.session.key} keyed>
-      {(_key) => <WorkflowRunContent session={props.session} active={props.active} openSession={props.openSession} />}
+      {(_key) => (
+        <Show
+          when={ctx.stores.workflow(props.session).value}
+          fallback={<p role="status">{ctx.t("session.workflow.loading")}</p>}
+        >
+          <Show
+            when={server()}
+            keyed
+            fallback={
+              <>
+                <p role="status">{ctx.t("session.workflow.sourceUnavailable")}</p>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="ghost"
+                  onClick={() =>
+                    ctx.stores.workflow(props.session).update((draft) => {
+                      draft.source = undefined
+                    })
+                  }
+                >
+                  {ctx.t("session.workflow.showCurrent")}
+                </Button>
+              </>
+            }
+          >
+            {(server) => <WorkflowRunContent {...props} server={server} />}
+          </Show>
+        </Show>
+      )}
     </Show>
   )
 }
 
-function WorkflowRunContent(props: Props) {
+function WorkflowRunContent(props: Props & { server: ServerRef }) {
   const ctx = useExtension<typeof SessionManagement>()
-  const data = () => props.session.server.data
+  const data = () => props.server.data
   const stored = ctx.stores.workflow(props.session)
   const lifecycle = { active: true, read: 0, definitionRead: 0 }
 
   const scope = createMemo(
     () => {
       // Reconnection can replace the live API without replacing its SDK object.
-      const session = data().session.get(props.session.id)
+      const session = props.session.server.data.session.get(props.session.id)
 
       if (!session) return undefined
       const source = stored.value?.source
       const sourceDirectory = source ? data().session.get(source.sessionID)?.location.directory : undefined
+
       const workBound =
         session.workContract?.source === "workflow" ||
         session.workContract?.linkedAssets?.some((asset) => asset.kind === "workflow") === true
@@ -146,7 +198,8 @@ function WorkflowRunContent(props: Props) {
       return {
         key: JSON.stringify([
           props.session.key,
-          props.session.server.attempt,
+          props.server.id,
+          props.server.attempt,
           session.location.directory,
           session.mode,
           session.parentID,
@@ -159,12 +212,12 @@ function WorkflowRunContent(props: Props) {
           source?.inputID,
           sourceDirectory,
         ]),
-        serverID: props.session.server.id,
+        serverID: props.server.id,
         sessionID: props.session.id,
         directory: session.location.directory,
-        client: props.session.server.client,
-        connection: props.session.server.connected,
-        attempt: props.session.server.attempt,
+        client: props.server.client,
+        connection: props.server.connected,
+        attempt: props.server.attempt,
         source: source
           ? {
               sessionID: source.sessionID,
@@ -228,16 +281,19 @@ function WorkflowRunContent(props: Props) {
     })
 
   const ownsState = () => !!scope() && state.owner === scope()?.key && unwrap(state).ownerClient === scope()?.client
-  const connected = () => props.session.server.connected
+  const connected = () => props.server.connected
   const pending = () => state.pending
   const loading = () => ownsState() && state.loading
   const snapshot = () => (ownsState() ? state.snapshot : undefined)
 
   const workSelection = createMemo(() => {
     const owner = scope()
+
     if (!owner?.workRoot || !ownsState()) return undefined
+
     if (owner.workBound) {
       const workflow = data().session.workflow.get(owner.sessionID)?.adoptedWorkflow
+
       return workflow ? { workflow, missing: [], ready: true } : undefined
     }
 
@@ -245,6 +301,7 @@ function WorkflowRunContent(props: Props) {
     const workflow = state.workDefinition
     const names = [...new Set(workflow.steps.map((step) => step.agent))]
     const missing = names.filter((name) => state.assets?.agents.filter((agent) => agent.name === name).length !== 1)
+
     return { workflow, missing, ready: names.length > 0 && missing.length === 0 }
   })
 
@@ -268,9 +325,9 @@ function WorkflowRunContent(props: Props) {
     return (
       state.owner === owner.key &&
       unwrap(state).ownerClient === owner.client &&
+      scope()?.key === owner.key &&
       server?.client === owner.client &&
-      server.attempt === owner.attempt &&
-      server.data.session.get(owner.sessionID)?.location.directory === owner.directory
+      server.attempt === owner.attempt
     )
   }
 
@@ -645,7 +702,7 @@ function WorkflowRunContent(props: Props) {
       ctx.sessions.openTask({
         source: props.session,
         target: {
-          server: props.session.server,
+          server: props.server,
           sourceSessionID: run.source.sessionID,
           operationID: run.source.operationID,
         },
@@ -654,7 +711,7 @@ function WorkflowRunContent(props: Props) {
       return
     }
 
-    ctx.sessions.open({ source: props.session, sessionID: run.sessionID, reveal: run.source.id })
+    ctx.sessions.open({ source: props.session, server: props.server, sessionID: run.sessionID, reveal: run.source.id })
   }
 
   function selectRun(runID: string, stepRunID?: string) {
@@ -662,7 +719,7 @@ function WorkflowRunContent(props: Props) {
 
     if (!run) return
     stored.update((draft) => {
-      draft.source = { sessionID: run.sessionID, runID, stepRunID }
+      draft.source = { serverID: props.server.id, sessionID: run.sessionID, runID, stepRunID }
     })
   }
 
@@ -676,6 +733,7 @@ function WorkflowRunContent(props: Props) {
 
   const workRun = () => {
     const run = view()?.run
+
     return scope()?.work || (run && data().session.get(run.sessionID)?.mode === "work")
   }
 
@@ -683,6 +741,7 @@ function WorkflowRunContent(props: Props) {
     () => {
       const run = view()?.run
       const owner = scope()
+
       if (
         !props.active ||
         !connected() ||
@@ -694,6 +753,7 @@ function WorkflowRunContent(props: Props) {
       )
         return undefined
       const key = JSON.stringify([owner.key, run.id, run.revision, run.source.messageID, run.source.id])
+
       return {
         key,
         client: owner.client,
@@ -706,24 +766,32 @@ function WorkflowRunContent(props: Props) {
     undefined,
     { equals: (left, right) => left?.key === right?.key && left?.client === right?.client },
   )
+
   const retainedResult = createLatest(resultOwner, async (owner, signal) => {
     if (recordedWorkResult(data().session.message.get(owner.sessionID, owner.messageID), owner)) return undefined
+
     const message = await owner.client.session.message.get(
       { sessionID: owner.sessionID, messageID: owner.messageID },
       { signal },
     )
+
     return { key: owner.key, steps: recordedWorkResult(message, owner) }
   })
 
   function stepOutput(step: WorkflowAssetStepRunInfo) {
     const childSessionId = step.childSessionId
+
     if (!childSessionId) return undefined
+
     if (workRun()) {
       const owner = resultOwner()
+
       if (!owner || step.runId !== owner.runID || step.status !== "completed") return undefined
+
       const steps =
         recordedWorkResult(data().session.message.get(owner.sessionID, owner.messageID), owner) ??
         (retainedResult.latest?.key === owner.key ? retainedResult.latest.steps : undefined)
+
       return steps?.find(
         (value) =>
           value.stepRunID === step.id &&
@@ -776,7 +844,7 @@ function WorkflowRunContent(props: Props) {
       void load()
       void loadDefinition()
       onCleanup(
-        props.session.server.data.on("workflow.run.updated", (event) => {
+        data().on("workflow.run.updated", (event) => {
           if (event.data.sessionID === (owner.source?.sessionID ?? owner.sessionID) && connected()) void load()
         }),
       )
@@ -914,6 +982,7 @@ function WorkflowRunContent(props: Props) {
                   onClick={() =>
                     ctx.sessions.open({
                       source: props.session,
+                      server: props.server,
                       sessionID: input().sessionID,
                       reveal: pending() ? undefined : input().id,
                     })
@@ -1276,8 +1345,8 @@ function WorkflowRunContent(props: Props) {
                             ? {
                                 key: scope()?.key,
                                 data: data(),
-                                client: props.session.server.client,
-                                attempt: props.session.server.attempt,
+                                client: props.server.client,
+                                attempt: props.server.attempt,
                                 childID: step.childSessionId,
                                 revision: step.revision,
                               }
@@ -1353,7 +1422,7 @@ function WorkflowRunContent(props: Props) {
                                     onClick={() =>
                                       props.openSession({
                                         source: props.session,
-                                        target: ctx.sessions.target({ server: props.session.server, sessionID: id() }),
+                                        target: ctx.sessions.target({ server: props.server, sessionID: id() }),
                                         interaction: "readonly",
                                       })
                                     }
@@ -1364,7 +1433,13 @@ function WorkflowRunContent(props: Props) {
                                     type="button"
                                     size="small"
                                     variant="ghost"
-                                    onClick={() => ctx.sessions.open({ source: props.session, sessionID: id() })}
+                                    onClick={() =>
+                                      ctx.sessions.open({
+                                        source: props.session,
+                                        server: props.server,
+                                        sessionID: id(),
+                                      })
+                                    }
                                   >
                                     {ctx.t("session.workflow.openSession")}
                                   </Button>

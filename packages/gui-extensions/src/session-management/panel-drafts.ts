@@ -34,6 +34,7 @@ export class WorkflowDraft extends Schema.Class<WorkflowDraft>("SessionManagemen
   definitionPath: Schema.optional(Schema.String),
   source: Schema.optional(
     Schema.Struct({
+      serverID: Schema.optional(Schema.String),
       sessionID: Schema.String,
       runID: Schema.String,
       stepRunID: Schema.optional(Schema.String),

@@ -322,6 +322,7 @@ const setup: Setup<typeof definition> = (ctx) => {
 
   const sessionTabID = (target: { serverID: string; sessionID: string }) =>
     `session-${encodeURIComponent(`${target.serverID}\n${target.sessionID}`)}`
+
   const isWork = (session: SessionRef) => session.server.data.session.get(session.id)?.mode === "work"
 
   const openSession = async (input: {
@@ -753,6 +754,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       const info = session.server.data.session.get(session.id)
 
       if (module.id === "composition") return info?.mode === "custom"
+
       if (module.id === "subagents") return info?.mode !== "work"
 
       if (module.id === "workflow")
@@ -800,6 +802,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                     }
 
                     if (module.id === "collaborations" && input.id === "meta") return "collaborations"
+
                     if (input.id === "subagents" && isWork(input.session)) return "collaborations"
 
                     if (!input.id.startsWith("session-")) return input.id
@@ -840,7 +843,13 @@ const setup: Setup<typeof definition> = (ctx) => {
 
               ctx.stores.workflow(input.session).update((draft) => {
                 if (draft.source) return
-                draft.source = { sessionID, runID: source.runID, stepRunID: source.stepRunID, inputID: source.inputID }
+                draft.source = {
+                  serverID: input.session.server.id,
+                  sessionID,
+                  runID: source.runID,
+                  stepRunID: source.stepRunID,
+                  inputID: source.inputID,
+                }
               })
             },
             render: (props) => {
@@ -864,6 +873,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                 if (source.kind === "workflow")
                   ctx.stores.workflow(session).update((draft) => {
                     draft.source = {
+                      serverID: input.server?.id ?? session.server.id,
                       sessionID: input.sessionID,
                       runID: source.runID,
                       stepRunID: source.stepRunID,
