@@ -46,6 +46,15 @@ export const SkillAssetHandler = HttpApiBuilder.group(Api, "skill-asset", (handl
           }).pipe(Effect.mapError(skillAssetReadError), Effect.map(decodeInfo)),
         ),
       )
+      .handle("skill-asset.source", ({ query }) =>
+        scope.atLocation(
+          Effect.gen(function* () {
+            const registry = yield* SkillAsset.Service
+            const view = query.scope === undefined ? registry : yield* registry.select(query.scope)
+            return yield* view.readSource(query.path)
+          }).pipe(Effect.mapError(skillAssetReadError)),
+        ),
+      )
       .handle("skill-asset.inspect", ({ params, payload }) =>
         scope.atSessionLocation(
           params.sessionID,

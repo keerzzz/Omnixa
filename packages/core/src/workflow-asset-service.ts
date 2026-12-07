@@ -134,7 +134,7 @@ const locationLayer = Layer.effect(
     const readBytes = (absolute: string) =>
       fs.readFile(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)))
     const resolveTarget = (relativePath: string) =>
-      WorkflowAssetPath.resolveSafeTarget(relativePath, mutation).pipe(
+      WorkflowAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
         Effect.mapError((error) =>
           error instanceof WorkflowAssetPath.PathValidationError || error instanceof LocationMutation.PathError
             ? new InvalidCandidateError({ reason: error.reason })
@@ -157,15 +157,30 @@ const locationLayer = Layer.effect(
           reason: `Invalid workflow graph: ${graph.errors.map((error) => error.message).join("; ")}`,
         })
 
+      const derivedPath = (() => {
+        try {
+          return WorkflowAssetPath.validateRelativePath(path.basename(WorkflowAssetPath.nameToRelativePath(input.name)))
+        } catch {
+          return undefined
+        }
+      })()
+      const explicitPath =
+        input.relativePath !== undefined && input.relativePath !== "" ? input.relativePath : undefined
       const relativePath = yield* Effect.try({
-        try: () =>
-          WorkflowAssetPath.validateRelativePath(path.basename(WorkflowAssetPath.nameToRelativePath(input.name))),
+        try: () => {
+          if (explicitPath !== undefined) return WorkflowAssetPath.validateRelativePath(explicitPath)
+          if (!derivedPath) throw new Error("Invalid workflow name or path")
+          return derivedPath
+        },
         catch: () => new InvalidCandidateError({ reason: "Invalid workflow name or path" }),
       })
-      if (input.relativePath !== undefined && input.relativePath !== "" && input.relativePath !== relativePath)
-        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
 
-      return { relativePath, declaration: parsed.value, target: yield* resolveTarget(relativePath) }
+      return {
+        relativePath,
+        inPlaceOnly: relativePath !== derivedPath,
+        declaration: parsed.value,
+        target: yield* resolveTarget(relativePath),
+      }
     })
 
     const rollback = Effect.fnUntraced(function* (
@@ -223,13 +238,15 @@ const locationLayer = Layer.effect(
         Effect.gen(function* () {
           yield* registry.reload()
           const bytes = yield* readBytes(prepared.target.absolute)
-          const existingName = yield* registry.findByName(input.name)
+          if (prepared.inPlaceOnly && bytes === null)
+            return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
+          const nameConflict = yield* registry.hasNameConflict(input.name, prepared.relativePath)
           const existingPath = yield* registry.getByPath(prepared.relativePath).pipe(Effect.option)
           return {
             relativePath: prepared.relativePath,
             exists: bytes !== null,
             revision: bytes === null ? null : Hash.sha256(Buffer.from(bytes)),
-            nameConflict: existingName !== undefined && existingName.relativePath !== prepared.relativePath,
+            nameConflict,
             pathConflict: bytes !== null && Option.isSome(existingPath) && existingPath.value.name !== input.name,
           } satisfies ProposeResult
         }),
@@ -238,6 +255,8 @@ const locationLayer = Layer.effect(
 
     const apply = Effect.fn("WorkflowAssetService.apply")(function* (input: ApplyInput) {
       const prepared = yield* prepare(input.candidate)
+      if (prepared.inPlaceOnly && input.baseRevision === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
       const relativePath = prepared.relativePath
       const target = prepared.target
       return yield* files.withLock([target.absolute])(

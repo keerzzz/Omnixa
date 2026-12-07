@@ -48,7 +48,9 @@ const setup: Setup<typeof Btw> = (ctx) => {
   const openList = () => {
     const session = ctx.sessions.current()
 
-    if (session) ctx.layout.open(ctx.id + ":main", session)
+    if (!session) return
+    btw.showList(session)
+    ctx.layout.open(ctx.id + ":main", session)
   }
 
   ctx.add(

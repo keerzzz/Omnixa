@@ -254,7 +254,8 @@ export const make = Effect.fn("Session.make")(function* () {
               : preparedPrompt,
           )
           // Commit a staged revert only after preparation succeeds, before admitting new work.
-          if (session.revert) yield* SessionRevert.commit(bus, session, database.db)
+          const latest = yield* get(sessionID)
+          if (latest.revert) yield* SessionRevert.commit(bus, latest, database.db)
           return yield* admission.admit({
             id: messageID,
             sessionID: session.id,

@@ -5,6 +5,7 @@ import { lookup } from "mime-types"
 import { Context, Effect, FileSystem, Layer, Schema } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { Glob } from "./glob.js"
+import { defectDetail } from "./error.js"
 import { serviceUse } from "./effect/service-use.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem } from "./effect/app-node-platform.js"
@@ -16,7 +17,7 @@ export namespace FSUtil {
     cause: Schema.optional(Schema.Defect()),
   }) {
     override get message() {
-      const detail = this.cause instanceof Error ? this.cause.message : this.cause && String(this.cause)
+      const detail = defectDetail(this.cause)
       return `Filesystem operation failed: ${this.method}${detail ? `: ${detail}` : ""}`
     }
   }

@@ -175,6 +175,7 @@ const locationLayer = Layer.effect(
     const inspectOwner = Effect.fnUntraced(function* (
       input: Candidate,
       relativePath: string,
+      inPlaceOnly: boolean,
       prepared: {
         readonly owner: CommandAsset.Interface | CommandAsset.Selected
         readonly target: LocationMutation.Target
@@ -182,7 +183,9 @@ const locationLayer = Layer.effect(
     ) {
       yield* prepared.owner.reload()
       const bytes = yield* readBytes(prepared.target.absolute)
-      const existingName = yield* prepared.owner.findByName(input.name)
+      if (inPlaceOnly && bytes === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed command name" })
+      const nameConflict = yield* prepared.owner.hasNameConflict(input.name, relativePath)
       const existingPath = yield* prepared.owner
         .getByPath(relativePath)
         .pipe(Effect.catchTag("CommandAsset.NotFound", () => Effect.succeed(undefined)))
@@ -190,7 +193,7 @@ const locationLayer = Layer.effect(
         relativePath,
         exists: bytes !== null,
         revision: bytes === null ? null : Revision.make(Hash.sha256(Buffer.from(bytes))),
-        nameConflict: existingName !== undefined && existingName.relativePath !== relativePath,
+        nameConflict,
         pathConflict: existingPath !== undefined && existingPath.name !== input.name,
       }
     })
@@ -236,15 +239,15 @@ const locationLayer = Layer.effect(
 
     const propose = Effect.fn("CommandAssetService.propose")(
       function* (input: Candidate) {
-        const relativePath = yield* Effect.try({
+        const resolved = yield* Effect.try({
           try: () => candidatePath(input, false),
           catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
         })
-        const initial = yield* resolveTarget(relativePath)
+        const initial = yield* resolveTarget(resolved.relativePath)
         return yield* files.withLock([initial.target.absolute])(
           Effect.gen(function* () {
-            const prepared = yield* resolveTarget(relativePath)
-            return yield* inspectOwner(input, relativePath, prepared)
+            const prepared = yield* resolveTarget(resolved.relativePath)
+            return yield* inspectOwner(input, resolved.relativePath, resolved.inPlaceOnly, prepared)
           }),
         )
       },
@@ -258,17 +261,17 @@ const locationLayer = Layer.effect(
     )
 
     const inspect = Effect.fn("CommandAssetService.inspect")(function* (input: InspectInput) {
-      const relativePath = yield* Effect.try({
+      const resolved = yield* Effect.try({
         try: () => candidatePath(input.candidate, true),
         catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
       })
       const owner = yield* registry.select(input.scope)
-      const initial = yield* resolveTarget(relativePath, owner.target)
+      const initial = yield* resolveTarget(resolved.relativePath, owner.target)
       return yield* files.withLock([initial.target.absolute])(
         Effect.gen(function* () {
-          const prepared = yield* resolveTarget(relativePath, owner.target)
+          const prepared = yield* resolveTarget(resolved.relativePath, owner.target)
           return new Inspection({
-            ...(yield* inspectOwner(input.candidate, relativePath, prepared)),
+            ...(yield* inspectOwner(input.candidate, resolved.relativePath, resolved.inPlaceOnly, prepared)),
             target: owner.target,
           })
         }),
@@ -276,10 +279,13 @@ const locationLayer = Layer.effect(
     })
 
     const apply = Effect.fn("CommandAssetService.apply")(function* (input: ApplyInput) {
-      const relativePath = yield* Effect.try({
-        try: () => candidatePath(input.candidate, input.target !== undefined),
+      const resolved = yield* Effect.try({
+        try: () => candidatePath(input.candidate, input.target !== undefined || input.baseRevision !== null),
         catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
       })
+      if (resolved.inPlaceOnly && input.baseRevision === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed command name" })
+      const relativePath = resolved.relativePath
       const initial = yield* resolveTarget(relativePath, input.target)
       return yield* files.withLock([initial.target.absolute])(
         Effect.uninterruptible(
@@ -415,13 +421,25 @@ export const node = makeLocationNode({
   deps: [FSUtil.node, LocationMutation.node, CommandAsset.node, FileMutation.node],
 })
 
+function derivedCandidatePath(name: string) {
+  try {
+    return CommandAssetPath.validateRelativePath(path.basename(CommandAssetPath.nameToRelativePath(name)))
+  } catch {
+    return undefined
+  }
+}
+
 function candidatePath(input: Candidate, reviewed: boolean) {
-  const relativePath = CommandAssetPath.validateRelativePath(
-    path.basename(CommandAssetPath.nameToRelativePath(input.name)),
-  )
-  if (reviewed && input.relativePath !== relativePath)
-    throw new InvalidCandidateError({ reason: "Candidate path does not match the reviewed command name" })
-  return relativePath
+  const derivedPath = derivedCandidatePath(input.name)
+  if (!reviewed) {
+    if (!derivedPath)
+      throw new InvalidCandidateError({
+        reason: "Command name is not a valid file segment",
+      })
+    return { relativePath: derivedPath, inPlaceOnly: false }
+  }
+  const relativePath = CommandAssetPath.validateRelativePath(input.relativePath)
+  return { relativePath, inPlaceOnly: relativePath !== derivedPath }
 }
 
 function sameBytes(left: Uint8Array | null, right: Uint8Array | null) {

@@ -119,6 +119,7 @@ export async function mock(
           | WorkflowAssetListOutput
         >
     content?: (url: URL) => Reply | Promise<Reply>
+    source?: (url: URL) => Reply | Promise<Reply>
     remove?: (call: Call, attempt: number) => Reply | Promise<Reply>
   },
 ) {
@@ -139,7 +140,9 @@ export async function mock(
   }
 
   await page.route(
-    new RegExp(`(?:/${kind}-asset(?:/content)?|/session/[^/?]+/${kind}-asset/(?:inspect|apply|delete))(?:\\?|$)`),
+    new RegExp(
+      `(?:/${kind}-asset(?:/(?:content|source))?|/session/[^/?]+/${kind}-asset/(?:inspect|apply|delete))(?:\\?|$)`,
+    ),
     async (route) => {
       const request = route.request()
       const url = new URL(request.url())
@@ -152,10 +155,15 @@ export async function mock(
         const reply =
           url.pathname === "/" + kind + "-asset"
             ? { status: 200, json: (await input.catalog?.(url)) ?? { assets: [], invalid: [] } }
-            : ((await input.content?.(url)) ?? {
-                status: 404,
-                json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted content" } }),
-              })
+            : url.pathname === "/" + kind + "-asset/source"
+              ? ((await input.source?.(url)) ?? {
+                  status: 404,
+                  json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted source" } }),
+                })
+              : ((await input.content?.(url)) ?? {
+                  status: 404,
+                  json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted content" } }),
+                })
 
         await route.fulfill({ ...reply, headers })
         readReplies.push(url)

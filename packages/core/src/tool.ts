@@ -51,6 +51,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly snapshot: (
     permissions?: Permission.Ruleset,
     includeRegistered?: (name: string) => boolean,
+    permission?: Permission.Interface,
   ) => Effect.Effect<Snapshot>
 }
 
@@ -276,7 +277,7 @@ const layer = Layer.effect(
         ),
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
-      snapshot: Effect.fn("Tool.snapshot")((permissions, includeRegistered) =>
+      snapshot: Effect.fn("Tool.snapshot")((permissions, includeRegistered, permission) =>
         Effect.map(hooks.snapshot(), (capturedHooks) => {
           const data = state.get()
           if (revision?.data !== data || revision.hooks !== capturedHooks.revision)
@@ -312,18 +313,21 @@ const layer = Layer.effect(
           const codeModeInventory = { tools: codeModeTools, namespaces }
           const codeModeEnabled = !whollyDisabled("execute", rules)
           const createCodeModeTool = (fatal?: Ref.Ref<Cause.Cause<Tool.Error> | undefined>) =>
-            CodeModeTool.create(codeModeInventory, (name, tool, input, context) =>
-              beforeExecute(name, input, context).pipe(
-                Effect.flatMap((event) => executeTool(tool, name, event.input, context, capturedHooks.hooks)),
-                Effect.catchCause((cause) => {
-                  const fatalCause =
-                    Cause.hasDies(cause) || (Cause.hasInterrupts(cause) && !Cause.hasInterruptsOnly(cause))
-                  if (fatal === undefined || !fatalCause) return Effect.failCause(cause)
-                  // The interpreter permits catching ordinary tool errors. Defects must leave
-                  // that sandbox through its interruption path and retain their original cause.
-                  return Ref.update(fatal, (current) => current ?? cause).pipe(Effect.andThen(Effect.interrupt))
-                }),
-              ),
+            CodeModeTool.create(
+              codeModeInventory,
+              (name, tool, input, context) =>
+                beforeExecute(name, input, context).pipe(
+                  Effect.flatMap((event) => executeTool(tool, name, event.input, context, capturedHooks.hooks)),
+                  Effect.catchCause((cause) => {
+                    const fatalCause =
+                      Cause.hasDies(cause) || (Cause.hasInterrupts(cause) && !Cause.hasInterruptsOnly(cause))
+                    if (fatal === undefined || !fatalCause) return Effect.failCause(cause)
+                    // The interpreter permits catching ordinary tool errors. Defects must leave
+                    // that sandbox through its interruption path and retain their original cause.
+                    return Ref.update(fatal, (current) => current ?? cause).pipe(Effect.andThen(Effect.interrupt))
+                  }),
+                ),
+              { permission, fatal },
             )
           const codeModeTool = codeModeEnabled ? createCodeModeTool() : undefined
           const names = Array.from(codeModeTools.keys()).join("\0")

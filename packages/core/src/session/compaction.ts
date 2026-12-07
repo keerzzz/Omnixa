@@ -799,13 +799,14 @@ const transcript = (context: SessionContext.Loaded, messages: ReadonlyArray<Sess
  * the summary. Undefined when there is nothing to compact.
  */
 const splitConversation = (messages: ReadonlyArray<SessionMessage.Info>, keep: number) => {
+  const previous = previousCompaction(messages)
   const entries = messages.flatMap((message, index) => {
     const text = messageToText(message)
     return text ? [{ message, text, index }] : []
   })
-  if (entries.length === 0) return undefined
+  if (entries.length === 0) return previous?.recent ? { older: messages, recent: "" } : undefined
 
-  const recent = entries.slice(recentStart(entries, keep, previousCompaction(messages)))
+  const recent = entries.slice(recentStart(entries, keep, previous))
   return {
     older: messages.slice(0, recent[0]?.index ?? messages.length),
     recent: recent.map((entry) => entry.text).join("\n\n"),
@@ -818,10 +819,8 @@ const recentStart = (
   previous: SessionMessage.CompactionCompleted | undefined,
 ) => {
   // Drop the oldest entries until the rest fit the allowance, but always keep the newest one.
-  const dropped = Math.min(
-    oldestToDrop(entries, (entry) => Token.estimate(entry.text), keep),
-    entries.length - 1,
-  )
+  const rawDropped = oldestToDrop(entries, (entry) => Token.estimate(entry.text), keep)
+  const dropped = Math.min(rawDropped, entries.length - 1)
 
   // Start at a user message so an assistant's tool calls and results stay together.
   const userBoundary = entries.findLastIndex((entry, index) => index <= dropped && entry.message.type === "user")
@@ -831,8 +830,13 @@ const recentStart = (
   const latestUser = entries.findLastIndex((entry) => entry.message.type === "user")
   if (latestUser > 0) return latestUser
 
-  // One exchange, nothing older. Summarize it all and keep nothing, unless a previous summary already
-  // kept recent text, in which case keep everything and summarize only the summary before it.
+  // One exchange, nothing older. When it exceeds `keep`, split at `dropped` (or summarize all when a single
+  // entry overflows `keep`); when it fits, keep it only if a previous summary's recent text can be folded.
+  const droppedEntry = entries[dropped]
+  if (rawDropped > 0)
+    return dropped > 0 && droppedEntry !== undefined && Token.estimate(droppedEntry.text) <= keep
+      ? dropped
+      : entries.length
   return previous?.recent ? 0 : entries.length
 }
 

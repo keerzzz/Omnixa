@@ -1,12 +1,41 @@
 import { Marked } from "marked"
 
+function escapeHtmlAttribute(value: string) {
+  return value.replace(/[&"<>]/g, (char) => {
+    if (char === "&") return "&amp;"
+    if (char === '"') return "&quot;"
+    if (char === "<") return "&lt;"
+    return "&gt;"
+  })
+}
+
+function safeLinkHref(href: string): string | undefined {
+  const trimmed = href.trim()
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined
+  // File citations reach the host after Markdown rendering; keep their original target.
+  if (
+    !/^[a-z][a-z\d+.-]*:/i.test(trimmed) ||
+    /^[a-z]:(?:[/\\]|%5c)/i.test(trimmed) ||
+    /^[^:/]+\.[^:/]+:\d+(?::\d+)?(?:-\d+(?::\d+)?)?:?$/.test(trimmed.split(/[?#]/, 1)[0] ?? "")
+  )
+    return escapeHtmlAttribute(trimmed)
+  if (!URL.canParse(trimmed)) return undefined
+  const protocol = new URL(trimmed).protocol.toLowerCase()
+  if (protocol === "http:" || protocol === "https:" || protocol === "mailto:" || protocol === "file:")
+    return escapeHtmlAttribute(trimmed)
+  return undefined
+}
+
 export function createMarkdownBase() {
   return new Marked({
     renderer: {
       link({ href, title, text }) {
-        const titleAttr = title ? ` title="${title}"` : ""
+        const safeHref = safeLinkHref(href)
+        const titleAttr = title ? ` title="${escapeHtmlAttribute(title)}"` : ""
+        if (safeHref === undefined) return `<a href="#"${titleAttr} data-blocked-link="">${text}</a>`
+        if (safeHref.startsWith("#") || safeHref.startsWith("?")) return `<a href="${safeHref}"${titleAttr}>${text}</a>`
 
-        return `<a href="${href}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
+        return `<a href="${safeHref}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
       },
     },
   })

@@ -1,14 +1,15 @@
 import path from "path"
 import { Effect, Schema } from "effect"
-import { Scope, Target } from "@omnixa/schema/asset-placement"
+import { Scope, SourceSnapshot, Target } from "@omnixa/schema/asset-placement"
 import { AbsolutePath } from "@omnixa/schema/schema"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
+import { Hash } from "@omnixa/util/hash"
 import { Location } from "./location"
 import { LocationMutation } from "./location-mutation"
 import { ASSISTANT_PRESETS_DIR, COMMANDS_DIR, PROMPTS_DIR, SKILLS_DIR, WORK_PRESETS_DIR } from "./constants"
 
-export { Scope, Target }
+export { Scope, SourceSnapshot, Target }
 
 export class PathError extends Schema.TaggedError<PathError>()("AssetPlacement.PathError", {
   path: Schema.String,
@@ -125,6 +126,94 @@ export const resolveWithin = Effect.fn("AssetPlacement.resolveWithin")(function*
   if (info && info.type !== (kind === "directory" ? "Directory" : "File"))
     return yield* new PathError({ path: absolute, reason: `Asset path must be a ${kind}` })
   return target
+})
+
+const MAX_SOURCE_BYTES = 5_000_000
+
+export const readSource = Effect.fn("AssetPlacement.readSource")(function* <NotFound>(options: {
+  readonly fs: FSUtil.Interface
+  readonly baseDirectory: string
+  readonly ownerSubdir?: string
+  readonly relativePath: string
+  readonly validatePath: (relativePath: string) => string
+  readonly notFound: (relativePath: string) => NotFound
+  readonly loadCatalog: () => Effect.Effect<
+    {
+      readonly assets: ReadonlyMap<string, unknown>
+      readonly invalid: ReadonlyMap<string, { readonly errorTag: string }>
+    },
+    Error
+  >
+  readonly target?: Target
+  readonly ignoreBOM?: boolean
+}) {
+  const validated = yield* Effect.try({
+    try: () => options.validatePath(options.relativePath),
+    catch: (error) =>
+      new PathError({
+        path: options.relativePath,
+        reason: error instanceof globalThis.Error ? error.message : String(error),
+      }),
+  })
+  const canonicalBase = yield* options.fs
+    .realPath(options.baseDirectory)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
+  if (!canonicalBase) return yield* Effect.fail(options.notFound(validated))
+
+  const prefixSegments = options.ownerSubdir
+    ? options.ownerSubdir
+        .replaceAll("\\", "/")
+        .split("/")
+        .filter((part) => part !== "" && part !== ".")
+    : []
+  const segments = [...prefixSegments, ...validated.split("/")]
+
+  for (let index = 0; index < segments.length; index++) {
+    const parent = path.join(canonicalBase, ...segments.slice(0, index))
+    const parentInfo = yield* options.fs
+      .stat(parent)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
+    if (!parentInfo) return yield* Effect.fail(options.notFound(validated))
+    if (parentInfo.type !== "Directory")
+      return yield* new PathError({ path: validated, reason: "Asset path has a non-directory ancestor" })
+    const entries = yield* options.fs.readDirectoryEntries(parent)
+    if (entries.some((entry) => entry.name === segments[index] && entry.type === "symlink"))
+      return yield* new PathError({
+        path: validated,
+        reason: "Asset path must not redirect through a symlink",
+      })
+  }
+
+  const absolute = path.resolve(canonicalBase, ...segments)
+  const fileInfo = yield* options.fs
+    .stat(absolute)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
+  if (!fileInfo) return yield* Effect.fail(options.notFound(validated))
+  if (fileInfo.type !== "File") return yield* new PathError({ path: validated, reason: "Asset path must be a file" })
+  if (fileInfo.size > MAX_SOURCE_BYTES)
+    return yield* new PathError({ path: validated, reason: "Asset file exceeds maximum source byte size" })
+
+  const raw = yield* options.fs
+    .readFile(absolute)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
+  if (!raw) return yield* Effect.fail(options.notFound(validated))
+  if (raw.byteLength > MAX_SOURCE_BYTES)
+    return yield* new PathError({ path: validated, reason: "Asset file exceeds maximum source byte size" })
+
+  const catalog = yield* options.loadCatalog()
+  const validEntry = catalog.assets.get(validated)
+  const invalidEntry = catalog.invalid.get(validated)
+  const content = new TextDecoder("utf-8", { ignoreBOM: options.ignoreBOM ?? false }).decode(raw)
+  const revision = Hash.sha256(Buffer.from(raw))
+
+  return new SourceSnapshot({
+    relativePath: validated,
+    revision,
+    content,
+    status: validEntry ? "valid" : "invalid",
+    ...(validEntry ? {} : { errorTag: invalidEntry?.errorTag ?? "parse_error" }),
+    ...(options.target ? { target: options.target } : {}),
+  })
 })
 
 export * as AssetPlacement from "./asset-placement"

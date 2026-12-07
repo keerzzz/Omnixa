@@ -149,7 +149,7 @@ function getCurrentServerUrl() {
 
     const host = import.meta.env.VITE_OMNIXA_SERVER_HOST ?? (loopback ? location.hostname : "localhost")
 
-    return `http://${host}:${import.meta.env.VITE_OMNIXA_SERVER_PORT ?? "4096"}`
+    return `http://${host}:${import.meta.env.VITE_OMNIXA_SERVER_PORT ?? "4196"}`
   }
 
   return location.origin

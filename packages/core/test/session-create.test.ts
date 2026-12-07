@@ -848,6 +848,14 @@ describe("SC04 Session.createConsultation", () => {
 
         expect(yield* f.sessions.messages({ sessionID: created.session.id })).toEqual([])
         expect(yield* f.sessions.inbox(created.session.id)).toEqual([])
+        expect((yield* f.sessions.getConsultation(created.session.id)).admission).toEqual({
+          state: "cancelled",
+          id: f.request.prompt.id,
+        })
+        expect((yield* f.sessions.createConsultation(f.request)).admission).toEqual({
+          state: "cancelled",
+          id: f.request.prompt.id,
+        })
 
         const next = yield* f.sessions.prompt({
           sessionID: created.session.id,

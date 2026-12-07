@@ -134,6 +134,26 @@ describe("FileAccess.authorizeRead", () => {
     }).pipe(provide(requests))
   })
 
+  it.live("checks a linked file's real external directory before read authorization", () => {
+    const requests: Permission.AssertInput[] = []
+    return Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const outside = yield* tmpdirScoped()
+      const location = yield* Location.Service
+      const file = path.join(outside.path, "existing.txt")
+      yield* Effect.promise(async () => {
+        await fs.writeFile(file, "existing")
+        await fs.symlink(file, path.join(location.directory, "linked.txt"))
+      })
+      const access = yield* FileAccess.Service
+      const error = yield* access.authorizeRead("linked.txt", invocation).pipe(Effect.flip)
+      expect(error).toBeInstanceOf(Permission.BlockedError)
+      expect(requests).toMatchObject([
+        { action: "external_directory", resources: [slash(path.join(outside.path, "*"))] },
+      ])
+    }).pipe(provide(requests, "external_directory"))
+  })
+
   it.live("batches external resources in first-seen order and preserves broader repository saves", () => {
     const requests: Permission.AssertInput[] = []
     return Effect.gen(function* () {

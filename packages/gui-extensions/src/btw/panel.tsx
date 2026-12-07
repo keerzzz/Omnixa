@@ -12,7 +12,7 @@ import { base64Decode } from "@omnixa/util/encode"
 import { errorMessage } from "@omnixa/util/error"
 import { createKeyed, createLatest, useExtension, usePanel, type MountedSession, type SessionScreen } from "../sdk"
 import type Btw from "./index"
-import type { BtwModel } from "./model"
+import { resolveMobileBtwTab, type BtwModel } from "./model"
 
 export default function SessionBtwPanel(props: {
   btw: BtwModel
@@ -22,9 +22,20 @@ export default function SessionBtwPanel(props: {
 }) {
   const ctx = useExtension<typeof Btw>()
   const frame = usePanel()
-  const identity = () => props.session.key + "\n" + props.id
-  const chat = () => props.btw.entry(props.session, props.id)
-  const target = createMemo(() => props.btw.target(props.session, props.id))
+
+  const activeID = createMemo(() =>
+    resolveMobileBtwTab({
+      placement: frame.placement(),
+      id: props.id,
+      browsing: props.btw.browsing(props.session),
+      open: frame.open(),
+      state: (id) => ctx.layout.state(ctx.id + ":" + id, props.session),
+    }),
+  )
+
+  const identity = () => props.session.key + "\n" + activeID()
+  const chat = () => props.btw.entry(props.session, activeID())
+  const target = createMemo(() => props.btw.target(props.session, activeID()))
   const [referenceID, setReferenceID] = createSignal<string>()
   const referenceOpen = () => referenceID() === identity()
   const [revision, setRevision] = createSignal({ key: "", value: 0 })
@@ -44,13 +55,14 @@ export default function SessionBtwPanel(props: {
 
   // Finish a visible reading interval in the persisted read cursor when its view releases visibility.
   createKeyed(
-    () => (frame.visible() ? { session: props.session, id: props.id, key: identity() } : undefined),
+    () => (frame.visible() ? { session: props.session, id: activeID(), key: identity() } : undefined),
     (visible) => onCleanup(() => props.btw.markRead(visible.session, visible.id)),
     { equals: (previous, next) => previous.key === next.key },
   )
 
   const query = createMemo(
     () => {
+      const id = activeID()
       const current = target()
       const firstID = chat()?.intent?.firstID
 
@@ -60,12 +72,12 @@ export default function SessionBtwPanel(props: {
         key: identity(),
         token: Symbol(),
         session: props.session,
-        id: props.id,
+        id,
         firstID,
         client: current.server.client,
         data: current.server.data,
         attempt: current.server.attempt,
-        waiting: props.btw.pending(props.session, props.id),
+        waiting: props.btw.pending(props.session, id),
         admitted: chat()?.admitted,
         attempted: chat()?.attempted,
         pending: current.server.data.session.pending.list(current.id).some((item) => item.id === firstID),
@@ -138,7 +150,8 @@ export default function SessionBtwPanel(props: {
     (state()?.state === "missing" && !chat()?.admitted && !chat()?.attempted)
 
   const copy = async () => {
-    const captured = { key: identity(), text: props.btw.answer(props.session, props.id) }
+    const id = activeID()
+    const captured = { key: identity(), text: props.btw.answer(props.session, id) }
 
     if (!captured.text) {
       showToast({ title: ctx.t("answer.empty") })
@@ -157,11 +170,12 @@ export default function SessionBtwPanel(props: {
   }
 
   const inserted = async () => {
+    const id = activeID()
     const captured = {
       session: props.session,
-      id: props.id,
+      id,
       key: identity(),
-      text: props.btw.answer(props.session, props.id),
+      text: props.btw.answer(props.session, id),
     }
 
     if (!captured.text) {
@@ -186,7 +200,7 @@ export default function SessionBtwPanel(props: {
   }
 
   const copiedAnswer = () =>
-    copied()?.key === identity() && copied()?.text === props.btw.answer(props.session, props.id)
+    copied()?.key === identity() && copied()?.text === props.btw.answer(props.session, activeID())
 
   return (
     <section
@@ -203,7 +217,7 @@ export default function SessionBtwPanel(props: {
         }
       >
         <Switch>
-          <Match when={props.id === "main"}>
+          <Match when={activeID() === "main"}>
             <div class="border-b border-v2-border-border-base px-4 py-3 text-14-medium">{ctx.t("list.title")}</div>
             <ScrollView class="min-h-0 flex-1">
               <div data-slot="session-btw-list" aria-label={ctx.t("list.title")} class="flex flex-col gap-1 px-3 py-3">
@@ -238,8 +252,19 @@ export default function SessionBtwPanel(props: {
           </Match>
           <Match when={chat()}>
             <div class="flex shrink-0 flex-col gap-2 border-b border-v2-border-border-base px-4 py-3">
+              <Show when={frame.placement() === "mobile"}>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="ghost"
+                  class="self-start -ml-2"
+                  onClick={() => props.btw.showList(props.session)}
+                >
+                  {ctx.t("list.title")}
+                </Button>
+              </Show>
               <div class="flex min-w-0 items-start justify-between gap-2">
-                <h3 class="min-w-0 break-words text-13-medium">{props.btw.title(props.session, props.id)}</h3>
+                <h3 class="min-w-0 break-words text-13-medium">{props.btw.title(props.session, activeID())}</h3>
                 <Show when={chat()?.answer || chat()?.request}>
                   <Tooltip value={copiedAnswer() ? ctx.t("common.copied") : ctx.t("copy")}>
                     <IconButton
@@ -308,7 +333,7 @@ export default function SessionBtwPanel(props: {
                       size="small"
                       variant="outline"
                       class="mt-4"
-                      onClick={() => void props.btw.continueLegacy(props.session, props.id)}
+                      onClick={() => void props.btw.continueLegacy(props.session, activeID())}
                     >
                       {ctx.t("legacy.continue")}
                     </Button>
@@ -320,7 +345,7 @@ export default function SessionBtwPanel(props: {
                   class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 py-4"
                   onSubmit={(event) => {
                     event.preventDefault()
-                    void props.btw.submit(props.session, props.id)
+                    void props.btw.submit(props.session, activeID())
                   }}
                 >
                   <label for={"session-btw-question-" + encodeURIComponent(identity())} class="text-13-medium">
@@ -333,13 +358,13 @@ export default function SessionBtwPanel(props: {
                     aria-label={ctx.t("question.label")}
                     placeholder={ctx.t("question.placeholder")}
                     value={chat()?.question ?? ""}
-                    disabled={props.btw.pending(props.session, props.id)}
+                    disabled={props.btw.pending(props.session, activeID())}
                     autofocus={frame.visible()}
-                    onInput={(event) => props.btw.edit(props.session, props.id, event.currentTarget.value)}
+                    onInput={(event) => props.btw.edit(props.session, activeID(), event.currentTarget.value)}
                     onKeyDown={(event) => {
                       if (event.isComposing || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return
                       event.preventDefault()
-                      void props.btw.submit(props.session, props.id)
+                      void props.btw.submit(props.session, activeID())
                     }}
                   />
                   <Show when={chat()?.legacyID}>
@@ -356,19 +381,19 @@ export default function SessionBtwPanel(props: {
                     type="submit"
                     variant="neutral"
                     class="self-start"
-                    disabled={!chat()?.question.trim() || props.btw.pending(props.session, props.id)}
+                    disabled={!chat()?.question.trim() || props.btw.pending(props.session, activeID())}
                   >
                     {ctx.t("question.start")}
                   </Button>
                 </form>
               </Match>
               <Match when={chat()?.request}>
-                <Show when={props.btw.pending(props.session, props.id)}>
+                <Show when={props.btw.pending(props.session, activeID())}>
                   <div role="status" class="shrink-0 px-4 py-2 text-13-regular">
                     <TextShimmer text={ctx.t("creating")} active />
                   </div>
                 </Show>
-                <Show when={!props.btw.pending(props.session, props.id) && !referenceOpen()}>
+                <Show when={!props.btw.pending(props.session, activeID()) && !referenceOpen()}>
                   <Show when={chat()?.error}>
                     {(error) => (
                       <p role="alert" class="shrink-0 px-4 py-2 text-13-regular text-text-weak">
@@ -384,7 +409,7 @@ export default function SessionBtwPanel(props: {
                         size="small"
                         variant="outline"
                         disabled={first.loading}
-                        onClick={() => void props.btw.retry(props.session, props.id)}
+                        onClick={() => void props.btw.retry(props.session, activeID())}
                       >
                         {ctx.t("first.retry")}
                       </Button>
@@ -402,7 +427,7 @@ export default function SessionBtwPanel(props: {
                       variant="outline"
                       class="mx-4 my-2 self-start"
                       disabled={first.loading}
-                      onClick={() => void props.btw.retry(props.session, props.id)}
+                      onClick={() => void props.btw.retry(props.session, activeID())}
                     >
                       {ctx.t("first.resume")}
                     </Button>

@@ -155,6 +155,11 @@ jobs:
         working-directory: packages/server
         run: bun run probe:workerd
 
+      - name: Check generated protocol
+        if: runner.os == 'Linux'
+        working-directory: packages/protocol
+        run: bun run check:generated
+
       - name: Check generated client
         if: runner.os == 'Linux'
         working-directory: packages/client

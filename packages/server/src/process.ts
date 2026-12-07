@@ -153,7 +153,7 @@ function listen(options: { readonly hostname: string; readonly port: Option.Opti
     bind(options.hostname, port).pipe(
       Effect.catch((error) => (port < 65_535 && addressInUse(error) ? next(port + 1) : Effect.fail(error))),
     )
-  return next(4096)
+  return next(4196)
 }
 
 function bind(hostname: string, port: number) {

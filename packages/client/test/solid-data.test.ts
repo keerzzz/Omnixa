@@ -23,6 +23,7 @@ import {
   type ScheduleRule,
   type ScheduleOccurrence,
   type PermissionRequest,
+  type FormInfo,
   type DelegationLegacyState,
   type PersonalMemoryInfo,
 } from "../src/promise"
@@ -5010,6 +5011,427 @@ test.each(["known", "legacy"] as const)("reconciles the %s revert cut with nonmo
     expect(canonical.completion).toBeUndefined()
   } finally {
     inboxRelease.resolve()
+    setup.dispose()
+  }
+})
+
+test("message hydration preserves a newly started text block after a missed tool (SC01 H1)", async () => {
+  const assistant: SessionMessageInfo = {
+    id: "msg_multipart",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "provider", id: "model" },
+    content: [{ type: "text", text: "Before" }],
+    time: { created: 1 },
+  }
+  const recovered: SessionMessageAssistantTool = {
+    type: "tool",
+    id: "call_missed",
+    name: "read",
+    time: { created: 2, ran: 2, completed: 2 },
+    state: {
+      status: "completed",
+      input: { path: "a" },
+      metadata: {},
+      content: [{ type: "text", text: "Recovered tool output" }],
+    },
+  }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture(() => {
+    if (setup.requests.length === 1) return Response.json({ data: [assistant], cursor: {} })
+    started.resolve()
+    return release.promise
+  })
+  try {
+    await setup.data.session.message.sync("ses_multipart")
+    setup.data.session.message.invalidate("ses_multipart")
+    const reading = setup.data.session.message.sync("ses_multipart")
+    await started.promise
+    setup.emit({
+      id: "evt_text2_started",
+      type: "session.text.started",
+      created: 3,
+      data: { sessionID: "ses_multipart", assistantMessageID: assistant.id },
+    })
+    setup.emit({
+      id: "evt_text2_delta",
+      type: "session.text.delta",
+      created: 4,
+      data: { sessionID: "ses_multipart", assistantMessageID: assistant.id, delta: "After tool" },
+    })
+    release.resolve(
+      Response.json({
+        data: [
+          {
+            ...assistant,
+            content: [{ type: "text", text: "Before full" }, recovered],
+          },
+        ],
+        cursor: {},
+      }),
+    )
+    await reading
+    const merged = setup.data.session.message.get("ses_multipart", assistant.id)
+    expect(merged?.type).toBe("assistant")
+    if (merged?.type !== "assistant") throw new Error("Missing merged assistant")
+    expect(merged.content).toEqual([
+      { type: "text", text: "Before full" },
+      recovered,
+      { type: "text", text: "After tool" },
+    ])
+  } finally {
+    release.resolve(Response.json({ data: [], cursor: {} }))
+    setup.dispose()
+  }
+})
+
+test("delivered inbox event without prior enqueue refreshes hydrated messages", async () => {
+  const setup = taskFixture((request) => {
+    const path = new URL(request.url).pathname
+    if (path === "/api/session/ses_gap/message") {
+      return Response.json({
+        data:
+          setup.requests.length === 1
+            ? []
+            : [{ id: "msg_missed_enqueue", type: "user", text: "Recovered user prompt", time: { created: 10 } }],
+        cursor: {},
+      })
+    }
+    throw new Error("Unexpected request: " + request.url)
+  })
+  try {
+    await setup.data.session.message.sync("ses_gap")
+    expect(setup.data.session.message.list("ses_gap")).toEqual([])
+    setup.emit({
+      id: "evt_delivered_gap",
+      type: "session.inbox.delivered",
+      created: 10,
+      durable: { aggregateID: "ses_gap", seq: 2, version: 1 },
+      data: { sessionID: "ses_gap", inboxID: "msg_missed_enqueue" },
+    })
+    await wait(() => setup.data.session.message.get("ses_gap", "msg_missed_enqueue") !== undefined)
+    expect(setup.data.session.message.get("ses_gap", "msg_missed_enqueue")).toMatchObject({
+      id: "msg_missed_enqueue",
+      type: "user",
+      text: "Recovered user prompt",
+    })
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("revert unlocks session time.message", async () => {
+  const setup = taskFixture((request) => {
+    const path = new URL(request.url).pathname
+    if (path.endsWith("/inbox")) return Response.json({ data: [] })
+    if (path.endsWith("/message")) return Response.json({ data: [], cursor: {} })
+    throw new Error("Unexpected request: " + request.url)
+  })
+  try {
+    setup.data.session.remember({ ...session(10), id: "ses_perm", time: { created: 1, updated: 10, message: 50 } })
+    await setup.data.session.message.sync("ses_perm")
+    setup.emit({
+      id: "evt_enqueued_revert",
+      type: "session.inbox.enqueued",
+      created: 50,
+      durable: { aggregateID: "ses_perm", seq: 1, version: 1 },
+      data: {
+        sessionID: "ses_perm",
+        inboxID: "msg_cut",
+        item: { type: "user", delivery: "steer", payload: { text: "Reverted message" } },
+      },
+    })
+    setup.emit({
+      id: "evt_revert_time",
+      type: "session.revert.committed",
+      created: 60,
+      durable: { aggregateID: "ses_perm", seq: 2, version: 1 },
+      data: { sessionID: "ses_perm", to: "msg_cut", boundarySeq: 1 },
+    })
+    setup.data.session.remember({ ...session(70), id: "ses_perm", time: { created: 1, updated: 70, message: 12 } })
+    expect(setup.data.session.get("ses_perm")?.time.message).toBe(12)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test.each(["permission", "form"] as const)(
+  "reply during initial %s hydration retains the other pending request",
+  async (resource) => {
+    const sessionID = "ses_pending_hydration"
+    const permissions: PermissionRequest[] = ["per_a", "per_b"].map((id) => ({
+      id,
+      sessionID,
+      action: "bash",
+      resources: ["echo hi"],
+    }))
+    const forms: FormInfo[] = ["frm_a", "frm_b"].map((id) => ({
+      id,
+      sessionID,
+      title: "Question",
+      metadata: { kind: "question" },
+      fields: [{ key: "answer", type: "string" }],
+    }))
+    const initial = resource === "permission" ? permissions : forms
+    const remainingID = resource === "permission" ? "per_b" : "frm_b"
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<Response>()
+    const setup = taskFixture((request) => {
+      if (new URL(request.url).pathname !== `/api/session/${sessionID}/${resource}`)
+        throw new Error(`Unexpected request: ${request.url}`)
+      if (setup.requests.length > 1) return Response.json({ data: initial.filter((value) => value.id === remainingID) })
+      started.resolve()
+      return release.promise
+    })
+    const reading = setup.data.session[resource].sync(sessionID)
+    try {
+      await started.promise
+      setup.emit(
+        resource === "permission"
+          ? {
+              id: "evt_pending_permission_reply",
+              type: "permission.replied",
+              created: 2,
+              data: { sessionID, requestID: "per_a", reply: "once" },
+            }
+          : {
+              id: "evt_pending_form_reply",
+              type: "form.replied",
+              created: 2,
+              data: { sessionID, id: "frm_a", answer: { answer: "done" } },
+            },
+      )
+      release.resolve(Response.json({ data: initial }))
+      await reading
+      await wait(() => setup.data.session[resource].list(sessionID)?.some((value) => value.id === remainingID) === true)
+      expect(setup.data.session[resource].list(sessionID)?.map((value) => value.id)).toEqual([remainingID])
+    } finally {
+      release.resolve(Response.json({ data: initial }))
+      await Promise.allSettled([reading])
+      setup.dispose()
+    }
+  },
+)
+
+test("delivered event does not hydrate an unopened unrelated session", async () => {
+  const setup = taskFixture(() => Response.json({ data: [], cursor: {} }))
+  try {
+    ;[2, 3].forEach((seq) =>
+      setup.emit({
+        id: `evt_unopened_delivered_${seq}`,
+        type: "session.inbox.delivered",
+        created: 10,
+        durable: { aggregateID: "ses_unopened", seq, version: 1 },
+        data: { sessionID: "ses_unopened", inboxID: `msg_unopened_${seq}` },
+      }),
+    )
+    // The explicit read drains the same generated-client queue as an event-triggered read.
+    await setup.data.session.message.sync("ses_opened")
+    expect(setup.requests.map((request) => new URL(request.url).pathname)).toEqual(["/api/session/ses_opened/message"])
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("message hydration does not duplicate text between two missed tools", async () => {
+  const sessionID = "ses_multiple_tools"
+  const assistant: SessionMessageInfo = {
+    id: "msg_multiple_tools",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "provider", id: "model" },
+    content: [{ type: "text", text: "Before" }],
+    time: { created: 1 },
+  }
+  const firstTool: SessionMessageAssistantTool = {
+    type: "tool",
+    id: "call_first",
+    name: "read",
+    state: { status: "completed", input: { path: "first" }, content: [{ type: "text", text: "First result" }] },
+    time: { created: 2, ran: 2, completed: 2 },
+  }
+  const secondTool: SessionMessageAssistantTool = {
+    ...firstTool,
+    id: "call_second",
+    time: { created: 4, ran: 4, completed: 4 },
+  }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture(() => {
+    if (setup.requests.length === 1) return Response.json({ data: [assistant], cursor: {} })
+    started.resolve()
+    return release.promise
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.data.session.message.invalidate(sessionID)
+    const reading = setup.data.session.message.sync(sessionID)
+    await started.promise
+    setup.emit({
+      id: "evt_between_text_started",
+      type: "session.text.started",
+      created: 3,
+      data: { sessionID, assistantMessageID: assistant.id },
+    })
+    setup.emit({
+      id: "evt_between_text_delta",
+      type: "session.text.delta",
+      created: 3,
+      data: { sessionID, assistantMessageID: assistant.id, delta: "Between tools" },
+    })
+    const snapshot: SessionMessageInfo = {
+      ...assistant,
+      content: [{ type: "text", text: "Before full" }, firstTool, { type: "text", text: "Between tools" }, secondTool],
+    }
+    release.resolve(Response.json({ data: [snapshot], cursor: {} }))
+    await reading
+    const merged = setup.data.session.message.get(sessionID, assistant.id)
+    if (merged?.type !== "assistant") throw new Error("Missing merged assistant")
+    expect(merged.content).toEqual(snapshot.content)
+  } finally {
+    release.resolve(Response.json({ data: [], cursor: {} }))
+    setup.dispose()
+  }
+})
+
+test.each(["snapshot before text", "snapshot includes text"] as const)(
+  "message hydration retains repeated text at a known tool boundary (%s)",
+  async (mode) => {
+    const sessionID = "ses_repeated_text"
+    const tool: SessionMessageAssistantTool = {
+      type: "tool",
+      id: "call_known_boundary",
+      name: "read",
+      state: { status: "completed", input: { path: "file" }, content: [{ type: "text", text: "Result" }] },
+      time: { created: 2, ran: 2, completed: 2 },
+    }
+    const assistant: SessionMessageInfo = {
+      id: "msg_repeated_text",
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "provider", id: "model" },
+      content: [{ type: "text", text: "Same text" }, tool],
+      time: { created: 1 },
+    }
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<Response>()
+    const setup = taskFixture(() => {
+      if (setup.requests.length === 1) return Response.json({ data: [assistant], cursor: {} })
+      started.resolve()
+      return release.promise
+    })
+    try {
+      await setup.data.session.message.sync(sessionID)
+      setup.data.session.message.invalidate(sessionID)
+      const reading = setup.data.session.message.sync(sessionID)
+      await started.promise
+      setup.emit({
+        id: "evt_repeated_started",
+        type: "session.text.started",
+        created: 3,
+        data: { sessionID, assistantMessageID: assistant.id },
+      })
+      setup.emit({
+        id: "evt_repeated_delta",
+        type: "session.text.delta",
+        created: 3,
+        data: { sessionID, assistantMessageID: assistant.id, delta: "Same text" },
+      })
+      release.resolve(
+        Response.json({
+          data: [
+            {
+              ...assistant,
+              content: [
+                ...assistant.content,
+                ...(mode === "snapshot includes text" ? [{ type: "text", text: "Same text" }] : []),
+              ],
+            },
+          ],
+          cursor: {},
+        }),
+      )
+      await reading
+      const merged = setup.data.session.message.get(sessionID, assistant.id)
+      if (merged?.type !== "assistant") throw new Error("Missing merged assistant")
+      expect(merged.content).toEqual([...assistant.content, { type: "text", text: "Same text" }])
+    } finally {
+      release.resolve(Response.json({ data: [], cursor: {} }))
+      setup.dispose()
+    }
+  },
+)
+
+test("message hydration keeps live text within its known tool boundaries", async () => {
+  const sessionID = "ses_anchored_text"
+  const known: SessionMessageAssistantTool = {
+    type: "tool",
+    id: "call_known_text",
+    name: "read",
+    state: { status: "completed", input: { path: "known" }, content: [{ type: "text", text: "Known" }] },
+    time: { created: 4, ran: 4, completed: 4 },
+  }
+  const missed: SessionMessageAssistantTool = {
+    ...known,
+    id: "call_missed_text",
+    time: { created: 2, ran: 2, completed: 2 },
+  }
+  const assistant: SessionMessageInfo = {
+    id: "msg_anchored_text",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "provider", id: "model" },
+    content: [{ type: "text", text: "Before" }, known, { type: "text", text: "Same" }],
+    time: { created: 1 },
+  }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<Response>()
+  const setup = taskFixture(() => {
+    if (setup.requests.length === 1) return Response.json({ data: [assistant], cursor: {} })
+    started.resolve()
+    return release.promise
+  })
+  try {
+    await setup.data.session.message.sync(sessionID)
+    setup.data.session.message.invalidate(sessionID)
+    const reading = setup.data.session.message.sync(sessionID)
+    await started.promise
+    setup.emit({
+      id: "evt_anchored_text_delta",
+      type: "session.text.delta",
+      created: 5,
+      data: { sessionID, assistantMessageID: assistant.id, delta: " live" },
+    })
+    release.resolve(
+      Response.json({
+        data: [
+          {
+            ...assistant,
+            content: [
+              { type: "text", text: "Before full" },
+              missed,
+              { type: "text", text: "Same" },
+              known,
+              { type: "text", text: "Same" },
+            ],
+          },
+        ],
+        cursor: {},
+      }),
+    )
+    await reading
+    const merged = setup.data.session.message.get(sessionID, assistant.id)
+    if (merged?.type !== "assistant") throw new Error("Missing merged assistant")
+    expect(merged.content).toEqual([
+      { type: "text", text: "Before full" },
+      missed,
+      { type: "text", text: "Same" },
+      known,
+      { type: "text", text: "Same live" },
+    ])
+  } finally {
+    release.resolve(Response.json({ data: [], cursor: {} }))
     setup.dispose()
   }
 })

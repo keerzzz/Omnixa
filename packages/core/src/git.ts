@@ -12,6 +12,12 @@ import { KeyedMutex } from "./effect/keyed-mutex.js"
 import { VcsPatch } from "./vcs/patch.js"
 import { gitExecutable } from "./util/git-executable.js"
 
+const gitLocaleEnv = {
+  LANGUAGE: "",
+  LC_ALL: "",
+  LC_MESSAGES: "C",
+} as const
+
 export class Repository extends Schema.Class<Repository>("Git.Repository")({
   worktree: AbsolutePath,
   gitDirectory: AbsolutePath,
@@ -341,7 +347,11 @@ const layer = Layer.effect(
         .run(
           ChildProcess.make(gitExecutable, repositoryArgs(repository, args), {
             cwd: repository.worktree,
-            env: options?.index ? { ...options.env, GIT_INDEX_FILE: options.index } : options?.env,
+            env: {
+              ...gitLocaleEnv,
+              ...options?.env,
+              ...(options?.index ? { GIT_INDEX_FILE: options.index } : {}),
+            },
             extendEnv: true,
           }),
           { stdin: options?.stdin, maxOutputBytes: options?.maxOutputBytes },
@@ -535,6 +545,7 @@ const layer = Layer.effect(
             repositoryArgs(input.repository, ["check-ignore", "--no-index", "--stdin", "-z"]),
             {
               cwd: input.repository.worktree,
+              env: gitLocaleEnv,
               extendEnv: true,
             },
           ),
@@ -1218,7 +1229,7 @@ const layer = Layer.effect(
       cwd = repository.worktree,
     ) {
       const result = yield* proc
-        .run(ChildProcess.make(gitExecutable, args, { cwd, extendEnv: true, stdin: "ignore" }))
+        .run(ChildProcess.make(gitExecutable, args, { cwd, env: gitLocaleEnv, extendEnv: true, stdin: "ignore" }))
         .pipe(
           Effect.mapError(
             (cause) => new WorktreeError({ operation, directory: worktreeDirectory, message: cause.message, cause }),
@@ -1317,6 +1328,7 @@ function execute(cwd: string, proc: AppProcess.Interface, args: string[]) {
     .run(
       ChildProcess.make(gitExecutable, args, {
         cwd,
+        env: gitLocaleEnv,
         extendEnv: true,
         stdin: "ignore",
       }),

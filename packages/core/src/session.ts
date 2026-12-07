@@ -2144,7 +2144,8 @@ const layer = Layer.effect(
                   Effect.provideService(WorkflowRun.Service, workflowRuns),
                 ),
               )
-              if (target.revert) yield* sessions.forSession(target.id).revert.commit()
+              const latest = yield* result.get(input.id)
+              if (latest.revert) yield* sessions.forSession(latest.id).revert.commit()
               yield* admission.admit({ id: input.prompt.id, sessionID: input.id, item, consultation: operation })
             }
             return yield* SessionInbox.serialized(

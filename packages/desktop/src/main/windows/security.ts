@@ -1,23 +1,68 @@
 import type { BrowserWindow } from "electron"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { addRendererHeaders, hasHeader, upsertHeader } from "./headers"
-import { isRendererUrl } from "./scheme"
+import { isRendererUrl } from "./scheme-url"
+
+export interface PermissionWebContents {
+  readonly id: number
+}
+
+export interface PermissionSession {
+  setPermissionRequestHandler(
+    handler:
+      | ((
+          webContents: PermissionWebContents,
+          permission: string,
+          callback: (permissionGranted: boolean) => void,
+          details: { readonly requestingUrl: string },
+        ) => void)
+      | null,
+  ): void
+  setPermissionCheckHandler(
+    handler:
+      | ((
+          webContents: PermissionWebContents | null,
+          permission: string,
+          requestingOrigin: string,
+          details: { readonly requestingUrl?: string },
+        ) => boolean)
+      | null,
+  ): void
+}
+
+export interface PermissionWindow {
+  readonly webContents: PermissionWebContents & { readonly session: PermissionSession }
+  once(event: "closed", listener: () => void): unknown
+}
 
 const rendererPermissions = new Set(["clipboard-sanitized-write", "notifications"])
+const allowedWebContents = new WeakMap<PermissionSession, Set<number>>()
 
-export function allowRendererPermissions(win: BrowserWindow) {
+export function allowRendererPermissions(win: PermissionWindow) {
+  const session = win.webContents.session
   const webContentsId = win.webContents.id
-  win.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    callback(
-      rendererPermissions.has(permission) && isRendererUrl(details.requestingUrl) && webContents.id === webContentsId,
-    )
-  })
-  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-    if (!rendererPermissions.has(permission)) return false
+  const existing = allowedWebContents.get(session)
+  const allowed = existing ?? new Set<number>()
 
-    if (webContents && webContents.id !== webContentsId) return false
+  if (!existing) {
+    allowedWebContents.set(session, allowed)
+    session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      callback(
+        rendererPermissions.has(permission) && isRendererUrl(details.requestingUrl) && allowed.has(webContents.id),
+      )
+    })
+    session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+      if (!rendererPermissions.has(permission)) return false
 
-    return isRendererUrl(details.requestingUrl) || isRendererUrl(requestingOrigin)
+      if (webContents && !allowed.has(webContents.id)) return false
+
+      return isRendererUrl(details.requestingUrl) || isRendererUrl(requestingOrigin)
+    })
+  }
+
+  allowed.add(webContentsId)
+  win.once("closed", () => {
+    allowed.delete(webContentsId)
   })
 }
 

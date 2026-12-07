@@ -4,6 +4,10 @@ import { Bus } from "@omnixa/core/bus"
 import { Credential } from "@omnixa/schema/credential"
 import { Event } from "@omnixa/schema/event"
 import { IntegrationID } from "@omnixa/schema/integration-id"
+import { SessionEvent } from "@omnixa/schema/session-event"
+import { AbsolutePath } from "@omnixa/schema/schema"
+import { WorkspaceID } from "@omnixa/schema/workspace-id"
+import type { OmnixaEvent } from "@omnixa/protocol/groups/event"
 import { Deferred, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { EventFeed } from "../src/event-feed"
@@ -42,6 +46,59 @@ describe("EventFeed", () => {
   test("preserves the public SSE frame encoding", () => {
     const payload = event("wire")
     expect(EventFeed.frame(payload)).toBe(`data: ${JSON.stringify(payload)}\n\n`)
+  })
+
+  test("strips internal workspaceID from public rpc event locations", () => {
+    const rpcPayload = {
+      id: Event.ID.make("evt_rpc"),
+      created: 1_700_000_000_000,
+      type: "rpc.demo.ping" as const,
+      location: {
+        directory: AbsolutePath.make("/tmp/project"),
+        workspaceID: WorkspaceID.make("wrk_internal"),
+      },
+      data: { ok: true },
+    } satisfies OmnixaEvent & { readonly location: { readonly workspaceID: WorkspaceID } }
+
+    const framed = EventFeed.frame(rpcPayload)
+    expect(framed).not.toContain("wrk_internal")
+    expect(framed).not.toContain("workspaceID")
+    expect(JSON.parse(framed.slice("data: ".length).trim())).toEqual({
+      id: "evt_rpc",
+      created: 1_700_000_000_000,
+      type: "rpc.demo.ping",
+      location: { directory: "/tmp/project" },
+      data: { ok: true },
+    })
+  })
+
+  test("strips internal workspaceID from native ephemeral and durable event locations", () => {
+    const location = {
+      directory: AbsolutePath.make("/tmp/project"),
+      workspaceID: WorkspaceID.make("wrk_internal"),
+    }
+    const payloads = [
+      { ...event("native"), location },
+      Schema.decodeUnknownSync(SessionEvent.MetadataUpdated)({
+        id: "evt_native_durable",
+        created: 1_700_000_000_000,
+        type: SessionEvent.MetadataUpdated.type,
+        location,
+        durable: {
+          aggregateID: "ses_native",
+          seq: 1,
+          version: SessionEvent.MetadataUpdated.durable.version,
+        },
+        data: { sessionID: "ses_native", metadata: {} },
+      }),
+    ]
+    for (const payload of payloads) {
+      const frame = EventFeed.frame(payload)
+      const decoded = JSON.parse(frame.slice("data: ".length).trim())
+      expect(decoded).toEqual({ ...payload, location: { directory: location.directory } })
+      expect(frame).not.toContain("workspaceID")
+      expect(payload.location).toEqual(location)
+    }
   })
 
   it.effect("encodes once and delivers the same frame to every subscriber", () =>

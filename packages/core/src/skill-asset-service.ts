@@ -1,8 +1,9 @@
 export * as SkillAssetService from "./skill-asset-service"
 
 import path from "path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Candidate, Inspection, Revision } from "@omnixa/schema/skill-asset"
+import { ConfigMarkdown } from "./config/markdown"
 import { SkillAsset } from "./skill-asset"
 import { FileMutation } from "./file-mutation"
 import { SkillAssetPath } from "./skill-asset/path"
@@ -12,6 +13,8 @@ import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { Hash } from "@omnixa/util/hash"
 import { yamlEscape } from "./util/yaml-escape"
 import { AssetPlacement } from "./asset-placement"
+
+const decodeStringList = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -175,6 +178,7 @@ const locationLayer = Layer.effect(
     const inspectOwner = Effect.fnUntraced(function* (
       input: Candidate,
       relativePath: string,
+      inPlaceOnly: boolean,
       prepared: {
         readonly owner: SkillAsset.Interface | SkillAsset.Selected
         readonly target: LocationMutation.Target
@@ -182,7 +186,9 @@ const locationLayer = Layer.effect(
     ) {
       yield* prepared.owner.reload()
       const bytes = yield* readBytes(prepared.target.absolute)
-      const existingName = yield* prepared.owner.findByName(input.name)
+      if (inPlaceOnly && bytes === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed skill name" })
+      const nameConflict = yield* prepared.owner.hasNameConflict(input.name, relativePath)
       const existingPath = yield* prepared.owner
         .getByPath(relativePath)
         .pipe(Effect.catchTag("SkillAsset.NotFound", () => Effect.succeed(undefined)))
@@ -190,7 +196,7 @@ const locationLayer = Layer.effect(
         relativePath,
         exists: bytes !== null,
         revision: bytes === null ? null : Revision.make(Hash.sha256(Buffer.from(bytes))),
-        nameConflict: existingName !== undefined && existingName.relativePath !== relativePath,
+        nameConflict,
         pathConflict: existingPath !== undefined && existingPath.name !== input.name,
       }
     })
@@ -236,12 +242,14 @@ const locationLayer = Layer.effect(
 
     const propose = Effect.fn("SkillAssetService.propose")(
       function* (input: Candidate) {
-        const relativePath = yield* Effect.try({
+        const resolved = yield* Effect.try({
           try: () => candidatePath(input, false),
           catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
         })
-        const prepared = yield* resolveTarget(relativePath)
-        return yield* files.withLock([prepared.target.absolute])(inspectOwner(input, relativePath, prepared))
+        const prepared = yield* resolveTarget(resolved.relativePath)
+        return yield* files.withLock([prepared.target.absolute])(
+          inspectOwner(input, resolved.relativePath, resolved.inPlaceOnly, prepared),
+        )
       },
       Effect.mapError((error) =>
         error instanceof AssetPlacement.PathError ||
@@ -253,24 +261,27 @@ const locationLayer = Layer.effect(
     )
 
     const inspect = Effect.fn("SkillAssetService.inspect")(function* (input: InspectInput) {
-      const relativePath = yield* Effect.try({
+      const resolved = yield* Effect.try({
         try: () => candidatePath(input.candidate, true),
         catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
       })
       const owner = yield* registry.select(input.scope)
-      const prepared = yield* resolveTarget(relativePath, owner.target)
+      const prepared = yield* resolveTarget(resolved.relativePath, owner.target)
       return yield* files.withLock([prepared.target.absolute])(
-        inspectOwner(input.candidate, relativePath, prepared).pipe(
+        inspectOwner(input.candidate, resolved.relativePath, resolved.inPlaceOnly, prepared).pipe(
           Effect.map((facts) => new Inspection({ ...facts, target: owner.target })),
         ),
       )
     })
 
     const apply = Effect.fn("SkillAssetService.apply")(function* (input: ApplyInput) {
-      const relativePath = yield* Effect.try({
+      const resolved = yield* Effect.try({
         try: () => candidatePath(input.candidate, true),
         catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
       })
+      if (resolved.inPlaceOnly && input.baseRevision === null)
+        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed skill name" })
+      const relativePath = resolved.relativePath
       const initial = yield* resolveTarget(relativePath, input.target)
       return yield* files.withLock([initial.target.absolute])(
         Effect.uninterruptible(
@@ -283,17 +294,27 @@ const locationLayer = Layer.effect(
             if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
             if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
 
+            // Basic Chat proposals carry empty triggers/tags; preserve valid metadata from the overwritten file unless explicitly replaced.
+            const previousMarkdown =
+              previous === null ? undefined : ConfigMarkdown.parseOption(new TextDecoder().decode(previous))
+            const effectiveTriggers =
+              input.candidate.triggers.length > 0 || previousMarkdown === undefined
+                ? input.candidate.triggers
+                : Option.getOrElse(decodeStringList(previousMarkdown.data.triggers), () => [])
+            const effectiveTags =
+              input.candidate.tags.length > 0 || previousMarkdown === undefined
+                ? input.candidate.tags
+                : Option.getOrElse(decodeStringList(previousMarkdown.data.tags), () => [])
+
             const frontmatter = [
               "---",
               `name: ${yamlEscape(input.candidate.name)}`,
               `description: ${yamlEscape(input.candidate.description)}`,
               ...(input.candidate.slash ? ["slash: true"] : []),
-              ...(input.candidate.triggers.length
-                ? ["triggers:", ...input.candidate.triggers.map((value) => `- ${yamlEscape(value)}`)]
+              ...(effectiveTriggers.length
+                ? ["triggers:", ...effectiveTriggers.map((value) => `- ${yamlEscape(value)}`)]
                 : []),
-              ...(input.candidate.tags.length
-                ? ["tags:", ...input.candidate.tags.map((value) => `- ${yamlEscape(value)}`)]
-                : []),
+              ...(effectiveTags.length ? ["tags:", ...effectiveTags.map((value) => `- ${yamlEscape(value)}`)] : []),
               "---",
               "",
             ].join("\n")
@@ -326,10 +347,10 @@ const locationLayer = Layer.effect(
                 info.name !== input.candidate.name ||
                 info.description !== input.candidate.description ||
                 info.slash !== input.candidate.slash ||
-                info.triggers.length !== input.candidate.triggers.length ||
-                info.triggers.some((value, index) => value !== input.candidate.triggers[index]) ||
-                info.tags.length !== input.candidate.tags.length ||
-                info.tags.some((value, index) => value !== input.candidate.tags[index])
+                info.triggers.length !== effectiveTriggers.length ||
+                info.triggers.some((value, index) => value !== effectiveTriggers[index]) ||
+                info.tags.length !== effectiveTags.length ||
+                info.tags.some((value, index) => value !== effectiveTags[index])
               )
                 return yield* new ReadbackMismatchError({ relativePath })
               return info
@@ -400,11 +421,25 @@ export const node = makeLocationNode({
   deps: [FSUtil.node, LocationMutation.node, SkillAsset.node, FileMutation.node],
 })
 
+function derivedCandidatePath(name: string) {
+  try {
+    return SkillAssetPath.validateRelativePath(path.basename(SkillAssetPath.nameToRelativePath(name)))
+  } catch {
+    return undefined
+  }
+}
+
 function candidatePath(input: Candidate, reviewed: boolean) {
-  const relativePath = SkillAssetPath.validateRelativePath(path.basename(SkillAssetPath.nameToRelativePath(input.name)))
-  if (reviewed && input.relativePath !== relativePath)
-    throw new InvalidCandidateError({ reason: "Candidate path does not match the reviewed skill name" })
-  return relativePath
+  const derivedPath = derivedCandidatePath(input.name)
+  if (!reviewed) {
+    if (!derivedPath)
+      throw new InvalidCandidateError({
+        reason: "Skill name is not a valid file segment",
+      })
+    return { relativePath: derivedPath, inPlaceOnly: false }
+  }
+  const relativePath = SkillAssetPath.validateRelativePath(input.relativePath)
+  return { relativePath, inPlaceOnly: relativePath !== derivedPath }
 }
 
 function sameBytes(left: Uint8Array | null, right: Uint8Array | null) {

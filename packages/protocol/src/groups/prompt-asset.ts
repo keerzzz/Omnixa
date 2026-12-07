@@ -80,6 +80,20 @@ export const PromptAssetGroup = HttpApiGroup.make("prompt-asset")
     ),
   )
   .add(
+    HttpApiEndpoint.get("prompt-asset.source", `${root}/source`, {
+      query: PromptAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "Prompt asset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "prompt-asset.source",
+        summary: "Get prompt asset raw source",
+        description:
+          "Get raw UTF-8 source, revision, and validation status for a Prompt asset file from one selected owner.",
+      }),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("prompt-asset.inspect", `${sessionRoot}/inspect`, {
       params: { sessionID: Session.ID },
       query: Schema.Struct(WorkspaceRoutingQueryFields),

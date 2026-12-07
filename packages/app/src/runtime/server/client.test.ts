@@ -7,7 +7,7 @@ const permission = {
   id: "evt_permission",
   created: 1,
   type: "permission.asked",
-  location: { directory: "/repo", workspaceID: "workspace_1" },
+  location: { directory: "/repo" },
   data: {
     id: "perm_1",
     sessionID: "ses_1",
@@ -39,12 +39,12 @@ describe("server event stream", () => {
     server.dispose()
   })
 
-  test("filters locations without changing workspace identity", () => {
+  test("filters events by public location directory without changing their identity", () => {
     const server = setup()
     const repo: OmnixaEvent[] = []
     const other: OmnixaEvent[] = []
     const all: OmnixaEvent[] = []
-    let workspaceID: string | undefined
+    let directory: string | undefined
 
     const global = {
       id: "evt_connected",
@@ -54,7 +54,7 @@ describe("server event stream", () => {
 
     const repoEvents = server.event.location("/repo")
     repoEvents.on("permission.asked", (event) => {
-      workspaceID = event.location?.workspaceID
+      directory = event.location?.directory
     })
     repoEvents.listen((event) => repo.push(event))
     server.event.location("/other").listen((event) => other.push(event))
@@ -63,7 +63,8 @@ describe("server event stream", () => {
     server.publish(global)
 
     expect(repo).toEqual([permission])
-    expect(workspaceID).toBe("workspace_1")
+    expect(repo[0]).toBe(permission)
+    expect(directory).toBe("/repo")
     expect(other).toEqual([])
     expect(all).toEqual([permission, global])
     server.dispose()

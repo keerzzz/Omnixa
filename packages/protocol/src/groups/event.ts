@@ -1,8 +1,9 @@
 import { Event } from "@omnixa/schema/event"
 import { EventManifest } from "@omnixa/schema/event-manifest"
 import { Location } from "@omnixa/schema/location"
+import { optional } from "@omnixa/schema/schema"
 import type { Definition } from "@omnixa/schema/event"
-import { Schema } from "effect"
+import { Schema, SchemaAST, Struct, Tuple } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 
 const fields = {
@@ -20,9 +21,26 @@ const rpcEvent = Schema.Struct({
   data: Schema.Record(Schema.String, Schema.Unknown),
 }).annotate({ identifier: "V2Event.rpc" })
 
-const schema = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) =>
+export type EventDefinition = Definition & Schema.Struct<Schema.Struct.Fields>
+
+const publicFields = { location: optional(Location.PublicRef) }
+interface PublicEvent extends Struct.Lambda {
+  readonly "~lambda.out": this["~lambda.in"] extends Schema.Struct<infer Fields>
+    ? Schema.Struct<Struct.Assign<Fields, typeof publicFields>>
+    : never
+  <Fields extends Schema.Struct.Fields>(
+    definition: Schema.Struct<Fields>,
+  ): Schema.Struct<Struct.Assign<Fields, typeof publicFields>>
+}
+const publicEvent = Struct.lambda<PublicEvent>((definition) =>
+  definition
+    .mapFields(Struct.assign(publicFields))
+    .annotate({ identifier: `V2Event.${SchemaAST.resolveIdentifier(definition.ast)}` }),
+)
+
+const schema = <const Definitions extends ReadonlyArray<EventDefinition>>(definitions: Definitions) =>
   Schema.Union([
-    ...definitions,
+    ...Tuple.map(definitions, publicEvent),
     rpcEvent,
     ...(definitions.some((definition) => definition.type === "server.connected")
       ? []
@@ -35,7 +53,7 @@ const schema = <const Definitions extends ReadonlyArray<Definition>>(definitions
         ]),
   ]).annotate({ identifier: "V2Event" })
 
-const make = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) => {
+const make = <const Definitions extends ReadonlyArray<EventDefinition>>(definitions: Definitions) => {
   const EventSchema = schema(definitions)
   return {
     schema: EventSchema,
@@ -56,7 +74,7 @@ const make = <const Definitions extends ReadonlyArray<Definition>>(definitions: 
   }
 }
 
-export const makeEventGroup = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) =>
+export const makeEventGroup = <const Definitions extends ReadonlyArray<EventDefinition>>(definitions: Definitions) =>
   make(definitions).group
 
 const event = make(EventManifest.ServerDefinitions)

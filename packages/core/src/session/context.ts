@@ -454,7 +454,7 @@ const layer = Layer.effect(
           : undefined
       if (workFrozenSkills !== undefined && Result.isFailure(workFrozenSkills)) return yield* workFrozenSkills.failure
       const liveMeta = frozen === undefined && coordination.available && agent.info.system !== undefined
-      const tools = yield* registry.snapshot(permissions, include)
+      const tools = yield* registry.snapshot(permissions, include, permission)
       const hasSkill = tools.catalog.some((tool) => tool.name === "skill")
       const effectiveSkills = workFrozenSkills?.success ?? frozenSkills?.success
       const assistantBoundSkills =

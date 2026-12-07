@@ -2040,6 +2040,17 @@ export type PromptAssetContentOperation<E = never> = (
   input: PromptAssetContentInput,
 ) => Effect.Effect<PromptAssetContentOutput, E>
 
+export type PromptAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+  readonly scope?: AssetPlacement.Scope | undefined
+}
+export type PromptAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type PromptAssetSourceOperation<E = never> = (
+  input: PromptAssetSourceInput,
+) => Effect.Effect<PromptAssetSourceOutput, E>
+
 export type PromptAssetInspectInput = {
   readonly sessionID: Session.ID
   readonly directory?: string | undefined
@@ -2094,6 +2105,7 @@ export type PromptAssetRemoveOperation<E = never> = (
 export interface PromptAssetApi<E = never> {
   readonly list: PromptAssetListOperation<E>
   readonly content: PromptAssetContentOperation<E>
+  readonly source: PromptAssetSourceOperation<E>
   readonly inspect: PromptAssetInspectOperation<E>
   readonly apply: PromptAssetApplyOperation<E>
   readonly delete: PromptAssetDeleteOperation<E>
@@ -2123,6 +2135,17 @@ export type SkillAssetContentOutput = SkillAsset.Info
 export type SkillAssetContentOperation<E = never> = (
   input: SkillAssetContentInput,
 ) => Effect.Effect<SkillAssetContentOutput, E>
+
+export type SkillAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+  readonly scope?: AssetPlacement.Scope | undefined
+}
+export type SkillAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type SkillAssetSourceOperation<E = never> = (
+  input: SkillAssetSourceInput,
+) => Effect.Effect<SkillAssetSourceOutput, E>
 
 export type SkillAssetInspectInput = {
   readonly sessionID: Session.ID
@@ -2178,6 +2201,7 @@ export type SkillAssetRemoveOperation<E = never> = (
 export interface SkillAssetApi<E = never> {
   readonly list: SkillAssetListOperation<E>
   readonly content: SkillAssetContentOperation<E>
+  readonly source: SkillAssetSourceOperation<E>
   readonly inspect: SkillAssetInspectOperation<E>
   readonly apply: SkillAssetApplyOperation<E>
   readonly delete: SkillAssetDeleteOperation<E>
@@ -2204,6 +2228,14 @@ export type McpAssetContentOutput = MCPAsset.Info
 export type McpAssetContentOperation<E = never> = (
   input: McpAssetContentInput,
 ) => Effect.Effect<McpAssetContentOutput, E>
+
+export type McpAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+}
+export type McpAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type McpAssetSourceOperation<E = never> = (input: McpAssetSourceInput) => Effect.Effect<McpAssetSourceOutput, E>
 
 export type McpAssetApplyInput = {
   readonly sessionID: Session.ID
@@ -2238,6 +2270,7 @@ export type McpAssetRemoveOperation<E = never> = (input: McpAssetRemoveInput) =>
 export interface McpAssetApi<E = never> {
   readonly list: McpAssetListOperation<E>
   readonly content: McpAssetContentOperation<E>
+  readonly source: McpAssetSourceOperation<E>
   readonly apply: McpAssetApplyOperation<E>
   readonly delete: McpAssetDeleteOperation<E>
   readonly remove: McpAssetRemoveOperation<E>
@@ -2268,6 +2301,17 @@ export type CommandAssetContentOutput = CommandAsset.Info
 export type CommandAssetContentOperation<E = never> = (
   input: CommandAssetContentInput,
 ) => Effect.Effect<CommandAssetContentOutput, E>
+
+export type CommandAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+  readonly scope?: AssetPlacement.Scope | undefined
+}
+export type CommandAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type CommandAssetSourceOperation<E = never> = (
+  input: CommandAssetSourceInput,
+) => Effect.Effect<CommandAssetSourceOutput, E>
 
 export type CommandAssetInspectInput = {
   readonly sessionID: Session.ID
@@ -2323,6 +2367,7 @@ export type CommandAssetRemoveOperation<E = never> = (
 export interface CommandAssetApi<E = never> {
   readonly list: CommandAssetListOperation<E>
   readonly content: CommandAssetContentOperation<E>
+  readonly source: CommandAssetSourceOperation<E>
   readonly inspect: CommandAssetInspectOperation<E>
   readonly apply: CommandAssetApplyOperation<E>
   readonly delete: CommandAssetDeleteOperation<E>
@@ -2349,6 +2394,16 @@ export type AgentAssetContentOutput = AgentAsset.Info
 export type AgentAssetContentOperation<E = never> = (
   input: AgentAssetContentInput,
 ) => Effect.Effect<AgentAssetContentOutput, E>
+
+export type AgentAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+}
+export type AgentAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type AgentAssetSourceOperation<E = never> = (
+  input: AgentAssetSourceInput,
+) => Effect.Effect<AgentAssetSourceOutput, E>
 
 export type AgentAssetApplyInput = {
   readonly sessionID: Session.ID
@@ -2389,6 +2444,7 @@ export type AgentAssetRemoveOperation<E = never> = (
 export interface AgentAssetApi<E = never> {
   readonly list: AgentAssetListOperation<E>
   readonly content: AgentAssetContentOperation<E>
+  readonly source: AgentAssetSourceOperation<E>
   readonly apply: AgentAssetApplyOperation<E>
   readonly delete: AgentAssetDeleteOperation<E>
   readonly remove: AgentAssetRemoveOperation<E>
@@ -2417,6 +2473,16 @@ export type PluginAssetContentOutput = PluginAsset.Info
 export type PluginAssetContentOperation<E = never> = (
   input: PluginAssetContentInput,
 ) => Effect.Effect<PluginAssetContentOutput, E>
+
+export type PluginAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+}
+export type PluginAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type PluginAssetSourceOperation<E = never> = (
+  input: PluginAssetSourceInput,
+) => Effect.Effect<PluginAssetSourceOutput, E>
 
 export type PluginAssetApplyInput = {
   readonly sessionID: Session.ID
@@ -2457,6 +2523,7 @@ export type PluginAssetRemoveOperation<E = never> = (
 export interface PluginAssetApi<E = never> {
   readonly list: PluginAssetListOperation<E>
   readonly content: PluginAssetContentOperation<E>
+  readonly source: PluginAssetSourceOperation<E>
   readonly apply: PluginAssetApplyOperation<E>
   readonly delete: PluginAssetDeleteOperation<E>
   readonly remove: PluginAssetRemoveOperation<E>
@@ -2484,6 +2551,16 @@ export type WorkflowAssetContentOutput = WorkflowAsset.Info
 export type WorkflowAssetContentOperation<E = never> = (
   input: WorkflowAssetContentInput,
 ) => Effect.Effect<WorkflowAssetContentOutput, E>
+
+export type WorkflowAssetSourceInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly path: string
+}
+export type WorkflowAssetSourceOutput = AssetPlacement.SourceSnapshot
+export type WorkflowAssetSourceOperation<E = never> = (
+  input: WorkflowAssetSourceInput,
+) => Effect.Effect<WorkflowAssetSourceOutput, E>
 
 export type WorkflowAssetApplyInput = {
   readonly sessionID: Session.ID
@@ -2524,6 +2601,7 @@ export type WorkflowAssetRemoveOperation<E = never> = (
 export interface WorkflowAssetApi<E = never> {
   readonly list: WorkflowAssetListOperation<E>
   readonly content: WorkflowAssetContentOperation<E>
+  readonly source: WorkflowAssetSourceOperation<E>
   readonly apply: WorkflowAssetApplyOperation<E>
   readonly delete: WorkflowAssetDeleteOperation<E>
   readonly remove: WorkflowAssetRemoveOperation<E>

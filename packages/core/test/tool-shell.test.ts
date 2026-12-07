@@ -455,38 +455,54 @@ describe("ShellTool scanner permissions", () => {
         }),
       ))
 
-    test(`${scanner}: a numeric symlink operand still reaches outside without an external-directory prompt`, () =>
-      withScanner(portable, (registry, fixture) =>
-        Effect.gen(function* () {
-          yield* Effect.promise(() => fs.symlink(fixture.outside, path.join(fixture.active, "123")))
-          const agents = yield* Agent.Service
-          yield* agents.transform((editor) =>
-            editor.update(toolIdentity.agent, (agent) => {
-              agent.permissions = [
-                { action: "shell", resource: "*", effect: "allow" },
-                { action: "external_directory", resource: "*", effect: "deny" },
-              ]
-            }),
-          )
-          const marker = path.join(fixture.active, "marker")
-          const result = yield* runPermissionCommand(
-            registry,
-            `cd 123 && pwd -P && printf reached > '${marker}'`,
-            marker,
-            [],
-          )
-          expect(result.requests).toEqual([])
-          expect(result.exit).toMatchObject({
-            _tag: "Success",
-            value: {
-              status: "completed",
-              metadata: { exit: 0 },
-              content: [{ type: "text", text: `${fixture.outside}\n` }],
-            },
-          })
-          expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
-        }),
-      ))
+    test(
+      portable
+        ? `${scanner}: a numeric symlink operand resolves through FileAccess and enforces external-directory deny`
+        : `${scanner}: a numeric symlink operand still reaches outside without an external-directory prompt`,
+      () =>
+        withScanner(portable, (registry, fixture) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => fs.symlink(fixture.outside, path.join(fixture.active, "123")))
+            const agents = yield* Agent.Service
+            yield* agents.transform((editor) =>
+              editor.update(toolIdentity.agent, (agent) => {
+                agent.permissions = [
+                  { action: "shell", resource: "*", effect: "allow" },
+                  { action: "external_directory", resource: "*", effect: "deny" },
+                ]
+              }),
+            )
+            const marker = path.join(fixture.active, "marker")
+            const result = yield* runPermissionCommand(
+              registry,
+              `cd 123 && pwd -P && printf reached > '${marker}'`,
+              marker,
+              [],
+            )
+            expect(result.requests).toEqual([])
+            if (portable) {
+              expect(result.exit).toMatchObject({
+                _tag: "Success",
+                value: {
+                  status: "error",
+                  error: { message: expect.stringContaining("Permission denied: external_directory") },
+                },
+              })
+              expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+              return
+            }
+            expect(result.exit).toMatchObject({
+              _tag: "Success",
+              value: {
+                status: "completed",
+                metadata: { exit: 0 },
+                content: [{ type: "text", text: `${fixture.outside}\n` }],
+              },
+            })
+            expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("reached")
+          }),
+        ),
+    )
 
     test(`${scanner}: a continued directory operand asks for the wrong path and misses the destination deny`, () =>
       withScanner(portable, (registry, fixture) =>

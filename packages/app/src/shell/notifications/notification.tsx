@@ -9,7 +9,6 @@ import { useSettings } from "@/settings/model"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { playSoundById } from "@/shell/notifications/sound"
-import type { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { ServerConnection } from "@/runtime/server/registry"
 import { ServerScope } from "@/runtime/server/scope"
 import { sessionIDHasOpenTab, useTabs } from "@/shell/tabs/tabs"
@@ -138,6 +137,7 @@ export type NotificationData = {
     readonly get: (sessionID: string) =>
       | {
           readonly id: string
+          readonly title?: string
           readonly parentID?: string
           readonly location: { readonly directory: string }
         }
@@ -146,11 +146,16 @@ export type NotificationData = {
   }
 }
 
+export type NotificationCoordinator = {
+  readonly sound?: (eventID: string, run: () => Promise<unknown> | void) => Promise<void>
+  readonly system: (eventID: string, run: () => Promise<unknown> | void) => Promise<void>
+}
+
 export function createServerNotificationState(input: {
   sdk: NotificationSDK
   data: NotificationData
   key: ServerConnection.Key
-  coordinator: Pick<ReturnType<typeof createNotificationCoordinator>, "sound" | "system">
+  coordinator: NotificationCoordinator
 }) {
   const platform = usePlatform()
   const settings = useSettings()
@@ -274,7 +279,7 @@ export function createServerNotificationState(input: {
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.agentEnabled()) {
-        void input.coordinator.sound(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.agent()))
+        void input.coordinator.sound?.(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.agent()))
       }
 
       append({
@@ -304,7 +309,7 @@ export function createServerNotificationState(input: {
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.errorsEnabled()) {
-        void input.coordinator.sound(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.errors()))
+        void input.coordinator.sound?.(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.errors()))
       }
 
       append({
@@ -346,7 +351,7 @@ export function createServerNotificationState(input: {
       const notificationKey = `${input.key}\0reminder\0${delivery.deliveryKey}`
 
       if (settings.sounds.agentEnabled()) {
-        void input.coordinator.sound(notificationKey, () => playSoundById(settings.sounds.agent()))
+        void input.coordinator.sound?.(notificationKey, () => playSoundById(settings.sounds.agent()))
       }
 
       append({

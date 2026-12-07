@@ -73,3 +73,47 @@ test("keeps code blocks, math, and large messages on the worker path", () => {
   expect(parseSmallMarkdown("$$x + y$$")).toBeUndefined()
   expect(parseSmallMarkdown("a".repeat(1025))).toBeUndefined()
 })
+
+test("sanitizes unsafe link schemes and escapes link title attributes", () => {
+  const parser = createMarkdownBase()
+  const unsafe = parser.parseInline('[click](javascript:alert(1) "a\\" onclick=\\"alert(1)")', { async: false })
+  expect(unsafe).toContain('href="#"')
+  expect(unsafe).not.toContain("javascript:")
+  expect(unsafe).toContain('title="a&quot; onclick=&quot;alert(1)"')
+})
+
+test.each([
+  "docs/guide.md#usage",
+  "src/app.ts#L42",
+  "app.tsx:42",
+  "app.tsx:42:3-48:5",
+  "./src/app.ts",
+  "../README.md",
+  "/tmp/demo.mp4",
+  "file:///tmp/demo.mp4",
+  "file:///C:/tmp/demo%20clip.mp4",
+  "C:/tmp/demo.mp4",
+  "C:%5Ctmp%5Cdemo.mp4",
+  "?view=files",
+  "#usage",
+])("preserves supported local link targets: %s", (href) => {
+  const parser = createMarkdownBase()
+  expect(parser.parseInline(`[open](${href})`, { async: false })).toContain(`href="${href}"`)
+})
+
+test.each(["javascript:alert(1)", "vbscript:msgbox(1)", "data:text/html,test"])(
+  "keeps executable link schemes filtered: %s",
+  (href) => {
+    const rendered = createMarkdownBase().parseInline(`[open](${href})`, { async: false })
+    expect(rendered).toContain('href="#"')
+    expect(rendered).toContain('data-blocked-link=""')
+    expect(rendered).not.toContain('target="_blank"')
+  },
+)
+
+test.each(["#usage", "?view=files"])("keeps in-page fragment and query links in the current tab: %s", (href) => {
+  const rendered = createMarkdownBase().parseInline(`[open](${href})`, { async: false })
+  expect(rendered).toContain(`href="${href}"`)
+  expect(rendered).not.toContain('target="_blank"')
+  expect(rendered).not.toContain("data-blocked-link")
+})

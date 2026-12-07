@@ -78,4 +78,4 @@ const layer = Layer.succeed(Socket.WebSocketConstructor, (url, input) => {
   return config.protocols ? new NodeWS.WebSocket(url, config.protocols, native) : new NodeWS.WebSocket(url, native)
 })
 
-export const WebSocketConstructor = { layer, proxy } as const
+export const WebSocketConstructor = { layer, proxy, bypassesProxy } as const

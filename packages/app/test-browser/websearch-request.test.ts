@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import type { FormCreated, FormReplyInput, OmnixaEvent } from "@omnixa/client/promise"
+import type { FormReplyInput, OmnixaEvent } from "@omnixa/client/promise"
 import { createEffect, createRoot } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createWebSearchRequest } from "@/session/requests/websearch"
 
-const consent: FormCreated["data"]["form"] = {
+type CreatedForm = Extract<OmnixaEvent, { type: "form.created" }>["data"]["form"]
+
+const consent: CreatedForm = {
   id: "frm_consent",
   sessionID: "ses_child",
   title: "Web Search",
@@ -17,7 +19,7 @@ const options = [
   { value: "parallel", label: "Parallel" },
 ]
 
-const provider: FormCreated["data"]["form"] = {
+const provider: CreatedForm = {
   ...consent,
   id: "frm_provider",
   fields: [{ key: "provider", type: "string", options, required: true, custom: false }],
@@ -40,7 +42,7 @@ function ready(condition: () => boolean) {
   })
 }
 
-function fixture(form: FormCreated["data"]["form"] | null = consent) {
+function fixture(form: CreatedForm | null = consent) {
   return createRoot((dispose) => {
     cleanups.push(dispose)
     const listeners = new Set<(event: OmnixaEvent) => void>()

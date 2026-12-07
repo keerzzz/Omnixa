@@ -452,20 +452,29 @@ function textBox(text: string, style?: MathStyle): Box {
   return result
 }
 
+const MAX_BOX_DIMENSION = 4_096
+const MAX_BOX_CELLS = 250_000
+
 function blank(width: number, height: number, baseline: number): Box {
+  const safeHeight = Math.min(Math.max(1, height), MAX_BOX_DIMENSION)
+  const safeWidth = Math.min(Math.max(0, width), Math.min(MAX_BOX_DIMENSION, Math.floor(MAX_BOX_CELLS / safeHeight)))
   return {
-    width: Math.max(0, width),
-    height: Math.max(1, height),
-    baseline: Math.max(0, baseline),
-    cells: Array.from({ length: Math.max(1, height) }, () => Array<MathCell | undefined>(Math.max(0, width))),
+    width: safeWidth,
+    height: safeHeight,
+    baseline: Math.min(Math.max(0, baseline), safeHeight),
+    cells: Array.from({ length: safeHeight }, () => Array<MathCell | undefined>(safeWidth)),
   }
 }
 
 function overlay(target: Box, source: Box, x: number, y: number): void {
   for (let sourceY = 0; sourceY < source.height; sourceY++) {
+    const targetY = y + sourceY
+    if (targetY < 0 || targetY >= target.height) continue
     for (let sourceX = 0; sourceX < source.width; sourceX++) {
+      const targetX = x + sourceX
+      if (targetX < 0 || targetX >= target.width) continue
       const cell = source.cells[sourceY]?.[sourceX]
-      if (cell) target.cells[y + sourceY][x + sourceX] = cell
+      if (cell) target.cells[targetY][targetX] = cell
     }
   }
 }

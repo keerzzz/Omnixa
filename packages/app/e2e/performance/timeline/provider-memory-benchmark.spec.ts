@@ -4,7 +4,7 @@ import { expectSessionTitle } from "../../utils/waits"
 import { fixture, installStressSessionTabs, installTimelineSettings, pageMessages } from "../../utils/session-fixture"
 import { sessionHref } from "../../utils/app"
 import { waitForStableTimeline } from "./session-tab-switch-probe"
-import type { ModelUpdated } from "@omnixa/client/promise"
+import type { OmnixaEvent } from "@omnixa/client/promise"
 
 benchmark("measures retained renderer memory with a large model catalog", async ({ page, report }) => {
   benchmark.setTimeout(120_000)
@@ -88,7 +88,7 @@ benchmark("measures retained renderer memory with a large model catalog", async 
       type: "model.updated",
       location: { directory: fixture.directory },
       data: {},
-    } satisfies ModelUpdated,
+    } satisfies Extract<OmnixaEvent, { type: "model.updated" }>,
   ])
   await expect(page.locator('[data-action="composer-model"]')).toContainText(selected.name)
   report(

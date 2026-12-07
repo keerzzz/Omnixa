@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { WebSocketTransport } from "@omnixa/ai/route"
 import { WebSocketConstructor } from "@omnixa/core/effect/websocket-constructor"
+import { allowsNotebookLoopback } from "@omnixa/core/session/notebook-model"
 import { Effect } from "effect"
 import { Headers } from "effect/http"
 import { Socket } from "effect/socket"
@@ -54,6 +55,19 @@ describe("WebSocket network policy", () => {
     expect(
       WebSocketConstructor.proxy("wss://provider.test/responses", { ...environment, NO_PROXY: "*" }),
     ).toBeUndefined()
+  })
+
+  test("gates local notebook loopback routes on NO_PROXY when HTTP or ALL_PROXY is set", () => {
+    const endpoint = new URL("http://127.0.0.1:11434/v1")
+    expect(allowsNotebookLoopback(endpoint, {})).toBe(true)
+    expect(allowsNotebookLoopback(endpoint, { HTTP_PROXY: "http://proxy.test" })).toBe(false)
+    expect(allowsNotebookLoopback(endpoint, { all_proxy: "socks5://proxy.test" })).toBe(false)
+    expect(allowsNotebookLoopback(endpoint, { HTTP_PROXY: "http://proxy.test", NO_PROXY: "localhost,127.0.0.1" })).toBe(
+      true,
+    )
+    expect(allowsNotebookLoopback(endpoint, { HTTP_PROXY: "http://proxy.test", no_proxy: "127.0.0.1:8080" })).toBe(
+      false,
+    )
   })
 
   test("rejects redirects without forwarding authorization", async () => {

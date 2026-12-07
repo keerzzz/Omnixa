@@ -20,6 +20,8 @@ describe("global", () => {
         XDG_CONFIG_HOME: directories[2],
         XDG_STATE_HOME: directories[3],
         TMPDIR: directories[4],
+        TEMP: directories[4],
+        TMP: directories[4],
       },
       stderr: "pipe",
     })
@@ -71,13 +73,15 @@ describe("global", () => {
         XDG_CONFIG_HOME: directories[2],
         XDG_STATE_HOME: directories[3],
         TMPDIR: directories[4],
+        TEMP: directories[4],
+        TMP: directories[4],
       },
       stdout: "pipe",
       stderr: "pipe",
     })
 
     expect(result.exitCode, result.stderr.toString()).toBe(0)
-    expect(result.stdout.toString()).toBe(fs.realpathSync(path.join(directories[4], "omnixa")))
+    expect(result.stdout.toString()).toBe(fs.realpathSync.native(path.join(directories[4], "omnixa")))
     const created = [
       path.join(directories[0], "omnixa"),
       path.join(directories[1], "omnixa", "bin"),

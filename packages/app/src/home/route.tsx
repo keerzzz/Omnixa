@@ -1,25 +1,31 @@
 import { ScrollView } from "@omnixa/ui/scroll-view"
 import { createMediaQuery } from "@solid-primitives/media"
+import { useLocation, useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, Suspense, lazy, type JSX } from "solid-js"
 import { Schema } from "effect"
 import { createStore } from "solid-js/store"
 import type { AssistantPresetPreset } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
+import type { Prompt } from "@/composer/state"
+import { ServerConnection } from "@/runtime/server/registry"
 import { ServerScope } from "@/runtime/server/scope"
 import type { ServerCtx } from "@/runtime/server/runtime"
 import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceView } from "@/runtime/extension/render"
+import { useTabs } from "@/shell/tabs/tabs"
+import type { AssetCreateActionState } from "./custom/asset-library"
+import type { AssetKind } from "./custom/draft"
 import type { KnowledgeShelf } from "./kb-workbench"
 import { AgentHub } from "./agent-hub"
 import { CustomComposition } from "./custom-composition"
-import { createHomeController } from "./model"
+import { createHomeController, type HomeController } from "./model"
 import { createHomeProjectsController } from "./projects/controller"
 import { HomeProjects } from "./projects/region"
-import { createHomeScrollController } from "./scroll"
-import { createHomeSessionSearchController } from "./sessions/search"
-import { createHomeSessionsController } from "./sessions/controller"
+import { createHomeScrollController, type HomeScrollController } from "./scroll"
+import { createHomeSessionSearchController, type HomeSessionSearchController } from "./sessions/search"
+import { createHomeSessionsController, type HomeSessionsController } from "./sessions/controller"
 import { HomeSessions } from "./sessions/region"
 import { HomeWorkSummary } from "./work-summary"
 import { Icon } from "@omnixa/ui/icon"
@@ -61,8 +67,11 @@ const WorkWorkbench = lazy(async () => {
   return { default: WorkWorkbench }
 })
 
+const ChatAssetLibrary = lazy(() => import("./custom/asset-library"))
+
 export function Home() {
   const mobile = createMediaQuery("(max-width: 767px)")
+  const location = useLocation()
   const home = createHomeController()
   const projects = createHomeProjectsController(home)
   const sessions = createHomeSessionsController(home)
@@ -71,6 +80,9 @@ export function Home() {
   const language = useLanguage()
   const workbench = useWorkspaceView("work")
   const [consumers, setConsumers] = createStore({ memory: false, hub: false })
+
+  const chatAssetsActive = () =>
+    home.mode.workspace() === "chat" && new URLSearchParams(location.search).get("view") === "assets"
 
   const personalLocal = () => {
     const owner = home.server.focusedContext()
@@ -98,8 +110,12 @@ export function Home() {
       </Show>
       <ScrollView
         class="min-h-0 flex-1 [container-type:size]"
-        thumbContainer={home.mode.current() === "assistant" ? undefined : scroll.viewport.thumbTrack()}
-        thumbHoverTarget={home.mode.current() === "assistant" ? undefined : scroll.viewport.hoverTarget()}
+        thumbContainer={
+          home.mode.current() === "assistant" || chatAssetsActive() ? undefined : scroll.viewport.thumbTrack()
+        }
+        thumbHoverTarget={
+          home.mode.current() === "assistant" || chatAssetsActive() ? undefined : scroll.viewport.hoverTarget()
+        }
         viewportRef={scroll.viewport.setViewport}
         onScroll={(event) => scroll.viewport.update(event.currentTarget.scrollTop)}
         onWheel={scroll.viewport.containOuterWheel}
@@ -169,61 +185,76 @@ export function Home() {
             <Show
               when={home.mode.current() === "assistant"}
               fallback={
-                <>
-                  <div class="flex flex-wrap gap-2 py-2">
-                    <Show when={home.mode.current() === undefined || home.mode.current() === "work"}>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="ghost"
-                        aria-expanded={consumers.hub}
-                        onClick={() => setConsumers("hub", !consumers.hub)}
-                      >
-                        {language.t("home.hub.title")}
-                      </Button>
-                    </Show>
-                    <Show when={home.mode.current() === undefined && personalLocal()}>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="ghost"
-                        aria-expanded={consumers.memory}
-                        onClick={() => setConsumers("memory", !consumers.memory)}
-                      >
-                        {language.t("home.memory.title")}
-                      </Button>
-                    </Show>
-                  </div>
-                  <Show when={home.server.focusedContext()} keyed>
-                    {(context) => (
-                      <>
-                        <Show
-                          when={consumers.hub && (home.mode.current() === undefined || home.mode.current() === "work")}
-                        >
-                          <AgentHub
-                            context={context}
-                            directory={
-                              home.selection.value().directory ??
-                              context.projects.last() ??
-                              context.projects.list()[0]?.worktree ??
-                              ""
-                            }
-                            active={consumers.hub}
-                            openSession={open}
-                          />
-                        </Show>
-                        <Show when={personalLocal() && consumers.memory && home.mode.current() === undefined}>
-                          <Suspense>
-                            <MemoryInspector context={context} active={consumers.memory} openSource={open} />
-                          </Suspense>
-                        </Show>
-                      </>
-                    )}
-                  </Show>
-                  <Show when={home.mode.workspace() !== "custom" || mobile()}>
-                    <HomeSessions sessions={sessions} search={search} scroll={scroll} />
-                  </Show>
-                </>
+                <Show
+                  when={home.mode.workspace() === "chat"}
+                  fallback={
+                    <>
+                      <Show when={home.mode.current() === undefined || home.mode.current() === "work"}>
+                        <div class="flex flex-wrap gap-2 py-2">
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            aria-expanded={consumers.hub}
+                            onClick={() => setConsumers("hub", !consumers.hub)}
+                          >
+                            {language.t("home.hub.title")}
+                          </Button>
+                          <Show when={home.mode.current() === undefined && personalLocal()}>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="ghost"
+                              aria-expanded={consumers.memory}
+                              onClick={() => setConsumers("memory", !consumers.memory)}
+                            >
+                              {language.t("home.memory.title")}
+                            </Button>
+                          </Show>
+                        </div>
+                      </Show>
+                      <Show when={home.server.focusedContext()} keyed>
+                        {(context) => (
+                          <>
+                            <Show
+                              when={
+                                consumers.hub && (home.mode.current() === undefined || home.mode.current() === "work")
+                              }
+                            >
+                              <AgentHub
+                                context={context}
+                                directory={
+                                  home.selection.value().directory ??
+                                  context.projects.last() ??
+                                  context.projects.list()[0]?.worktree ??
+                                  ""
+                                }
+                                active={consumers.hub}
+                                openSession={open}
+                              />
+                            </Show>
+                            <Show when={personalLocal() && consumers.memory && home.mode.current() === undefined}>
+                              <Suspense>
+                                <MemoryInspector context={context} active={consumers.memory} openSource={open} />
+                              </Suspense>
+                            </Show>
+                          </>
+                        )}
+                      </Show>
+                      <Show when={home.mode.workspace() !== "custom" || mobile()}>
+                        <HomeSessions sessions={sessions} search={search} scroll={scroll} />
+                      </Show>
+                    </>
+                  }
+                >
+                  <ChatHome
+                    home={home}
+                    sessions={sessions}
+                    search={search}
+                    scroll={scroll}
+                    assetsActive={chatAssetsActive()}
+                  />
+                </Show>
               }
             >
               <AssistantHome
@@ -251,6 +282,167 @@ export function Home() {
         </div>
       </ScrollView>
     </div>
+  )
+}
+
+const chatViewKeys = ["sessions", "assets"] as const
+
+function ChatHome(props: {
+  home: HomeController
+  sessions: HomeSessionsController
+  search: HomeSessionSearchController
+  scroll: HomeScrollController
+  assetsActive: boolean
+}) {
+  const language = useLanguage()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const tabs = useTabs()
+  const [assetCreate, setAssetCreate] = createStore<{
+    kind: AssetKind
+    canCreate: boolean
+    create: (() => void) | undefined
+  }>({
+    kind: "agent",
+    canCreate: false,
+    create: undefined,
+  })
+
+  const selectView = (view: (typeof chatViewKeys)[number]) => {
+    const params = new URLSearchParams(location.search)
+
+    if (view === "assets") params.set("view", "assets")
+    if (view === "sessions") params.delete("view")
+    const nextSearch = params.toString()
+    navigate(`${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`)
+  }
+
+  const owner = createMemo(
+    () => {
+      const connection = props.home.server.focused()
+      const server = connection ? ServerConnection.key(connection) : undefined
+      const context = props.home.server.focusedContext()
+      const directory = props.home.project.newSession()?.worktree
+
+      return {
+        connection,
+        server,
+        context,
+        client: context?.sdk.api,
+        directory: server && directory ? directory : undefined,
+      }
+    },
+    undefined,
+    {
+      equals: (previous, next) =>
+        previous?.server === next?.server &&
+        previous?.context === next?.context &&
+        previous?.client === next?.client &&
+        previous?.directory === next?.directory,
+    },
+  )
+
+  return (
+    <>
+      <div data-component="chat-home-header">
+        <div data-slot="chat-view" role="group" aria-label={language.t("home.chat.view")}>
+          <For each={chatViewKeys}>
+            {(view) => {
+              const active = () => (view === "assets" ? props.assetsActive : !props.assetsActive)
+
+              return (
+                <Button
+                  type="button"
+                  size="small"
+                  variant={active() ? "neutral" : "ghost"}
+                  aria-pressed={active()}
+                  onClick={() => selectView(view)}
+                >
+                  {language.t(`home.chat.view.${view}`)}
+                </Button>
+              )
+            }}
+          </For>
+        </div>
+        <Show
+          when={props.assetsActive}
+          fallback={
+            <Show when={props.sessions.session.canCreate()}>
+              <Button
+                data-action="home-new-session"
+                type="button"
+                variant="contrast"
+                icon="edit"
+                onClick={props.sessions.session.create}
+              >
+                {language.t("home.sessions.newInMode", { mode: language.t("newSession.mode.chat") })}
+              </Button>
+            </Show>
+          }
+        >
+          <Button
+            type="button"
+            variant="contrast"
+            icon="edit"
+            disabled={!assetCreate.canCreate}
+            onClick={() => assetCreate.create?.()}
+          >
+            {language.t(`home.chat.assets.new.${assetCreate.kind}`)}
+          </Button>
+        </Show>
+      </div>
+      <Show
+        when={props.assetsActive}
+        fallback={<HomeSessions sessions={props.sessions} search={props.search} scroll={props.scroll} hideCreate />}
+      >
+        <Show
+          when={owner().directory ? owner() : undefined}
+          keyed
+          fallback={
+            <p class="py-3 text-[13px] text-v2-text-text-muted">{language.t("home.chat.assets.noDirectory")}</p>
+          }
+        >
+          {(selected) => (
+            <div class="py-3">
+              <Suspense
+                fallback={
+                  <p role="status" class="py-3 text-[12px] text-v2-text-text-muted">
+                    {language.t("common.loading")}
+                  </p>
+                }
+              >
+                <ChatAssetLibrary
+                  owner={selected}
+                  active={() => props.assetsActive}
+                  current={() => owner() === selected}
+                  storageReady={() => true}
+                  openChatDraft={(prompt: string | Prompt) => {
+                    if (!selected.server || !selected.directory) return
+                    void tabs.newDraft(
+                      {
+                        server: selected.server,
+                        directory: selected.directory,
+                        location: { directory: selected.directory },
+                        mode: "chat",
+                      },
+                      prompt,
+                    )
+                  }}
+                  openCustomCompose={() => {
+                    if (!selected.server || !selected.directory) return
+                    props.home.selection.set({ server: selected.server, directory: selected.directory })
+                    navigate("/mode/custom?tab=compose")
+                  }}
+                  onCreateStateChange={(next: AssetCreateActionState) =>
+                    setAssetCreate({ kind: next.kind, canCreate: next.canCreate, create: next.create })
+                  }
+                />
+              </Suspense>
+            </div>
+          )}
+        </Show>
+      </Show>
+    </>
   )
 }
 

@@ -16,9 +16,47 @@ import type { BtwChat } from "./index"
 
 type FirstQuestionState = SessionGetConsultationOutput["admission"] | { state: "missing" | "unsubmitted" | "unknown" }
 
+export function resolveMobileBtwTab(input: {
+  readonly placement: string
+  readonly id: string
+  readonly browsing: boolean
+  readonly open: readonly string[]
+  readonly state: (id: string) => string
+}) {
+  if (input.placement !== "mobile" || input.id !== "main") return input.id
+
+  if (input.browsing) return "main"
+  const opened = input.open.filter((id) => id !== "main")
+
+  const selected = opened.find((id) => {
+    const current = input.state(id)
+
+    return current === "active" || current === "visible"
+  })
+
+  return selected ?? opened[0] ?? "main"
+}
+
+export function classifyLegacyFirstState(input: {
+  readonly attempted?: boolean
+  readonly inboxCount: number
+  readonly listMessages: () => Promise<number | undefined>
+}): Promise<{ readonly state: "unsubmitted" | "unknown" } | undefined> {
+  if (!input.attempted) return Promise.resolve({ state: "unsubmitted" })
+
+  if (input.inboxCount > 0) return Promise.resolve({ state: "unknown" })
+
+  return input.listMessages().then((count) => {
+    if (count === undefined) return undefined
+
+    return { state: count === 0 ? "unsubmitted" : "unknown" }
+  })
+}
+
 /** Source-owned view bindings. Conversation execution and drafts belong to the target Session. */
 export function createBtw(ctx: SetupContext<typeof Btw>) {
   const [requests, setRequests] = createStore<{ pending: string[] }>({ pending: [] })
+  const [browsing, setBrowsing] = createStore<Record<string, boolean>>({})
   const saved = (session: MountedSession) => ctx.stores.chats(session)
   const entry = (session: MountedSession, id: string) => saved(session).value?.chats.find((chat) => chat.id === id)
   const key = (session: MountedSession, id: string) => session.key + "\n" + id
@@ -108,8 +146,13 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
   }
 
   const open = (session: MountedSession, id: string) => {
+    setBrowsing(session.key, false)
     markRead(session, id)
     ctx.layout.open(ctx.id + ":" + id, session, { tab: ctx.layout.narrow() ? "open" : "select" })
+  }
+
+  const showList = (session: MountedSession) => {
+    setBrowsing(session.key, true)
   }
 
   const legacyMaterial = (session: MountedSession, id: string) => {
@@ -395,7 +438,7 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
   ): Promise<FirstQuestionState | undefined> => {
     const chat = entry(session, id)
 
-    if (!chat?.intent || !chat.request) return
+    if (!chat?.intent || !chat.request) return undefined
     const intent = { ...chat.intent }
     const server = ctx.servers.get(intent.serverID)
 
@@ -408,7 +451,7 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
       if (chat.request.kind === "consultation") {
         const result = await client.session.getConsultation({ sessionID: intent.targetID }, { signal })
 
-        if (signal.aborted || !live(server, client, data, attempt)) return
+        if (signal.aborted || !live(server, client, data, attempt)) return undefined
 
         if (result.admission.state !== "reserved" && !chat.admitted)
           saved(session).update((store) => {
@@ -422,7 +465,7 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
 
       const info = await client.session.get({ sessionID: intent.targetID }, { signal })
 
-      if (signal.aborted || !live(server, client, data, attempt)) return
+      if (signal.aborted || !live(server, client, data, attempt)) return undefined
       data.session.remember(info)
 
       const [inputs, message] = await Promise.all([
@@ -431,12 +474,12 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
           .get({ sessionID: intent.targetID, messageID: intent.firstID }, { signal })
           // oxlint-disable-next-line anti-slop/no-unknown-parameters -- SAFETY: only the declared Error name is consumed; all other rejections are rethrown.
           .catch((error: unknown) => {
-            if (error instanceof Error && error.name === "MessageNotFoundError") return
+            if (error instanceof Error && error.name === "MessageNotFoundError") return undefined
             throw error
           }),
       ])
 
-      if (signal.aborted || !live(server, client, data, attempt)) return
+      if (signal.aborted || !live(server, client, data, attempt)) return undefined
       const input = inputs.find((item) => item.id === intent.firstID && item.type === "user")
 
       if ((input?.type === "user" || message?.type === "user") && !chat.admitted)
@@ -450,9 +493,19 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
 
       if (message?.type === "user") return { state: "promoted", input: message }
 
-      return { state: chat.attempted ? "unknown" : "unsubmitted" }
+      return await classifyLegacyFirstState({
+        attempted: chat.attempted,
+        inboxCount: inputs.length,
+        listMessages: async () => {
+          const listed = await client.message.list({ sessionID: intent.targetID, limit: 1 }, { signal })
+
+          if (signal.aborted || !live(server, client, data, attempt)) return undefined
+
+          return listed.data.length
+        },
+      })
     } catch (error) {
-      if (signal.aborted || !live(server, client, data, attempt)) return
+      if (signal.aborted || !live(server, client, data, attempt)) return undefined
 
       if (error instanceof Error && error.name === "SessionNotFoundError") return { state: "missing" }
       throw error
@@ -506,6 +559,8 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
     target,
     markRead,
     open,
+    showList,
+    browsing: (session: MountedSession) => browsing[session.key] ?? false,
     draft,
     submit,
     first,

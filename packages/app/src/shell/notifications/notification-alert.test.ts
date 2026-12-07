@@ -127,8 +127,12 @@ test("schedule.delivered fires system alert on canonical local server even when 
         },
       },
       coordinator: {
-        sound: async (_id: string, fn: () => Promise<void>) => fn(),
-        system: async (_id: string, fn: () => Promise<void>) => fn(),
+        sound: async (_id, fn) => {
+          await fn()
+        },
+        system: async (_id, fn) => {
+          await fn()
+        },
       },
     })
 

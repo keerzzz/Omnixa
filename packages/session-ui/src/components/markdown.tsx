@@ -1,5 +1,7 @@
 import { useI18n } from "@omnixa/ui/context/i18n"
+import { fileIconHref } from "@omnixa/ui/file-icon"
 import { checksum } from "@omnixa/util/encode"
+import { parsePathLineSuffix } from "@omnixa/util/path"
 import {
   type ComponentProps,
   createEffect,
@@ -330,12 +332,40 @@ const publicFaviconHost = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,6
 
 const privateFaviconSuffix = /\.(?:alt|example|internal|invalid|local|localhost|onion|test|ts\.net)$/
 
+const svgNamespace = "http://www.w3.org/2000/svg"
+
+function createFileLinkIcon(rawPath: string) {
+  const withoutQuery = rawPath.split(/[?#]/, 1)[0] ?? ""
+  const directory = /[\\/]$/.test(withoutQuery) || withoutQuery === "." || withoutQuery === ".."
+  const clean = directory ? withoutQuery : parsePathLineSuffix(withoutQuery).path
+  const svg = document.createElementNS(svgNamespace, "svg")
+  svg.setAttribute("data-component", "file-icon")
+  svg.setAttribute("class", "markdown-file-link-icon")
+  svg.setAttribute("aria-hidden", "true")
+  const use = document.createElementNS(svgNamespace, "use")
+  use.setAttribute("href", fileIconHref(clean, directory ? "directory" : "file"))
+  svg.appendChild(use)
+
+  return svg
+}
+
+function markLocalFileIcons(root: HTMLDivElement) {
+  root.querySelectorAll<HTMLAnchorElement>("a[data-local-link]").forEach((link) => {
+    if (!link.textContent?.trim() || link.querySelector("img, .markdown-file-link-icon")) return
+    const path = link.dataset.localLink
+
+    if (!path) return
+    link.insertBefore(createFileLinkIcon(path), link.firstChild)
+  })
+}
+
 function markExternalLinkFavicons(root: HTMLDivElement) {
   root.querySelectorAll<HTMLAnchorElement>("a.external-link[href]").forEach((link) => {
     if (!link.textContent?.trim() || link.querySelector("img")) return
+    const rawHref = link.getAttribute("href") ?? ""
 
-    if (!URL.canParse(link.href)) return
-    const url = new URL(link.href)
+    if (!/^https?:\/\//i.test(rawHref) || !URL.canParse(rawHref)) return
+    const url = new URL(rawHref)
 
     if (url.protocol !== "http:" && url.protocol !== "https:") return
 
@@ -392,35 +422,47 @@ function markInlineCode(
 
   for (const code of source.querySelectorAll<HTMLElement>(":not(pre) > code")) {
     delete code.dataset.inlineCodeKind
+    delete code.dataset.localPath
+    code.querySelector(".markdown-file-link-icon")?.remove()
     const text = (code.textContent ?? "").trim()
     const kind = inlineCodeKind(text)
 
     if (kind === "url") code.dataset.inlineCodeKind = kind
 
-    // Code inside a link already goes where the link does.
-    if (kind !== "path" || live || !localFileExists || code.closest("a") || checked.has(text)) continue
+    // Code inside a link or session button already goes where its container does.
+    if (kind !== "path" || live || !localFileExists || code.closest("a, button") || checked.has(text)) continue
 
     checked.add(text)
     void Promise.resolve(localFileExists(text))
       .then((exists) => {
         if (!exists) return
         target.querySelectorAll<HTMLElement>(":not(pre) > code").forEach((node) => {
-          if (!node.closest("a") && (node.textContent ?? "").trim() === text) node.dataset.inlineCodeKind = "path"
+          if (node.closest("a, button")) return
+          const raw = node.dataset.localPath ?? (node.textContent ?? "").trim()
+
+          if (raw !== text) return
+          node.dataset.inlineCodeKind = "path"
+          node.dataset.localPath = text
+
+          if (!node.querySelector(".markdown-file-link-icon"))
+            node.insertBefore(createFileLinkIcon(text), node.firstChild)
         })
       })
       .catch(() => undefined)
   }
 }
 
-function localLinkTarget(target: EventTarget | null) {
-  if (!(target instanceof Element)) return
+function localLinkTarget(target: EventTarget | null): string | undefined {
+  if (!(target instanceof Element)) return undefined
   const link = target.closest("a[data-local-link]")
 
   if (link instanceof HTMLElement) return link.dataset.localLink
   // Bare inline paths such as `src/app.ts` open like links when the host can resolve them.
   const code = target.closest(':not(pre) > code[data-inline-code-kind="path"]')
 
-  if (code instanceof HTMLElement && !code.closest("a")) return code.textContent?.trim() || undefined
+  if (code instanceof HTMLElement && !code.closest("a, button"))
+    return code.dataset.localPath || code.textContent?.trim() || undefined
+  return undefined
 }
 
 function setupLocalLinks(root: HTMLDivElement, open: () => OpenMarkdownLocalFile | undefined) {
@@ -921,6 +963,7 @@ function updateBlock(
   markCodeLinks(source)
 
   if (sessionLinks) markSessionLinks(source)
+  markLocalFileIcons(source)
   markExternalLinkFavicons(source)
 
   if (rendered) {

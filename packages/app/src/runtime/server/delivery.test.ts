@@ -4,11 +4,16 @@ import { createRoot, createSignal } from "solid-js"
 import { createServerDeliveryState, type DeliverySDK } from "./delivery"
 import { ServerScope } from "./scope"
 
-const makeDelivery = (overrides: Partial<ScheduleDelivery> = {}): ScheduleDelivery => ({
+const makeDelivery = (
+  overrides: Partial<Omit<ScheduleDelivery, "deliveredAt" | "createdAt">> & {
+    deliveredAt?: number
+    createdAt?: number
+  } = {},
+) => ({
   deliveryKey: overrides.deliveryKey ?? "del_1",
   scheduleID: overrides.scheduleID ?? "sch_1",
   sessionID: overrides.sessionID ?? "ses_1",
-  kind: "reminder",
+  kind: "reminder" as const,
   content: overrides.content ?? "Check sprint notes",
   deliveredAt: overrides.deliveredAt ?? 1_700_000_000_500,
   caughtUp: overrides.caughtUp ?? false,
@@ -44,13 +49,12 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
             inboxCalls.push(sessionID)
             return inboxDeferred.promise
           },
-          recent: async ({ limit }) => {
-            recentCalls.push(limit ?? 20)
+          recent: async (input) => {
+            recentCalls.push(input?.limit ?? 20)
             return [makeDelivery({ deliveryKey: "del_recent", sessionID: "ses_2", deliveredAt: 100 })]
           },
           read: async ({ deliveryKey }) => {
             readCalls.push(deliveryKey)
-            return makeDelivery({ deliveryKey, isRead: true })
           },
         },
       },

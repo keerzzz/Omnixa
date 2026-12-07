@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import fs from "node:fs/promises"
 import { Session } from "@omnixa/schema/session"
 import { Context, Effect, Layer, Schema } from "effect"
 import { it } from "../../core/test/lib/effect"
@@ -106,5 +107,19 @@ it.live("updates metadata and switches a captured Meta model through actual HTTP
       ),
     ).toMatchObject({ kind: "meta_owner_invalid", field: "controller" })
     expect(yield* read()).toEqual(before)
+
+    const ephemeralDir = path.join(directory, "deleted-worktree")
+    yield* Effect.promise(() => fs.mkdir(ephemeralDir, { recursive: true }))
+    const orphan = Schema.decodeUnknownSync(SessionResponse)(
+      yield* request("/api/session", "POST", {
+        location: Location.Ref.make({ directory: AbsolutePath.make(ephemeralDir) }),
+        model,
+      }),
+    )
+    yield* Effect.promise(() => fs.rm(ephemeralDir, { recursive: true, force: true }))
+    expect(yield* request(`/api/session/${orphan.data.id}/interrupt`, "POST", undefined, 200)).toEqual({
+      interrupted: false,
+    })
+    yield* request(`/api/session/${Session.ID.make("ses_missing_interrupt")}/interrupt`, "POST", undefined, 404)
   }).pipe(Effect.scoped),
 )

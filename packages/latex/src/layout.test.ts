@@ -84,4 +84,16 @@ describe("structured math layout", () => {
     )
     expect(layout.baseline).toBe(position === "over" ? 2 : 0)
   })
+
+  test("caps oversized matrix cell grids without exhausting memory", () => {
+    const row = Array.from({ length: 600 }, () => text("x"))
+    const rows = Array.from({ length: 600 }, () => row)
+    const layout = layoutMath({
+      type: "matrix",
+      environment: "pmatrix",
+      rows,
+    })
+    expect(layout.width * layout.height).toBeLessThanOrEqual(250_000)
+    expect(layout.height).toBeLessThanOrEqual(4_096)
+  })
 })

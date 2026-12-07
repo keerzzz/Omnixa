@@ -1,5 +1,6 @@
 import { Auth } from "@omnixa/ai"
 import { Effect } from "effect"
+import { WebSocketConstructor } from "../effect/websocket-constructor"
 import { Location } from "../location"
 import { Model } from "../model"
 import { ModelResolver } from "../model-resolver"
@@ -36,9 +37,7 @@ export const notebookModel = Effect.gen(function* () {
   if (typeof configured !== "string" || !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?\/v1\/?$/.test(configured))
     return undefined
   const endpoint = URL.parse(configured)
-  if (!endpoint) return undefined
-  // Bun fetch can use the environment proxy even for numeric loopback and even with proxy:"".
-  if (["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].some((key) => process.env[key])) return undefined
+  if (!endpoint || !allowsNotebookLoopback(endpoint)) return undefined
   const runtime = yield* resolver.resolve(ref).pipe(Effect.orElseSucceed(() => undefined))
   if (!runtime || runtime.connection || runtime.transport === "websocket") return undefined
   const route = runtime.model.route
@@ -57,3 +56,13 @@ export const notebookModel = Effect.gen(function* () {
   }
   return { runtime, target }
 })
+
+// Bun fetch can use the environment proxy even for numeric loopback unless NO_PROXY covers it.
+export function allowsNotebookLoopback(
+  endpoint: URL,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+) {
+  const proxyConfigured = ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].some((key) => environment[key])
+  if (!proxyConfigured) return true
+  return WebSocketConstructor.bypassesProxy(endpoint, environment.NO_PROXY ?? environment.no_proxy)
+}

@@ -36,7 +36,7 @@ export type {
 export type PromptScope = { draftID: string } | { dir: string; id?: string }
 
 type InitialPrompt = {
-  prompt?: string
+  prompt?: string | Prompt
   model?: PromptModel
 }
 
@@ -71,12 +71,26 @@ function composerTarget(serverScope: ServerScope, scope: PromptScope) {
 }
 
 function initialComposerStore(initial?: InitialPrompt): ComposerStore {
-  const text = initial?.prompt
+  const value = initial?.prompt
+  const prompt =
+    value === undefined
+      ? clonePrompt(DEFAULT_PROMPT)
+      : typeof value === "string"
+        ? [{ type: "text" as const, content: value, start: 0, end: value.length }]
+        : clonePrompt(value)
+  const cursor =
+    value === undefined
+      ? undefined
+      : typeof value === "string"
+        ? value.length
+        : prompt.reduce(
+            (max, part) => ("end" in part && typeof part.end === "number" ? Math.max(max, part.end) : max),
+            0,
+          )
 
   return {
-    prompt:
-      text === undefined ? clonePrompt(DEFAULT_PROMPT) : [{ type: "text", content: text, start: 0, end: text.length }],
-    cursor: text === undefined ? undefined : text.length,
+    prompt,
+    cursor,
     model: initial?.model ? { ...initial.model } : undefined,
     context: {
       items: [],
