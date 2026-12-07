@@ -1,5 +1,6 @@
 export default {
   action: "存入記憶",
+  tabTitle: "存入記憶",
   title: "記入助理長期記憶",
   description: "提交記憶候選項，審核通過後將在後續工作階段生效。",
   candidate: "候選記憶內容",

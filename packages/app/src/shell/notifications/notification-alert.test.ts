@@ -101,3 +101,65 @@ test.each([
   expect(alerts).toEqual([title])
   dispose.dispose()
 })
+
+test("schedule.delivered fires system alert on canonical local server even when session tab is closed", async () => {
+  alerts.length = 0
+  tabs.store = [{ type: "session", server, sessionId: "another-session" }]
+  let listener: Parameters<Parameters<typeof createServerNotificationState>[0]["sdk"]["event"]["listen"]>[0] | undefined
+
+  const dispose = createRoot((dispose) => {
+    const state = createServerNotificationState({
+      key: server,
+      sdk: {
+        scope: ServerScope.local,
+        event: {
+          listen: (fn) => {
+            listener = fn
+
+            return () => {}
+          },
+        },
+      },
+      data: {
+        session: {
+          get: () => session,
+          sync: async () => undefined,
+        },
+      },
+      coordinator: {
+        sound: async (_id, fn) => {
+          await fn()
+        },
+        system: async (_id, fn) => {
+          await fn()
+        },
+      },
+    })
+
+    return { dispose, state }
+  })
+
+  listener?.({
+    type: "schedule.delivered",
+    id: "evt_rem_1",
+    created: 1_700_000_000_500,
+    data: {
+      sessionID: session.id,
+      delivery: {
+        deliveryKey: "sch_1:1700000000000",
+        scheduleID: "sch_1",
+        sessionID: session.id,
+        kind: "reminder",
+        deliveredAt: 1_700_000_000_500,
+        caughtUp: false,
+        content: "Review weekly roadmap",
+        isRead: false,
+        createdAt: 1_700_000_000_500,
+      },
+    },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(dispose.state.session.all(session.id)).toHaveLength(1)
+  expect(alerts).toEqual(["notification.reminder.due.title"])
+  dispose.dispose()
+})

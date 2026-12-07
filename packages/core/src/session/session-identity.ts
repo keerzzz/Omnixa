@@ -17,6 +17,8 @@ import { PromptAsset } from "../prompt-asset"
 import { Session } from "../session"
 import { WorkArtifact } from "./artifact"
 import { SessionComposition } from "./composition"
+import { KBService } from "./kb-service"
+import { PersonalMemory } from "./personal-memory"
 import { ScheduleService } from "./schedule-service"
 import { SessionStore } from "./store"
 import { SkillAsset } from "../skill-asset"
@@ -97,6 +99,8 @@ export const layer = Layer.effect(
     const artifacts = yield* Effect.serviceOption(WorkArtifact.Service)
     const schedules = yield* Effect.serviceOption(ScheduleService.Service)
     const deliveries = yield* Effect.serviceOption(ScheduleService.DeliveryService)
+    const memories = yield* Effect.serviceOption(PersonalMemory.Service)
+    const knowledgeBase = yield* Effect.serviceOption(KBService.Service)
 
     const capability = (
       health: SessionIdentity.CapabilityHealth,
@@ -222,15 +226,23 @@ export const layer = Layer.effect(
             : capability("degraded", [
                 { code: SessionIdentity.ReasonCodes.assistantRemindersUnavailable, severity: "warning" },
               ])
-        const memory = capability("degraded", [
-          { code: SessionIdentity.ReasonCodes.assistantMemoryM2Pending, severity: "info" },
-        ])
-        const knowledge = capability("degraded", [
-          { code: SessionIdentity.ReasonCodes.assistantKbM2Pending, severity: "info" },
-        ])
-        const reasons = [reminders, memory, knowledge].flatMap((item) => item.reasons)
+        const memory = Option.isSome(memories)
+          ? yield* memories.value.listInjectable().pipe(Effect.as(capability("ready", [])))
+          : capability("degraded", [
+              { code: SessionIdentity.ReasonCodes.assistantMemoryUnavailable, severity: "warning" },
+            ])
+        const knowledge = Option.isSome(knowledgeBase)
+          ? yield* knowledgeBase.value.countDangling({ scope: "global" }).pipe(Effect.as(capability("ready", [])))
+          : capability("degraded", [{ code: SessionIdentity.ReasonCodes.assistantKbUnavailable, severity: "warning" }])
+        const contributors = [reminders, memory, knowledge]
+        const reasons = contributors.flatMap((item) => item.reasons)
+        const health = contributors.some((item) => item.health === "blocked")
+          ? "blocked"
+          : contributors.some((item) => item.health !== "ready")
+            ? "degraded"
+            : "ready"
         return {
-          capability: capability(reminders.health === "blocked" ? "blocked" : "degraded", reasons),
+          capability: capability(health, reasons),
           detail: {
             status: "ready" as const,
             detail: {
@@ -343,5 +355,7 @@ export const node = makeLocationNode({
     PluginAsset.node,
     WorkflowRun.node,
     WorkArtifact.node,
+    PersonalMemory.node,
+    KBService.node,
   ],
 })

@@ -91,6 +91,14 @@ export type CompositionMcpRef = { kind: "mcp"; relativePath: string; revision: s
 
 export type WorkflowAssetRevision = string
 
+export type AssistantContractVersion = 1
+
+export type AssistantPresetRevision = string
+
+export type AssistantPresetRecommendedAgent = "meta" | "build" | "plan"
+
+export type CompositionDigest = string
+
 export type WorkReviewState = "open" | "fix_requested" | "responded" | "resolved"
 
 export type SessionWorkDeliveryState = "none" | "review_pending" | "applied"
@@ -155,8 +163,6 @@ export type SessionStatsToolUsage = {
 }
 
 export type SessionStatsActivity = { date: string; steps: number }
-
-export type CompositionDigest = string
 
 export type CompositionBuiltinRoot = { source: "builtin"; id: "build" | "plan" | "meta"; revision?: string }
 
@@ -886,6 +892,12 @@ export type WorkPresetOrigin = "builtin" | "global" | "project" | "location"
 
 export type WorkPresetErrorTag = "parse_error" | "bad_frontmatter" | "bad_body" | "id_conflict"
 
+export type AssistantPresetWorkspaceWriteMode = "ask" | "deny"
+
+export type AssistantPresetOrigin = "builtin" | "global" | "project" | "location"
+
+export type AssistantPresetErrorTag = "parse_error" | "bad_frontmatter" | "bad_body" | "id_conflict"
+
 export type SyncReplayResponse = { sessionID: string }
 
 export type QuestionID = string
@@ -1549,6 +1561,33 @@ export type WorkflowAssetAdoptedWorkflow = {
   steps: Array<{ id: string; name: string; agent: string }>
 }
 
+export type AssistantContractSummary = {
+  contractVersion: AssistantContractVersion
+  source: "default" | "preset" | "ad-hoc"
+  presetID?: string
+  presetTitle?: string
+  presetRevision?: AssistantPresetRevision
+  recommendedAgent?: AssistantPresetRecommendedAgent
+  snapshotDigest: CompositionDigest
+}
+
+export type CompositionSnapshotToolInfo = {
+  fingerprints: Array<{ placement: string; name: string; digest: CompositionDigest; installationVersion: string }>
+  catalogDigest: CompositionDigest
+  catalog: Array<string>
+  capture?: Array<JsonValue>
+}
+
+export type CompositionSnapshotReference = {
+  sessionID: SessionID
+  digest: CompositionDigest
+  profilePath?: string
+  title?: string
+  createdAt: number
+}
+
+export type SessionIdentitySnapshotRef = { digest: CompositionDigest }
+
 export type WorkReviewReview = {
   contractVersion: WorkContractVersion
   state: WorkReviewState
@@ -1662,23 +1701,6 @@ export type SessionStatsTools =
   | { mode: "none" }
   | { mode: "summary"; totals: SessionStatsToolTotals }
   | { mode: "detail"; totals: SessionStatsToolTotals; usage: Array<SessionStatsToolUsage> }
-
-export type CompositionSnapshotToolInfo = {
-  fingerprints: Array<{ placement: string; name: string; digest: CompositionDigest; installationVersion: string }>
-  catalogDigest: CompositionDigest
-  catalog: Array<string>
-  capture?: Array<JsonValue>
-}
-
-export type CompositionSnapshotReference = {
-  sessionID: SessionID
-  digest: CompositionDigest
-  profilePath?: string
-  title?: string
-  createdAt: number
-}
-
-export type SessionIdentitySnapshotRef = { digest: CompositionDigest }
 
 export type CompositionWorkflowInfo = {
   name: string
@@ -2652,6 +2674,22 @@ export type WorkPresetInvalidEntry = {
   message: string
 }
 
+export type AssistantPresetCapabilities = {
+  kb?: boolean
+  memory?: boolean
+  reminders?: boolean
+  websearch?: boolean
+  workspaceWrite?: AssistantPresetWorkspaceWriteMode
+}
+
+export type AssistantPresetInvalidEntry = {
+  scope: AssetPlacementScope
+  relativePath: string
+  id?: string
+  errorTag: AssistantPresetErrorTag
+  message: string
+}
+
 export type DelegationTurnInfo = {
   id: DelegationTurnID
   delegationID: DelegationID
@@ -3597,6 +3635,15 @@ export type V2EventScheduleDelivered = {
       createdAt: number
     }
   }
+}
+
+export type V2EventScheduleDeliveryRead = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "schedule.delivery.read"
+  location?: LocationPublicRef
+  data: { deliveryKey: string; sessionID: SessionID; isRead: true }
 }
 
 export type V2EventScheduleOccurrenceChanged = {
@@ -4635,10 +4682,21 @@ export type WorkPresetPreset = {
   content?: string
 }
 
+export type AssistantPresetLinkedAssetRef =
+  | { kind: "prompt"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+  | { kind: "skill"; relativePath: string; revision: string; target?: AssetPlacementTarget }
+  | { kind: "mcp"; relativePath: string; revision: string; target?: never }
+
 export type SessionIdentityWorkArtifact =
   | SessionIdentityWorkArtifactReady
   | SessionIdentityWorkArtifactMissing
   | SessionIdentityWorkArtifactUnsupported
+
+export type CustomCompositionReferencesResponse = {
+  profiles: Array<CustomProfileSummary>
+  snapshots: Array<CompositionSnapshotReference>
+  snapshotsComplete: boolean
+}
 
 export type WorkArtifactStatusResult = {
   artifact?: WorkArtifactArtifactRecord
@@ -4722,12 +4780,6 @@ export type V2EventSessionRevertStaged = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
   data: { sessionID: SessionID; revert: SessionRevert }
-}
-
-export type CustomCompositionReferencesResponse = {
-  profiles: Array<CustomProfileSummary>
-  snapshots: Array<CompositionSnapshotReference>
-  snapshotsComplete: boolean
 }
 
 export type SessionConsultationReference = {
@@ -6173,6 +6225,23 @@ export type CompositionSnapshotBindingData = {
 }
 
 export type WorkPresetListResult = { presets: Array<WorkPresetPreset>; invalid: Array<WorkPresetInvalidEntry> }
+
+export type AssistantPresetPreset = {
+  id: string
+  revision: AssistantPresetRevision
+  title: string
+  description: string
+  icon?: string
+  guidance: string
+  recommendedAgent?: AssistantPresetRecommendedAgent
+  capabilities?: AssistantPresetCapabilities
+  linkedAssets?: Array<AssistantPresetLinkedAssetRef>
+  origin?: AssistantPresetOrigin
+  relativePath?: string
+  pinned?: boolean
+  enabled?: boolean
+  content?: string
+}
 
 export type ModelGroupBehaviorSnapshot = {
   groupID: ModelGroupID
@@ -7795,6 +7864,11 @@ export type CompositionSnapshotV1 = {
   data: CompositionSnapshotDataV1
 }
 
+export type AssistantPresetListResult = {
+  presets: Array<AssistantPresetPreset>
+  invalid: Array<AssistantPresetInvalidEntry>
+}
+
 export type SessionExecutorBinding = {
   agent: AgentID
   model: ModelSelection
@@ -8818,6 +8892,7 @@ export type SessionCreated = {
     mode?: ProductMode
     presetCategoryId?: WorkPresetCategory
     workContract?: WorkContractSnapshot1
+    assistantContract?: AssistantContractSummary
     slug: string
     title?: string
     agent?: AgentID
@@ -8865,6 +8940,7 @@ export type SessionForked = {
     instructionEntries?: InstructionEntrySnapshot
     presetCategoryId?: WorkPresetCategory
     workContract?: WorkContractSnapshot1
+    assistantContract?: AssistantContractSummary
   }
 }
 
@@ -8884,6 +8960,7 @@ export type V2EventSessionCreated = {
     mode?: ProductMode
     presetCategoryId?: WorkPresetCategory
     workContract?: WorkContractSnapshot1
+    assistantContract?: AssistantContractSummary
     slug: string
     title?: string
     agent?: AgentID
@@ -8931,6 +9008,7 @@ export type V2EventSessionForked = {
     instructionEntries?: InstructionEntrySnapshot
     presetCategoryId?: WorkPresetCategory
     workContract?: WorkContractSnapshot1
+    assistantContract?: AssistantContractSummary
   }
 }
 
@@ -9094,6 +9172,7 @@ export type SessionInfo = {
   permissionTier?: PermissionTier
   presetCategoryId?: WorkPresetCategory
   workContract?: WorkContractSnapshot
+  assistantContract?: AssistantContractSummary
   workReview?: WorkReviewReview
   workSummary?: SessionWorkSummary
   agent?: AgentID
@@ -9124,6 +9203,7 @@ export type SessionInfo1 = {
   permissionTier?: PermissionTier
   presetCategoryId?: WorkPresetCategory
   workContract?: WorkContractSnapshot
+  assistantContract?: AssistantContractSummary
   workReview?: WorkReviewReview
   workSummary?: SessionWorkSummary
   agent?: AgentID
@@ -9276,6 +9356,7 @@ export type V2Event =
   | V2EventSessionGoalUpdated
   | V2EventScheduleUpdated
   | V2EventScheduleDelivered
+  | V2EventScheduleDeliveryRead
   | V2EventScheduleRuleUpdated
   | V2EventScheduleOccurrenceUpdated
   | V2EventScheduleRuleCreated
@@ -10579,6 +10660,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -10954,6 +11102,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -11357,6 +11572,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -11732,6 +12014,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -12135,6 +12484,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -12510,6 +12926,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -12913,6 +13396,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -13288,6 +13838,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -13691,6 +14308,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -14066,6 +14750,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -14469,6 +15220,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -14844,6 +15662,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -15247,6 +16132,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -15622,6 +16574,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -16025,6 +17044,73 @@ export type SessionCreateInput = {
             }
         )
       | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
     readonly linkedAssets?: ReadonlyArray<
       | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
       | {
@@ -16049,6 +17135,462 @@ export type SessionCreateInput = {
       | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
     > | null
   }["workAdoption"]
+  readonly assistantAdoption?: {
+    readonly id?: string | null
+    readonly parentID?: string | null
+    readonly title?: string | null
+    readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | null
+    readonly agent?: string | null
+    readonly model?:
+      | (
+          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | { readonly type: "group"; readonly groupID: string }
+        )
+      | null
+    readonly location?: { readonly directory: string } | null
+    readonly metadata?: { readonly [x: string]: JsonValue } | null
+    readonly permissions?: ReadonlyArray<{
+      readonly action: string
+      readonly resource: string
+      readonly effect: "allow" | "deny" | "ask"
+    }> | null
+    readonly agentAdoption?: {
+      readonly root: {
+        readonly kind: "agent"
+        readonly relativePath: string
+        readonly revision: string
+        readonly target?: never
+        readonly source: "asset"
+        readonly id: string
+      }
+      readonly expectedPlanDigest: string
+      readonly adoption?: { readonly token: string }
+    } | null
+    readonly control?: "meta" | null
+    readonly executorPreference?: {
+      readonly agent: string
+      readonly model?:
+        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | { readonly type: "group"; readonly groupID: string }
+    } | null
+    readonly presetCategoryId?: ("it-development" | "video-creation" | "academic" | "general-office") | null
+    readonly workContract?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly contractVersion: 1
+              readonly presetID: string
+              readonly revision: string
+              readonly output: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly contractVersion: 1
+              readonly workflowID: string
+              readonly revision: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly contractVersion: 1
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              } | null
+              readonly recommendedAgent?: "work-orchestrator" | "meta"
+              readonly coordinator?: "meta" | "work-orchestrator"
+              readonly requireReview?: boolean
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly workAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "workflow"
+              readonly workflow: {
+                readonly kind: "workflow"
+                readonly relativePath: string
+                readonly revision: string
+                readonly target?: never
+              }
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly output?: {
+                readonly outputType: "markdown" | "table" | "mixed"
+                readonly artifact: {
+                  readonly title: string
+                  readonly filename: string
+                  readonly relativeDir?: string | null
+                }
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "agent"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "workflow"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+                | {
+                    readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly linkedAssets?: ReadonlyArray<
+      | { readonly kind: "agent"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "prompt"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | {
+          readonly kind: "skill"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "workflow"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      | {
+          readonly kind: "command"
+          readonly relativePath: string
+          readonly revision: string
+          readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+        }
+      | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+    > | null
+  }["assistantAdoption"]
   readonly linkedAssets?: {
     readonly id?: string | null
     readonly parentID?: string | null
@@ -16400,6 +17942,73 @@ export type SessionCreateInput = {
                   }
                 | {
                     readonly kind: "command"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+        )
+      | null
+    readonly assistantAdoption?:
+      | (
+          | {
+              readonly source: "preset"
+              readonly presetID: string
+              readonly presetRevision?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "mcp"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: never
+                  }
+              >
+            }
+          | {
+              readonly source: "ad-hoc"
+              readonly guidance?: string
+              readonly capabilities?: {
+                readonly kb?: boolean
+                readonly memory?: boolean
+                readonly reminders?: boolean
+                readonly websearch?: boolean
+                readonly workspaceWrite?: "ask" | "deny"
+              }
+              readonly linkedAssets?: ReadonlyArray<
+                | {
+                    readonly kind: "prompt"
+                    readonly relativePath: string
+                    readonly revision: string
+                    readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+                  }
+                | {
+                    readonly kind: "skill"
                     readonly relativePath: string
                     readonly revision: string
                     readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
@@ -17045,6 +18654,15 @@ export type SessionImportInput = {
                 }
             >
           }
+      readonly assistantContract?: {
+        readonly contractVersion: 1
+        readonly source: "default" | "preset" | "ad-hoc"
+        readonly presetID?: string
+        readonly presetTitle?: string
+        readonly presetRevision?: string
+        readonly recommendedAgent?: "meta" | "build" | "plan"
+        readonly snapshotDigest: string
+      }
       readonly workReview?: {
         readonly contractVersion: 1
         readonly state: "open" | "fix_requested" | "responded" | "resolved"
@@ -17979,6 +19597,15 @@ export type SessionImportInput = {
                 }
             >
           }
+      readonly assistantContract?: {
+        readonly contractVersion: 1
+        readonly source: "default" | "preset" | "ad-hoc"
+        readonly presetID?: string
+        readonly presetTitle?: string
+        readonly presetRevision?: string
+        readonly recommendedAgent?: "meta" | "build" | "plan"
+        readonly snapshotDigest: string
+      }
       readonly workReview?: {
         readonly contractVersion: 1
         readonly state: "open" | "fix_requested" | "responded" | "resolved"
@@ -18913,6 +20540,15 @@ export type SessionImportInput = {
                 }
             >
           }
+      readonly assistantContract?: {
+        readonly contractVersion: 1
+        readonly source: "default" | "preset" | "ad-hoc"
+        readonly presetID?: string
+        readonly presetTitle?: string
+        readonly presetRevision?: string
+        readonly recommendedAgent?: "meta" | "build" | "plan"
+        readonly snapshotDigest: string
+      }
       readonly workReview?: {
         readonly contractVersion: 1
         readonly state: "open" | "fix_requested" | "responded" | "resolved"
@@ -30435,6 +32071,306 @@ export type WorkPresetPreferencesInput = {
 }
 
 export type WorkPresetPreferencesOutput = WorkPresetPreset
+
+export type AssistantPresetListInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly search?: string | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly search?: string | undefined
+  }["workspace"]
+  readonly search?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly search?: string | undefined
+  }["search"]
+}
+
+export type AssistantPresetListOutput = AssistantPresetListResult
+
+export type AssistantPresetContentInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["workspace"]
+  readonly id?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["id"]
+  readonly scope?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["scope"]
+  readonly path?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly id?: string | undefined
+    readonly scope?: ("project" | "global" | "location") | undefined
+    readonly path?: string | undefined
+  }["path"]
+}
+
+export type AssistantPresetContentOutput = AssistantPresetPreset
+
+export type AssistantPresetApplyInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly scope: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly description: string
+      readonly icon?: string
+      readonly guidance: string
+      readonly recommendedAgent?: "meta" | "build" | "plan"
+      readonly capabilities?: {
+        readonly kb?: boolean
+        readonly memory?: boolean
+        readonly reminders?: boolean
+        readonly websearch?: boolean
+        readonly workspaceWrite?: "ask" | "deny"
+      }
+      readonly linkedAssets?: ReadonlyArray<
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["scope"]
+  readonly relativePath?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly description: string
+      readonly icon?: string
+      readonly guidance: string
+      readonly recommendedAgent?: "meta" | "build" | "plan"
+      readonly capabilities?: {
+        readonly kb?: boolean
+        readonly memory?: boolean
+        readonly reminders?: boolean
+        readonly websearch?: boolean
+        readonly workspaceWrite?: "ask" | "deny"
+      }
+      readonly linkedAssets?: ReadonlyArray<
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["relativePath"]
+  readonly candidate: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly description: string
+      readonly icon?: string
+      readonly guidance: string
+      readonly recommendedAgent?: "meta" | "build" | "plan"
+      readonly capabilities?: {
+        readonly kb?: boolean
+        readonly memory?: boolean
+        readonly reminders?: boolean
+        readonly websearch?: boolean
+        readonly workspaceWrite?: "ask" | "deny"
+      }
+      readonly linkedAssets?: ReadonlyArray<
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["candidate"]
+  readonly baseRevision?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly description: string
+      readonly icon?: string
+      readonly guidance: string
+      readonly recommendedAgent?: "meta" | "build" | "plan"
+      readonly capabilities?: {
+        readonly kb?: boolean
+        readonly memory?: boolean
+        readonly reminders?: boolean
+        readonly websearch?: boolean
+        readonly workspaceWrite?: "ask" | "deny"
+      }
+      readonly linkedAssets?: ReadonlyArray<
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["baseRevision"]
+  readonly overwrite: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath?: string
+    readonly candidate: {
+      readonly id: string
+      readonly title: string
+      readonly description: string
+      readonly icon?: string
+      readonly guidance: string
+      readonly recommendedAgent?: "meta" | "build" | "plan"
+      readonly capabilities?: {
+        readonly kb?: boolean
+        readonly memory?: boolean
+        readonly reminders?: boolean
+        readonly websearch?: boolean
+        readonly workspaceWrite?: "ask" | "deny"
+      }
+      readonly linkedAssets?: ReadonlyArray<
+        | {
+            readonly kind: "prompt"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | {
+            readonly kind: "skill"
+            readonly relativePath: string
+            readonly revision: string
+            readonly target?: { readonly scope: "project" | "global" | "location"; readonly root: string }
+          }
+        | { readonly kind: "mcp"; readonly relativePath: string; readonly revision: string; readonly target?: never }
+      >
+    }
+    readonly baseRevision?: string
+    readonly overwrite: boolean
+  }["overwrite"]
+}
+
+export type AssistantPresetApplyOutput = AssistantPresetPreset
+
+export type AssistantPresetRemoveInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly scope: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["scope"]
+  readonly relativePath: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["relativePath"]
+  readonly baseRevision?: {
+    readonly scope: "project" | "global" | "location"
+    readonly relativePath: string
+    readonly baseRevision?: string
+  }["baseRevision"]
+}
+
+export type AssistantPresetRemoveOutput = void
+
+export type AssistantPresetPreferencesInput = {
+  readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
+  readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
+  readonly id: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["id"]
+  readonly scope?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["scope"]
+  readonly pinned?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["pinned"]
+  readonly enabled?: {
+    readonly id: string
+    readonly scope?: "global" | "location"
+    readonly pinned?: boolean
+    readonly enabled?: boolean
+  }["enabled"]
+}
+
+export type AssistantPresetPreferencesOutput = AssistantPresetPreset
 
 export type ControlPlaneMoveSessionInput = {
   readonly sessionID: {

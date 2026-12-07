@@ -103,7 +103,9 @@ import { ScheduleService } from "./session/schedule-service.js"
 import { Schedule } from "@omnixa/schema/schedule"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkPreset } from "@omnixa/schema/work-preset"
+import { AssistantContract } from "@omnixa/schema/assistant-contract"
 import { SessionWorkSnapshot } from "./session/work-snapshot.js"
+import { SessionAssistantSnapshot } from "./session/assistant-snapshot.js"
 import { Hash } from "@omnixa/util/hash"
 import { Global } from "@omnixa/util/global"
 import { materialize } from "./composition/provider-sdk-source.js"
@@ -228,6 +230,7 @@ type CreateBaseInput = {
   presetCategoryId?: WorkPreset.Category
   workContract?: WorkContract.Snapshot
   workAdoption?: WorkContract.AdoptionInput
+  assistantAdoption?: AssistantContract.AdoptionInput
   linkedAssets?: ReadonlyArray<Composition.AssetRef>
   title?: string
   agent?: Agent.ID
@@ -333,6 +336,8 @@ type CreateError =
   | ControllerConflictError
   | FileSystem.DirectoryNotFoundError
   | SessionWorkSnapshot.WorkAdoptionError
+  | SessionAssistantSnapshot.AssistantAdoptionError
+  | SessionAssistantSnapshot.SnapshotReadError
 type CreateCustomError = CreateError | Composition.ResolveError | FileSystem.DirectoryNotFoundError
 type UpgradeCustomError = CreateCustomError | UpgradeSourceModeError | UpgradeSourceMovedError | BusyError
 type ForkError = CreateError | MessageNotFoundError | ForkEmptyError | ForkConflictError
@@ -368,6 +373,8 @@ export { DestinationNotFoundError, DestinationNotDirectoryError, DestinationUnav
 export { TurnRangeError }
 export const WorkAdoptionError = SessionWorkSnapshot.WorkAdoptionError
 export type WorkAdoptionError = SessionWorkSnapshot.WorkAdoptionError
+export const AssistantAdoptionError = SessionAssistantSnapshot.AssistantAdoptionError
+export type AssistantAdoptionError = SessionAssistantSnapshot.AssistantAdoptionError
 
 export interface Interface {
   readonly dispatchTask: (
@@ -2272,6 +2279,22 @@ const layer = Layer.effect(
               linkedAssets: input.linkedAssets,
             }).pipe(Effect.provide(locations.get(location)))
           : undefined
+        if (parent && input.assistantAdoption !== undefined) {
+          return yield* new SessionAssistantSnapshot.AssistantAdoptionError({
+            field: "assistantAdoption",
+            code: "assistant_root_required",
+            message: "Assistant adoption is only valid when creating a root session",
+          })
+        }
+        const assistantPrepared = !parent
+          ? yield* SessionAssistantSnapshot.prepare({
+              mode,
+              assistantAdoption: input.assistantAdoption,
+            }).pipe(Effect.provide(locations.get(location)), Effect.provideService(FSUtil.Service, fs))
+          : undefined
+        if (parent?.mode === "assistant") {
+          yield* SessionAssistantSnapshot.read(db, parent.id, parent.assistantContract?.snapshotDigest)
+        }
         const requestedRootAgent =
           input.agent ??
           (workPrepared?.workContract
@@ -2280,13 +2303,23 @@ const layer = Layer.effect(
                   ? SessionWorkSnapshot.coordinator(workPrepared.workContract)
                   : (workPrepared.workContract.recommendedAgent ?? "meta"),
               )
-            : undefined)
+            : assistantPrepared?.assistantContract?.recommendedAgent
+              ? Agent.ID.make(assistantPrepared.assistantContract.recommendedAgent)
+              : undefined)
         const agent = parent
           ? (selection?.info.id ?? input.agent)
           : yield* Effect.gen(function* () {
-              if (requestedRootAgent === undefined) yield* Plugin.awaitActivation
+              if (input.agent === undefined) yield* Plugin.awaitActivation
               const agents = yield* Agent.Service
-              const selected = yield* agents.select(requestedRootAgent, mode)
+              const initial = yield* agents.select(requestedRootAgent, mode)
+              const selected =
+                requestedRootAgent === undefined &&
+                mode === "assistant" &&
+                !initial.configured &&
+                initial.id !== "meta" &&
+                (yield* agents.get(Agent.ID.make("meta"))) !== undefined
+                  ? yield* agents.select(Agent.ID.make("meta"), mode)
+                  : initial
               if (selected.info) yield* Agent.assertOrdinaryMode(selected.info, mode)
               return selected.id
             }).pipe(Effect.provide(locations.get(location)))
@@ -2383,6 +2416,7 @@ const layer = Layer.effect(
               mode: parent ? undefined : mode,
               presetCategoryId: parent ? undefined : workPrepared?.presetCategoryId,
               workContract: parent ? undefined : workPrepared?.workContract,
+              assistantContract: parent ? parent.assistantContract : assistantPrepared?.assistantContract,
               location,
               subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
               title: input.title,
@@ -2421,6 +2455,15 @@ const layer = Layer.effect(
                   if (snapshot) yield* SessionComposition.insertSnapshot(db, sessionID, snapshot)
                   if (workPrepared?.frozenSnapshot)
                     yield* SessionWorkSnapshot.insert(db, sessionID, workPrepared.frozenSnapshot)
+                  if (assistantPrepared?.frozenSnapshot)
+                    yield* SessionAssistantSnapshot.insert(db, sessionID, assistantPrepared.frozenSnapshot)
+                  if (parent?.mode === "assistant")
+                    yield* SessionAssistantSnapshot.copy(
+                      db,
+                      parent.id,
+                      sessionID,
+                      parent.assistantContract?.snapshotDigest,
+                    )
                   if (controller) yield* commitMetaAssociation(controller, sessionID, model!, input.title)
                 }).pipe(Effect.orDie),
             },
@@ -2780,6 +2823,9 @@ const layer = Layer.effect(
             }),
           )
           .pipe(Effect.orDie)
+        if (parent.mode === "assistant") {
+          yield* SessionAssistantSnapshot.read(db, parent.id, parent.assistantContract?.snapshotDigest)
+        }
         // The fork adopts the parent's newest instruction values rather than the
         // values in effect at the boundary; copied history may contain frozen
         // instruction-update text the initial baseline already reflects.
@@ -2799,6 +2845,7 @@ const layer = Layer.effect(
                 controller?.kind === "root" ? (input.executorPreference ?? parent.executorPreference) : undefined,
               presetCategoryId: parent.presetCategoryId,
               workContract: parent.workContract,
+              assistantContract: parent.assistantContract,
               ...inherited,
             },
             {
@@ -2829,6 +2876,13 @@ const layer = Layer.effect(
                     )
                   if (snapshot) yield* SessionComposition.insertSnapshot(db, sessionID, snapshot)
                   if (parent.mode === "work") yield* SessionWorkSnapshot.copy(db, parent.id, sessionID)
+                  if (parent.mode === "assistant")
+                    yield* SessionAssistantSnapshot.copy(
+                      db,
+                      parent.id,
+                      sessionID,
+                      parent.assistantContract?.snapshotDigest,
+                    )
                   if (controller)
                     yield* commitMetaAssociation(
                       controller,

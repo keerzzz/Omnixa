@@ -32,6 +32,7 @@ export { Event } from "@omnixa/schema/agent"
 export interface Selection {
   readonly id: ID
   readonly info: Info | undefined
+  readonly configured?: boolean
 }
 
 type Data = {
@@ -90,16 +91,19 @@ const layer = Layer.effect(
       agent && agent.mode !== "subagent" && !agent.hidden && (mode === undefined || ordinaryModes(agent).includes(mode))
         ? agent
         : undefined
-    const selectedDefault = (mode?: ProductMode.ID) => {
+    const selectedDefault = (
+      mode?: ProductMode.ID,
+    ): { readonly info: Info | undefined; readonly configured: boolean } => {
       const data = state.get()
       const configured = data.default ? selectable(data.agents.get(data.default), mode) : undefined
-      if (configured) return configured
+      if (configured) return { info: configured, configured: true }
       const build = selectable(data.agents.get(ID.make("build")), mode)
-      if (build) return build
+      if (build) return { info: build, configured: false }
       for (const agent of data.agents.values()) {
         const fallback = selectable(agent, mode)
-        if (fallback) return fallback
+        if (fallback) return { info: fallback, configured: false }
       }
+      return { info: undefined, configured: false }
     }
 
     return Service.of({
@@ -110,19 +114,19 @@ const layer = Layer.effect(
       }),
       resolve: Effect.fnUntraced(function* (id, mode) {
         if (id !== undefined) return state.get().agents.get(ID.make(id))
-        return selectedDefault(mode)
+        return selectedDefault(mode).info
       }),
       select: Effect.fn("Agent.select")(function* (id, mode) {
         if (id !== undefined) {
           const selected = ID.make(id)
-          return { id: selected, info: state.get().agents.get(selected) }
+          return { id: selected, info: state.get().agents.get(selected), configured: true }
         }
-        const info = selectedDefault(mode)
-        return { id: info?.id ?? defaultID, info }
+        const { info, configured } = selectedDefault(mode)
+        return { id: info?.id ?? defaultID, info, configured }
       }),
       list: Effect.fn("Agent.list")(function* () {
         const agents = Array.fromIterable(state.get().agents.values())
-        const selected = selectedDefault()
+        const selected = selectedDefault().info
         if (!selected) return agents
         return [selected, ...agents.filter((agent) => agent.id !== selected.id)]
       }),

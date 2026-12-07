@@ -48,19 +48,24 @@ const layer = Layer.effect(
                 output: (tool.outputSchema ?? {}) as JsonSchema.JsonSchema,
                 execute: (input, context) =>
                   Effect.gen(function* () {
-                    yield* permission.assert({
-                      action: name(tool.server, tool.name),
-                      resources: ["*"],
-                      save: ["*"],
-                      metadata: {},
-                      sessionID: context.sessionID,
-                      agent: context.agent,
-                      source: {
-                        type: "tool",
-                        messageID: context.messageID,
-                        id: context.id,
-                      },
-                    })
+                    yield* permission.assert(
+                      Permission.withInternal(
+                        {
+                          action: name(tool.server, tool.name),
+                          resources: ["*"],
+                          save: ["*"],
+                          metadata: {},
+                          sessionID: context.sessionID,
+                          agent: context.agent,
+                          source: {
+                            type: "tool",
+                            messageID: context.messageID,
+                            id: context.id,
+                          },
+                        },
+                        { kind: "mcp", server: tool.server, tool: tool.name },
+                      ),
+                    )
                     const result = yield* mcp
                       .callTool({
                         server: tool.server,

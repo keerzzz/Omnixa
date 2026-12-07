@@ -17,6 +17,7 @@ import type { Composition } from "@omnixa/schema/composition"
 import type { MetaAgent } from "@omnixa/schema/meta-agent"
 import type { WorkPreset } from "@omnixa/schema/work-preset"
 import type { WorkContract } from "@omnixa/schema/work-contract"
+import type { AssistantContract } from "@omnixa/schema/assistant-contract"
 import type { SessionMessage } from "@omnixa/schema/session-message"
 import type { Event } from "@omnixa/schema/event"
 import type { FileAttachment } from "@omnixa/schema/prompt"
@@ -68,6 +69,7 @@ import type { ImportParser } from "@omnixa/schema/import-parser"
 import type { SessionTask } from "@omnixa/schema/session-task"
 import type { WorkArtifact } from "@omnixa/schema/work-artifact"
 import type { WorkReview } from "@omnixa/schema/work-review"
+import type { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import type { Question } from "@omnixa/schema/question"
 import type { DelegationID } from "@omnixa/schema/delegation-id"
 import type { Delegation } from "@omnixa/schema/delegation"
@@ -313,6 +315,7 @@ export type SessionCreateInput = {
   readonly presetCategoryId?: WorkPreset.Category | undefined
   readonly workContract?: WorkContract.Snapshot | undefined
   readonly workAdoption?: WorkContract.AdoptionInput | undefined
+  readonly assistantAdoption?: AssistantContract.AdoptionInput | undefined
   readonly linkedAssets?:
     | ReadonlyArray<
         | Composition.AgentRef
@@ -3314,6 +3317,75 @@ export interface WorkPresetApi<E = never> {
   readonly apply: WorkPresetApplyOperation<E>
   readonly remove: WorkPresetRemoveOperation<E>
   readonly preferences: WorkPresetPreferencesOperation<E>
+}
+
+export type AssistantPresetListInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly search?: string | undefined
+}
+export type AssistantPresetListOutput = AssistantPreset.ListResult
+export type AssistantPresetListOperation<E = never> = (
+  input?: AssistantPresetListInput,
+) => Effect.Effect<AssistantPresetListOutput, E>
+
+export type AssistantPresetContentInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly id?: string | undefined
+  readonly scope?: AssetPlacement.Scope | undefined
+  readonly path?: string | undefined
+}
+export type AssistantPresetContentOutput = AssistantPreset.Preset
+export type AssistantPresetContentOperation<E = never> = (
+  input?: AssistantPresetContentInput,
+) => Effect.Effect<AssistantPresetContentOutput, E>
+
+export type AssistantPresetApplyInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly scope: AssetPlacement.Scope
+  readonly relativePath?: string | undefined
+  readonly candidate: AssistantPreset.Candidate
+  readonly baseRevision?: AssistantPreset.Revision | undefined
+  readonly overwrite: boolean
+}
+export type AssistantPresetApplyOutput = AssistantPreset.Preset
+export type AssistantPresetApplyOperation<E = never> = (
+  input: AssistantPresetApplyInput,
+) => Effect.Effect<AssistantPresetApplyOutput, E>
+
+export type AssistantPresetRemoveInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly scope: AssetPlacement.Scope
+  readonly relativePath: string
+  readonly baseRevision?: AssistantPreset.Revision | undefined
+}
+export type AssistantPresetRemoveOutput = void
+export type AssistantPresetRemoveOperation<E = never> = (
+  input: AssistantPresetRemoveInput,
+) => Effect.Effect<AssistantPresetRemoveOutput, E>
+
+export type AssistantPresetPreferencesInput = {
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly id: string
+  readonly scope?: "global" | "location" | undefined
+  readonly pinned?: boolean | undefined
+  readonly enabled?: boolean | undefined
+}
+export type AssistantPresetPreferencesOutput = AssistantPreset.Preset
+export type AssistantPresetPreferencesOperation<E = never> = (
+  input: AssistantPresetPreferencesInput,
+) => Effect.Effect<AssistantPresetPreferencesOutput, E>
+
+export interface AssistantPresetApi<E = never> {
+  readonly list: AssistantPresetListOperation<E>
+  readonly content: AssistantPresetContentOperation<E>
+  readonly apply: AssistantPresetApplyOperation<E>
+  readonly remove: AssistantPresetRemoveOperation<E>
+  readonly preferences: AssistantPresetPreferencesOperation<E>
 }
 
 export type ControlPlaneMoveSessionInput = {
@@ -6810,6 +6882,7 @@ export interface AppApi<E = never> {
   readonly "agent-task": AgentTaskApi<E>
   readonly "work-artifact": WorkArtifactApi<E>
   readonly "work-preset": WorkPresetApi<E>
+  readonly "assistant-preset": AssistantPresetApi<E>
   readonly controlPlane: ControlPlaneApi<E>
   readonly control: ControlApi<E>
   readonly sync: SyncApi<E>

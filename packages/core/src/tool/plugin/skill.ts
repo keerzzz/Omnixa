@@ -9,6 +9,7 @@ import { Database } from "../../database/database.js"
 import { Location } from "../../location.js"
 import { SessionComposition } from "../../session/composition.js"
 import { SessionStore } from "../../session/store.js"
+import { SessionAssistantSnapshot } from "../../session/assistant-snapshot.js"
 import { SessionWorkSnapshot } from "../../session/work-snapshot.js"
 import { CompositionCatalog } from "../../skill/composition-catalog.js"
 import { Skill } from "../../skill.js"
@@ -55,6 +56,30 @@ export const Plugin = {
           execute: (input, context) =>
             Effect.gen(function* () {
               const session = yield* sessions.get(context.sessionID)
+              if (session?.mode === "assistant" && Option.isSome(dbOpt)) {
+                const assistantSnapshot = yield* SessionAssistantSnapshot.readEffective(
+                  dbOpt.value.db,
+                  session,
+                  sessions.get,
+                ).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
+                const frozenSkill = assistantSnapshot?.skills.find((item) => item.id === input.id)
+                if (frozenSkill) {
+                  return yield* Effect.gen(function* () {
+                    yield* permission.assert({
+                      action: name,
+                      resources: [frozenSkill.id],
+                      save: [frozenSkill.id],
+                      sessionID: context.sessionID,
+                      agent: context.agent,
+                      source: { type: "tool", messageID: context.messageID, id: context.id },
+                    })
+                    return {
+                      name: frozenSkill.name,
+                      ...SessionAssistantSnapshot.prepareFrozenSkillOutput(frozenSkill),
+                    }
+                  }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
+                }
+              }
               const skill = yield* Effect.gen(function* () {
                 if (session?.mode === "work" && Option.isSome(dbOpt)) {
                   const snapshot = yield* SessionWorkSnapshot.read(dbOpt.value.db, session.id)

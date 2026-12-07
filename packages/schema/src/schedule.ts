@@ -290,6 +290,10 @@ export const Delivered = Event.ephemeral({
   type: "schedule.delivered",
   schema: { sessionID: SessionID, delivery: Delivery },
 })
+export const DeliveryRead = Event.ephemeral({
+  type: "schedule.delivery.read",
+  schema: { deliveryKey: Schema.String, sessionID: SessionID, isRead: Schema.Literal(true) },
+})
 export const RuleUpdated = Event.ephemeral({
   type: "schedule.rule.updated",
   schema: { sessionID: SessionID, rule: Rule },
@@ -320,4 +324,11 @@ export const OccurrenceChanged = Event.durable({
   schema: { sessionID: SessionID, occurrenceID: OccurrenceID, change: OccurrenceChange },
 })
 export const DurableDefinitions = Event.inventory(RuleCreated, RuleChanged, OccurrenceClaimed, OccurrenceChanged)
-export const Definitions = Event.inventory(Updated, Delivered, RuleUpdated, OccurrenceUpdated, ...DurableDefinitions)
+export const Definitions = Event.inventory(
+  Updated,
+  Delivered,
+  DeliveryRead,
+  RuleUpdated,
+  OccurrenceUpdated,
+  ...DurableDefinitions,
+)

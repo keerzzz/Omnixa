@@ -129,40 +129,59 @@ story(
         (b) => (b.textContent?.trim() ?? "") === "",
       )
 
-      // 2. Preview + Cancel on KB produces zero writes.
+      // 2. Preview + Cancel on KB opens side-region panel (zero dialogs) and produces zero writes.
       const kbBtn = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="kb"]')
       kbBtn()?.click()
-      await waitStep("kb dialog open", () => document.querySelector('[data-assistant-action-dialog="kb"]') !== null)
+      await waitStep(
+        "kb side panel open",
+        () =>
+          document.querySelector('[data-assistant-action-panel="kb"]') !== null &&
+          document.querySelector('[data-assistant-action-dialog="kb"]') === null,
+      )
       const cancelKb = document.querySelector<HTMLButtonElement>('[data-assistant-action-cancel="kb"]')
       cancelKb?.click()
       await waitStep(
-        "kb dialog cancel close",
-        () => document.querySelector('[data-assistant-action-dialog="kb"]') === null,
+        "kb side panel cancel close",
+        () => document.querySelector('[data-assistant-action-panel="kb"]') === null,
       )
       const writesAfterCancel = kbCalls.length + memoryCalls.length + scheduleCalls.length
+
+      // Disabling an extension while its side panel is open immediately withdraws the panel.
+      kbBtn()?.click()
+      await waitStep(
+        "kb panel open before disable",
+        () => document.querySelector('[data-assistant-action-panel="kb"]') !== null,
+      )
+      host.disable(["assistant-reminder", "assistant-kb"])
+      await waitStep(
+        "kb panel withdrawn on disable",
+        () => document.querySelector('[data-assistant-action-panel="kb"]') === null,
+      )
+      host.disable(["assistant-reminder"])
+      await waitStep("kb re-enabled", () => host.status("assistant-kb") === "active" && Boolean(kbBtn()))
 
       // 3. Confirm KB + Memory while reminder is disabled.
       kbBtn()?.click()
       await waitStep(
-        "kb dialog confirm open",
+        "kb panel confirm open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
       )
       document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="kb"]')!.click()
       await waitStep(
         "kb confirm close",
-        () => kbCalls.length === 1 && document.querySelector('[data-assistant-action-dialog="kb"]') === null,
+        () => kbCalls.length === 1 && document.querySelector('[data-assistant-action-panel="kb"]') === null,
       )
 
       const memBtn = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="memory"]')
       memBtn()?.click()
       await waitStep(
-        "mem dialog open",
+        "mem panel open",
         () => document.querySelector('[data-assistant-action-confirm="memory"]') !== null,
       )
       document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="memory"]')!.click()
       await waitStep(
         "mem confirm close",
-        () => memoryCalls.length === 1 && document.querySelector('[data-assistant-action-dialog="memory"]') === null,
+        () => memoryCalls.length === 1 && document.querySelector('[data-assistant-action-panel="memory"]') === null,
       )
 
       // The first success and a new confirmation are separate, even for the same content and time.
@@ -170,14 +189,14 @@ story(
       await waitStep("reminder active", () => host.status("assistant-reminder") === "active")
       const reminder = () => slotContainer.querySelector<HTMLButtonElement>('[data-assistant-action="reminder"]')
       await waitStep("reminder action", () => Boolean(reminder()))
-      const modal = () => document.querySelector<HTMLElement>('[data-assistant-action-dialog="reminder"]')
-      const confirm = () => modal()?.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="reminder"]')
+      const panel = () => document.querySelector<HTMLElement>('[data-assistant-action-panel="reminder"]')
+      const confirm = () => panel()?.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="reminder"]')
       const open = async () => {
         reminder()!.click()
         await waitStep("reminder form", () => Boolean(confirm() && !confirm()!.disabled))
       }
       const fill = (selector: string, value: string) => {
-        const field = modal()?.querySelector<HTMLInputElement>(selector)
+        const field = panel()?.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)
         if (!field) throw new Error(`Reminder preview is missing ${selector}`)
         field.value = value
         field.dispatchEvent(new Event("input", { bubbles: true }))
@@ -190,21 +209,21 @@ story(
         confirm()!.click()
       }
       await review()
-      await waitStep("first reminder confirmed", () => scheduleCalls.length === 1 && !modal())
+      await waitStep("first reminder confirmed", () => scheduleCalls.length === 1 && !panel())
       await review()
       await waitStep("lost acknowledgement", () => scheduleCalls.length === 2 && confirm()?.disabled === false)
-      modal()!.querySelector<HTMLButtonElement>('[data-assistant-action-cancel="reminder"]')!.click()
-      await waitStep("dismiss unresolved confirmation", () => !modal())
+      panel()!.querySelector<HTMLButtonElement>('[data-assistant-action-cancel="reminder"]')!.click()
+      await waitStep("dismiss unresolved confirmation", () => !panel())
       await open()
-      const restored = modal()!.querySelector("textarea")!.value
+      const restored = panel()!.querySelector("textarea")!.value
       confirm()!.click()
-      await waitStep("retried acknowledgement", () => scheduleCalls.length === 3 && !modal())
+      await waitStep("retried acknowledgement", () => scheduleCalls.length === 3 && !panel())
 
       // 5. Late reply after switching session does not mark session B's status.
       deferredKbResolve = () => {}
       kbBtn()?.click()
       await waitStep(
-        "late kb dialog open",
+        "late kb panel open",
         () => document.querySelector('[data-assistant-action-confirm="kb"]') !== null,
       )
       document.querySelector<HTMLButtonElement>('[data-assistant-action-confirm="kb"]')!.click()

@@ -465,5 +465,66 @@ it.live("AC05/AC06 enforces clientIntentID 409 conflict, rule revision CAS 409, 
       ),
     )
     expect(afterInbox[0]?.isRead).toBe(true)
+
+    // Open two concurrent SSE `/api/event` streams and verify `schedule.delivery.read` is broadcast to both!
+    const openEventReader = Effect.gen(function* () {
+      const response = yield* fixture.request("/api/event")
+      expect(response.status).toBe(200)
+      const reader = response.body?.getReader()
+      if (!reader) throw new Error("Missing SSE body")
+      const decoder = new TextDecoder()
+      const hello = yield* Effect.promise(() => reader.read())
+      expect(decoder.decode(hello.value)).toContain("server.connected")
+      return { reader, decoder }
+    })
+
+    const feedA = yield* openEventReader
+    const feedB = yield* openEventReader
+
+    const thirdRes = yield* fixture.request("/schedule/rule", {
+      body: { ...base, content: "SSE read test reminder", clientIntentID: "http_intent_sse_read" },
+    })
+    expect(thirdRes.status).toBe(200)
+    const r3 = Schema.decodeUnknownSync(Schedule.Rule)(yield* Effect.promise(() => thirdRes.json()))
+
+    const run2 = yield* fixture.request(`/schedule/rule/${r3.id}/run`, {
+      body: { expectedRevision: r3.revision },
+    })
+    expect(run2.status).toBe(200)
+    const unreadDeliveries = yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const res = yield* fixture.request(`/delivery/${source.id}`)
+        const items = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(yield* Effect.promise(() => res.json()))
+        const unread = items.find((item) => !item.isRead)
+        return unread
+      }),
+      "Second reminder delivery did not arrive",
+    )
+
+    const markReadRes = yield* fixture.request(`/delivery/${encodeURIComponent(unreadDeliveries.deliveryKey)}/read`, {
+      body: {},
+    })
+    expect(markReadRes.status).toBe(200)
+
+    const readUntilDeliveryRead = (feed: { reader: ReadableStreamDefaultReader<Uint8Array>; decoder: TextDecoder }) =>
+      Effect.promise(async () => {
+        let buffer = ""
+        while (!buffer.includes("schedule.delivery.read")) {
+          const next = await feed.reader.read()
+          if (next.done) throw new Error("SSE stream closed before schedule.delivery.read")
+          buffer += feed.decoder.decode(next.value, { stream: true })
+        }
+        await feed.reader.cancel()
+        return buffer
+      }).pipe(Effect.timeout("5 seconds"))
+
+    const [framesA, framesB] = yield* Effect.all([readUntilDeliveryRead(feedA), readUntilDeliveryRead(feedB)], {
+      concurrency: 2,
+    })
+    for (const frames of [framesA, framesB]) {
+      expect(frames).toContain("schedule.delivery.read")
+      expect(frames).toContain(unreadDeliveries.deliveryKey)
+      expect(frames).toContain(source.id)
+    }
   }),
 )

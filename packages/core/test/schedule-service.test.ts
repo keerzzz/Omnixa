@@ -9,6 +9,7 @@ import { Global } from "@omnixa/util/global"
 import { Project } from "@omnixa/core/project"
 import { ProjectTable } from "@omnixa/core/project/sql"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { Schedule } from "@omnixa/schema/schedule"
 import { Session } from "@omnixa/core/session"
 import { SessionTable } from "@omnixa/core/session/sql"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
@@ -440,5 +441,52 @@ describe("AssistantSchedulerDaemon (split EventV2 instances)", () => {
       expect(inbox).toHaveLength(1)
       expect(inbox[0]?.deliveryKey).toBe("reminder:split:1")
     }),
+  )
+})
+
+describe("DeliveryService.markRead event publication", () => {
+  deliveryIt.effect(
+    "publishes schedule.delivery.read with DB-confirmed sessionID only when an unread delivery updates",
+    () =>
+      Effect.gen(function* () {
+        yield* setup
+        const schedules = yield* ScheduleService.Service
+        const deliveries = yield* ScheduleService.DeliveryService
+        const bus = yield* Bus.Service
+        const seen: Array<unknown> = []
+        yield* bus.listen((event) =>
+          Effect.sync(() => {
+            if (event.type === Schedule.DeliveryRead.type) {
+              seen.push(event.data)
+            }
+          }),
+        )
+
+        const created = yield* schedules.create(makeInput({ deliveryKey: "reminder:read-event:1" }))
+        yield* deliveries.deliver({
+          deliveryKey: "reminder:read-event:1",
+          scheduleID: created.id,
+          sessionID,
+          kind: "reminder",
+          content: "check event",
+          deliveredAt: Date.now(),
+          caughtUp: false,
+        })
+
+        yield* deliveries.markRead("reminder:missing:999")
+        expect(seen).toHaveLength(0)
+
+        yield* deliveries.markRead("reminder:read-event:1")
+        expect(seen).toEqual([
+          {
+            deliveryKey: "reminder:read-event:1",
+            sessionID,
+            isRead: true,
+          },
+        ])
+
+        yield* deliveries.markRead("reminder:read-event:1")
+        expect(seen).toHaveLength(1)
+      }),
   )
 })

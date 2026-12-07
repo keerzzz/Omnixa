@@ -32,6 +32,7 @@ import { MetaAgent } from "./meta-agent.js"
 import { SessionConsultation } from "./session-consultation.js"
 import { OperationReadonlyRef } from "./session-task-operation-id.js"
 import { SessionCommunication } from "./session-communication.js"
+import { AssistantContract } from "./assistant-contract.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkPreset } from "./work-preset.js"
 
@@ -74,6 +75,7 @@ export const Created = Event.durable({
     mode: ProductMode.ID.pipe(optional),
     presetCategoryId: WorkPreset.Category.pipe(optional),
     workContract: WorkContract.Snapshot.pipe(optional),
+    assistantContract: AssistantContract.Summary.pipe(optional),
     slug: Schema.String,
     title: Schema.String.pipe(optional),
     agent: Agent.ID.pipe(optional),
@@ -248,6 +250,7 @@ export const Forked = Event.durable({
     instructionEntries: InstructionEntry.Snapshot.pipe(optional),
     presetCategoryId: WorkPreset.Category.pipe(optional),
     workContract: WorkContract.Snapshot.pipe(optional),
+    assistantContract: AssistantContract.Summary.pipe(optional),
   },
 })
 export type Forked = typeof Forked.Type

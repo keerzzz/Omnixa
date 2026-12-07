@@ -467,25 +467,31 @@ export default function SessionBtwPanel(props: {
                       </p>
                     }
                   >
-                    {(current) =>
-                      ctx.sessions.content({
-                        get source() {
-                          return props.session
-                        },
-                        get screen() {
-                          return props.screen
-                        },
-                        get target() {
-                          return current()
-                        },
-                        get active() {
-                          return frame.visible() && !referenceOpen()
-                        },
-                        get interaction() {
-                          return interactive() ? "interactive" : "readonly"
-                        },
-                      })
-                    }
+                    {(current) => (
+                      <Show
+                        when={Boolean(
+                          chat()?.admitted || state()?.state === "pending" || state()?.state === "promoted",
+                        )}
+                      >
+                        {ctx.sessions.content({
+                          get source() {
+                            return props.session
+                          },
+                          get screen() {
+                            return props.screen
+                          },
+                          get target() {
+                            return current()
+                          },
+                          get active() {
+                            return frame.visible() && !referenceOpen()
+                          },
+                          get interaction() {
+                            return interactive() ? "interactive" : "readonly"
+                          },
+                        })}
+                      </Show>
+                    )}
                   </Show>
                 </div>
 

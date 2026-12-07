@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "093e4efa-34ba-409b-a92d-c222146c36bd",
-  "prevIds": ["c2e3d4fa-1981-4a40-9389-f85d5534b789"],
+  "id": "62669f33-2620-4ed1-ae8c-a06f3f6c28ab",
+  "prevIds": ["093e4efa-34ba-409b-a92d-c222146c36bd"],
   "ddl": [
     {
       "name": "assistant_source_read",
@@ -154,6 +154,10 @@
     },
     {
       "name": "instruction_state",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_assistant_snapshot",
       "entityType": "tables"
     },
     {
@@ -3626,6 +3630,46 @@
       "generated": null,
       "name": "session_id",
       "entityType": "columns",
+      "table": "session_assistant_snapshot"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "digest",
+      "entityType": "columns",
+      "table": "session_assistant_snapshot"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "data",
+      "entityType": "columns",
+      "table": "session_assistant_snapshot"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "session_assistant_snapshot"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
       "table": "session_composition_snapshot"
     },
     {
@@ -4345,6 +4389,16 @@
       "default": null,
       "generated": null,
       "name": "work_review",
+      "entityType": "columns",
+      "table": "session_v2"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "assistant_contract",
       "entityType": "columns",
       "table": "session_v2"
     },
@@ -5986,6 +6040,17 @@
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "nameExplicit": false,
+      "name": "fk_session_assistant_snapshot_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_assistant_snapshot"
+    },
+    {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
       "name": "fk_session_composition_snapshot_session_id_session_v2_id_fk",
       "entityType": "fks",
       "table": "session_composition_snapshot"
@@ -6462,6 +6527,13 @@
       "nameExplicit": false,
       "name": "instruction_state_pk",
       "table": "instruction_state",
+      "entityType": "pks"
+    },
+    {
+      "columns": ["session_id"],
+      "nameExplicit": false,
+      "name": "session_assistant_snapshot_pk",
+      "table": "session_assistant_snapshot",
       "entityType": "pks"
     },
     {

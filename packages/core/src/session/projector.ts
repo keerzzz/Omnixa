@@ -190,6 +190,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       mode: parent.mode,
       preset_category_id: event.data.presetCategoryId ?? parent.preset_category_id,
       work_contract: event.data.workContract ?? parent.work_contract,
+      assistant_contract: event.data.assistantContract ?? parent.assistant_contract,
       workspace_id: parent.workspace_id,
       slug: Slug.create(),
       directory: parent.directory,
@@ -622,7 +623,7 @@ const layer = Layer.effectDiscard(
       Effect.gen(function* () {
         const parent = event.data.parentID
           ? yield* db
-              .select({ mode: SessionTable.mode })
+              .select({ mode: SessionTable.mode, assistant_contract: SessionTable.assistant_contract })
               .from(SessionTable)
               .where(eq(SessionTable.id, event.data.parentID))
               .get()
@@ -638,6 +639,7 @@ const layer = Layer.effectDiscard(
             mode: parent?.mode ?? event.data.mode,
             preset_category_id: event.data.presetCategoryId ?? null,
             work_contract: event.data.workContract ?? null,
+            assistant_contract: event.data.assistantContract ?? parent?.assistant_contract ?? null,
             slug: event.data.slug,
             directory: event.data.location.directory,
             path: event.data.subpath,

@@ -138,6 +138,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const workDraft = () => (mode() === "work" ? draft()?.work : undefined)
     const workWorkflowLocked = () => isWorkDraftWorkflowBound(workDraft())
     const preferredWorkAgent = () => (workWorkflowLocked() ? "meta" : workDraft()?.recommendedAgent)
+    const assistantDraft = () => (mode() === "assistant" ? draft()?.assistant : undefined)
+    const preferredAssistantAgent = () =>
+      mode() === "assistant" ? (assistantDraft()?.recommendedAgent ?? "meta") : undefined
     const metaSelected = () => !locked() && agent.current()?.name === "meta"
     const locked = () => durable()?.controller?.kind === "child"
 
@@ -422,12 +425,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       available: allAgents,
       list,
       visible: () => !locked() || settings.visibility.customAgents() || hasCustomAgent(list()),
+      explicitDraft: () => scope()?.agent,
       current() {
         if (locked()) return list().find((item) => item.name === durable()?.agent)
 
         if (workWorkflowLocked()) return pickAgent("meta")
 
-        const selected = scope()?.agent ?? durable()?.agent ?? preferredWorkAgent() ?? store.current
+        const selected =
+          scope()?.agent ?? durable()?.agent ?? preferredWorkAgent() ?? preferredAssistantAgent() ?? store.current
 
         const unavailable =
           !frozen() && selected === durable()?.agent
@@ -451,7 +456,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         batch(() => {
           const previous = snapshot()
 
-          if (previous.agent === item.name) return
+          if (previous.agent === item.name && (id() !== undefined || scope()?.agent === item.name)) return
           const choices = selectionChoices()
 
           if (previous.agent)

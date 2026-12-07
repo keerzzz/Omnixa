@@ -118,7 +118,7 @@ const servers: Servers = { list: () => [], get: () => undefined }
 const workspaces: Workspaces = { on: () => () => undefined }
 
 /** Every HostApi faked at its boundary, with the given storage. */
-function fakeApis(storage: (extension: string) => Storage): HostApiFactories {
+function fakeApis(storage: (extension: string) => Storage, customLayout: Layout = layout): HostApiFactories {
   return {
     build: () => build,
     locale: () => locale,
@@ -145,7 +145,7 @@ function fakeApis(storage: (extension: string) => Storage): HostApiFactories {
       insertText: async () => undefined,
     }),
     screen: () => ({ current: () => undefined }),
-    layout: () => layout,
+    layout: () => customLayout,
     storage,
     system: () => ({ copy: async () => {}, save: async () => false, openExternal() {} }),
     embeds: () => ({ View: () => null, capture: async () => undefined }),
@@ -317,6 +317,61 @@ export function mountExtensions(input: {
     remove() {},
   })
 
+  const [panelTabs, setPanelTabs] = createStore<{
+    tabsBySession: Record<string, string[]>
+    activeBySession: Record<string, string | undefined>
+    sideOpened: boolean
+  }>({
+    tabsBySession: {},
+    activeBySession: {},
+    sideOpened: false,
+  })
+
+  const sessionKeyFor = (target?: SessionTargetRef) =>
+    target?.key ?? input.responseActions?.().source.key ?? "__default__"
+
+  const fixtureLayout: Layout = {
+    ...layout,
+    open(key, target) {
+      const sk = sessionKeyFor(target)
+      const existing = panelTabs.tabsBySession[sk] ?? []
+      if (!existing.includes(key)) {
+        setPanelTabs("tabsBySession", sk, [...existing, key])
+      }
+      setPanelTabs("activeBySession", sk, key)
+      setPanelTabs("sideOpened", true)
+    },
+    close(key, target) {
+      const sk = sessionKeyFor(target)
+      const next = (panelTabs.tabsBySession[sk] ?? []).filter((item) => item !== key)
+      setPanelTabs("tabsBySession", sk, next)
+      if (panelTabs.activeBySession[sk] === key) {
+        setPanelTabs("activeBySession", sk, next.at(-1))
+        if (next.length === 0) setPanelTabs("sideOpened", false)
+      }
+    },
+    toggle(key, target) {
+      if (fixtureLayout.state(key, target) === "active") {
+        fixtureLayout.close(key, target)
+        return
+      }
+      fixtureLayout.open(key, target)
+    },
+    state(key, target) {
+      const sk = sessionKeyFor(target)
+      if (panelTabs.sideOpened && panelTabs.activeBySession[sk] === key) return "active"
+      if ((panelTabs.tabsBySession[sk] ?? []).includes(key)) return "open"
+      return "closed"
+    },
+    stored(target) {
+      return panelTabs.tabsBySession[sessionKeyFor(target)] ?? []
+    },
+    side: {
+      opened: () => panelTabs.sideOpened,
+      toggle: () => setPanelTabs("sideOpened", (opened) => !opened),
+    },
+  }
+
   function MountedHost() {
     const installed = input.bridge ? createInstalled(input.bridge) : undefined
 
@@ -336,11 +391,65 @@ export function mountExtensions(input: {
       <ExtensionHostProvider
         definitions={input.definitions}
         disabled={disabledState}
-        apis={fakeApis(storage)}
+        apis={fakeApis(storage, fixtureLayout)}
         whenMounted={mounted}
       >
         <Capture />
       </ExtensionHostProvider>
+    )
+  }
+
+  const fixtureSidebar = { opened: () => false, width: () => 0, transition: () => false, resize() {}, toggle() {} }
+
+  function FixtureResponseActions(props: { getInput: NonNullable<typeof input.responseActions> }) {
+    const view = () => props.getInput().source
+    const screen = props.getInput().screen
+    const region = createRegion({
+      region: "side",
+      view,
+      screen,
+      tabs: () => {
+        const sk = view().key
+        return {
+          all: () => panelTabs.tabsBySession[sk] ?? [],
+          active: () => panelTabs.activeBySession[sk],
+          setAll: (all) => setPanelTabs("tabsBySession", sk, all),
+          setActive: (tab) => setPanelTabs("activeBySession", sk, tab),
+          close: (tab) => fixtureLayout.close(tab, view()),
+          remap: (rewrite) => {
+            const current = panelTabs.tabsBySession[sk] ?? []
+            const rewritten = Array.from(new Set(current.map(rewrite)))
+            if (rewritten.length !== current.length || rewritten.some((k, idx) => k !== current[idx])) {
+              setPanelTabs("tabsBySession", sk, rewritten)
+            }
+          },
+        }
+      },
+    })
+
+    return (
+      <>
+        <div data-fixture-response-actions="">
+          <ExtensionSlot at="session.response.actions" input={props.getInput()} />
+        </div>
+        <Show when={panelTabs.sideOpened && Boolean(region.selected())}>
+          <div data-fixture-side-region="">
+            <RegionContent
+              region={region}
+              view={view()}
+              screen={screen}
+              frame={{
+                shown: () => true,
+                present: () => true,
+                placement: () => "side",
+                reserve: () => false,
+                animate: () => false,
+                sidebar: fixtureSidebar,
+              }}
+            />
+          </div>
+        </Show>
+      </>
     )
   }
 
@@ -359,13 +468,7 @@ export function mountExtensions(input: {
         <Show when={input.workspaceViews} keyed>
           {(state) => <FixtureWorkspaceViews state={state} />}
         </Show>
-        <Show when={input.responseActions}>
-          {(getInput) => (
-            <div data-fixture-response-actions="">
-              <ExtensionSlot at="session.response.actions" input={getInput()()} />
-            </div>
-          )}
-        </Show>
+        <Show when={input.responseActions}>{(getInput) => <FixtureResponseActions getInput={getInput()} />}</Show>
         <Show when={input.composerActions} keyed>
           {(position) => (
             <div data-fixture-composer-actions="">

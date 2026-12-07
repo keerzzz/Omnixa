@@ -9,6 +9,7 @@ import { createData } from "@omnixa/client/solid"
 import type { ServerScope } from "@/runtime/server/scope"
 import { createPermissionAutoApprover } from "@/session/requests/auto-approve"
 import { createServerNotificationState } from "@/shell/notifications/notification"
+import { createServerDeliveryState } from "./delivery"
 import { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { createDesktopData } from "./data"
@@ -197,6 +198,7 @@ function createServerController(
   const sync = createServerSyncContext(sdk, data)
   createPermissionAutoApprover({ sdk, data })
   const notification = createServerNotificationState({ sdk, data, key: connKey, coordinator: notificationCoordinator })
+  const delivery = createServerDeliveryState({ sdk })
 
   function enrich(project: { worktree: string; expanded: boolean }) {
     const [childStore] = sync.child(project.worktree, { bootstrap: false })
@@ -262,6 +264,7 @@ function createServerController(
       recentlyClosed: recentlyClosedList,
     },
     notification,
+    delivery,
   }
 }
 

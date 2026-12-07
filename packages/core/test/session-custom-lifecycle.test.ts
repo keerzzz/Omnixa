@@ -1223,7 +1223,11 @@ describe("Session Custom lifecycle", () => {
       "true",
       Effect.gen(function* () {
         const f = yield* setup
-        const source = yield* f.session.create({ location: f.location, mode: "assistant" })
+        const source = yield* f.session.create({
+          location: f.location,
+          mode: "assistant",
+          agent: Agent.ID.make("build"),
+        })
         const before = yield* f.session.get(source.id)
         // The source becomes active after admission but before the start commits.
         f.fixture.beforeFreeze.push(

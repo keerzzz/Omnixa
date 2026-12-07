@@ -17,6 +17,7 @@ import { McpAssetHandler } from "./handlers/mcp-asset"
 import { PluginAssetHandler } from "./handlers/plugin-asset"
 import { WorkflowAssetHandler } from "./handlers/workflow-asset"
 import { WorkPresetHandler } from "./handlers/work-preset"
+import { AssistantPresetHandler } from "./handlers/assistant-preset"
 import { SkillHandler } from "./handlers/skill"
 import { RpcHandler } from "./handlers/rpc"
 import { EventHandler } from "./handlers/event"
@@ -131,6 +132,7 @@ export const handlers = Layer.mergeAll(
   PluginAssetHandler,
   WorkflowAssetHandler,
   WorkPresetHandler,
+  AssistantPresetHandler,
   PathIdentityHandler,
   GrantHandler,
 )

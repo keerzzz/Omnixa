@@ -10,6 +10,7 @@ import { Project } from "../project.js"
 import { DateTimeUtcFromMillis, optional, RelativePath } from "../schema.js"
 import { SessionID } from "../session-id.js"
 import { SessionMessageID } from "../session-message-id.js"
+import { AssistantContract } from "../assistant-contract.js"
 import { WorkContract } from "../work-contract.js"
 import { WorkPreset } from "../work-preset.js"
 
@@ -39,6 +40,7 @@ export const Info = Schema.Struct({
   ),
   presetCategoryId: WorkPreset.Category.pipe(optional),
   workContract: WorkContract.Snapshot.pipe(optional),
+  assistantContract: AssistantContract.Summary.pipe(optional),
   slug: Schema.String,
   version: Schema.String,
   parentID: ID.pipe(optional),

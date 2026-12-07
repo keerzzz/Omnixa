@@ -1,5 +1,6 @@
 export default {
   action: "存入知識庫",
+  tabTitle: "存入知識庫",
   defaultTitle: "助理筆記",
   title: "存入個人知識庫",
   description: "將此回覆儲存至個人知識庫，方便後續檢索與重用。",

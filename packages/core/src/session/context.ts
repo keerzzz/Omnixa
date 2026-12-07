@@ -49,6 +49,8 @@ import { Global } from "@omnixa/util/global"
 import { Provider } from "../provider.js"
 import { SessionWorkSnapshot } from "./work-snapshot.js"
 import { WorkContract } from "@omnixa/schema/work-contract"
+import { SessionAssistantSnapshot } from "./assistant-snapshot.js"
+import { AssistantContract } from "@omnixa/schema/assistant-contract"
 import type { ModelGroup } from "../model-group.js"
 
 export type Error =
@@ -326,6 +328,57 @@ const layer = Layer.effect(
       const communication = parent ? yield* metas.coordination(parent.id, { tool: "share" }) : coordination
       const registered = yield* registry.list()
       const workSnapshot = session.mode === "work" ? yield* SessionWorkSnapshot.read(db, sessionID) : undefined
+      const assistantSnapshot =
+        session.mode === "assistant"
+          ? yield* SessionAssistantSnapshot.readEffective(db, session, store.get).pipe(
+              Effect.mapError(
+                (error) =>
+                  new SessionComposition.DependencyMissingError({
+                    sessionID,
+                    reason:
+                      error._tag === "SessionAssistant.SnapshotMissing"
+                        ? "assistant_snapshot_missing"
+                        : "assistant_snapshot_corrupted",
+                    details: error.message,
+                  }),
+              ),
+            )
+          : undefined
+      if (assistantSnapshot && assistantSnapshot.mcps.length > 0) {
+        const facts = yield* connections.facts()
+        for (const binding of assistantSnapshot.mcps) {
+          const fact = facts.find((item) => item.serverName === binding.serverName)
+          if (
+            fact === undefined ||
+            fact.ref.relativePath !== binding.relativePath ||
+            fact.ref.revision !== binding.revision ||
+            fact.transportFingerprint !== binding.transportFingerprint ||
+            fact.credentialRef !== binding.credentialRef ||
+            fact.health !== "ready" ||
+            (fact.credentialStatus !== "available" && fact.credentialStatus !== "not-required")
+          ) {
+            return yield* new SessionComposition.DependencyMissingError({
+              sessionID,
+              reason: "mcp_runtime_binding_unavailable",
+              details: `MCP binding '${binding.serverName}' is unavailable or has changed`,
+            })
+          }
+          if (
+            CompositionDigest.computeDigest(fact.tools.toSorted()) !==
+            CompositionDigest.computeDigest(binding.tools.toSorted())
+          ) {
+            return yield* new SessionComposition.DependencyMissingError({
+              sessionID,
+              reason: "mcp_runtime_tools_mismatch",
+              details: `MCP tools for '${binding.serverName}' have changed`,
+            })
+          }
+        }
+      }
+      const assistantAllowedMcpTools =
+        assistantSnapshot && assistantSnapshot.mcps.length > 0
+          ? new Set(assistantSnapshot.mcps.flatMap((binding) => binding.tools))
+          : undefined
       const workflowCoordinator =
         workSnapshot !== undefined &&
         SessionWorkSnapshot.isWorkflowBound(workSnapshot.contract) &&
@@ -333,6 +386,7 @@ const layer = Layer.effect(
       const membership = (name: string) => frozen === undefined || frozen.snapshot.data.tools.catalog.includes(name)
       const include = (name: string) =>
         membership(name) &&
+        (assistantAllowedMcpTools === undefined || !name.startsWith("mcp_") || assistantAllowedMcpTools.has(name)) &&
         (name !== "task" || selectedAgent.id !== "work-orchestrator" || workflowCoordinator) &&
         (name !== "share" || communication.available) &&
         (session.controller?.kind !== "child" ||
@@ -403,8 +457,18 @@ const layer = Layer.effect(
       const tools = yield* registry.snapshot(permissions, include, permission)
       const hasSkill = tools.catalog.some((tool) => tool.name === "skill")
       const effectiveSkills = workFrozenSkills?.success ?? frozenSkills?.success
+      const assistantBoundSkills =
+        assistantSnapshot && assistantSnapshot.skills.length > 0
+          ? SessionAssistantSnapshot.toCatalogSkills(assistantSnapshot.skills)
+          : undefined
       const liveSkills = liveMeta && hasSkill && effectiveSkills === undefined ? yield* skills.list() : undefined
-      const visibleSkills = effectiveSkills ?? liveSkills
+      const visibleSkills =
+        assistantBoundSkills !== undefined
+          ? [
+              ...assistantBoundSkills,
+              ...(liveSkills ?? []).filter((live) => !assistantBoundSkills.some((bound) => bound.id === live.id)),
+            ]
+          : (effectiveSkills ?? liveSkills)
       const loaded = yield* Effect.all(
         {
           builtins: builtins.load(),
@@ -470,7 +534,10 @@ const layer = Layer.effect(
               : []),
           ]
         : []
-      const personalMemory = yield* loadPersonalMemoryInstructions(session.mode === "assistant", personalMemories)
+      const personalMemory = yield* loadPersonalMemoryInstructions(
+        session.mode === "assistant" && assistantSnapshot?.capabilities.memory !== false,
+        personalMemories,
+      )
       return {
         session,
         groupBehavior: yield* groupBehaviorFor(session, frozen),
@@ -516,6 +583,7 @@ const layer = Layer.effect(
           loaded.skills,
           frozen === undefined ? Instructions.empty : frozenInstructions(frozen),
           workSnapshot === undefined ? Instructions.empty : workContractInstructions(workSnapshot),
+          assistantSnapshot === undefined ? Instructions.empty : assistantContractInstructions(assistantSnapshot),
           loaded.discovery,
           loaded.builtins,
           personalMemory,
@@ -723,6 +791,37 @@ function workContractInstructions(snapshot: WorkContract.FrozenSnapshot) {
     key: Instructions.Key.make("core/work-contract"),
     codec: Schema.toCodecJson(WorkContract.FrozenSnapshot),
     read: Effect.succeed(render(snapshot) === undefined ? Instructions.removed : snapshot),
+    render: {
+      initial: render,
+      changed: (_previous, next) => render(next),
+      removed: () => undefined,
+    },
+  })
+}
+
+function assistantContractInstructions(snapshot: AssistantContract.FrozenSnapshot) {
+  const render = (value: AssistantContract.FrozenSnapshot) => {
+    const sections: string[] = []
+    if (value.contract.presetTitle || value.contract.presetID) {
+      sections.push(`## Assistant Preset: ${value.contract.presetTitle ?? value.contract.presetID}`)
+    }
+    if (value.guidance) {
+      sections.push(`### Guidance\n${value.guidance}`)
+    }
+    if (value.prompts.length > 0) {
+      const promptBlocks = value.prompts.map(
+        (prompt) => `#### Prompt: ${prompt.name} (${prompt.relativePath})\n${prompt.content}`,
+      )
+      sections.push(`### Linked Prompts\n${promptBlocks.join("\n\n")}`)
+    }
+    const text = sections.join("\n\n")
+    return text.length === 0 ? undefined : text
+  }
+  if (render(snapshot) === undefined) return Instructions.empty
+  return Instructions.make({
+    key: Instructions.Key.make("core/assistant-contract"),
+    codec: Schema.toCodecJson(AssistantContract.FrozenSnapshot),
+    read: Effect.succeed(snapshot),
     render: {
       initial: render,
       changed: (_previous, next) => render(next),

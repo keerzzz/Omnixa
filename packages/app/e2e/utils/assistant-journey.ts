@@ -80,12 +80,29 @@ export async function assistantJourney(page: Page, artifact?: NotebookStudioArti
   const previews: unknown[] = []
   let promoted: KBNoteNote | undefined
   await page.route(
-    (url) => url.origin === new URL(SERVER).origin && /^\/(notebook|kb|delivery|schedule)(\/|$)/.test(url.pathname),
+    (url) =>
+      url.origin === new URL(SERVER).origin &&
+      /^\/(notebook|kb|delivery|schedule|assistant-preset)(\/|$)/.test(url.pathname),
     async (route) => {
       const request = route.request()
       const path = new URL(request.url()).pathname
       const json = (body: unknown) => route.fulfill({ headers: corsHeaders, json: body })
       if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
+      if (path === "/assistant-preset" && request.method() === "GET") {
+        return json({
+          presets: [
+            {
+              id: "daily-assistant",
+              revision: "rev_builtin_1",
+              title: "Daily Assistant",
+              description: "Everyday assistant for notes, reminders, and memory.",
+              guidance: "Be helpful and concise.",
+              origin: "builtin",
+            },
+          ],
+          invalid: [],
+        })
+      }
       if (path === "/delivery/recent") {
         if (state.schedule === "unavailable") return route.fulfill({ status: 503, headers: corsHeaders })
         if (state.schedule === "empty") return json([])

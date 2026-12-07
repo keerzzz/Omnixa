@@ -1,11 +1,18 @@
 export * as Permission from "./permission.js"
 
+import path from "path"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
+import { FSUtil } from "@omnixa/util/fs-util"
+import { Global } from "@omnixa/util/global"
 import { Context, Deferred, Duration, Effect, Layer, Option, Schema } from "effect"
+import type { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { Permission } from "@omnixa/schema/permission"
+import type { Schedule } from "@omnixa/schema/schedule"
 import { Bus } from "./bus.js"
+import { Database } from "./database/database.js"
 import { Location } from "./location.js"
 import { Agent } from "./agent.js"
+import { SessionAssistantSnapshot } from "./session/assistant-snapshot.js"
 import { SessionErrors } from "./session/error.js"
 import { SessionSchema } from "./session/schema.js"
 import { SessionStore } from "./session/store.js"
@@ -55,6 +62,33 @@ export const AssertInput = Schema.Struct({
   agent: Agent.ID.pipe(Schema.optional),
 }).annotate({ identifier: "Permission.AssertInput" })
 export type AssertInput = typeof AssertInput.Type
+
+export type InternalClassification =
+  | { readonly kind: "schedule"; readonly scheduleKind: Schedule.Kind }
+  | {
+      readonly kind: "mcp"
+      readonly server: string
+      readonly tool?: string
+      readonly servers?: ReadonlyArray<string>
+    }
+
+const InternalClassificationKey: unique symbol = Symbol.for("@omnixa/core/Permission.internal")
+
+export function withInternal<T extends AssertInput>(input: T, classification: InternalClassification | undefined): T {
+  if (classification === undefined) return input
+  Object.defineProperty(input, InternalClassificationKey, {
+    value: classification,
+    enumerable: false,
+    configurable: true,
+  })
+  return input
+}
+
+export function getInternal(input: AssertInput): InternalClassification | undefined {
+  return (input as AssertInput & { readonly [InternalClassificationKey]?: InternalClassification })[
+    InternalClassificationKey
+  ]
+}
 
 export const ReplyInput = Schema.Struct({
   requestID: ID,
@@ -152,7 +186,49 @@ interface Pending {
   readonly hooks: PluginHooks.Snapshot
   readonly request: Request
   readonly agent?: Agent.ID
+  readonly internal?: InternalClassification
   readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError | RejectedError>
+}
+
+const ASSISTANT_KB_ACTIONS = new Set([
+  "kb_create",
+  "kb_search",
+  "kb_read",
+  "kb_update",
+  "kb_delete",
+  "kb_list_dangling",
+  "propose_note",
+])
+const ASSISTANT_KB_MUTATION_ACTIONS = new Set(["kb_create", "kb_update", "kb_delete"])
+const ASSISTANT_MEMORY_ACTIONS = new Set([
+  "memory_propose",
+  "memory_record",
+  "memory_search",
+  "memory_query",
+  "memory_delete",
+])
+const ASSISTANT_REMINDER_ACTIONS = new Set(["reminder_create", "reminder_update", "reminder_cancel"])
+const ASSISTANT_WEB_ACTIONS = new Set(["websearch", "webfetch"])
+const ASSISTANT_WORKSPACE_WRITE_ACTIONS = new Set(["edit", "write", "patch", "apply_patch", "shell", "bash"])
+
+function assistantCapabilityDenyRules(capabilities: AssistantPreset.Capabilities): Permission.Ruleset {
+  const rules: Permission.Rule[] = []
+  if (!capabilities.kb) {
+    for (const action of ASSISTANT_KB_ACTIONS) rules.push({ action, resource: "*", effect: "deny" })
+  }
+  if (!capabilities.memory) {
+    for (const action of ASSISTANT_MEMORY_ACTIONS) rules.push({ action, resource: "*", effect: "deny" })
+  }
+  if (!capabilities.reminders) {
+    for (const action of ASSISTANT_REMINDER_ACTIONS) rules.push({ action, resource: "*", effect: "deny" })
+  }
+  if (!capabilities.websearch) {
+    for (const action of ASSISTANT_WEB_ACTIONS) rules.push({ action, resource: "*", effect: "deny" })
+  }
+  if (capabilities.workspaceWrite === "deny") {
+    for (const action of ASSISTANT_WORKSPACE_WRITE_ACTIONS) rules.push({ action, resource: "*", effect: "deny" })
+  }
+  return rules
 }
 
 const layer = Layer.effect(
@@ -165,6 +241,8 @@ const layer = Layer.effect(
     const compositions = yield* SessionComposition.Service
     const saved = yield* PermissionSaved.Service
     const hooks = yield* PluginHooks.Service
+    const dbOpt = yield* Effect.serviceOption(Database.Service)
+    const globalOpt = yield* Effect.serviceOption(Global.Service)
     const pending = new Map<ID, Pending>()
     let closed = false
 
@@ -199,7 +277,11 @@ const layer = Layer.effect(
 
     // Ordinary Coding exposes V2's ordered configuration; saved approvals enter only after its request-level
     // deny guard. Product envelopes keep saved placement inside the envelope so Chat dangerous asks stay gated.
-    const configured = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, agentID?: Agent.ID) {
+    const configured = Effect.fnUntraced(function* (
+      sessionID: SessionSchema.ID,
+      agentID?: Agent.ID,
+      options?: { readonly ignoreSaved?: boolean },
+    ) {
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
       const frozen = yield* SessionComposition.hasFrozenSelection(compositions, session)
@@ -226,24 +308,48 @@ const layer = Layer.effect(
         masterPermissionEnabled: yield* override.get(sessionID),
       }
       const ordered = PermissionEffective.usesOrderedConfiguration(input)
+      const ignoreSaved = options?.ignoreSaved === true
       const parent =
         session.controller?.kind === "child" ? yield* sessions.get(session.controller.rootSessionID) : undefined
       return {
+        session,
         rules: PermissionEffective.effectiveV2(
-          { ...input, savedApprovals: ordered ? [] : yield* savedRules() },
+          { ...input, savedApprovals: ordered || ignoreSaved ? [] : yield* savedRules() },
           agent?.permissions ?? missingAgentPermissions,
           session.permissions ?? [],
         ),
-        consultSaved: ordered && session.attended !== false,
+        consultSaved: ordered && !ignoreSaved && session.attended !== false,
         attended: session.attended !== false,
         parentRules: parent?.permissions,
         boundChild: session.controller?.kind === "child",
       }
     })
 
+    const loadAssistantSnapshot = Effect.fnUntraced(function* (session: SessionSchema.Info) {
+      if (session.mode !== "assistant") return undefined
+      if (Option.isNone(dbOpt)) return SessionAssistantSnapshot.makeDefaultSnapshot()
+      return yield* SessionAssistantSnapshot.readEffective(dbOpt.value.db, session, sessions.get)
+    })
+
     const effectiveRules = Effect.fnUntraced(function* (sessionID: SessionSchema.ID, agentID?: Agent.ID) {
       const configuration = yield* configured(sessionID, agentID)
-      return configuration.boundChild ? PermissionEffective.childRules(configuration.rules) : configuration.rules
+      const baseRules = configuration.boundChild
+        ? PermissionEffective.childRules(configuration.rules)
+        : configuration.rules
+      if (configuration.session.mode !== "assistant") return baseRules
+      const snapshot = yield* loadAssistantSnapshot(configuration.session).pipe(
+        Effect.mapError(
+          (error) =>
+            new BlockedError({
+              rules: [],
+              permission: "*",
+              resources: ["*"],
+              reason: error.message,
+            }),
+        ),
+      )
+      if (!snapshot) return baseRules
+      return [...baseRules, ...assistantCapabilityDenyRules(snapshot.capabilities)]
     })
 
     const consultGrant = Effect.fn("Permission.consultGrant")(function* (input: AssertInput) {
@@ -286,8 +392,139 @@ const layer = Layer.effect(
       return rules.filter((rule) => Wildcard.match(input.action, rule.action))
     }
 
+    const applyAssistantCeiling = Effect.fnUntraced(function* (
+      session: SessionSchema.Info,
+      attended: boolean,
+      input: AssertInput,
+      evaluated: {
+        readonly effect: Permission.Effect
+        readonly message?: string
+        readonly rules: Permission.Ruleset
+      },
+    ) {
+      if (session.mode !== "assistant") {
+        return { ...evaluated, skipGrants: false }
+      }
+      const snapshotResult = yield* loadAssistantSnapshot(session).pipe(Effect.result)
+      if (snapshotResult._tag === "Failure") {
+        return {
+          effect: "deny" as const,
+          message: snapshotResult.failure.message,
+          rules: evaluated.rules,
+          skipGrants: true,
+        }
+      }
+      const snapshot = snapshotResult.success ?? SessionAssistantSnapshot.makeDefaultSnapshot()
+      const caps = snapshot.capabilities
+      const internal = getInternal(input)
+
+      if (!caps.kb && ASSISTANT_KB_ACTIONS.has(input.action)) {
+        return {
+          effect: "deny" as const,
+          message: "Knowledge base capability is disabled for this assistant session",
+          rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+          skipGrants: true,
+        }
+      }
+
+      if (!caps.memory && ASSISTANT_MEMORY_ACTIONS.has(input.action)) {
+        return {
+          effect: "deny" as const,
+          message: "Personal memory capability is disabled for this assistant session",
+          rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+          skipGrants: true,
+        }
+      }
+
+      const isReminderSchedule =
+        input.action === "schedule" && internal?.kind === "schedule" && internal.scheduleKind === "reminder"
+      if (!caps.reminders && (ASSISTANT_REMINDER_ACTIONS.has(input.action) || isReminderSchedule)) {
+        return {
+          effect: "deny" as const,
+          message: "Reminders capability is disabled for this assistant session",
+          rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+          skipGrants: true,
+        }
+      }
+
+      if (!caps.websearch && ASSISTANT_WEB_ACTIONS.has(input.action)) {
+        return {
+          effect: "deny" as const,
+          message: "Web search capability is disabled for this assistant session",
+          rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+          skipGrants: true,
+        }
+      }
+
+      if (internal?.kind === "mcp") {
+        const mcpMeta = internal
+        if (snapshot.mcps.length > 0) {
+          const boundAllowed =
+            mcpMeta.tool !== undefined
+              ? snapshot.mcps.some((m) => m.serverName === mcpMeta.server && m.tools.includes(input.action))
+              : (mcpMeta.servers ?? [mcpMeta.server]).every((srv) => snapshot.mcps.some((m) => m.serverName === srv))
+          if (!boundAllowed) {
+            return {
+              effect: "deny" as const,
+              message: `MCP server "${mcpMeta.server}" is not bound in this assistant session`,
+              rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+              skipGrants: true,
+            }
+          }
+        }
+        if (evaluated.effect === "deny") {
+          return { ...evaluated, skipGrants: true }
+        }
+        return {
+          effect: attended ? ("ask" as const) : ("deny" as const),
+          message: evaluated.message,
+          rules: evaluated.rules,
+          skipGrants: true,
+        }
+      }
+
+      const projectKbRoot = path.resolve(session.location.directory, ".omnixa/knowledge-base")
+      const globalKbRoot = Option.isSome(globalOpt) ? path.resolve(globalOpt.value.config, "knowledge-base") : undefined
+      const isProjectKbMutation =
+        ASSISTANT_KB_MUTATION_ACTIONS.has(input.action) &&
+        input.resources.some((resource) => {
+          if (resource === "*") return true
+          if (!path.isAbsolute(resource)) return false
+          const resolved = path.resolve(resource)
+          const inProjectKb = FSUtil.contains(projectKbRoot, resolved)
+          if (!inProjectKb) return false
+          if (globalKbRoot !== undefined && globalKbRoot !== projectKbRoot && FSUtil.contains(globalKbRoot, resolved)) {
+            return false
+          }
+          return true
+        })
+
+      if (ASSISTANT_WORKSPACE_WRITE_ACTIONS.has(input.action) || isProjectKbMutation) {
+        if (caps.workspaceWrite === "deny") {
+          return {
+            effect: "deny" as const,
+            message: "Workspace write capability is disabled for this assistant session",
+            rules: [...evaluated.rules, { action: input.action, resource: "*", effect: "deny" as const }],
+            skipGrants: true,
+          }
+        }
+        if (evaluated.effect === "deny") {
+          return { ...evaluated, skipGrants: true }
+        }
+        return {
+          effect: attended ? ("ask" as const) : ("deny" as const),
+          message: evaluated.message,
+          rules: evaluated.rules,
+          skipGrants: true,
+        }
+      }
+
+      return { ...evaluated, skipGrants: false }
+    })
+
     const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
-      const configuration = yield* configured(input.sessionID, input.agent)
+      const ignoreSaved = getInternal(input)?.kind === "mcp"
+      const configuration = yield* configured(input.sessionID, input.agent, { ignoreSaved })
       if (
         configuration.boundChild &&
         (input.action === "task" ||
@@ -296,10 +533,18 @@ const layer = Layer.effect(
             (resource) =>
               PermissionEffective.evaluate(configuration.parentRules ?? [], input.action, resource) === "deny",
           ))
-      )
-        return { effect: "deny" as const, rules: PermissionEffective.childRules(configuration.rules) }
-      if (input.resources.some((resource) => evaluate(input.action, resource, configuration.rules).effect === "deny"))
-        return { effect: "deny" as const, rules: configuration.rules }
+      ) {
+        return yield* applyAssistantCeiling(configuration.session, configuration.attended, input, {
+          effect: "deny" as const,
+          rules: PermissionEffective.childRules(configuration.rules),
+        })
+      }
+      if (input.resources.some((resource) => evaluate(input.action, resource, configuration.rules).effect === "deny")) {
+        return yield* applyAssistantCeiling(configuration.session, configuration.attended, input, {
+          effect: "deny" as const,
+          rules: configuration.rules,
+        })
+      }
       const rules = configuration.consultSaved ? merge(configuration.rules, yield* savedRules()) : configuration.rules
       const effects = input.resources.map((resource) => evaluate(input.action, resource, rules).effect)
       const effect: Permission.Effect = effects.includes("deny") ? "deny" : effects.includes("ask") ? "ask" : "allow"
@@ -313,14 +558,14 @@ const layer = Layer.effect(
         effect,
       })
       // Hooks can introduce a new ask after configuration was clamped for unattended execution.
-      return {
+      return yield* applyAssistantCeiling(configuration.session, configuration.attended, input, {
         effect: !configuration.attended && event.effect === "ask" ? ("deny" as const) : event.effect,
         message: event.message,
         rules,
-      }
+      })
     })
 
-    function request(input: AssertInput, message?: string): Request {
+    function request(input: AssertInput, message?: string, omitSave = false): Request {
       // Omit absent optionals so the payload matches its JSON wire form: the
       // schema's `optional` requires the key to be absent, and an explicit
       // `undefined` fails decode — in-process listeners decode the same
@@ -330,18 +575,23 @@ const layer = Layer.effect(
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
-        ...(input.save !== undefined ? { save: input.save } : {}),
+        ...(!omitSave && input.save !== undefined ? { save: input.save } : {}),
         ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
         ...(input.source !== undefined ? { source: input.source } : {}),
         ...(message !== undefined ? { message } : {}),
       }
     }
 
-    const create = (request: Request, agent: Agent.ID | undefined, captured: PluginHooks.Snapshot) =>
+    const create = (
+      request: Request,
+      agent: Agent.ID | undefined,
+      captured: PluginHooks.Snapshot,
+      internal?: InternalClassification,
+    ) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError | RejectedError>()
-          const item = { request, agent, deferred, hooks: captured }
+          const item = { request, agent, internal, deferred, hooks: captured }
           if (closed) {
             yield* Deferred.fail(deferred, new RejectedError())
             return item
@@ -362,14 +612,19 @@ const layer = Layer.effect(
       const result = yield* evaluateInput(input).pipe(
         PluginHooks.withSnapshot(captured),
         Effect.catchTag("Permission.BlockedError", () =>
-          Effect.succeed({ effect: "deny" as const, message: "Custom composition is unavailable", rules: [] }),
+          Effect.succeed({
+            effect: "deny" as const,
+            message: "Custom composition is unavailable",
+            rules: [],
+            skipGrants: true,
+          }),
         ),
       )
-      const value = request(input, result.message)
+      const value = request(input, result.message, result.skipGrants)
       if (result.effect === "ask") {
-        const granted = yield* consultGrant(input)
+        const granted = result.skipGrants ? false : yield* consultGrant(input)
         const effect = granted ? ("allow" as const) : result.effect
-        if (!granted) yield* create(value, input.agent, captured)
+        if (!granted) yield* create(value, input.agent, captured, getInternal(input))
         return { id: value.id, effect }
       }
       return { id: value.id, effect: result.effect }
@@ -390,12 +645,17 @@ const layer = Layer.effect(
                 reason: result.message,
               })
             }
-            if (result.effect === "allow") return
-            if (yield* consultGrant(input)) return
+            if (result.effect === "allow") return undefined
+            if (!result.skipGrants && (yield* consultGrant(input))) return undefined
             // A legacy SSE client cannot observe custom asks, so it cannot
             // keep a custom prompt parked (ADR-20 §2.7).
             yield* requireResponder(input.sessionID)
-            const item = yield* create(request(input, result.message), input.agent, captured)
+            const item = yield* create(
+              request(input, result.message, result.skipGrants),
+              input.agent,
+              captured,
+              getInternal(input),
+            )
             return yield* restore(
               Deferred.await(item.deferred).pipe(
                 // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
@@ -481,7 +741,15 @@ const layer = Layer.effect(
           if (input.reply !== "always" || !existing.request.save?.length) return
 
           for (const [id, item] of pending) {
-            const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
+            const result = yield* evaluateInput(
+              withInternal(
+                {
+                  ...item.request,
+                  agent: item.agent,
+                },
+                item.internal,
+              ),
+            ).pipe(
               PluginHooks.withSnapshot(item.hooks),
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
               Effect.catchTag("Permission.BlockedError", () => Effect.undefined),
@@ -520,6 +788,8 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Bus.node,
+    Database.node,
+    Global.node,
     Location.node,
     Agent.node,
     SessionStore.node,

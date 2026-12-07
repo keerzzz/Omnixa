@@ -53,6 +53,7 @@ import { Form } from "@omnixa/schema/form"
 import { Composition } from "@omnixa/schema/composition"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkPreset } from "@omnixa/schema/work-preset"
+import { AssistantContract } from "@omnixa/schema/assistant-contract"
 import { PublicSessionMessage } from "./message.js"
 
 export const SessionLogItem = Schema.Union([SessionEvent.Durable, SessionTaskEvent.Durable, EventLog.Synced]).annotate({
@@ -209,6 +210,7 @@ export const SessionCreatePayload = Schema.Struct({
   presetCategoryId: WorkPreset.Category.pipe(Schema.optional),
   workContract: WorkContract.Snapshot.pipe(Schema.optional),
   workAdoption: WorkContract.AdoptionInput.pipe(Schema.optional),
+  assistantAdoption: AssistantContract.AdoptionInput.pipe(Schema.optional),
   linkedAssets: Schema.Array(Composition.AssetRef).pipe(Schema.optional),
 })
 
@@ -262,6 +264,7 @@ export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
         error: [
           SessionNotFoundError,
           InvalidRequestError,
+          ConflictError,
           CompositionResolveError,
           UnsupportedProductModeError,
           LocationNotFoundError,

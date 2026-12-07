@@ -7,7 +7,7 @@ import { Global } from "@omnixa/util/global"
 import { Hash } from "@omnixa/util/hash"
 import { Location } from "./location"
 import { LocationMutation } from "./location-mutation"
-import { COMMANDS_DIR, PROMPTS_DIR, SKILLS_DIR, WORK_PRESETS_DIR } from "./constants"
+import { ASSISTANT_PRESETS_DIR, COMMANDS_DIR, PROMPTS_DIR, SKILLS_DIR, WORK_PRESETS_DIR } from "./constants"
 
 export { Scope, SourceSnapshot, Target }
 
@@ -43,7 +43,7 @@ export const resolve = Effect.fn("AssetPlacement.resolve")(function* (
   scope: Scope,
   sources: Sources,
   reviewed?: Target,
-  family: "skill" | "command" | "prompt" | "work-preset" = "skill",
+  family: "skill" | "command" | "prompt" | "work-preset" | "assistant-preset" = "skill",
 ) {
   const directory =
     scope === "global"
@@ -66,7 +66,9 @@ export const resolve = Effect.fn("AssetPlacement.resolve")(function* (
         ? PROMPTS_DIR
         : family === "work-preset"
           ? WORK_PRESETS_DIR
-          : SKILLS_DIR
+          : family === "assistant-preset"
+            ? ASSISTANT_PRESETS_DIR
+            : SKILLS_DIR
   const owner = yield* resolveWithin(
     AbsolutePath.make(base),
     scope === "global" ? path.basename(ownerDirectory) : ownerDirectory,

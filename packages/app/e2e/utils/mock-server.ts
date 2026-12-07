@@ -18,6 +18,8 @@ import type {
   WorkPresetPreferencesInput,
   WorkPresetPreset,
   WorkPresetRemoveInput,
+  AssistantPresetInvalidEntry,
+  AssistantPresetPreset,
   WorkArtifactStatusOutput,
   WorkArtifactReviewInput,
   WorkReviewReview,
@@ -378,6 +380,8 @@ export interface MockServerConfig {
   agentAssetInvalid?: Resolvable<AgentAssetInvalidEntry[]>
   workPresets?: Resolvable<WorkPresetPreset[]>
   workPresetInvalid?: Resolvable<WorkPresetInvalidEntry[]>
+  assistantPresets?: Resolvable<AssistantPresetPreset[]>
+  assistantPresetInvalid?: Resolvable<AssistantPresetInvalidEntry[]>
   onWorkPresetList?: (input: {
     directory: string
     category?: string
@@ -756,7 +760,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
     // Production serves the UI and API from one origin; leave app assets to Vite.
     if (
       !url.pathname.startsWith("/api/") &&
-      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|schedule|delivery|kb|notebook)(?:\/|$)/.test(
+      !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
       !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
@@ -825,7 +829,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
   await page.context().route(/\/(?:prompt|skill|command|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -1787,6 +1791,120 @@ function mockHandlers(
           return updated
         }),
       )
+      .handle("assistant-preset.list", ({ query }) =>
+        Effect.succeed({
+          presets: resolve(config.assistantPresets ?? []).filter((preset) => {
+            if (!query.search) return true
+            const q = query.search.toLowerCase()
+            return (
+              preset.id.toLowerCase().includes(q) ||
+              preset.title.toLowerCase().includes(q) ||
+              preset.description.toLowerCase().includes(q)
+            )
+          }),
+          invalid: resolve(config.assistantPresetInvalid ?? []),
+        }),
+      )
+      .handle("assistant-preset.content", ({ query }) =>
+        Effect.gen(function* () {
+          const found = resolve(config.assistantPresets ?? []).find((preset) => preset.id === query.id)
+          if (!found) {
+            return yield* new ApiNotFoundError({
+              name: "NotFoundError",
+              data: { message: "Assistant preset not found" },
+            })
+          }
+          return { ...found, content: found.content ?? found.guidance }
+        }),
+      )
+      .handle("assistant-preset.apply", ({ payload }) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(config.assistantPresets)) {
+            return yield* new InvalidRequestError({ message: "Assistant presets fixture is not mutable" })
+          }
+          const relativePath = payload.relativePath ?? `${payload.candidate.id}.yaml`
+          const index = config.assistantPresets.findIndex(
+            (preset) =>
+              (preset.origin === payload.scope && preset.relativePath === relativePath) ||
+              (preset.origin === payload.scope && preset.id === payload.candidate.id),
+          )
+          const existing = index >= 0 ? config.assistantPresets[index] : undefined
+          if (payload.baseRevision !== undefined && existing?.revision !== payload.baseRevision) {
+            return yield* new ConflictError({
+              resource: relativePath,
+              message: `Stale revision for ${relativePath}`,
+            })
+          }
+          if (payload.baseRevision === undefined && existing && !payload.overwrite) {
+            return yield* new ConflictError({
+              resource: relativePath,
+              message: `Overwrite required for ${relativePath}`,
+            })
+          }
+          const revision = crypto
+            .createHash("sha256")
+            .update(JSON.stringify({ scope: payload.scope, relativePath, candidate: payload.candidate }))
+            .digest("hex")
+          const next: AssistantPresetPreset = {
+            id: payload.candidate.id,
+            revision,
+            title: payload.candidate.title,
+            description: payload.candidate.description,
+            guidance: payload.candidate.guidance,
+            ...(payload.candidate.recommendedAgent ? { recommendedAgent: payload.candidate.recommendedAgent } : {}),
+            ...(payload.candidate.capabilities ? { capabilities: { ...payload.candidate.capabilities } } : {}),
+            origin: payload.scope,
+            relativePath,
+            pinned: existing?.pinned ?? false,
+            enabled: existing?.enabled ?? true,
+            content: payload.candidate.guidance,
+          }
+          if (index >= 0) config.assistantPresets[index] = next
+          if (index < 0) config.assistantPresets.push(next)
+          return next
+        }),
+      )
+      .handle("assistant-preset.remove", ({ payload }) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(config.assistantPresets)) return undefined
+          const index = config.assistantPresets.findIndex(
+            (preset) => preset.origin === payload.scope && preset.relativePath === payload.relativePath,
+          )
+          if (index < 0) {
+            return yield* new ApiNotFoundError({
+              name: "NotFoundError",
+              data: { message: "Assistant preset not found" },
+            })
+          }
+          config.assistantPresets.splice(index, 1)
+          return undefined
+        }),
+      )
+      .handle("assistant-preset.preferences", ({ payload }) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(config.assistantPresets)) {
+            return yield* new ApiNotFoundError({
+              name: "NotFoundError",
+              data: { message: "Assistant preset not found" },
+            })
+          }
+          const index = config.assistantPresets.findIndex((preset) => preset.id === payload.id)
+          if (index < 0) {
+            return yield* new ApiNotFoundError({
+              name: "NotFoundError",
+              data: { message: "Assistant preset not found" },
+            })
+          }
+          const current = config.assistantPresets[index]
+          const updated: AssistantPresetPreset = {
+            ...current,
+            ...(payload.pinned === undefined ? {} : { pinned: payload.pinned }),
+            ...(payload.enabled === undefined ? {} : { enabled: payload.enabled }),
+          }
+          config.assistantPresets[index] = updated
+          return updated
+        }),
+      )
       .handle("agent-asset.list", () =>
         Effect.succeed({
           assets: resolve(config.agentAssets ?? []),
@@ -2231,6 +2349,8 @@ function mockHandlers(
       .handle("kb.dangling", () => Effect.succeed([]))
       .handle("schedule.pending", () => Effect.succeed([]))
       .handle("delivery.recent", () => Effect.succeed([]))
+      .handle("delivery.inbox", () => Effect.succeed([]))
+      .handle("delivery.read", () => Effect.void)
       .handle("memory.list", () => memoryRead())
       .handle("memory.pending", () => memoryRead(true))
       .handle("memory.confirm", ({ params, query }) =>
@@ -2619,7 +2739,12 @@ function mockHandlers(
               ),
               { status: 400 },
             )
-          const agent = Predicate.isString(payload.agent) ? payload.agent : "build"
+          const effectiveMode = payload.mode ?? parent?.mode ?? ProductMode.Default
+          const agent = Predicate.isString(payload.agent)
+            ? payload.agent
+            : effectiveMode === "assistant"
+              ? "meta"
+              : "build"
           const metaSelected = fields?.parentID === undefined && agent === "meta"
           const catalog = resolve(config.provider)
           const fallback = currentDefaultModel(catalog) ?? currentModels(catalog)[0]

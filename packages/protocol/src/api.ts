@@ -54,6 +54,7 @@ import { GrantGroup } from "./groups/grant.js"
 import { AgentTaskGroup } from "./groups/agent-task.js"
 import { WorkArtifactGroup } from "./groups/work-artifact.js"
 import { WorkPresetGroup } from "./groups/work-preset.js"
+import { AssistantPresetGroup } from "./groups/assistant-preset.js"
 import { ControlPlaneGroup } from "./groups/control-plane.js"
 import { ControlGroup } from "./groups/control.js"
 import { SyncGroup } from "./groups/sync.js"
@@ -154,6 +155,7 @@ type ApiGroups<
   | typeof AgentTaskGroup
   | typeof WorkArtifactGroup
   | typeof WorkPresetGroup
+  | typeof AssistantPresetGroup
   | typeof ControlPlaneGroup
   | typeof ControlGroup
   | typeof SyncGroup
@@ -283,6 +285,7 @@ const makeApiFromGroup = <
     .add(AgentTaskGroup)
     .add(WorkArtifactGroup)
     .add(WorkPresetGroup)
+    .add(AssistantPresetGroup)
     .add(ControlPlaneGroup)
     .add(ControlGroup)
     .add(SyncGroup)

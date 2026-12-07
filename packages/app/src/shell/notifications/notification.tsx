@@ -3,15 +3,14 @@ import { Schema } from "effect"
 import { SessionError } from "@omnixa/schema/session-error"
 import { batch, createEffect, onCleanup } from "solid-js"
 import type { ServerSDK } from "@/runtime/server/client"
-import type { Data } from "@omnixa/client/solid"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useSettings } from "@/settings/model"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { playSoundById } from "@/shell/notifications/sound"
-import type { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { ServerConnection } from "@/runtime/server/registry"
+import { ServerScope } from "@/runtime/server/scope"
 import { sessionIDHasOpenTab, useTabs } from "@/shell/tabs/tabs"
 import { sessionHref } from "@/shell/routes/session"
 import { useServer } from "@/runtime/server/current"
@@ -27,6 +26,12 @@ const NotificationBase = {
 export const Notification = Schema.Union([
   Persistence.struct({ ...NotificationBase, type: Schema.Literal("turn-complete") }),
   Persistence.struct({ ...NotificationBase, type: Schema.Literal("error"), error: SessionError.Error }),
+  Persistence.struct({
+    ...NotificationBase,
+    type: Schema.Literal("reminder-due"),
+    deliveryKey: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+  }),
 ])
 
 export type Notification = typeof Notification.Type
@@ -122,11 +127,35 @@ function buildNotificationIndex(list: Notification[]) {
   return index
 }
 
+export type NotificationSDK = {
+  readonly scope: ServerSDK["scope"]
+  readonly event: Pick<ServerSDK["event"], "listen">
+}
+
+export type NotificationData = {
+  readonly session: {
+    readonly get: (sessionID: string) =>
+      | {
+          readonly id: string
+          readonly title?: string
+          readonly parentID?: string
+          readonly location: { readonly directory: string }
+        }
+      | undefined
+    readonly sync: (sessionID: string) => Promise<unknown>
+  }
+}
+
+export type NotificationCoordinator = {
+  readonly sound?: (eventID: string, run: () => Promise<unknown> | void) => Promise<void>
+  readonly system: (eventID: string, run: () => Promise<unknown> | void) => Promise<void>
+}
+
 export function createServerNotificationState(input: {
-  sdk: ServerSDK
-  data: Data
+  sdk: NotificationSDK
+  data: NotificationData
   key: ServerConnection.Key
-  coordinator: ReturnType<typeof createNotificationCoordinator>
+  coordinator: NotificationCoordinator
 }) {
   const platform = usePlatform()
   const settings = useSettings()
@@ -250,7 +279,7 @@ export function createServerNotificationState(input: {
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.agentEnabled()) {
-        void input.coordinator.sound(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.agent()))
+        void input.coordinator.sound?.(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.agent()))
       }
 
       append({
@@ -280,7 +309,7 @@ export function createServerNotificationState(input: {
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.errorsEnabled()) {
-        void input.coordinator.sound(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.errors()))
+        void input.coordinator.sound?.(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.errors()))
       }
 
       append({
@@ -306,7 +335,52 @@ export function createServerNotificationState(input: {
     })
   }
 
+  const handleReminderDelivered = (
+    delivery: {
+      readonly deliveryKey: string
+      readonly sessionID: string
+      readonly content: string
+    },
+    time: number,
+  ) => {
+    if (input.sdk.scope !== ServerScope.local) return
+
+    void lookup(delivery.sessionID).then((session) => {
+      if (meta.disposed) return
+
+      const notificationKey = `${input.key}\0reminder\0${delivery.deliveryKey}`
+
+      if (settings.sounds.agentEnabled()) {
+        void input.coordinator.sound?.(notificationKey, () => playSoundById(settings.sounds.agent()))
+      }
+
+      append({
+        directory: session?.location.directory,
+        time,
+        viewed: viewedInCurrentSession(delivery.sessionID),
+        type: "reminder-due",
+        session: delivery.sessionID,
+        deliveryKey: delivery.deliveryKey,
+        content: delivery.content,
+      })
+
+      if (settings.notifications.agent()) {
+        void input.coordinator.system(notificationKey, () =>
+          platform.notify(language.t("notification.reminder.due.title"), delivery.content, () =>
+            openNotificationSession(tabs, input.key, delivery.sessionID),
+          ),
+        )
+      }
+    })
+  }
+
   const unsub = input.sdk.event.listen((event) => {
+    if (event.type === "schedule.delivered") {
+      handleReminderDelivered(event.data.delivery, Date.now())
+
+      return
+    }
+
     if (event.type !== "session.execution.succeeded" && event.type !== "session.execution.failed") return
 
     const time = Date.now()

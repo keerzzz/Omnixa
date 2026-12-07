@@ -11,10 +11,12 @@ import { PersistedRevert } from "@omnixa/schema/session-revert"
 import { Money } from "@omnixa/schema/money"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkReview } from "@omnixa/schema/work-review"
+import { AssistantContract } from "@omnixa/schema/assistant-contract"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 const decodeWorkContract = Schema.decodeUnknownSync(WorkContract.Snapshot)
 const decodeWorkReview = Schema.decodeUnknownSync(WorkReview.Review)
+const decodeAssistantContract = Schema.decodeUnknownSync(AssistantContract.Summary)
 
 export function fromRow(
   row: typeof SessionTable.$inferSelect & {
@@ -74,6 +76,7 @@ export function fromRow(
     presetCategoryId: row.preset_category_id ?? undefined,
     workContract: row.work_contract ? decodeWorkContract(row.work_contract) : undefined,
     workReview: row.work_review ? decodeWorkReview(row.work_review) : undefined,
+    assistantContract: row.assistant_contract ? decodeAssistantContract(row.assistant_contract) : undefined,
     workSummary: row.work_summary,
     attended: row.attended === null ? undefined : row.attended === 1,
     permissionTier: row.permission_tier,

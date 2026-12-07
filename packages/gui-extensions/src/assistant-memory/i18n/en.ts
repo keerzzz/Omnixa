@@ -1,5 +1,6 @@
 export default {
   action: "Save to Memory",
+  tabTitle: "Save to Memory",
   title: "Remember for Assistant",
   description: "Submit a memory candidate for review before it takes effect.",
   candidate: "Memory Candidate",

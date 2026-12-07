@@ -1473,6 +1473,16 @@
               }
             }
           },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
           "422": {
             "description": "CompositionResolveError",
             "content": {
@@ -1637,6 +1647,16 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/WorkContract.AdoptionInput"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "assistantAdoption": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/AssistantContract.AdoptionInput"
                       },
                       {
                         "type": "null"
@@ -28411,6 +28431,517 @@
         }
       }
     },
+    "/assistant-preset": {
+      "get": {
+        "tags": ["assistant-preset"],
+        "operationId": "assistant-preset.list",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Assistant presets and invalid entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPreset.ListResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "List built-in and 3-scope custom assistant presets with invalid entries for the current Location.",
+        "summary": "List assistant presets"
+      }
+    },
+    "/assistant-preset/content": {
+      "get": {
+        "tags": ["assistant-preset"],
+        "operationId": "assistant-preset.content",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/AssetPlacement.Scope"
+            },
+            "required": false
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Assistant preset content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPreset.Preset_1"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get an assistant preset including its raw markdown guidance body.",
+        "summary": "Get assistant preset content"
+      }
+    },
+    "/assistant-preset/apply": {
+      "post": {
+        "tags": ["assistant-preset"],
+        "operationId": "assistant-preset.apply",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Saved assistant preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPreset.Preset_2"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Create or update an assistant preset in the selected scope with baseRevision CAS.",
+        "summary": "Save assistant preset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPreset.ApplyPayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/assistant-preset/delete": {
+      "post": {
+        "tags": ["assistant-preset"],
+        "operationId": "assistant-preset.remove",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete an assistant preset in the selected scope with baseRevision CAS.",
+        "summary": "Delete assistant preset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPreset.RemovePayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/assistant-preset/preferences": {
+      "post": {
+        "tags": ["assistant-preset"],
+        "operationId": "assistant-preset.preferences",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Updated assistant preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantPreset.Preset_3"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Pin, unpin, enable, or disable an assistant preset.",
+        "summary": "Update assistant preset preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantPreset.PreferencePayload"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/experimental/control-plane/move-session": {
       "post": {
         "tags": ["controlPlane"],
@@ -44618,6 +45149,591 @@
         },
         "required": ["scope", "root"],
         "additionalProperties": false
+      },
+      "AssistantContract.AdoptionAdHocInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["ad-hoc"]
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef"
+            }
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "AssistantContract.AdoptionInput": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/AssistantContract.AdoptionPresetInput"
+          },
+          {
+            "$ref": "#/components/schemas/AssistantContract.AdoptionAdHocInput"
+          }
+        ]
+      },
+      "AssistantContract.AdoptionPresetInput": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["preset"]
+          },
+          "presetID": {
+            "type": "string"
+          },
+          "presetRevision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef"
+            }
+          }
+        },
+        "required": ["source", "presetID"],
+        "additionalProperties": false
+      },
+      "AssistantContract.Summary": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "$ref": "#/components/schemas/AssistantContract.Version"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["default", "preset", "ad-hoc"]
+          },
+          "presetID": {
+            "type": "string"
+          },
+          "presetTitle": {
+            "type": "string"
+          },
+          "presetRevision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "snapshotDigest": {
+            "$ref": "#/components/schemas/Composition.Digest"
+          }
+        },
+        "required": ["contractVersion", "source", "snapshotDigest"],
+        "additionalProperties": false
+      },
+      "AssistantContract.Version": {
+        "type": "number",
+        "enum": [1]
+      },
+      "AssistantPreset.ApplyPayload": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/AssistantPreset.Candidate"
+          },
+          "baseRevision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
+        },
+        "required": ["scope", "candidate", "overwrite"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.Candidate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string",
+            "minLength": 1
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef_1"
+            }
+          }
+        },
+        "required": ["id", "title", "description", "guidance"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.Capabilities": {
+        "type": "object",
+        "properties": {
+          "kb": {
+            "type": "boolean"
+          },
+          "memory": {
+            "type": "boolean"
+          },
+          "reminders": {
+            "type": "boolean"
+          },
+          "websearch": {
+            "type": "boolean"
+          },
+          "workspaceWrite": {
+            "$ref": "#/components/schemas/AssistantPreset.WorkspaceWriteMode"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssistantPreset.Capabilities_1": {
+        "type": "object",
+        "properties": {
+          "kb": {
+            "type": "boolean"
+          },
+          "memory": {
+            "type": "boolean"
+          },
+          "reminders": {
+            "type": "boolean"
+          },
+          "websearch": {
+            "type": "boolean"
+          },
+          "workspaceWrite": {
+            "$ref": "#/components/schemas/AssistantPreset.WorkspaceWriteMode"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssistantPreset.ErrorTag": {
+        "type": "string",
+        "enum": ["parse_error", "bad_frontmatter", "bad_body", "id_conflict"]
+      },
+      "AssistantPreset.InvalidEntry": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "errorTag": {
+            "$ref": "#/components/schemas/AssistantPreset.ErrorTag"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["scope", "relativePath", "errorTag", "message"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.LinkedAssetRef": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Composition.PromptRefEncoded"
+          },
+          {
+            "$ref": "#/components/schemas/Composition.SkillRefEncoded"
+          },
+          {
+            "$ref": "#/components/schemas/Composition.McpRefEncoded"
+          }
+        ]
+      },
+      "AssistantPreset.LinkedAssetRef_1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["prompt"]
+              },
+              "relativePath": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 32,
+                "maxLength": 64
+              },
+              "target": {
+                "$ref": "#/components/schemas/AssetPlacement.Target"
+              }
+            },
+            "required": ["kind", "relativePath", "revision"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["skill"]
+              },
+              "relativePath": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 32,
+                "maxLength": 64
+              },
+              "target": {
+                "$ref": "#/components/schemas/AssetPlacement.Target"
+              }
+            },
+            "required": ["kind", "relativePath", "revision"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["mcp"]
+              },
+              "relativePath": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 32,
+                "maxLength": 64
+              },
+              "target": {
+                "not": {}
+              }
+            },
+            "required": ["kind", "relativePath", "revision"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "AssistantPreset.ListResult": {
+        "type": "object",
+        "properties": {
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.Preset"
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.InvalidEntry"
+            }
+          }
+        },
+        "required": ["presets", "invalid"],
+        "additionalProperties": false,
+        "description": "Assistant presets and invalid entries"
+      },
+      "AssistantPreset.Origin": {
+        "type": "string",
+        "enum": ["builtin", "global", "project", "location"]
+      },
+      "AssistantPreset.PreferencePayload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["global", "location"]
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.Preset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef_1"
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AssistantPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "revision", "title", "description", "guidance"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.Preset_1": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef_1"
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AssistantPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "revision", "title", "description", "guidance"],
+        "additionalProperties": false,
+        "description": "Assistant preset content"
+      },
+      "AssistantPreset.Preset_2": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef_1"
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AssistantPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "revision", "title", "description", "guidance"],
+        "additionalProperties": false,
+        "description": "Saved assistant preset"
+      },
+      "AssistantPreset.Preset_3": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "recommendedAgent": {
+            "$ref": "#/components/schemas/AssistantPreset.RecommendedAgent"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AssistantPreset.Capabilities_1"
+          },
+          "linkedAssets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantPreset.LinkedAssetRef_1"
+            }
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AssistantPreset.Origin"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "revision", "title", "description", "guidance"],
+        "additionalProperties": false,
+        "description": "Updated assistant preset"
+      },
+      "AssistantPreset.RecommendedAgent": {
+        "type": "string",
+        "enum": ["meta", "build", "plan"]
+      },
+      "AssistantPreset.RemovePayload": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/AssetPlacement.Scope"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "baseRevision": {
+            "$ref": "#/components/schemas/AssistantPreset.Revision"
+          }
+        },
+        "required": ["scope", "relativePath"],
+        "additionalProperties": false
+      },
+      "AssistantPreset.Revision": {
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 64
+      },
+      "AssistantPreset.WorkspaceWriteMode": {
+        "type": "string",
+        "enum": ["ask", "deny"]
       },
       "AttachmentConfig": {
         "type": "object",
@@ -67604,6 +68720,9 @@
           "workContract": {
             "$ref": "#/components/schemas/WorkContract.Snapshot"
           },
+          "assistantContract": {
+            "$ref": "#/components/schemas/AssistantContract.Summary"
+          },
           "workReview": {
             "$ref": "#/components/schemas/WorkReview.Review"
           },
@@ -67726,6 +68845,9 @@
           },
           "workContract": {
             "$ref": "#/components/schemas/WorkContract.Snapshot"
+          },
+          "assistantContract": {
+            "$ref": "#/components/schemas/AssistantContract.Summary"
           },
           "workReview": {
             "$ref": "#/components/schemas/WorkReview.Review"
@@ -80400,6 +81522,10 @@
     {
       "name": "work-preset",
       "description": "Work preset 3-scope catalog and CRUD surface."
+    },
+    {
+      "name": "assistant-preset",
+      "description": "Assistant preset 3-scope catalog and CRUD surface."
     },
     {
       "name": "controlPlane",

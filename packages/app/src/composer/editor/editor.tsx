@@ -1024,7 +1024,14 @@ function ComposerEditorSelect(props: {
                 <Menu.RadioGroup value={props.current} onChange={props.onSelect}>
                   <For each={props.options}>
                     {(option) => (
-                      <Menu.RadioItem value={option.id} class="capitalize" closeOnSelect>
+                      <Menu.RadioItem
+                        value={option.id}
+                        class="capitalize"
+                        closeOnSelect
+                        onSelect={() => {
+                          if (props.current === option.id) props.onSelect(option.id)
+                        }}
+                      >
                         {option.label}
                       </Menu.RadioItem>
                     )}

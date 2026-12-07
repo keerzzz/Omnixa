@@ -2,6 +2,7 @@ export * as TabStorage from "./schema"
 
 import { Schema, SchemaGetter } from "effect"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
+import { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Location } from "@omnixa/schema/location"
 import { WorkPreset } from "@omnixa/schema/work-preset"
@@ -68,6 +69,15 @@ export type WorkDraft = typeof WorkDraft.Type
 
 export type WorkDraftLinkedAsset = typeof WorkDraftLinkedAsset.Type
 
+export const AssistantDraft = Persistence.struct({
+  presetID: Schema.String,
+  presetRevision: Schema.String,
+  presetTitle: Schema.String,
+  recommendedAgent: Persistence.optional(AssistantPreset.RecommendedAgent),
+})
+
+export type AssistantDraft = typeof AssistantDraft.Type
+
 /** Whether a Work draft binds a formal workflow and must lock to the Meta orchestrator. */
 export function isWorkDraftWorkflowBound(work: WorkDraft | undefined) {
   if (!work) return false
@@ -98,6 +108,7 @@ export const Draft = Persistence.struct({
   branch: Persistence.optional(Schema.String),
   mcp: Persistence.optional(Persistence.struct({ target: Schema.String, states: Persistence.record(Schema.Boolean) })),
   work: Persistence.optional(WorkDraft),
+  assistant: Persistence.optional(AssistantDraft),
 })
 
 const SessionCodec = Session.pipe(

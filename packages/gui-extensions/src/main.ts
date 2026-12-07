@@ -15,6 +15,7 @@ import microsoftOffice from "./microsoft-office"
 import toolResults from "./tool-results"
 import workWorkbench from "./work-workbench"
 import assistantNotebook from "./assistant-notebook"
+import assistantPresets from "./assistant-presets"
 import sessionNavigation from "./session-navigation"
 import assetPrompts from "./asset-prompts"
 import assetSkills from "./asset-skills"
@@ -40,6 +41,7 @@ export const builtins = Extension.compose(
   toolResults,
   workWorkbench,
   assistantNotebook,
+  assistantPresets,
   sessionNavigation,
   assetPrompts,
   assetSkills,

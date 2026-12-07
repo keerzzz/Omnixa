@@ -33,6 +33,30 @@ export function isDangerousAction(action: string) {
 const READONLY_CEILING_ACTIONS = ["glob", "grep", "list_assets", "read", "generate_delegation_protocol"] as const
 const readonlyCeilingAction = new Set<string>(READONLY_CEILING_ACTIONS)
 
+export const ASSISTANT_META_RULES: Permission.Ruleset = [
+  { action: "kb_create", resource: "*", effect: "allow" },
+  { action: "kb_search", resource: "*", effect: "allow" },
+  { action: "kb_read", resource: "*", effect: "allow" },
+  { action: "kb_update", resource: "*", effect: "allow" },
+  { action: "kb_delete", resource: "*", effect: "allow" },
+  { action: "kb_list_dangling", resource: "*", effect: "allow" },
+  { action: "propose_note", resource: "*", effect: "allow" },
+  { action: "memory_propose", resource: "*", effect: "allow" },
+  { action: "memory_record", resource: "*", effect: "allow" },
+  { action: "memory_search", resource: "*", effect: "allow" },
+  { action: "memory_query", resource: "*", effect: "allow" },
+  { action: "memory_delete", resource: "*", effect: "allow" },
+  { action: "schedule", resource: "*", effect: "allow" },
+  { action: "reminder_create", resource: "*", effect: "allow" },
+  { action: "reminder_update", resource: "*", effect: "allow" },
+  { action: "reminder_cancel", resource: "*", effect: "allow" },
+  { action: "skill", resource: "*", effect: "allow" },
+  { action: "edit", resource: "*", effect: "ask" },
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "websearch", resource: "*", effect: "ask" },
+  { action: "webfetch", resource: "*", effect: "ask" },
+]
+
 export function evaluate(rules: Permission.Ruleset, action: string, resource: string): Permission.Effect {
   return (
     rules.findLast((rule) => Wildcard.match(action, rule.action) && Wildcard.match(resource, rule.resource))?.effect ??
@@ -74,21 +98,23 @@ function compute(
   ordered = false,
 ): Permission.Ruleset {
   const attended = input.attended !== false
+  const effectiveAgentRules =
+    input.mode === "assistant" && input.agent === "meta" ? [...agentRules, ...ASSISTANT_META_RULES] : agentRules
   // Only the Agent's leading deny is a fallback. Session rules are later policy
   // overrides, so even their first wildcard deny must retain its authority.
   const fallback =
     input.mode === "custom" &&
-    agentRules[0]?.effect === "deny" &&
-    agentRules[0].action === "*" &&
-    agentRules[0].resource === "*"
-      ? agentRules.slice(0, 1)
+    effectiveAgentRules[0]?.effect === "deny" &&
+    effectiveAgentRules[0].action === "*" &&
+    effectiveAgentRules[0].resource === "*"
+      ? effectiveAgentRules.slice(0, 1)
       : []
   // ADR-20 §2.6 (Phase D)：custom 模式下资产来源的执行类 allow 一律改判 ask
   // ——审批框只在 ask 时出现，「用户在场 ≠ 用户同意」。白名单只读类保持
   // allow；saved 追加来源在下游单独追加，不受此重写影响。
   const rewrittenAsks: Permission.Rule[] = []
   const rest: Permission.Rule[] = []
-  for (const rule of agentRules.slice(fallback.length)) {
+  for (const rule of effectiveAgentRules.slice(fallback.length)) {
     const rewritten =
       input.mode === "custom" && rule.effect === "allow" && !readonlyCeilingAction.has(rule.action)
         ? { ...rule, effect: "ask" as const }
@@ -109,7 +135,7 @@ function compute(
               : rule,
           ),
         ]
-      : [...agentRules, ...sessionRules]
+      : [...effectiveAgentRules, ...sessionRules]
   // 档位只对 chat/work/assistant × meta × full 抬权；未知 mode fail-safe 不抬权。
   const elevatedMode = input.mode === "chat" || input.mode === "work" || input.mode === "assistant"
   const elevated = elevatedMode && input.agent === "meta" && input.tier === "full"

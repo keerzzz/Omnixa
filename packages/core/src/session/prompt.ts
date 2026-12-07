@@ -95,7 +95,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
           return {
             id: skill.id,
             name: skill.name,
-            text: (yield* Skill.prepare(fs, skill).pipe(Effect.orDie)).output,
+            text: (yield* SessionSkill.prepareOutput(fs, request.session, skill).pipe(Effect.orDie)).output,
             mention: attachment.mention,
           }
         }),

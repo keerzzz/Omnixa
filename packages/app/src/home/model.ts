@@ -2,6 +2,7 @@ import { useGlobal, useServerCtx } from "@/runtime/server/runtime"
 import { type HomeProjectSelection, useLayout } from "@/shell/state/layout"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { useTabs } from "@/shell/tabs/tabs"
+import type { AssistantDraft } from "@/shell/tabs/schema"
 import { resolveNewSessionProject, toggleHomeProjectSelection } from "@/shell/layout/helpers"
 import { createEffect, createMemo, on, startTransition, type Accessor } from "solid-js"
 import type { SessionInfo } from "@omnixa/client/promise"
@@ -105,7 +106,11 @@ export function createHomeController(input: { mode?: Accessor<ProductMode.ID | u
     layout.home.setSelection(next)
   }
 
-  function openProjectNewSession(conn: ServerConnection.Any, directory: string) {
+  function openProjectNewSession(
+    conn: ServerConnection.Any,
+    directory: string,
+    options?: { assistant?: AssistantDraft },
+  ) {
     const mode = currentMode()
 
     if (mode === undefined) return
@@ -126,7 +131,12 @@ export function createHomeController(input: { mode?: Accessor<ProductMode.ID | u
     const ctx = global.ensureServerCtx(conn)
     ctx.projects.open(directory)
     ctx.projects.touch(directory)
-    void tabs.newDraft({ server: ServerConnection.key(conn), directory, mode })
+    void tabs.newDraft({
+      server: ServerConnection.key(conn),
+      directory,
+      mode,
+      ...(mode === "assistant" && options?.assistant ? { assistant: options.assistant } : {}),
+    })
   }
 
   function openProjectSession(conn: ServerConnection.Any, directory: string, session: SessionInfo) {
@@ -201,7 +211,7 @@ export function createHomeController(input: { mode?: Accessor<ProductMode.ID | u
         if (!directory) return
         setSelection({ server: ServerConnection.key(conn), directory })
       },
-      openNewSession: () => {
+      openNewSession: (options?: { assistant?: AssistantDraft }) => {
         const conn = focusedServer()
         const route = layout.route()
         const custom = currentMode() === "custom"
@@ -215,7 +225,7 @@ export function createHomeController(input: { mode?: Accessor<ProductMode.ID | u
           return
         }
 
-        openProjectNewSession(conn, project.worktree)
+        openProjectNewSession(conn, project.worktree, options)
       },
       openProjectNewSession,
       openProjectSession,

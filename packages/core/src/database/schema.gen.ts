@@ -532,6 +532,15 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_assistant_snapshot\` (
+          \`session_id\` text PRIMARY KEY,
+          \`digest\` text NOT NULL,
+          \`data\` text NOT NULL,
+          \`time_created\` integer NOT NULL,
+          CONSTRAINT \`fk_session_assistant_snapshot_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`session_composition_snapshot\` (
           \`session_id\` text PRIMARY KEY,
           \`version\` integer DEFAULT 1 NOT NULL,
@@ -647,6 +656,7 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`preset_category_id\` text,
           \`work_contract\` text,
           \`work_review\` text,
+          \`assistant_contract\` text,
           \`slug\` text NOT NULL,
           \`directory\` text NOT NULL,
           \`path\` text,
