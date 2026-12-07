@@ -1,7 +1,7 @@
 {
   "name": "@omnixa/desktop",
   "private": true,
-  "version": "0.0.18",
+  "version": "0.0.19",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/keerzzz/Omnixa",
