@@ -7,6 +7,7 @@ import { useDialog } from "@omnixa/ui/context/dialog"
 import { uuid } from "@/runtime/persistence/uuid"
 import { createEffect, createMemo, For, lazy, onCleanup, Show, Suspense, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
+import type { Prompt } from "@/composer/state"
 import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -271,12 +272,12 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
     }
   }
 
-  function openChatDraft(prompt: string) {
+  function openChatDraft(prompt: string | Prompt) {
     const server = props.owner.server
     const directory = props.owner.directory
 
     if (!server || !directory) return
-    void tabs.newDraft({ server, directory, mode: "chat" }, prompt)
+    void tabs.newDraft({ server, directory, location: { directory }, mode: "chat" }, prompt)
   }
 
   function handleTabKeyDown(event: KeyboardEvent, index: number) {

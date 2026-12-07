@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type {
   AgentAssetApplyOutput,
+  AssetPlacementSourceSnapshot,
   CommandAssetApplyOutput,
   JsonValue,
   McpAssetApplyOutput,
@@ -10,6 +11,7 @@ import type {
   SessionMessageAssistant,
   SessionMessageAssistantTool,
   SkillAssetApplyOutput,
+  SkillAssetListOutput,
   WorkflowAssetApplyOutput,
   WorkflowAssetListOutput,
 } from "@omnixa/client/promise"
@@ -2901,5 +2903,282 @@ describe("saved Workflow proposal contract", () => {
         issue: "error.current",
       })
     }
+  })
+})
+
+describe("in-place multi-segment proposals, scope lock, and invalid source review", () => {
+  test("accepts validated multi-segment relative paths for existing files and rejects new or malformed paths", () => {
+    const nestedSkill = SkillProposal.read(
+      tool(
+        { ...input(), scope: "global", relativePath: "shared/team/Review.md", baseRevision: "a".repeat(64) },
+        {
+          ...facts(),
+          relativePath: "shared/team/Review.md",
+          exists: true,
+          revision: "a".repeat(64),
+          pinned: true,
+          target: target("global"),
+        },
+      ),
+    )
+    expect(nestedSkill.kind).toBe("ready")
+    if (nestedSkill.kind !== "ready") throw new Error("Expected nested Skill proposal")
+    expect(nestedSkill.candidate.relativePath).toBe("shared/team/Review.md")
+    expect(nestedSkill.facts.pinned).toBe(true)
+
+    const nestedWorkflow = SkillProposal.read(
+      workflowTool(
+        { ...workflowInput(), relativePath: "team/Review.yaml", baseRevision: "a".repeat(64) },
+        { ...workflowFacts("team/Review.yaml"), exists: true, revision: "a".repeat(64), pinned: true },
+      ),
+    )
+    expect(nestedWorkflow.kind).toBe("ready")
+
+    // Multi-segment relative paths are rejected when exists === false (new file creation stays single-segment).
+    expect(SkillProposal.read(tool(input(), { ...facts(), relativePath: "shared/team/Review.md" }))).toEqual({
+      kind: "invalid",
+      issue: "proposal.factsInvalid",
+    })
+
+    for (const invalidPath of [
+      "../Review.md",
+      "/Review.md",
+      "shared//Review.md",
+      "shared/../Review.md",
+      "shared\\Review.md",
+      "shared/Review.txt",
+      ".md",
+    ]) {
+      expect(
+        SkillProposal.read(
+          tool(input(), { ...facts(), exists: true, revision: "a".repeat(64), relativePath: invalidPath }),
+        ),
+      ).toEqual({
+        kind: "invalid",
+        issue: "proposal.factsInvalid",
+      })
+    }
+  })
+
+  test("locks pinned Skill, Command, and Prompt proposals to their exact scope, root, and existing file during re-inspection", () => {
+    const pinnedGlobal = skillReady(
+      tool(input(), {
+        ...facts(),
+        relativePath: "shared/broken.md",
+        exists: true,
+        revision: "a".repeat(64),
+        pinned: true,
+        target: target("global"),
+      }),
+    )
+
+    expect(pinnedGlobal.facts.pinned).toBe(true)
+    expect(
+      SkillProposal.inspected(pinnedGlobal, { ...inspection("project"), relativePath: "shared/broken.md" }, "project"),
+    ).toBeUndefined()
+    expect(
+      SkillProposal.pinnedInspectionIssue(
+        pinnedGlobal,
+        { ...inspection("project"), relativePath: "shared/broken.md" },
+        "project",
+      ),
+    ).toBe("target.pinnedMoved")
+
+    const refreshed = SkillProposal.inspected(
+      pinnedGlobal,
+      {
+        relativePath: "shared/broken.md",
+        exists: true,
+        revision: "b".repeat(64),
+        nameConflict: false,
+        pathConflict: true,
+        target: target("global"),
+      },
+      "global",
+    )
+    expect(refreshed?.target).toEqual(Schema.decodeUnknownSync(AssetPlacement.Target)(target("global")))
+    expect(refreshed?.facts.pinned).toBe(true)
+    expect(refreshed?.facts.revision).toBe(SkillAsset.Revision.make("b".repeat(64)))
+
+    const pinnedFamilies = [
+      {
+        proposal: skillReady(
+          tool(input(), {
+            ...facts(),
+            relativePath: "Review.md",
+            exists: true,
+            revision: "a".repeat(64),
+            pinned: true,
+            target: target("project"),
+          }),
+        ),
+        movedRoot: { scope: "project" as const, root: "/other-project/.omnixa/skills" },
+        sameTarget: target("project"),
+      },
+      {
+        proposal: commandReady(
+          commandTool(commandInput(), {
+            ...facts(),
+            relativePath: "Review.md",
+            exists: true,
+            revision: "a".repeat(64),
+            pinned: true,
+            target: commandTarget("project"),
+          }),
+        ),
+        movedRoot: { scope: "project" as const, root: "/other-project/.omnixa/commands" },
+        sameTarget: commandTarget("project"),
+      },
+      {
+        proposal: (() => {
+          const parsed = SkillProposal.read(
+            promptTool(promptInput(), {
+              ...facts(),
+              relativePath: "Review.md",
+              exists: true,
+              revision: "a".repeat(64),
+              pinned: true,
+              target: promptTarget("project"),
+            }),
+          )
+          if (parsed.kind !== "ready" || parsed.assetKind !== "prompt") throw new Error("Expected pinned Prompt")
+          return parsed
+        })(),
+        movedRoot: { scope: "project" as const, root: "/other-project/.omnixa/prompts" },
+        sameTarget: promptTarget("project"),
+      },
+    ]
+
+    for (const entry of pinnedFamilies) {
+      // Same scope but moved root must be rejected rather than redirecting the save to another directory.
+      const movedResponse = {
+        relativePath: "Review.md",
+        exists: true,
+        revision: "b".repeat(64),
+        nameConflict: false,
+        pathConflict: false,
+        target: entry.movedRoot,
+      }
+      expect(SkillProposal.inspected(entry.proposal, movedResponse, "project")).toBeUndefined()
+      expect(SkillProposal.pinnedInspectionIssue(entry.proposal, movedResponse, "project")).toBe("target.pinnedMoved")
+
+      // Deleted default-filename target must be rejected rather than degrading into exists=false new creation.
+      const deletedResponse = {
+        relativePath: "Review.md",
+        exists: false,
+        revision: null,
+        nameConflict: false,
+        pathConflict: false,
+        target: entry.sameTarget,
+      }
+      expect(SkillProposal.inspected(entry.proposal, deletedResponse, "project")).toBeUndefined()
+      expect(SkillProposal.pinnedInspectionIssue(entry.proposal, deletedResponse, "project")).toBe(
+        "target.pinnedMissing",
+      )
+    }
+  })
+
+  test("verifies preserved Skill triggers and tags on replacement while rejecting unexpected metadata on new creation", () => {
+    const proposal = skillReady(
+      tool(input(), {
+        ...facts(),
+        exists: true,
+        revision: "a".repeat(64),
+        pinned: true,
+        target: target("project"),
+      }),
+    )
+    const responseWithMetadata: SkillAssetApplyOutput = {
+      ...asset(),
+      triggers: ["manual", "review"],
+      tags: ["quality"],
+      target: target("project"),
+    }
+
+    expect(SkillProposal.applied(proposal, responseWithMetadata)).toBeUndefined()
+    const validReplaced = SkillProposal.applied(proposal, responseWithMetadata, {
+      kind: "valid",
+      triggers: ["manual", "review"],
+      tags: ["quality"],
+    })
+    if (validReplaced?.kind !== "skill") throw new Error("Expected replaced Skill Info")
+    expect(validReplaced.triggers).toEqual(["manual", "review"])
+    expect(
+      SkillProposal.applied(proposal, responseWithMetadata, {
+        kind: "valid",
+        triggers: ["manual"],
+        tags: ["quality"],
+      }),
+    ).toBeUndefined()
+    const invalidReplaced = SkillProposal.applied(proposal, responseWithMetadata, { kind: "invalid" })
+    if (invalidReplaced?.kind !== "skill") throw new Error("Expected repaired Skill Info")
+    expect(invalidReplaced.tags).toEqual(["quality"])
+  })
+
+  test("validates invalid file source snapshots for CAS repair and blocks mismatched or colliding states", () => {
+    const pinnedGlobal = skillReady(
+      tool(input(), {
+        ...facts(),
+        relativePath: "shared/broken.md",
+        exists: true,
+        revision: "a".repeat(64),
+        pinned: true,
+        target: target("global"),
+      }),
+    )
+
+    const validSnapshot: AssetPlacementSourceSnapshot = {
+      relativePath: "shared/broken.md",
+      revision: "a".repeat(64),
+      content: "---\nkind: skill\nname: [broken\n---\nBroken\n",
+      status: "invalid",
+      errorTag: "parse_error",
+      target: target("global"),
+    }
+    const invalidCatalog: SkillAssetListOutput = {
+      assets: [],
+      invalid: [{ relativePath: "shared/broken.md", errorTag: "parse_error" }],
+      target: target("global"),
+    }
+
+    expect(SkillProposal.currentInvalid(pinnedGlobal, validSnapshot, invalidCatalog)).toEqual({
+      kind: "ready",
+      current: {
+        relativePath: "shared/broken.md",
+        revision: AssetPlacement.SourceRevision.make("a".repeat(64)),
+        content: validSnapshot.content,
+        errorTag: "parse_error",
+      },
+    })
+
+    // Rejects when source reports valid status, target drifts, catalog lacks the invalid entry, or candidate name collides.
+    expect(SkillProposal.currentInvalid(pinnedGlobal, { ...validSnapshot, status: "valid" }, invalidCatalog)).toEqual({
+      kind: "blocked",
+      issue: "error.current",
+    })
+
+    expect(
+      SkillProposal.currentInvalid(pinnedGlobal, { ...validSnapshot, target: target("project") }, invalidCatalog),
+    ).toEqual({ kind: "blocked", issue: "error.current" })
+
+    expect(SkillProposal.currentInvalid(pinnedGlobal, validSnapshot, { ...invalidCatalog, invalid: [] })).toEqual({
+      kind: "blocked",
+      issue: "error.changed",
+    })
+
+    expect(
+      SkillProposal.currentInvalid(pinnedGlobal, validSnapshot, {
+        ...invalidCatalog,
+        assets: [
+          {
+            kind: "skill",
+            name: input().name,
+            description: "Existing active skill",
+            relativePath: "other.md",
+            revision: "c".repeat(64),
+          },
+        ],
+      }),
+    ).toEqual({ kind: "blocked", issue: "error.nameConflict" })
   })
 })

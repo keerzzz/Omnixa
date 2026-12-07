@@ -679,6 +679,10 @@ export type PromptAssetInvalidEntry = {
 
 export type PromptAssetTemplate = string
 
+export type AssetPlacementSourceRevision = string
+
+export type AssetPlacementSourceStatus = "valid" | "invalid"
+
 export type SkillAssetRevision = string
 
 export type SkillAssetInvalidEntry = {
@@ -3184,6 +3188,15 @@ export type PromptAssetInfo = {
   relativePath: string
   revision: PromptAssetRevision
   template: PromptAssetTemplate
+  target?: AssetPlacementTarget
+}
+
+export type AssetPlacementSourceSnapshot = {
+  relativePath: string
+  revision: AssetPlacementSourceRevision
+  content: string
+  status: AssetPlacementSourceStatus
+  errorTag?: string
   target?: AssetPlacementTarget
 }
 
@@ -26264,6 +26277,35 @@ export type PromptAssetContentInput = {
 
 export type PromptAssetContentOutput = PromptAssetInfo
 
+export type PromptAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["path"]
+  readonly scope?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["scope"]
+}
+
+export type PromptAssetSourceOutput = AssetPlacementSourceSnapshot
+
 export type PromptAssetInspectInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
@@ -26444,6 +26486,35 @@ export type SkillAssetContentInput = {
 }
 
 export type SkillAssetContentOutput = SkillAssetInfo
+
+export type SkillAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["path"]
+  readonly scope?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["scope"]
+}
+
+export type SkillAssetSourceOutput = AssetPlacementSourceSnapshot
 
 export type SkillAssetInspectInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
@@ -26626,6 +26697,26 @@ export type McpAssetContentInput = {
 
 export type McpAssetContentOutput = MCPAssetInfo
 
+export type McpAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type McpAssetSourceOutput = AssetPlacementSourceSnapshot
+
 export type McpAssetApplyInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
@@ -26749,6 +26840,35 @@ export type CommandAssetContentInput = {
 }
 
 export type CommandAssetContentOutput = CommandAssetInfo
+
+export type CommandAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["path"]
+  readonly scope?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+    readonly scope?: ("project" | "global" | "location") | undefined
+  }["scope"]
+}
+
+export type CommandAssetSourceOutput = AssetPlacementSourceSnapshot
 
 export type CommandAssetInspectInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
@@ -26925,6 +27045,26 @@ export type AgentAssetContentInput = {
 
 export type AgentAssetContentOutput = AgentAssetInfo
 
+export type AgentAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type AgentAssetSourceOutput = AssetPlacementSourceSnapshot
+
 export type AgentAssetApplyInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
@@ -27025,6 +27165,26 @@ export type PluginAssetContentInput = {
 
 export type PluginAssetContentOutput = PluginAssetInfo
 
+export type PluginAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type PluginAssetSourceOutput = AssetPlacementSourceSnapshot
+
 export type PluginAssetApplyInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
@@ -27121,6 +27281,26 @@ export type WorkflowAssetContentInput = {
 }
 
 export type WorkflowAssetContentOutput = WorkflowAssetInfo
+
+export type WorkflowAssetSourceInput = {
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["workspace"]
+  readonly path: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly path: string
+  }["path"]
+}
+
+export type WorkflowAssetSourceOutput = AssetPlacementSourceSnapshot
 
 export type WorkflowAssetApplyInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]

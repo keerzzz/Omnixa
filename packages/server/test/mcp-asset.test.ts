@@ -12,6 +12,7 @@ import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { ProposeMCPAssetTool } from "@omnixa/core/tool/propose-mcp-asset"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { BaseRevision, Candidate, Info, InvalidEntry, Revision, Summary } from "@omnixa/schema/mcp-asset"
 import { Hash } from "@omnixa/util/hash"
 import { Context, Effect, Layer, Option, Schema } from "effect"
@@ -237,6 +238,13 @@ it.live("rejects mismatched MCP targets before writing and reports invalid inven
       const catalogue = Schema.decodeUnknownSync(listResponse)(yield* readBody(yield* fixture.request("/mcp-asset")))
       expect(catalogue).toEqual({ assets: [], invalid: [{ relativePath: "broken.md", errorTag: "parse_error" }] })
       expect((yield* fixture.request("/mcp-asset/content?path=broken.md")).status).toBe(400)
+      const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+        yield* readBody(yield* fixture.request("/mcp-asset/source?path=broken.md")),
+      )
+      expect(brokenSource.status).toBe("invalid")
+      expect(brokenSource.errorTag).toBe("parse_error")
+      expect((yield* fixture.request("/mcp-asset/source?path=missing.md")).status).toBe(400)
+      expect((yield* fixture.request("/mcp-asset/source?path=..%2Fbroken.md")).status).toBe(400)
       expect(
         (yield* fixture.request(`/session/${Session.ID.create()}/mcp-asset/apply`, {
           body: { candidate, overwrite: false },
@@ -262,6 +270,12 @@ it.live("keeps MCP creation disabled while allowing an explicit existing asset d
       const saved = Schema.decodeUnknownSync(Info)(
         yield* readBody(yield* fixture.request("/mcp-asset/content?path=review.md")),
       )
+      const validSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+        yield* readBody(yield* fixture.request("/mcp-asset/source?path=review.md")),
+      )
+      expect(validSource.status).toBe("valid")
+      expect(validSource.content).toBe(content)
+      expect(validSource.revision).toBe(AssetPlacement.SourceRevision.make(saved.revision))
       const candidate = Schema.decodeUnknownSync(Candidate)({ ...saved })
       const response = yield* fixture.request(`/session/${session.id}/mcp-asset/apply`, {
         body: { candidate, overwrite: false },

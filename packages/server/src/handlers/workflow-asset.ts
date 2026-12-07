@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/core/asset-placement"
 import { WorkflowAsset } from "@omnixa/core/workflow-asset"
 import { WorkflowAssetService } from "@omnixa/core/workflow-asset-service"
 import { Flag } from "@omnixa/core/flag/flag"
@@ -35,17 +36,16 @@ export const WorkflowAssetHandler = HttpApiBuilder.group(Api, "workflow-asset", 
       .handle("workflow-asset.content", ({ query }) =>
         scope.atLocation(
           WorkflowAsset.Service.use((registry) =>
-            registry.getByPath(query.path).pipe(
-              Effect.mapError(
-                (error) =>
-                  new InvalidRequestError({
-                    message: `Workflow asset not found: ${error.relativePath}`,
-                    field: "path",
-                    kind: "not_found",
-                  }),
-              ),
-              Effect.map(Schema.decodeUnknownSync(Info)),
-            ),
+            registry
+              .getByPath(query.path)
+              .pipe(Effect.mapError(workflowAssetReadError), Effect.map(Schema.decodeUnknownSync(Info))),
+          ),
+        ),
+      )
+      .handle("workflow-asset.source", ({ query }) =>
+        scope.atLocation(
+          WorkflowAsset.Service.use((registry) =>
+            registry.readSource(query.path).pipe(Effect.mapError(workflowAssetReadError)),
           ),
         ),
       )
@@ -90,6 +90,20 @@ export const WorkflowAssetHandler = HttpApiBuilder.group(Api, "workflow-asset", 
       )
   }),
 )
+
+function workflowAssetReadError(error: WorkflowAsset.ReadError) {
+  if (error instanceof WorkflowAsset.NotFoundError)
+    return new InvalidRequestError({
+      message: `Workflow asset not found: ${error.relativePath}`,
+      field: "path",
+      kind: "not_found",
+    })
+  return new InvalidRequestError({
+    message: error instanceof Error ? error.message : String(error),
+    field: "path",
+    kind: error instanceof AssetPlacement.PathError ? "invalid_target" : "read_failed",
+  })
+}
 
 function workflowAssetWriteError(error: WorkflowAssetService.ApplyError | WorkflowAssetService.DeleteError) {
   if (error instanceof WorkflowAssetService.InvalidCandidateError)

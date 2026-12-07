@@ -11,6 +11,9 @@ import {
 } from "./closed"
 import { findSessionTab, sessionIDHasOpenTab, tabHref, tabKey, type SessionTab, type Tab } from "./tabs"
 import { Schema } from "effect"
+import { ComposerStore, DEFAULT_PROMPT } from "@/composer/schema"
+import { createMemoryComposerState } from "@/composer/state"
+import { buildSkillDraftPrompt } from "@/home/custom/draft"
 import { TabStorage } from "./schema"
 import { ServerConnection } from "@/runtime/server/registry"
 import { Persistence } from "@/runtime/persistence/schema"
@@ -500,5 +503,28 @@ describe("closed tab stack", () => {
     expect(nextTabAfterClose(tabs, 1, false)).toBeUndefined()
     expect(nextTabAfterClose(tabs, 1, true)).toEqual(sessionTab("c"))
     expect(nextTabAfterClose([sessionTab("a")], 0, true)).toBeNull()
+  })
+})
+
+describe("draft composer prompt initialization and persistence", () => {
+  test("initializes structured SkillPart prompts and round trips ComposerStore persistence alongside string drafts", () => {
+    const decodeComposer = Schema.decodeUnknownSync(
+      Persistence.withInitial(ComposerStore, { prompt: DEFAULT_PROMPT, context: { items: [] } }),
+    )
+    const encodeComposer = Schema.encodeSync(ComposerStore)
+    const skillPrompt = buildSkillDraftPrompt({ id: "skl_review_1", name: "review" })
+
+    const seeded = createMemoryComposerState({ prompt: skillPrompt })
+    expect(seeded.current()).toEqual(skillPrompt)
+    expect(seeded.cursor()).toBe(14)
+
+    const persistedJson = JSON.parse(JSON.stringify(encodeComposer(seeded.store[0]())))
+    const restored = decodeComposer(persistedJson)
+    expect(restored.prompt).toEqual(skillPrompt)
+    expect(restored.cursor).toBe(14)
+
+    const plain = createMemoryComposerState({ prompt: "Review {{CODE}}" })
+    expect(plain.current()).toEqual([{ type: "text", content: "Review {{CODE}}", start: 0, end: 15 }])
+    expect(plain.cursor()).toBe(15)
   })
 })

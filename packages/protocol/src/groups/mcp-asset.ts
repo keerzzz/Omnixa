@@ -1,3 +1,4 @@
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { MCPAsset } from "@omnixa/schema/mcp-asset"
 import { Session } from "@omnixa/schema/session"
 import { Schema } from "effect"
@@ -62,6 +63,19 @@ export const McpAssetGroup = HttpApiGroup.make("mcp-asset")
         identifier: "mcp-asset.content",
         summary: "Get mcp-asset asset content",
         description: "Get the full content of a asset by path.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("mcp-asset.source", `${root}/source`, {
+      query: McpAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "McpAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "mcp-asset.source",
+        summary: "Get mcp-asset raw source",
+        description: "Get raw UTF-8 source, revision, and validation status for an MCP asset file at the Location.",
       }),
     ),
   )

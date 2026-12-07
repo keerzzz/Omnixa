@@ -2,6 +2,7 @@ export * as ProposeCommandAssetTool from "./propose-command-asset.js"
 
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Effect, Schema } from "effect"
 import { CommandAsset } from "@omnixa/schema/command-asset"
 import path from "node:path"
@@ -11,18 +12,19 @@ import { Flag } from "../flag/flag.js"
 
 const name = "propose_command_asset"
 
-const description = `Propose a new command asset to be saved as a reusable slash command.
+const description = `Propose a command asset to be saved as a reusable slash command.
 
 Call this tool after discussing the command requirements with the user. It validates the
-candidate, checks for conflicts in the current Project, and returns the target and proposal
-facts. The user can then choose a target, review and apply the asset in the Chat right panel.
+candidate, checks for conflicts in the selected scope, and returns the target and proposal
+facts. The user can then review and apply the asset in the Chat right panel.
 
 Usage:
 - name: Short descriptive name (1-80 chars)
 - description: What this command does (max 300 chars)
 - invocation: The slash command invocation string (1-200 chars)
 - args: Optional argument description
-- source: Full command source text, including any $ARGUMENTS placeholders`
+- source: Full command source text, including any $ARGUMENTS placeholders
+- scope, relativePath, baseRevision: Optional fields for editing or repairing an existing command asset in place`
 
 export const Input = Schema.Struct({
   name: CommandAsset.Name,
@@ -30,6 +32,9 @@ export const Input = Schema.Struct({
   invocation: CommandAsset.Invocation,
   args: Schema.optional(Schema.String),
   source: CommandAsset.Source,
+  scope: Schema.optional(AssetPlacement.Scope),
+  relativePath: Schema.optional(Schema.String),
+  baseRevision: Schema.optional(Schema.String),
 })
 
 const Output = CommandAsset.Inspection
@@ -51,22 +56,47 @@ export const Plugin = {
           output: Output,
           execute: (input) =>
             Effect.gen(function* () {
+              const explicitPath =
+                input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+              if (input.baseRevision !== undefined && explicitPath === undefined)
+                return yield* new CommandAssetService.InvalidCandidateError({
+                  reason: "baseRevision requires an explicit relativePath",
+                })
               const candidate = yield* Effect.try({
                 try: () =>
                   CommandAsset.Candidate.make({
-                    ...input,
-                    relativePath: path.basename(CommandAssetPath.nameToRelativePath(input.name)),
+                    name: input.name,
+                    description: input.description,
+                    invocation: input.invocation,
+                    ...(input.args === undefined ? {} : { args: input.args }),
+                    source: input.source,
+                    relativePath: explicitPath
+                      ? CommandAssetPath.validateRelativePath(explicitPath)
+                      : path.basename(CommandAssetPath.nameToRelativePath(input.name)),
                   }),
                 catch: (error) =>
                   new CommandAssetService.InvalidCandidateError({
                     reason: error instanceof Error ? error.message : String(error),
                   }),
               })
-              const output = yield* service.inspect({ candidate, scope: "project" })
+              const scope = input.scope ?? "project"
+              const output = yield* service.inspect({ candidate, scope })
+              if (input.baseRevision !== undefined) {
+                if (!output.exists)
+                  return yield* new CommandAssetService.InvalidCandidateError({
+                    reason: `Target command asset "${output.relativePath}" does not exist in ${scope} scope`,
+                  })
+                if (output.revision !== input.baseRevision)
+                  return yield* new CommandAssetService.InvalidCandidateError({
+                    reason: `Base revision mismatch for "${output.relativePath}": expected ${input.baseRevision}, found ${output.revision}`,
+                  })
+              }
+              const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+              const encoded = yield* Schema.encodeEffect(Output)(output)
               return {
                 output,
                 // Encode the nested Target instance for durable JSON metadata.
-                metadata: yield* Schema.encodeEffect(Output)(output),
+                metadata: pinned ? { ...encoded, pinned: true } : encoded,
                 content: output.nameConflict
                   ? `Name conflicts with an existing command. Choose a different name.`
                   : output.pathConflict

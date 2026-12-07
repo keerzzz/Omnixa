@@ -1,4 +1,5 @@
 import { AgentAsset } from "@omnixa/schema/agent-asset"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Session } from "@omnixa/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
@@ -62,6 +63,19 @@ export const AgentAssetGroup = HttpApiGroup.make("agent-asset")
         identifier: "agent-asset.content",
         summary: "Get agent-asset asset content",
         description: "Get the full content of an asset by path.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("agent-asset.source", `${root}/source`, {
+      query: AgentAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "AgentAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "agent-asset.source",
+        summary: "Get agent-asset raw source",
+        description: "Get raw UTF-8 source, revision, and validation status for an Agent asset file at the Location.",
       }),
     ),
   )

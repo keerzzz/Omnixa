@@ -21,6 +21,7 @@ import type {
   PersonalMemoryInfo,
   PromptAssetInfo,
   SkillAssetInfo,
+  SkillInfo,
   WorkflowAssetInfo,
   WorkPresetInvalidEntry,
   WorkPresetPreset,
@@ -3327,4 +3328,417 @@ test("WK04 HomeWorkSummary groups Work sessions strictly by deliveryState, fetch
   })
   const rtlOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
   expect(rtlOverflow).toBe(false)
+})
+
+test("Chat home defaults to Sessions with zero asset or personal requests, preserves Root Home, and gates scoped New in Chat until target resolves", async ({
+  page,
+}) => {
+  const directory = "/chat/zero-requests"
+  const assetRequests: string[] = []
+  const personalRequests: string[] = []
+
+  page.on("request", (request) => {
+    if (request.method() === "OPTIONS") return
+    const pathname = new URL(request.url()).pathname
+    if (/^\/(?:agent|prompt|skill|command|workflow|mcp|plugin)-asset(?:\/|$)/.test(pathname)) {
+      assetRequests.push(pathname)
+    }
+    if (/^\/(?:memory|agent-task|notebook|kb|schedule\/pending|delivery\/recent)(?:\/|$)/.test(pathname)) {
+      personalRequests.push(pathname)
+    }
+  })
+
+  await mockWorkspace(page, {
+    name: "ChatZero",
+    directory,
+    project: { id: "proj_chat_zero", name: "ChatZero" },
+    agents: workTestAgents(),
+    sessions: [{ id: "ses_chat_zero", title: "Chat greeting", mode: "chat", directory, projectID: "proj_chat_zero" }],
+    seed: { tabs: [] },
+  })
+
+  await page.goto("/")
+  await expectAppVisible(page.getByRole("navigation", { name: "Modes", exact: true }))
+  await expect(page.getByRole("group", { name: "Chat home view", exact: true })).toHaveCount(0)
+
+  await selectGlobalMode(page, "Chat")
+  await expectPath(page, "/mode/chat")
+
+  const viewGroup = page.getByRole("group", { name: "Chat home view", exact: true })
+  await expect(viewGroup.getByRole("button", { name: "Sessions", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(viewGroup.getByRole("button", { name: "Asset library", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  )
+  await expect(page.getByRole("button", { name: "New Chat session", exact: true })).toHaveCount(1)
+  await expect(row(page, "Chat greeting")).toBeVisible()
+  expect(assetRequests).toEqual([])
+  expect(personalRequests).toEqual([])
+
+  const heldSkillList = await holdRoute(page, (url) => url.origin === SERVER && url.pathname === "/skill-asset", {
+    method: "GET",
+  })
+
+  try {
+    await viewGroup.getByRole("button", { name: "Asset library", exact: true }).click()
+    await expectPath(page, "/mode/chat?view=assets")
+    const library = page.getByRole("region", { name: "Asset library", exact: true })
+    await expect(library).toBeVisible()
+    await library.getByRole("tab", { name: "Skills", exact: true }).click()
+    await heldSkillList.arrived
+
+    const newSkillButton = page.getByRole("button", { name: "New Skill in Chat", exact: true })
+    await expect(newSkillButton).toBeDisabled()
+
+    heldSkillList.release()
+    await expect(newSkillButton).toBeEnabled()
+  } finally {
+    heldSkillList.release()
+  }
+})
+
+test("Chat home Asset library pins draft Location against worktree preferences, persists @skill pill across reload, repairs invalid source, and tracks back/project/Custom links", async ({
+  page,
+}) => {
+  const dirA = "/chat/project-a"
+  const dirB = "/chat/project-b"
+  const revA = "a".repeat(64)
+  const revB = "b".repeat(64)
+  const rawBrokenSkill = '---\nkind: skill\nname: ""\n---\nBroken skill in location scope.\n'
+  const skillTarget = { scope: "location" as const, root: `${dirA}/.omnixa/skills` }
+
+  const activeSkillAsset: SkillAssetInfo = {
+    kind: "skill",
+    name: "AuditSkill",
+    description: "Audit changed modules",
+    relativePath: "shared/audit.md",
+    revision: revA,
+    slash: false,
+    content: "Inspect every changed line carefully.\n",
+    triggers: [],
+    tags: [],
+    target: skillTarget,
+  }
+
+  const unnamedNestedSkillAsset: SkillAssetInfo = {
+    kind: "skill",
+    name: "SKILL",
+    description: "Nested SKILL.md without explicit frontmatter name",
+    relativePath: "review-helper/SKILL.md",
+    revision: revA,
+    slash: false,
+    content: "Follow the nested SKILL.md instructions.\n",
+    triggers: [],
+    tags: [],
+    target: skillTarget,
+  }
+
+  const runtimeSkills: SkillInfo[] = [
+    {
+      id: "skl_audit_active",
+      name: activeSkillAsset.name,
+      description: activeSkillAsset.description,
+      content: activeSkillAsset.content,
+      path: `${skillTarget.root}/${activeSkillAsset.relativePath}`,
+    },
+    {
+      id: "review-helper",
+      name: "review-helper",
+      description: unnamedNestedSkillAsset.description,
+      content: unnamedNestedSkillAsset.content,
+      path: `${skillTarget.root}/${unnamedNestedSkillAsset.relativePath}`,
+    },
+  ]
+
+  const worktreeCreates: unknown[] = []
+  const sessionCreates: Record<string, unknown>[] = []
+  const prompts: { sessionID: string; body: Record<string, unknown> }[] = []
+
+  await mockWorkspace(page, {
+    name: "ProjectA",
+    directory: dirA,
+    project: { id: "proj_chat_assets_a", name: "ProjectA" },
+    projects: [
+      project({ id: "proj_chat_assets_a", directory: dirA, name: "ProjectA" }),
+      project({ id: "proj_chat_assets_b", directory: dirB, name: "ProjectB" }),
+    ],
+    agents: workTestAgents(),
+    sessions: [],
+    skills: () => runtimeSkills,
+    skillAssets: [activeSkillAsset, unnamedNestedSkillAsset],
+    skillAssetInvalid: [{ relativePath: "shared/broken.md", errorTag: "bad_frontmatter", target: skillTarget }],
+    onAssetSource(input) {
+      if (input.kind === "skill" && input.path === "shared/broken.md") {
+        return {
+          relativePath: "shared/broken.md",
+          revision: revB,
+          content: rawBrokenSkill,
+          status: "invalid",
+          errorTag: "bad_frontmatter",
+          target: skillTarget,
+        }
+      }
+      return undefined
+    },
+    onWorktreeCreate(body) {
+      worktreeCreates.push(body)
+      return { status: 200, body: { directory: `${dirA}/unexpected-worktree` } }
+    },
+    onSessionCreate(body) {
+      sessionCreates.push(body)
+    },
+    onPrompt(call) {
+      prompts.push(call)
+    },
+    seed: {
+      tabs: [],
+      projects: {
+        local: [
+          { worktree: dirA, expanded: true },
+          { worktree: dirB, expanded: true },
+        ],
+      },
+      lastProject: { local: dirA },
+      settings: {
+        workspaces: {
+          defaultDestination: "new",
+          lastUsed: { "local\u0000proj_chat_assets_a": "workspace" },
+        },
+      },
+    },
+  })
+
+  await page.route(
+    (url) => url.origin === SERVER && url.pathname === "/agent-asset",
+    async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      const reqDir = new URL(route.request().url()).searchParams.get("directory")
+      const name = reqDir === dirB ? "BetaAgent" : "AlphaAgent"
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({
+          assets: [
+            {
+              kind: "agent",
+              name,
+              description: `${name} summary`,
+              relativePath: `${name.toLowerCase()}.md`,
+              revision: revA,
+            },
+          ],
+          invalid: [],
+        }),
+      })
+    },
+  )
+
+  await page.goto("/mode/chat?view=assets")
+  const library = page.getByRole("region", { name: "Asset library", exact: true })
+  await expect(library.getByText("AlphaAgent", { exact: true })).toBeVisible()
+
+  // Switch project on the left sidebar and verify Asset library reloads for ProjectB, then switch back to ProjectA.
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "ProjectB" }).click()
+  await expect(library.getByText("BetaAgent", { exact: true })).toBeVisible()
+  await expect(library.getByText("AlphaAgent", { exact: true })).toHaveCount(0)
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "ProjectA" }).click()
+  await expect(library.getByText("AlphaAgent", { exact: true })).toBeVisible()
+
+  // Select Skills -> AuditSkill -> Use in Chat: opens draft with @AuditSkill pill that survives reload and submits to dirA without worktree creation.
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /AuditSkill/ }).click()
+  await expect(library.locator('[data-slot="custom-code-block"]')).toHaveJSProperty(
+    "textContent",
+    activeSkillAsset.content,
+  )
+  await library.getByRole("button", { name: "Use in Chat", exact: true }).click()
+
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  const editor = page.locator('[data-component="composer-editor"]')
+  await expect(editor).toBeEditable({ timeout: APP_READY_TIMEOUT })
+  await expect(editor.locator('[data-mention="skill"]')).toHaveText("@skl_audit_active")
+
+  // Verify Titlebar goBack returns to /mode/chat?view=assets, then goForward returns to the draft, and reload preserves @skl_audit_active.
+  const draftID = new URL(page.url()).searchParams.get("draftId")
+  expect(draftID).toBeTruthy()
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("omnixa.window.browser.dat:tabs") ?? ""))
+    .toContain(draftID!)
+  await page.keyboard.press("ControlOrMeta+[")
+  await expectPath(page, "/mode/chat?view=assets")
+  await page.keyboard.press("ControlOrMeta+]")
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await page.reload()
+  await expect(editor).toBeEditable({ timeout: APP_READY_TIMEOUT })
+  await expect(editor.locator('[data-mention="skill"]')).toHaveText("@skl_audit_active")
+  const send = page.getByRole("button", { name: "Send", exact: true })
+  await expect(send).toBeEnabled({ timeout: APP_READY_TIMEOUT })
+
+  await editor.press("End")
+  await editor.pressSequentially("run audit")
+  await send.click()
+
+  await expect.poll(() => sessionCreates.length).toBe(1)
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(worktreeCreates).toEqual([])
+  expect(sessionCreates[0]).toMatchObject({
+    mode: "chat",
+    location: { directory: dirA },
+  })
+  expect(prompts[0]?.body).toMatchObject({
+    skills: [{ id: "skl_audit_active", name: "AuditSkill" }],
+  })
+
+  // Verify nested SKILL.md without frontmatter name (listed as "SKILL" at review-helper/SKILL.md) opens Chat draft with @review-helper.
+  await page.goto("/mode/chat?view=assets")
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /review-helper\/SKILL\.md/ }).click()
+  await library.getByRole("button", { name: "Use in Chat", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(editor).toBeEditable({ timeout: APP_READY_TIMEOUT })
+  await expect(editor.locator('[data-mention="skill"]')).toHaveText("@review-helper")
+
+  // Verify Edit in Chat and Fix in Chat include scope, relativePath, baseRevision, and raw broken content, and Open in Custom navigates to /mode/custom?tab=compose.
+  await page.goto("/mode/chat?view=assets")
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /AuditSkill/ }).click()
+  await library.getByRole("button", { name: "Edit in Chat", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(editor).toContainText('scope: "location"')
+  await expect(editor).toContainText('relativePath: "shared/audit.md"')
+  await expect(editor).toContainText(`baseRevision: "${revA}"`)
+
+  await page.goto("/mode/chat?view=assets")
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByText("Invalid files skipped (1)", { exact: true }).click()
+  await library.getByRole("button", { name: /shared\/broken\.md/ }).click()
+  await expect(library.locator('[data-slot="custom-code-block"]')).toHaveJSProperty("textContent", rawBrokenSkill)
+  await library.getByRole("button", { name: "Fix in Chat", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(editor).toContainText('scope: "location"')
+  await expect(editor).toContainText('relativePath: "shared/broken.md"')
+  await expect(editor).toContainText(`baseRevision: "${revB}"`)
+  await expect(editor).toContainText("bad_frontmatter")
+  await expect(editor).toContainText("Broken skill in location scope.")
+
+  await page.goto("/mode/chat?view=assets")
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /AuditSkill/ }).click()
+  await library.getByRole("button", { name: "Open in Custom", exact: true }).click()
+  await expectPath(page, "/mode/custom")
+  await expect(page.getByRole("tab", { name: "Compose", exact: true })).toHaveAttribute("aria-selected", "true")
+})
+
+test("Chat home revokes in-flight Use in Chat sync when switching back to Sessions or changing projects", async ({
+  page,
+}) => {
+  const dirA = "/chat/revoke-a"
+  const dirB = "/chat/revoke-b"
+  const revA = "a".repeat(64)
+  const skillTarget = { scope: "location" as const, root: `${dirA}/.omnixa/skills` }
+  const activeSkillAsset: SkillAssetInfo = {
+    kind: "skill",
+    name: "SlowSkill",
+    description: "Syncs slowly",
+    relativePath: "slow.md",
+    revision: revA,
+    slash: false,
+    content: "Slow skill instructions.\n",
+    triggers: [],
+    tags: [],
+    target: skillTarget,
+  }
+  const runtimeSkills: SkillInfo[] = [
+    {
+      id: "skl_slow",
+      name: activeSkillAsset.name,
+      description: activeSkillAsset.description,
+      content: activeSkillAsset.content,
+      path: `${skillTarget.root}/${activeSkillAsset.relativePath}`,
+    },
+  ]
+
+  const sessionCreates: Record<string, unknown>[] = []
+
+  await mockWorkspace(page, {
+    name: "RevokeA",
+    directory: dirA,
+    project: { id: "proj_revoke_a", name: "RevokeA" },
+    projects: [
+      project({ id: "proj_revoke_a", directory: dirA, name: "RevokeA" }),
+      project({ id: "proj_revoke_b", directory: dirB, name: "RevokeB" }),
+    ],
+    agents: workTestAgents(),
+    sessions: [],
+    skills: () => runtimeSkills,
+    skillAssets: [activeSkillAsset],
+    onSessionCreate(body) {
+      sessionCreates.push(body)
+    },
+    seed: {
+      tabs: [],
+      projects: {
+        local: [
+          { worktree: dirA, expanded: true },
+          { worktree: dirB, expanded: true },
+        ],
+      },
+      lastProject: { local: dirA },
+    },
+  })
+
+  await page.goto("/mode/chat?view=assets")
+  const viewGroup = page.getByRole("group", { name: "Chat home view", exact: true })
+  const library = page.getByRole("region", { name: "Asset library", exact: true })
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /SlowSkill/ }).click()
+
+  const matchSkillUrl = (url: URL) => url.origin === SERVER && url.pathname === "/api/skill"
+
+  // Case 1: Hold /api/skill during Use in Chat, switch to Sessions before releasing -> 0 draft tabs, stays on /mode/chat.
+  const holdSwitchView = await holdRoute(page, matchSkillUrl, { method: "GET" })
+  const viewSkillReply = page.waitForResponse(
+    (response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/skill",
+  )
+
+  try {
+    await library.getByRole("button", { name: "Use in Chat", exact: true }).click()
+    await holdSwitchView.arrived
+    await viewGroup.getByRole("button", { name: "Sessions", exact: true }).click()
+    await expectPath(page, "/mode/chat")
+    holdSwitchView.release()
+    const settled = await viewSkillReply.catch(() => undefined)
+    if (settled) await settled.finished().catch(() => undefined)
+    await expectPath(page, "/mode/chat")
+    await expect(page.locator("[data-titlebar-tab-link]")).toHaveCount(0)
+    expect(sessionCreates).toEqual([])
+  } finally {
+    holdSwitchView.release()
+  }
+
+  // Case 2: Re-open Asset library, hold /api/skill during Use in Chat, switch project before releasing -> 0 draft tabs.
+  await page.unroute(matchSkillUrl)
+  await viewGroup.getByRole("button", { name: "Asset library", exact: true }).click()
+  await library.getByRole("tab", { name: "Skills", exact: true }).click()
+  await library.getByRole("button", { name: /SlowSkill/ }).click()
+
+  const holdSwitchProject = await holdRoute(page, matchSkillUrl, { method: "GET" })
+  const projectSkillReply = page.waitForResponse(
+    (response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/skill",
+  )
+
+  try {
+    await library.getByRole("button", { name: "Use in Chat", exact: true }).click()
+    await holdSwitchProject.arrived
+    await page.locator('[data-component="home-project-row"]').filter({ hasText: "RevokeB" }).click()
+    holdSwitchProject.release()
+    const settled = await projectSkillReply.catch(() => undefined)
+    if (settled) await settled.finished().catch(() => undefined)
+    await expectPath(page, "/mode/chat?view=assets")
+    await expect(page.locator("[data-titlebar-tab-link]")).toHaveCount(0)
+    expect(sessionCreates).toEqual([])
+  } finally {
+    holdSwitchProject.release()
+  }
 })

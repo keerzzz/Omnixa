@@ -79,6 +79,20 @@ export const SkillAssetGroup = HttpApiGroup.make("skill-asset")
     ),
   )
   .add(
+    HttpApiEndpoint.get("skill-asset.source", `${root}/source`, {
+      query: SkillAssetContentQuery,
+      success: described(AssetPlacement.SourceSnapshot, "SkillAsset raw source"),
+      error: InvalidRequestError,
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "skill-asset.source",
+        summary: "Get skill-asset raw source",
+        description:
+          "Get raw UTF-8 source, revision, and validation status for a Skill asset file from one selected owner.",
+      }),
+    ),
+  )
+  .add(
     HttpApiEndpoint.post("skill-asset.inspect", `${sessionRoot}/inspect`, {
       params: { sessionID: Session.ID },
       query: Schema.Struct(WorkspaceRoutingQueryFields),

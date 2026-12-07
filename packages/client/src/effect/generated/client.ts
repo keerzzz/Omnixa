@@ -333,6 +333,8 @@ import type {
   PromptAssetListOutput,
   PromptAssetContentInput,
   PromptAssetContentOutput,
+  PromptAssetSourceInput,
+  PromptAssetSourceOutput,
   PromptAssetInspectInput,
   PromptAssetInspectOutput,
   PromptAssetApplyInput,
@@ -345,6 +347,8 @@ import type {
   SkillAssetListOutput,
   SkillAssetContentInput,
   SkillAssetContentOutput,
+  SkillAssetSourceInput,
+  SkillAssetSourceOutput,
   SkillAssetInspectInput,
   SkillAssetInspectOutput,
   SkillAssetApplyInput,
@@ -357,6 +361,8 @@ import type {
   McpAssetListOutput,
   McpAssetContentInput,
   McpAssetContentOutput,
+  McpAssetSourceInput,
+  McpAssetSourceOutput,
   McpAssetApplyInput,
   McpAssetApplyOutput,
   McpAssetDeleteInput,
@@ -367,6 +373,8 @@ import type {
   CommandAssetListOutput,
   CommandAssetContentInput,
   CommandAssetContentOutput,
+  CommandAssetSourceInput,
+  CommandAssetSourceOutput,
   CommandAssetInspectInput,
   CommandAssetInspectOutput,
   CommandAssetApplyInput,
@@ -379,6 +387,8 @@ import type {
   AgentAssetListOutput,
   AgentAssetContentInput,
   AgentAssetContentOutput,
+  AgentAssetSourceInput,
+  AgentAssetSourceOutput,
   AgentAssetApplyInput,
   AgentAssetApplyOutput,
   AgentAssetDeleteInput,
@@ -389,6 +399,8 @@ import type {
   PluginAssetListOutput,
   PluginAssetContentInput,
   PluginAssetContentOutput,
+  PluginAssetSourceInput,
+  PluginAssetSourceOutput,
   PluginAssetApplyInput,
   PluginAssetApplyOutput,
   PluginAssetDeleteInput,
@@ -399,6 +411,8 @@ import type {
   WorkflowAssetListOutput,
   WorkflowAssetContentInput,
   WorkflowAssetContentOutput,
+  WorkflowAssetSourceInput,
+  WorkflowAssetSourceOutput,
   WorkflowAssetApplyInput,
   WorkflowAssetApplyOutput,
   WorkflowAssetDeleteInput,
@@ -3008,6 +3022,18 @@ const EndpointPromptAssetContent = (raw: RawClient["prompt-asset"]) => (input: P
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointPromptAssetSource = (raw: RawClient["prompt-asset"]) => (input: PromptAssetSourceInput) =>
+  preserveEffect<PromptAssetSourceOutput>()(
+    raw["prompt-asset.source"]({
+      query: {
+        directory: input["directory"],
+        workspace: input["workspace"],
+        path: input["path"],
+        scope: input["scope"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 type PromptAssetInspectRequest = Parameters<RawClient["prompt-asset"]["prompt-asset.inspect"]>[0]
 const EndpointPromptAssetInspectPayload = SchemaParser.makeEffect(
   Schema.make<Schema.ConstraintDecoder<PromptAssetInspectRequest["payload"]>>(
@@ -3139,6 +3165,7 @@ const EndpointPromptAssetRemove = (raw: RawClient["prompt-asset"]) => (input: Pr
 const adaptGroupPromptAsset = (raw: RawClient["prompt-asset"]) => ({
   list: EndpointPromptAssetList(raw),
   content: EndpointPromptAssetContent(raw),
+  source: EndpointPromptAssetSource(raw),
   inspect: EndpointPromptAssetInspect(raw),
   apply: EndpointPromptAssetApply(raw),
   delete: EndpointPromptAssetDelete(raw),
@@ -3160,6 +3187,18 @@ const EndpointSkillAssetList = (raw: RawClient["skill-asset"]) => (input?: Skill
 const EndpointSkillAssetContent = (raw: RawClient["skill-asset"]) => (input: SkillAssetContentInput) =>
   preserveEffect<SkillAssetContentOutput>()(
     raw["skill-asset.content"]({
+      query: {
+        directory: input["directory"],
+        workspace: input["workspace"],
+        path: input["path"],
+        scope: input["scope"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointSkillAssetSource = (raw: RawClient["skill-asset"]) => (input: SkillAssetSourceInput) =>
+  preserveEffect<SkillAssetSourceOutput>()(
+    raw["skill-asset.source"]({
       query: {
         directory: input["directory"],
         workspace: input["workspace"],
@@ -3300,6 +3339,7 @@ const EndpointSkillAssetRemove = (raw: RawClient["skill-asset"]) => (input: Skil
 const adaptGroupSkillAsset = (raw: RawClient["skill-asset"]) => ({
   list: EndpointSkillAssetList(raw),
   content: EndpointSkillAssetContent(raw),
+  source: EndpointSkillAssetSource(raw),
   inspect: EndpointSkillAssetInspect(raw),
   apply: EndpointSkillAssetApply(raw),
   delete: EndpointSkillAssetDelete(raw),
@@ -3316,6 +3356,13 @@ const EndpointMcpAssetList = (raw: RawClient["mcp-asset"]) => (input?: McpAssetL
 const EndpointMcpAssetContent = (raw: RawClient["mcp-asset"]) => (input: McpAssetContentInput) =>
   preserveEffect<McpAssetContentOutput>()(
     raw["mcp-asset.content"]({
+      query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointMcpAssetSource = (raw: RawClient["mcp-asset"]) => (input: McpAssetSourceInput) =>
+  preserveEffect<McpAssetSourceOutput>()(
+    raw["mcp-asset.source"]({
       query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -3371,6 +3418,7 @@ const EndpointMcpAssetRemove = (raw: RawClient["mcp-asset"]) => (input: McpAsset
 const adaptGroupMcpAsset = (raw: RawClient["mcp-asset"]) => ({
   list: EndpointMcpAssetList(raw),
   content: EndpointMcpAssetContent(raw),
+  source: EndpointMcpAssetSource(raw),
   apply: EndpointMcpAssetApply(raw),
   delete: EndpointMcpAssetDelete(raw),
   remove: EndpointMcpAssetRemove(raw),
@@ -3391,6 +3439,18 @@ const EndpointCommandAssetList = (raw: RawClient["command-asset"]) => (input?: C
 const EndpointCommandAssetContent = (raw: RawClient["command-asset"]) => (input: CommandAssetContentInput) =>
   preserveEffect<CommandAssetContentOutput>()(
     raw["command-asset.content"]({
+      query: {
+        directory: input["directory"],
+        workspace: input["workspace"],
+        path: input["path"],
+        scope: input["scope"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointCommandAssetSource = (raw: RawClient["command-asset"]) => (input: CommandAssetSourceInput) =>
+  preserveEffect<CommandAssetSourceOutput>()(
+    raw["command-asset.source"]({
       query: {
         directory: input["directory"],
         workspace: input["workspace"],
@@ -3531,6 +3591,7 @@ const EndpointCommandAssetRemove = (raw: RawClient["command-asset"]) => (input: 
 const adaptGroupCommandAsset = (raw: RawClient["command-asset"]) => ({
   list: EndpointCommandAssetList(raw),
   content: EndpointCommandAssetContent(raw),
+  source: EndpointCommandAssetSource(raw),
   inspect: EndpointCommandAssetInspect(raw),
   apply: EndpointCommandAssetApply(raw),
   delete: EndpointCommandAssetDelete(raw),
@@ -3547,6 +3608,13 @@ const EndpointAgentAssetList = (raw: RawClient["agent-asset"]) => (input?: Agent
 const EndpointAgentAssetContent = (raw: RawClient["agent-asset"]) => (input: AgentAssetContentInput) =>
   preserveEffect<AgentAssetContentOutput>()(
     raw["agent-asset.content"]({
+      query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointAgentAssetSource = (raw: RawClient["agent-asset"]) => (input: AgentAssetSourceInput) =>
+  preserveEffect<AgentAssetSourceOutput>()(
+    raw["agent-asset.source"]({
       query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -3602,6 +3670,7 @@ const EndpointAgentAssetRemove = (raw: RawClient["agent-asset"]) => (input: Agen
 const adaptGroupAgentAsset = (raw: RawClient["agent-asset"]) => ({
   list: EndpointAgentAssetList(raw),
   content: EndpointAgentAssetContent(raw),
+  source: EndpointAgentAssetSource(raw),
   apply: EndpointAgentAssetApply(raw),
   delete: EndpointAgentAssetDelete(raw),
   remove: EndpointAgentAssetRemove(raw),
@@ -3617,6 +3686,13 @@ const EndpointPluginAssetList = (raw: RawClient["plugin-asset"]) => (input?: Plu
 const EndpointPluginAssetContent = (raw: RawClient["plugin-asset"]) => (input: PluginAssetContentInput) =>
   preserveEffect<PluginAssetContentOutput>()(
     raw["plugin-asset.content"]({
+      query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointPluginAssetSource = (raw: RawClient["plugin-asset"]) => (input: PluginAssetSourceInput) =>
+  preserveEffect<PluginAssetSourceOutput>()(
+    raw["plugin-asset.source"]({
       query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -3672,6 +3748,7 @@ const EndpointPluginAssetRemove = (raw: RawClient["plugin-asset"]) => (input: Pl
 const adaptGroupPluginAsset = (raw: RawClient["plugin-asset"]) => ({
   list: EndpointPluginAssetList(raw),
   content: EndpointPluginAssetContent(raw),
+  source: EndpointPluginAssetSource(raw),
   apply: EndpointPluginAssetApply(raw),
   delete: EndpointPluginAssetDelete(raw),
   remove: EndpointPluginAssetRemove(raw),
@@ -3687,6 +3764,13 @@ const EndpointWorkflowAssetList = (raw: RawClient["workflow-asset"]) => (input?:
 const EndpointWorkflowAssetContent = (raw: RawClient["workflow-asset"]) => (input: WorkflowAssetContentInput) =>
   preserveEffect<WorkflowAssetContentOutput>()(
     raw["workflow-asset.content"]({
+      query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointWorkflowAssetSource = (raw: RawClient["workflow-asset"]) => (input: WorkflowAssetSourceInput) =>
+  preserveEffect<WorkflowAssetSourceOutput>()(
+    raw["workflow-asset.source"]({
       query: { directory: input["directory"], workspace: input["workspace"], path: input["path"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
@@ -3742,6 +3826,7 @@ const EndpointWorkflowAssetRemove = (raw: RawClient["workflow-asset"]) => (input
 const adaptGroupWorkflowAsset = (raw: RawClient["workflow-asset"]) => ({
   list: EndpointWorkflowAssetList(raw),
   content: EndpointWorkflowAssetContent(raw),
+  source: EndpointWorkflowAssetSource(raw),
   apply: EndpointWorkflowAssetApply(raw),
   delete: EndpointWorkflowAssetDelete(raw),
   remove: EndpointWorkflowAssetRemove(raw),

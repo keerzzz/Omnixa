@@ -1135,6 +1135,18 @@ it.live(
           target: Schema.encodeSync(AssetPlacement.Target)(inspected.target),
           template: "Review $ARGUMENTS.",
         })
+        expect(
+          Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+            yield* readBody(
+              yield* fixture.request("/prompt-asset/source?scope=project&path=review-prompt.md", { directory }),
+            ),
+          ),
+        ).toMatchObject({
+          relativePath: "review-prompt.md",
+          content,
+          status: "valid",
+          target: inspected.target,
+        })
         const disabled = yield* fixture.request(`/session/${session.id}/prompt-asset/apply`, {
           directory,
           body: { candidate, target: inspected.target, baseRevision: inspected.revision, overwrite: true },
@@ -1157,6 +1169,164 @@ it.live(
           candidate.relativePath,
         )
         expect(yield* fixture.llm.requests()).toHaveLength(0)
+      }),
+    ),
+  30_000,
+)
+
+it.live(
+  "serves raw invalid Prompt sources across scopes while keeping /content 404, enforces pinned tool baseRevision, and repairs in place",
+  () =>
+    withEnv({ OMNIXA_EXPERIMENTAL_CHAT_ASSET: "true" }, () =>
+      Effect.gen(function* () {
+        const parseErrRaw = "---\nkind: prompt\nname: [broken\n---\nBody\n"
+        const badFrontmatterRaw = '---\nkind: prompt\nname: ""\n---\nBody\n'
+        const badTemplateRaw = '---\nkind: prompt\nname: "empty-body"\ndescription: "Empty"\n---\n'
+        const dupRaw = '---\nkind: prompt\nname: "dup-name"\ndescription: "Dup"\n---\nDup body\n'
+
+        const fixture = yield* setup(
+          [
+            { relativePath: "parse.md", content: parseErrRaw },
+            { relativePath: "dup-a.md", content: dupRaw },
+            { relativePath: "dup-b.md", content: dupRaw },
+          ],
+          prepareProject,
+        )
+        const directory = path.join(fixture.directory, "packages/first")
+        const locationFile = path.join(directory, ".omnixa/prompts/empty.md")
+        const globalFile = path.join(fixture.global.config, "prompts/shared/broken.md")
+        yield* Effect.promise(async () => {
+          await mkdir(path.dirname(locationFile), { recursive: true })
+          await mkdir(path.dirname(globalFile), { recursive: true })
+          await Bun.write(locationFile, badTemplateRaw)
+          await Bun.write(globalFile, badFrontmatterRaw)
+        })
+
+        // Every invalid file keeps returning 404 on /prompt-asset/content while returning 200 on /prompt-asset/source.
+        const cases = [
+          { scope: "project", relativePath: "parse.md", raw: parseErrRaw, errorTag: "parse_error" },
+          { scope: "project", relativePath: "dup-b.md", raw: dupRaw, errorTag: "name_conflict" },
+          { scope: "location", relativePath: "empty.md", raw: badTemplateRaw, errorTag: "bad_template" },
+          { scope: "global", relativePath: "shared/broken.md", raw: badFrontmatterRaw, errorTag: "bad_frontmatter" },
+        ] as const
+
+        for (const item of cases) {
+          yield* expectMissing(
+            yield* fixture.request(
+              `/prompt-asset/content?scope=${item.scope}&path=${encodeURIComponent(item.relativePath)}`,
+              { directory },
+            ),
+            item.relativePath,
+          )
+          const snapshot = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+            yield* readBody(
+              yield* fixture.request(
+                `/prompt-asset/source?scope=${item.scope}&path=${encodeURIComponent(item.relativePath)}`,
+                { directory },
+              ),
+            ),
+          )
+          expect(snapshot).toMatchObject({
+            relativePath: item.relativePath,
+            revision: Hash.sha256(Buffer.from(item.raw)),
+            content: item.raw,
+            status: "invalid",
+            errorTag: item.errorTag,
+            target: { scope: item.scope },
+          })
+        }
+
+        yield* expectMissing(
+          yield* fixture.request("/prompt-asset/source?scope=global&path=shared%2Fmissing.md", { directory }),
+          "shared/missing.md",
+        )
+        expect(
+          (yield* fixture.request("/prompt-asset/source?scope=global&path=..%2Foutside.md", { directory })).status,
+        ).toBe(400)
+
+        const globalBrokenRev = Hash.sha256(Buffer.from(badFrontmatterRaw))
+        const session = yield* fixture.sessions.create({
+          title: "Pinned global Prompt repair",
+          mode: "chat",
+          location: locationRefForRoute({ directory }),
+          agent: Agent.defaultID,
+          model,
+          permissions: [{ action: "*", resource: "*", effect: "allow" }],
+        })
+
+        // Stale baseRevision fails as a tool error and never falls back to project scope; matching baseRevision pins global target.
+        yield* fixture.llm.push(
+          TestLLM.tool("propose-stale", "propose_prompt_asset", {
+            name: "repaired-global",
+            description: "Stale revision",
+            template: "Repaired global {{CODE}}",
+            scope: "global",
+            relativePath: "shared/broken.md",
+            baseRevision: "0".repeat(64),
+          }),
+          TestLLM.tool("propose-pinned", "propose_prompt_asset", {
+            name: "repaired-global",
+            description: "Repaired global prompt",
+            template: "Repaired global {{CODE}}",
+            scope: "global",
+            relativePath: "shared/broken.md",
+            baseRevision: globalBrokenRev,
+          }),
+          TestLLM.text("Review and confirm overwrite.", "done"),
+        )
+        const admitted = Schema.decodeUnknownSync(promptResponse)(
+          yield* readBody(
+            yield* fixture.request(`/api/session/${session.id}/prompt`, {
+              directory,
+              body: { text: "Fix the broken global prompt in place." },
+            }),
+          ),
+        )
+        yield* awaitWithTimeout(fixture.llm.wait(3), "Pinned Prompt proposer did not finish", "10 seconds")
+        yield* awaitInputCompletion(fixture, session.id, admitted.data.id, "Pinned proposal input did not complete")
+
+        const history = Schema.decodeUnknownSync(contextResponse)(
+          yield* readBody(yield* fixture.request(`/api/session/${session.id}/context`, { directory })),
+        ).data
+        const tools = history.flatMap((message) =>
+          message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
+        )
+        expect(tools.find((part) => part.id === "propose-stale")?.state.status).toBe("error")
+        const pinned = proposal(history, "propose-pinned")
+        expect(pinned.metadata).toMatchObject({
+          relativePath: "shared/broken.md",
+          exists: true,
+          revision: globalBrokenRev,
+          pinned: true,
+          target: { scope: "global", root: path.join(fixture.global.config, "prompts") },
+        })
+
+        const applied = Schema.decodeUnknownSync(Info)(
+          yield* readBody(
+            yield* fixture.request(`/session/${session.id}/prompt-asset/apply`, {
+              directory,
+              body: {
+                candidate: {
+                  name: "repaired-global",
+                  description: "Repaired global prompt",
+                  template: "Repaired global {{CODE}}",
+                  relativePath: "shared/broken.md",
+                },
+                target: { scope: "global", root: path.join(fixture.global.config, "prompts") },
+                baseRevision: globalBrokenRev,
+                overwrite: true,
+              },
+            }),
+          ),
+        )
+        expect(applied.relativePath).toBe("shared/broken.md")
+        expect(
+          Schema.decodeUnknownSync(Info)(
+            yield* readBody(
+              yield* fixture.request("/prompt-asset/content?scope=global&path=shared%2Fbroken.md", { directory }),
+            ),
+          ).template,
+        ).toBe(Template.make("Repaired global {{CODE}}"))
       }),
     ),
   30_000,

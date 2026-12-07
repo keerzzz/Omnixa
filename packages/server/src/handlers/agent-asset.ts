@@ -1,6 +1,7 @@
 import { AgentAsset } from "@omnixa/core/agent-asset"
 import { AgentAssetService } from "@omnixa/core/agent-asset-service"
 import { AgentAssetBridge } from "@omnixa/core/agent/asset-bridge"
+import { AssetPlacement } from "@omnixa/core/asset-placement"
 import { Flag } from "@omnixa/core/flag/flag"
 import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import { ApplyResult, Info, InvalidEntry, Summary } from "@omnixa/schema/agent-asset"
@@ -45,17 +46,16 @@ export const AgentAssetHandler = HttpApiBuilder.group(Api, "agent-asset", (handl
       .handle("agent-asset.content", ({ query }) =>
         scope.atLocation(
           AgentAsset.Service.use((registry) =>
-            registry.getByPath(query.path).pipe(
-              Effect.mapError(
-                (error) =>
-                  new InvalidRequestError({
-                    message: `Agent asset not found: ${error.relativePath}`,
-                    field: "path",
-                    kind: "not_found",
-                  }),
-              ),
-              Effect.map(Schema.decodeUnknownSync(Info)),
-            ),
+            registry
+              .getByPath(query.path)
+              .pipe(Effect.mapError(agentAssetReadError), Effect.map(Schema.decodeUnknownSync(Info))),
+          ),
+        ),
+      )
+      .handle("agent-asset.source", ({ query }) =>
+        scope.atLocation(
+          AgentAsset.Service.use((registry) =>
+            registry.readSource(query.path).pipe(Effect.mapError(agentAssetReadError)),
           ),
         ),
       )
@@ -100,6 +100,20 @@ export const AgentAssetHandler = HttpApiBuilder.group(Api, "agent-asset", (handl
       )
   }),
 )
+
+function agentAssetReadError(error: AgentAsset.ReadError) {
+  if (error instanceof AgentAsset.NotFoundError)
+    return new InvalidRequestError({
+      message: `Agent asset not found: ${error.relativePath}`,
+      field: "path",
+      kind: "not_found",
+    })
+  return new InvalidRequestError({
+    message: error instanceof Error ? error.message : String(error),
+    field: "path",
+    kind: error instanceof AssetPlacement.PathError ? "invalid_target" : "read_failed",
+  })
+}
 
 function agentAssetWriteError(error: AgentAssetService.ApplyError | AgentAssetService.DeleteError) {
   if (error instanceof AgentAssetService.InvalidCandidateError)

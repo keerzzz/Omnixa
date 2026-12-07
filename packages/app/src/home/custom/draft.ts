@@ -1,4 +1,4 @@
-import type { CompositionSnapshotV2, WorkflowAssetStepDef } from "@omnixa/client/promise"
+import type { CompositionSnapshotV2, SkillInfo, WorkflowAssetStepDef } from "@omnixa/client/promise"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
@@ -6,8 +6,10 @@ import { Model } from "@omnixa/schema/model"
 import { McpScope } from "@omnixa/schema/mcp-scope"
 import { Session } from "@omnixa/schema/session"
 import { SessionMessage } from "@omnixa/schema/session-message"
+import { Skill } from "@omnixa/schema/skill"
 import { encodeFilePath } from "@omnixa/util/path"
 import { Option, Schema } from "effect"
+import type { Prompt } from "@/composer/state"
 import { Persistence } from "@/runtime/persistence/schema"
 
 export const BUILTIN_ROOTS = ["build", "plan", "meta"] as const
@@ -775,4 +777,76 @@ export function buildFirstPromptPayload(input: {
     text: input.text.trim(),
     ...(files.length > 0 ? { files } : {}),
   }
+}
+
+function nativeSkillId(ownerRoot: string, relativePath: string): string {
+  const segments = relativePath.replaceAll("\\", "/").replace(/^\/+/, "").split("/").filter(Boolean)
+  const filename = segments.at(-1) ?? ""
+
+  if (segments.length === 1 && filename !== "SKILL.md") {
+    return filename.replace(/\.md$/, "")
+  }
+
+  if (segments.length > 1) {
+    return segments[segments.length - 2] ?? ""
+  }
+
+  const rootSegments = ownerRoot.replaceAll("\\", "/").replace(/\/+$/, "").split("/").filter(Boolean)
+
+  return rootSegments.at(-1) ?? ""
+}
+
+export function matchNativeSkillAsset(
+  asset: {
+    readonly relativePath: string
+    readonly name: string
+    readonly description: string
+    readonly content: string
+    readonly target?: { readonly scope: AssetPlacement.Scope; readonly root: string }
+  },
+  directory: string,
+  skills: readonly SkillInfo[],
+): SkillInfo | undefined {
+  const ownerRoot = (asset.target?.root ?? directory.replace(/[\\/]+$/, "") + "/.omnixa/skills")
+    .replaceAll("\\", "/")
+    .replace(/\/+$/, "")
+  const normalizedRel = asset.relativePath.replaceAll("\\", "/").replace(/^\/+/, "")
+  const expectedPath = `${ownerRoot}/${normalizedRel}`
+  const filename = normalizedRel.split("/").filter(Boolean).at(-1) ?? ""
+  const defaultAssetName = filename.replace(/\.md$/, "")
+  const expectedId = nativeSkillId(ownerRoot, normalizedRel)
+
+  return skills.find((skill) => {
+    const nameMatches =
+      skill.name === asset.name ||
+      (asset.name === defaultAssetName && skill.id === expectedId && skill.name === expectedId)
+
+    return (
+      skill.path.replaceAll("\\", "/") === expectedPath &&
+      nameMatches &&
+      (skill.description ?? "") === asset.description &&
+      skill.content === asset.content
+    )
+  })
+}
+
+export function buildSkillDraftPrompt(skill: Pick<SkillInfo, "id" | "name">): Prompt {
+  const mention = `@${skill.id}`
+
+  return [
+    {
+      type: "skill",
+      id: Skill.ID.make(skill.id),
+      name: Skill.Name.make(skill.name),
+      content: mention,
+      start: 0,
+      end: mention.length,
+    },
+    {
+      type: "text",
+      content: " ",
+      start: mention.length,
+      end: mention.length + 1,
+    },
+  ]
 }

@@ -1562,6 +1562,56 @@ it.live(
   30_000,
 )
 
+it.live("serves read-only /command-asset/source snapshots for valid and invalid files without weakening /content", () =>
+  Effect.gen(function* () {
+    const validRaw =
+      '---\nkind: command\nname: "inspect-cmd"\ndescription: "Inspect command"\ninvocation: "/inspect-cmd"\n---\nInspect $ARGUMENTS.\n'
+    const brokenRaw = "---\nkind: command\nname: [broken\n---\nBroken command.\n"
+    const fixture = yield* setup([], prepareProject)
+    const projectDir = path.join(fixture.directory, ".omnixa/commands")
+    yield* Effect.promise(() => mkdir(path.join(projectDir, "shared"), { recursive: true }))
+    yield* Effect.promise(() => Bun.write(path.join(projectDir, "inspect-cmd.md"), validRaw))
+    yield* Effect.promise(() => Bun.write(path.join(projectDir, "shared/broken.md"), brokenRaw))
+
+    const validSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(
+        yield* fixture.request("/command-asset/source?scope=project&path=inspect-cmd.md", {
+          directory: fixture.directory,
+        }),
+      ),
+    )
+    expect(validSource.status).toBe("valid")
+    expect(validSource.content).toBe(validRaw)
+    expect(validSource.target?.scope).toBe("project")
+
+    const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+      yield* readBody(
+        yield* fixture.request("/command-asset/source?scope=project&path=shared%2Fbroken.md", {
+          directory: fixture.directory,
+        }),
+      ),
+    )
+    expect(brokenSource.status).toBe("invalid")
+    expect(brokenSource.errorTag).toBe("parse_error")
+    expect(brokenSource.content).toBe(brokenRaw)
+    expect(
+      (yield* fixture.request("/command-asset/content?scope=project&path=shared%2Fbroken.md", {
+        directory: fixture.directory,
+      })).status,
+    ).toBe(400)
+    expect(
+      (yield* fixture.request("/command-asset/source?scope=project&path=missing.md", {
+        directory: fixture.directory,
+      })).status,
+    ).toBe(400)
+    expect(
+      (yield* fixture.request("/command-asset/source?scope=project&path=..%2Fescape.md", {
+        directory: fixture.directory,
+      })).status,
+    ).toBe(400)
+  }),
+)
+
 async function prepareProject(directory: string) {
   await initRepo(directory)
   await Promise.all(

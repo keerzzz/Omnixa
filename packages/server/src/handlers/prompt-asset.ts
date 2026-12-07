@@ -46,6 +46,15 @@ export const PromptAssetHandler = HttpApiBuilder.group(Api, "prompt-asset", (han
           }).pipe(Effect.mapError(promptAssetReadError), Effect.map(decodeInfo)),
         ),
       )
+      .handle("prompt-asset.source", ({ query }) =>
+        scope.atLocation(
+          Effect.gen(function* () {
+            const registry = yield* PromptAsset.Service
+            const view = query.scope === undefined ? registry : yield* registry.select(query.scope)
+            return yield* view.readSource(query.path)
+          }).pipe(Effect.mapError(promptAssetReadError)),
+        ),
+      )
       .handle("prompt-asset.inspect", ({ params, payload }) =>
         scope.atSessionLocation(
           params.sessionID,

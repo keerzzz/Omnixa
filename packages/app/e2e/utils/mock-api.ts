@@ -293,6 +293,13 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("agent-asset.source", "/agent-asset/source", {
+      query: AgentAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("agent-asset.remove", "/agent-asset/delete", {
       query: WorkspaceRoutingQuery,
       payload: AgentAssetDeletePayload,
@@ -303,6 +310,13 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("prompt-asset.list", "/prompt-asset", { query: PromptAssetListQuery, success: Json }))
   .add(
     HttpApiEndpoint.get("prompt-asset.content", "/prompt-asset/content", {
+      query: PromptAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("prompt-asset.source", "/prompt-asset/source", {
       query: PromptAssetContentQuery,
       success: Json,
       error: TaskErrors,
@@ -325,6 +339,13 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("skill-asset.source", "/skill-asset/source", {
+      query: SkillAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("skill-asset.remove", "/skill-asset/delete", {
       query: WorkspaceRoutingQuery,
       payload: SkillAssetDeletePayload,
@@ -335,6 +356,13 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("command-asset.list", "/command-asset", { query: CommandAssetListQuery, success: Json }))
   .add(
     HttpApiEndpoint.get("command-asset.content", "/command-asset/content", {
+      query: CommandAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("command-asset.source", "/command-asset/source", {
       query: CommandAssetContentQuery,
       success: Json,
       error: TaskErrors,
@@ -357,6 +385,13 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("workflow-asset.source", "/workflow-asset/source", {
+      query: WorkflowAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("workflow-asset.remove", "/workflow-asset/delete", {
       query: WorkspaceRoutingQuery,
       payload: WorkflowAssetDeletePayload,
@@ -373,6 +408,13 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("mcp-asset.source", "/mcp-asset/source", {
+      query: McpAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("mcp-asset.remove", "/mcp-asset/delete", {
       query: WorkspaceRoutingQuery,
       payload: McpAssetDeletePayload,
@@ -383,6 +425,13 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("plugin-asset.list", "/plugin-asset", { query: PluginAssetListQuery, success: Json }))
   .add(
     HttpApiEndpoint.get("plugin-asset.content", "/plugin-asset/content", {
+      query: PluginAssetContentQuery,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("plugin-asset.source", "/plugin-asset/source", {
       query: PluginAssetContentQuery,
       success: Json,
       error: TaskErrors,

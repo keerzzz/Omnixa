@@ -42,7 +42,9 @@ interface InvalidEntry {
 export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, NotFoundError>
+  readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
   readonly findByName: (name: string) => Effect.Effect<Info | undefined>
+  readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean>
   readonly listInvalid: () => Effect.Effect<ReadonlyArray<InvalidEntry>>
   readonly getInvalid: (relativePath: string) => Effect.Effect<InvalidEntry | undefined>
   readonly reload: () => Effect.Effect<void, FSUtil.Error>
@@ -56,7 +58,9 @@ export interface Selected {
   readonly target: AssetPlacement.Target
   readonly list: () => Effect.Effect<ReadonlyArray<Info>, SelectError>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, ReadError>
+  readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
   readonly findByName: (name: string) => Effect.Effect<Info | undefined, SelectError>
+  readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean, SelectError>
   readonly listInvalid: () => Effect.Effect<ReadonlyArray<InvalidEntry>, SelectError>
   readonly getInvalid: (relativePath: string) => Effect.Effect<InvalidEntry | undefined, SelectError>
   readonly reload: () => Effect.Effect<void, SelectError>
@@ -68,7 +72,10 @@ export function loadDir<E = never>(
   fs: FSUtil.Interface,
   ownerRoot: string,
   validate?: (relativePath: string, file: string) => Effect.Effect<unknown, E>,
-): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error | E> {
+): Effect.Effect<
+  { assets: Map<string, Info>; invalid: Map<string, InvalidEntry>; byName: Map<string, string[]> },
+  FSUtil.Error | E
+> {
   return Effect.gen(function* () {
     const assets = new Map<string, Info>()
     const invalid = new Map<string, InvalidEntry>()
@@ -135,7 +142,7 @@ export function loadDir<E = never>(
       })
     }
 
-    return { assets, invalid }
+    return { assets, invalid, byName }
   })
 }
 
@@ -148,12 +155,11 @@ export const layer = Layer.effect(
     const global = yield* Global.Service
 
     // Resolve only the Location base; another selected owner must not validate these legacy descendants.
-    const ownerRoot = path.resolve(
-      (yield* mutation.resolve({ path: ".", kind: "directory" }).pipe(Effect.orDie)).absolute,
-      PROMPTS_DIR,
-    )
+    const locationBase = (yield* mutation.resolve({ path: ".", kind: "directory" }).pipe(Effect.orDie)).absolute
+    const ownerRoot = path.resolve(locationBase, PROMPTS_DIR)
     let assets = new Map<string, Info>()
     let invalid = new Map<string, InvalidEntry>()
+    let byName = new Map<string, string[]>()
     const reloadLock = KeyedMutex.makeUnsafe<string>()
 
     const reload = Effect.fn("PromptAsset.reload")(function* () {
@@ -162,6 +168,7 @@ export const layer = Layer.effect(
           const result = yield* loadDir(fs, ownerRoot)
           assets = result.assets
           invalid = result.invalid
+          byName = result.byName
         }),
       )
     })
@@ -176,8 +183,27 @@ export const layer = Layer.effect(
       return entry
     })
 
+    const readSource = Effect.fn("PromptAsset.readSource")(function* (relativePath: string) {
+      return yield* AssetPlacement.readSource({
+        fs,
+        baseDirectory: locationBase,
+        ownerSubdir: PROMPTS_DIR,
+        relativePath,
+        validatePath: PromptAssetPath.validateRelativePath,
+        notFound: (validated) => new NotFoundError({ relativePath: validated }),
+        loadCatalog: () => reload().pipe(Effect.map(() => ({ assets, invalid }))),
+      })
+    })
+
     const findByName = Effect.fn("PromptAsset.findByName")(function* (name: string) {
       return Array.from(assets.values()).find((entry) => entry.name === name)
+    })
+
+    const hasNameConflict = Effect.fn("PromptAsset.hasNameConflict")(function* (
+      name: string,
+      excludeRelativePath: string,
+    ) {
+      return (byName.get(name) ?? []).some((p) => p !== excludeRelativePath)
     })
 
     const listInvalid = Effect.fn("PromptAsset.listInvalid")(function* () {
@@ -201,6 +227,7 @@ export const layer = Layer.effect(
             if (target.root === ownerRoot) {
               assets = result.assets
               invalid = result.invalid
+              byName = result.byName
             }
             return result
           }),
@@ -217,6 +244,19 @@ export const layer = Layer.effect(
             if (!entry) return yield* new NotFoundError({ relativePath })
             return selectedInfo(entry)
           }),
+        readSource: (relativePath) =>
+          Effect.gen(function* () {
+            yield* PromptAssetPath.resolveSelectedTarget(relativePath, target, mutation, fs)
+            return yield* AssetPlacement.readSource({
+              fs,
+              baseDirectory: target.root,
+              relativePath,
+              validatePath: PromptAssetPath.validateRelativePath,
+              notFound: (validated) => new NotFoundError({ relativePath: validated }),
+              loadCatalog: read,
+              target,
+            })
+          }),
         findByName: (name) =>
           read().pipe(
             Effect.map((result) => {
@@ -224,6 +264,8 @@ export const layer = Layer.effect(
               return entry ? selectedInfo(entry) : undefined
             }),
           ),
+        hasNameConflict: (name, excludeRelativePath) =>
+          read().pipe(Effect.map((result) => (result.byName.get(name) ?? []).some((p) => p !== excludeRelativePath))),
         listInvalid: () => read().pipe(Effect.map((result) => Array.from(result.invalid.values()))),
         getInvalid: (relativePath) =>
           Effect.gen(function* () {
@@ -256,7 +298,17 @@ export const layer = Layer.effect(
 
     yield* reload().pipe(Effect.orDie)
 
-    return Service.of({ list, getByPath, findByName, listInvalid, getInvalid, reload, select })
+    return Service.of({
+      list,
+      getByPath,
+      readSource,
+      findByName,
+      hasNameConflict,
+      listInvalid,
+      getInvalid,
+      reload,
+      select,
+    })
   }),
 )
 

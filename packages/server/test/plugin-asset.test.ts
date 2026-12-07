@@ -11,6 +11,7 @@ import { Session } from "@omnixa/core/session"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { ProposePluginAssetTool } from "@omnixa/core/tool/propose-plugin-asset"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { BaseRevision, Candidate, Info, InvalidEntry, Summary, BridgeEntry } from "@omnixa/schema/plugin-asset"
 import { Hash } from "@omnixa/util/hash"
 import { Context, Effect, Layer, Option, Schema } from "effect"
@@ -215,6 +216,13 @@ it.live("rejects identity and target drift and reports invalid plugin files", ()
         bridged: [],
       })
       expect((yield* fixture.request("/plugin-asset/content?path=broken.plugin.yaml")).status).toBe(400)
+      const brokenSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+        yield* readBody(yield* fixture.request("/plugin-asset/source?path=broken.plugin.yaml")),
+      )
+      expect(brokenSource.status).toBe("invalid")
+      expect(brokenSource.errorTag).toBe("parse_error")
+      expect((yield* fixture.request("/plugin-asset/source?path=missing.plugin.yaml")).status).toBe(400)
+      expect((yield* fixture.request("/plugin-asset/source?path=..%2Fbroken.plugin.yaml")).status).toBe(400)
       expect(
         (yield* fixture.request(`/session/${Session.ID.create()}/plugin-asset/apply`, {
           body: { candidate: input, overwrite: false },
@@ -249,6 +257,12 @@ it.live("disabled creation leaves explicit deletion available", () =>
       const current = Schema.decodeUnknownSync(Info)(
         yield* readBody(yield* fixture.request("/plugin-asset/content?path=review.plugin.yaml")),
       )
+      const validSource = Schema.decodeUnknownSync(AssetPlacement.SourceSnapshot)(
+        yield* readBody(yield* fixture.request("/plugin-asset/source?path=review.plugin.yaml")),
+      )
+      expect(validSource.status).toBe("valid")
+      expect(validSource.content).toBe(content)
+      expect(validSource.revision).toBe(AssetPlacement.SourceRevision.make(current.revision))
       expect(
         (yield* fixture.request(`/session/${session.id}/plugin-asset/delete`, {
           body: { relativePath: current.relativePath, baseRevision: current.revision },

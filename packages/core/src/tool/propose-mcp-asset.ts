@@ -20,7 +20,8 @@ Usage:
 - command: The command to run (1-200 chars)
 - args: Command arguments (array of strings)
 - env: Environment variables (record of string key-value pairs)
-- configJson: Full JSON configuration string`
+- configJson: Full JSON configuration string
+- relativePath, baseRevision: Optional fields for editing or repairing an existing MCP asset in place`
 
 export const Input = Schema.Struct({
   name: MCPAsset.Name,
@@ -29,6 +30,8 @@ export const Input = Schema.Struct({
   args: Schema.Array(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
   configJson: MCPAsset.ConfigJson,
+  relativePath: Schema.optional(Schema.String),
+  baseRevision: Schema.optional(Schema.String),
 })
 
 const Output = Schema.Struct({
@@ -56,8 +59,33 @@ export const Plugin = {
           output: Output,
           execute: (input) =>
             Effect.gen(function* () {
-              const candidate = MCPAsset.Candidate.make({ ...input, relativePath: "" })
+              const explicitPath =
+                input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+              if (input.baseRevision !== undefined && explicitPath === undefined)
+                return yield* new MCPAssetService.InvalidCandidateError({
+                  reason: "baseRevision requires an explicit relativePath",
+                })
+              const candidate = MCPAsset.Candidate.make({
+                name: input.name,
+                description: input.description,
+                command: input.command,
+                args: input.args,
+                env: input.env,
+                configJson: input.configJson,
+                relativePath: explicitPath ?? "",
+              })
               const result = yield* service.propose(candidate)
+              if (input.baseRevision !== undefined) {
+                if (!result.exists)
+                  return yield* new MCPAssetService.InvalidCandidateError({
+                    reason: `Target MCP asset "${result.relativePath}" does not exist`,
+                  })
+                if (result.revision !== input.baseRevision)
+                  return yield* new MCPAssetService.InvalidCandidateError({
+                    reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
+                  })
+              }
+              const pinned = explicitPath !== undefined || input.baseRevision !== undefined
               const output = {
                 relativePath: result.relativePath,
                 exists: result.exists,
@@ -67,7 +95,7 @@ export const Plugin = {
               }
               return {
                 output,
-                metadata: { ...output, revision: result.revision },
+                metadata: { ...output, revision: result.revision, ...(pinned ? { pinned: true } : {}) },
                 content: output.nameConflict
                   ? `Name conflicts with an existing MCP. Choose a different name.`
                   : output.pathConflict
