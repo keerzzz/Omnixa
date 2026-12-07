@@ -85,19 +85,6 @@ export const create = (
     output: ExecuteOutput,
     execute: ({ code }, context) =>
       Effect.gen(function* () {
-        if (security?.permission) {
-          yield* security.permission
-            .assert({
-              action: "execute",
-              resources: ["*"],
-              save: ["*"],
-              metadata: { code },
-              sessionID: context.sessionID,
-              agent: context.agent,
-              source: { type: "tool", messageID: context.messageID, id: context.id },
-            })
-            .pipe(Effect.mapError((error) => new Error({ message: error.message, error })))
-        }
         const callIndex = yield* Ref.make(0)
         const files = yield* Ref.make<Array<CollectedFiles>>([])
         const calls = yield* Ref.make<Array<ExecuteCall>>([])

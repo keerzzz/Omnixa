@@ -144,20 +144,13 @@ describe("CodeMode", () => {
       })
 
       const assertions: Permission.AssertInput[] = []
-      let mode: "deny-execute" | "deny-webfetch" | "decline-webfetch" = "deny-execute"
+      let mode: "deny-webfetch" | "decline-webfetch" = "deny-webfetch"
       const permission = yield* Effect.provide(
         Permission.Service,
         permissionLayer({
           assert: (input) =>
             Effect.gen(function* () {
               assertions.push(input)
-              if (mode === "deny-execute" && input.action === "execute") {
-                return yield* new Permission.BlockedError({
-                  rules: [],
-                  permission: input.action,
-                  resources: input.resources,
-                })
-              }
               if (mode === "deny-webfetch" && input.action === "webfetch") {
                 return yield* new Permission.BlockedError({
                   rules: [],
@@ -173,8 +166,12 @@ describe("CodeMode", () => {
         }),
       )
 
-      const guarded = yield* tools.snapshot(undefined, undefined, permission)
-      const deniedExecute = yield* guarded
+      const disabledExecuteSnapshot = yield* tools.snapshot(
+        [{ action: "execute", resource: "*", effect: "deny" }],
+        undefined,
+        permission,
+      )
+      const deniedExecute = yield* disabledExecuteSnapshot
         .execute({
           sessionID,
           ...toolIdentity,
@@ -186,11 +183,9 @@ describe("CodeMode", () => {
           },
         })
         .pipe(Effect.flip)
-      expect(deniedExecute.message).toContain("Permission denied: execute")
-      expect(assertions.map((item) => item.action)).toEqual(["execute"])
+      expect(deniedExecute.message).toContain('No tool named "execute" is currently available')
 
-      assertions.length = 0
-      mode = "deny-webfetch"
+      const guarded = yield* tools.snapshot(undefined, undefined, permission)
       const deniedFetch = yield* guarded.execute({
         sessionID,
         ...toolIdentity,
@@ -202,7 +197,6 @@ describe("CodeMode", () => {
         },
       })
       expect(assertions.map((item) => [item.action, item.resources])).toEqual([
-        ["execute", ["*"]],
         ["webfetch", ["https://example.com/data"]],
       ])
       expect(deniedFetch.output).toMatchObject({
