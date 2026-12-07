@@ -1638,11 +1638,11 @@ test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, dete
   await expect(apply).toBeDisabled()
 
   await review.getByRole("button", { name: "Submit for review", exact: true }).click()
-  await expect(review.getByText("In Review (open)", { exact: true })).toBeVisible()
+  await expect(review.getByText("In review", { exact: true })).toBeVisible()
   await expect(apply).toBeDisabled()
 
   await review.getByRole("button", { name: "Request changes", exact: true }).click()
-  await expect(review.getByText("Changes Requested (fix_requested)", { exact: true })).toBeVisible()
+  await expect(review.getByText("Changes requested", { exact: true })).toBeVisible()
   await expect(page.locator('[data-component="composer-editor"]')).toContainText(
     'Please revise "Official Notice" based on the following review feedback:',
   )
@@ -1723,7 +1723,7 @@ test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, dete
   await expect(review.getByRole("button", { name: "Approve", exact: true })).toBeVisible()
 
   await review.getByRole("button", { name: "Approve", exact: true }).click()
-  await expect(review.getByText("Approved (resolved)", { exact: true })).toBeVisible()
+  await expect(review.getByText("Approved", { exact: true })).toBeVisible()
   await expect(review.locator('[data-slot="artifact-review-stale"]')).toHaveCount(0)
   await expect(apply).toBeEnabled()
 
@@ -1735,6 +1735,6 @@ test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, dete
   // Persisted receipt & review state survive full reload.
   await page.reload()
   await openSidePanel(page, "Artifacts")
-  await expect(review.getByText("Approved (resolved)", { exact: true })).toBeVisible()
+  await expect(review.getByText("Approved", { exact: true })).toBeVisible()
   await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
 })

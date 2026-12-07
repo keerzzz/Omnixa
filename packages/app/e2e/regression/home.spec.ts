@@ -3162,7 +3162,7 @@ test("WK03 Work Home Manage Playbooks supports pin, disable, create, edit CAS, d
   await form.getByLabel("Description").fill("Quarterly operational metrics review.")
   await form.getByLabel("Artifact title").fill("Ops Brief")
   await form.getByLabel("Artifact filename").fill("ops.md")
-  await form.getByLabel("Require S9A review before writing to disk").check()
+  await form.getByLabel("Require artifact review before writing to disk").check()
   await form.getByRole("button", { name: "Add question", exact: true }).click()
   await form.getByPlaceholder("Key").fill("kpi_shift")
   await form.getByPlaceholder("Prompt").fill("What KPI shifted?")

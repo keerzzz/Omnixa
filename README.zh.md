@@ -39,12 +39,12 @@ Omnixa 不把 AI 局限在单一对话框或单一编码循环中，而是提供
 - **Meta 元智能体统筹与闭环治理**
   - 在 **`build`**、**`plan`** 之外并列提供 **`meta`** 统筹智能体，按需开启多智能体调度。
   - **任务委派与多模型评审**：支持派生隔离子会话（`Task` / `Subagent`）、多模型并行评审（`Judge`）以及右侧栏实时调度拓扑可视化。
-  - **可验证目标（Goal）与定时任务（Schedule）**：为会话绑定带命令退出码/人工验收条件与轮次预算的 `Goal` 自动推进闭环，或通过 `Schedule` 执行周期唤醒。
+  - **可验证目标（Goal）与定时任务（Schedule）**：为会话绑定带机器校验的命令/人工验收条件与步骤预算的 `Goal` 自动推进闭环，或通过 `Schedule` 执行周期唤醒。
   - **跨会话通信与项目记忆**：支持多根会话与子会话间带精确 `replyTo` 溯源的消息投递/触发，以及受权限门控的项目级事实记忆沉淀。
 
 - **统一持久化内核，四端无缝协同**
   - 原生 **桌面客户端**（Electron，支持 macOS Apple Silicon & Intel、Windows x64 & ARM64、Linux AppImage / `.deb` / `.rpm`）、**Web 工作区**、**终端界面（OpenTUI）** 与 **命令行（`omnixa`）** 共享同一本地 SQLite + SSE 会话服务。
-  - 基于预写式执行认领（Execution Claim）、持久化收件箱（Queue / Steer）与单步物理请求溯源，进程重启后可安全恢复。
+  - 基于预写式执行认领（Execution Claim）、持久化收件箱（Queue / Steer）与步骤级状态恢复，进程重启后可安全恢复。
 
 - **多模型自由接入与开放协议**
   - 支持接入 **Anthropic、OpenAI、Google Gemini、DeepSeek、OpenRouter、Ollama** 及任意 OpenAI 兼容网关，支持 `models.dev` 在线模型能力/价格元数据更新与离线快照兜底。
@@ -99,7 +99,7 @@ bun run dev:desktop
 | 主题                     | 权威入口                                                 |
 | :----------------------- | :------------------------------------------------------- |
 | 包职责划分与运行时架构   | [ARCHITECTURE.md](ARCHITECTURE.md)                       |
-| 工作面设计与交互合同     | [DESIGN.md](DESIGN.md)                                   |
+| 工作面设计与交互契约     | [DESIGN.md](DESIGN.md)                                   |
 | V2 公共协议规范          | [specs/v2/README.md](specs/v2/README.md)                 |
 | 桌面端打包与启动基准测试 | [packages/desktop/README.md](packages/desktop/README.md) |
 | 验证命令与交付门禁       | [docs/testing.md](docs/testing.md)                       |

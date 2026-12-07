@@ -8,5 +8,5 @@ import en from "./i18n/en"
  */
 export default Extension.define({
   id: "p2a-code-reviewer",
-  i18n: { en },
+  i18n: { en, zh: () => import("./i18n/zh"), zht: () => import("./i18n/zht") },
 })

@@ -70,5 +70,5 @@ export default Extension.define({
     // Source-owned view bindings survive closing a tab. Legacy question/answer values remain readable.
     chats: Store.session(Chats, { chats: [] }),
   },
-  i18n: { en, zh },
+  i18n: { en, zh, zht: () => import("./i18n/zht") },
 })

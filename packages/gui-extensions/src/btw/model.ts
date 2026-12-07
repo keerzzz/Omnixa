@@ -159,9 +159,9 @@ export function createBtw(ctx: SetupContext<typeof Btw>) {
     const chat = entry(session, id)
 
     return [
-      "Legacy BTW client material / 旧版BTW客户端材料",
+      "Legacy BTW client material / 旧版 BTW 客户端内容",
       "Saved in the client; not verified as a server source reference.",
-      "由客户端保存，未由服务参考核验。",
+      "由客户端保存，未经服务端核验为来源引用。",
       "",
       "Question / 问题",
       chat?.question ?? "",

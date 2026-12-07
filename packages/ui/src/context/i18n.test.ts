@@ -63,3 +63,49 @@ describe("localizedListSeparator", () => {
     expect(i18n("zh-TW", "").listSeparator(1, 2)).toBe("、")
   })
 })
+
+const placeholders = (text: string) => [...text.matchAll(/\{\{\s*([^{}\s]+)\s*\}\}/g)].map((match) => match[1]).sort()
+
+async function loadUiCatalog(locale: "en" | "zh" | "zht"): Promise<Record<string, string>> {
+  if (locale === "en") {
+    const { dict } = await import("../i18n/en")
+    return dict
+  }
+  if (locale === "zh") {
+    const { dict } = await import("../i18n/zh")
+    return dict
+  }
+  const { dict } = await import("../i18n/zht")
+  return dict
+}
+
+describe("Chinese UI catalog hygiene", () => {
+  test("covers all English keys with matching placeholders and clean terminology", async () => {
+    const [en, zh, zht] = await Promise.all([loadUiCatalog("en"), loadUiCatalog("zh"), loadUiCatalog("zht")])
+    const enEntries = Object.entries(en)
+    const zhtForbidden = [/提供者/, /權杖/, /智慧體/, /全域性/, /許可權/]
+
+    for (const [locale, catalog] of [
+      ["zh", zh],
+      ["zht", zht],
+    ] as const) {
+      const missing = enEntries.flatMap(([key]) => (key in catalog ? [] : [key]))
+      expect(missing, `${locale} missing keys`).toEqual([])
+
+      const mismatched = enEntries.flatMap(([key, source]) => {
+        const expected = placeholders(source)
+        const actual = placeholders(catalog[key] ?? "")
+        if (expected.length === actual.length && expected.every((name, idx) => name === actual[idx])) return []
+        return [`${key}: expected [${expected.join(",")}] got [${actual.join(",")}]`]
+      })
+      expect(mismatched, `${locale} placeholder mismatches`).toEqual([])
+      expect(catalog["ui.promptInput.exitShell"]).not.toBe("出口")
+    }
+
+    for (const [key, value] of Object.entries(zht)) {
+      for (const pattern of zhtForbidden) {
+        expect(pattern.test(value), `zht ${key} matched ${pattern}: ${value}`).toBe(false)
+      }
+    }
+  })
+})

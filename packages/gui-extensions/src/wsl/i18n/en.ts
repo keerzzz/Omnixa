@@ -41,8 +41,8 @@ export default {
   "error.installSourceUnavailable":
     "Automatic WSL CLI downloads are unavailable. Install a matching Omnixa Linux CLI at ~/.omnixa/bin/omnixa in this distro before connecting.",
   "error.alreadyAdded": "{{distro}} is already added",
-  "error.omnixaMissing": "omnixa is not installed in this distro",
-  "error.omnixaCannotRun": "omnixa is installed but could not run",
+  "error.omnixaMissing": "Omnixa is not installed in this distro",
+  "error.omnixaCannotRun": "Omnixa is installed but could not run",
   "error.omnixaNotInstalled": "Omnixa is not installed in {{distro}}",
   "error.updateVersion": "Omnixa update finished but {{distro}} still reports {{installed}}; expected {{expected}}",
   "error.noVersion": "no version",

@@ -28,5 +28,5 @@ export default {
   "releaseNotes.action.getStarted": "开始",
   "releaseNotes.action.next": "下一步",
   "releaseNotes.action.hideFuture": "不再显示",
-  "releaseNotes.media.alt": "版本说明预览",
+  "releaseNotes.media.alt": "发行说明预览",
 }

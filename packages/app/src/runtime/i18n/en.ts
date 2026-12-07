@@ -903,6 +903,8 @@ const dict = {
   "error.page.circular": "[Circular]",
   "error.page.report.prefix": "Please report this error to the Omnixa team",
   "error.page.report.discord": "on Discord",
+  "error.page.report.message": "Please report this error to the Omnixa team on {{link}}.",
+  "error.page.report.github": "GitHub Issues",
   "error.page.version": "Version: {{version}}",
 
   "error.dev.rootNotFound":
@@ -2387,7 +2389,7 @@ const dict = {
   "home.work.manage.artifactFilename": "Artifact filename",
   "home.work.manage.artifactDir": "Artifact subdirectory (optional)",
   "home.work.manage.guided": "Guided clarification before drafting",
-  "home.work.manage.requireReview": "Require S9A review before writing to disk",
+  "home.work.manage.requireReview": "Require artifact review before writing to disk",
   "home.work.manage.questions": "Clarification questions (up to 5)",
   "home.work.manage.addQuestion": "Add question",
   "home.work.manage.removeQuestion": "Remove question",
