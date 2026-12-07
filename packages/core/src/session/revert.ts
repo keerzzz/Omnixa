@@ -11,7 +11,7 @@ import { SessionEvent } from "./event.js"
 import { MessageNotFoundError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
-import { SessionMessageTable } from "./sql.js"
+import { SessionMessageTable, SessionTable } from "./sql.js"
 
 interface BoundaryInput {
   readonly sessionID: SessionSchema.ID
@@ -78,17 +78,27 @@ export const commit = Effect.fn("SessionRevert.commit")(function* (
   session: SessionSchema.Info,
   db: Database.Interface["db"],
 ) {
-  if (!session.revert) return
+  const current = yield* db
+    .select({ revert: SessionTable.revert })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, session.id))
+    .get()
+    .pipe(Effect.orDie)
+  const staged = current?.revert
+  if (!staged) return
   const boundary = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
-    .where(and(eq(SessionMessageTable.session_id, session.id), eq(SessionMessageTable.id, session.revert.messageID)))
+    .where(and(eq(SessionMessageTable.session_id, session.id), eq(SessionMessageTable.id, staged.messageID)))
     .get()
     .pipe(Effect.orDie)
-  if (!boundary) return yield* Effect.die(new Error(`Revert boundary message not found: ${session.revert.messageID}`))
+  if (!boundary) {
+    yield* Effect.die(new Error(`Revert boundary message not found: ${staged.messageID}`))
+    return
+  }
   yield* bus.publish(SessionEvent.RevertEvent.Committed, {
     sessionID: session.id,
-    to: session.revert.messageID,
+    to: staged.messageID,
     boundarySeq: boundary.seq,
   })
 })

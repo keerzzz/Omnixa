@@ -65,7 +65,7 @@ Compiled CLI startup and service lifecycle coverage runs separately in CI via `p
 Environment options:
 
 - `PLAYWRIGHT_BUILD=1` (build and preview locally; always enabled when `CI` is set)
-- `PLAYWRIGHT_SERVER_HOST` / `PLAYWRIGHT_SERVER_PORT` (dev fixture API address, default: `127.0.0.1:4096`; built runs use the app's origin, matching production)
+- `PLAYWRIGHT_SERVER_HOST` / `PLAYWRIGHT_SERVER_PORT` (dev fixture API address, default: `127.0.0.1:4196`; built runs use the app's origin, matching production)
 - `PLAYWRIGHT_PORT` (managed dev or preview server port, default: `3000`)
 - `PLAYWRIGHT_BASE_URL` (use an externally managed app instead of starting a server; otherwise defaults to `http://127.0.0.1:<PLAYWRIGHT_PORT>`)
 
@@ -83,7 +83,7 @@ and connect to a separately configured server.
 | `origin` (default) | The current page's origin. CLI builds explicitly use this mode for `omnixa serve`. |
 
 In Vite development mode, `origin` uses `VITE_OMNIXA_SERVER_HOST` / `VITE_OMNIXA_SERVER_PORT`
-(default: `http://localhost:4096`) instead of the frontend origin. Both modes restore user-added servers
+(default: `http://localhost:4196`) instead of the frontend origin. Both modes restore user-added servers
 from storage. Desktop provides the local server it discovers or starts through native initialization.
 
 With no configured servers, or when the only server rejects the saved credentials, the app shows a full-screen

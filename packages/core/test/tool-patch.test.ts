@@ -291,7 +291,7 @@ describe("PatchTool", () => {
           registry,
           call("*** Begin Patch\n*** Delete File: parent\n*** Add File: parent/child.txt\n+after\n*** End Patch"),
         )
-        expect(settled.status).toBe("completed")
+        expect(settled).toMatchObject({ status: "completed" })
         expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "parent/child.txt"), "utf8"))).toBe(
           "after\n",
         )
@@ -1015,7 +1015,7 @@ describe("PatchTool", () => {
     ),
   )
 
-  it.live("follows an internal symlink to an external file without external permission", () =>
+  it.live("authorizes a symlink's real external target before patching", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
       ([active, outside]) => {
@@ -1033,8 +1033,16 @@ describe("PatchTool", () => {
                     registry,
                     call("*** Begin Patch\n*** Update File: link.txt\n@@\n-before\n+after\n*** End Patch"),
                   ),
-                ).toMatchObject({ status: "completed" })
-                expect(assertions.map((input) => input.action)).toEqual(["edit"])
+                ).toMatchObject({
+                  status: "completed",
+                  output: {
+                    applied: [{ type: "update", target, resource: target.replaceAll("\\", "/") }],
+                    files: [{ file: target.replaceAll("\\", "/"), status: "modified" }],
+                  },
+                })
+                expect(assertions.map((input) => input.action)).toEqual(["external_directory", "edit"])
+                expect(assertions[0]?.resources).toEqual([path.join(outside.path, "*").replaceAll("\\", "/")])
+                expect(assertions[1]?.resources).toEqual([target.replaceAll("\\", "/")])
                 expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("after\n")
               }),
             ),

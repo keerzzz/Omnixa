@@ -6,6 +6,7 @@ import { Context, Effect, FileSystem, Layer, Path } from "effect"
 import type { DirectoryPickerOptions, FilePickerOptions, SaveFilePickerOptions } from "../../shared/ipc-contract"
 import { scoped } from "../native/logging"
 import { nativeT } from "../native/translations"
+import { isAllowedOpenApplication, resolveAppPath } from "./apps"
 import { assertAttachmentBudget, createPickedFileAuthorizations, readAttachment } from "./attachment-picker"
 import { resolveExternalURL, resolveLocalFilePath } from "./external-url"
 
@@ -86,14 +87,55 @@ function make(fs: FileSystem.FileSystem, path: Path.Path) {
       return true
     }),
     openPath: Effect.fn("DesktopFiles.openPath")(function* (target: string, application?: string) {
-      if (!application) return yield* Effect.promise(() => shell.openPath(target))
+      if (!target || !path.isAbsolute(target)) {
+        return yield* Effect.fail(new Error("Target path must be an absolute path"))
+      }
+
+      const info = yield* fs.stat(target)
+
+      if (!application) {
+        if (info.type === "Directory" && !(process.platform === "darwin" && target.toLowerCase().endsWith(".app"))) {
+          return yield* Effect.promise(() => shell.openPath(target))
+        }
+
+        shell.showItemInFolder(target)
+
+        return ""
+      }
+
+      if (!isAllowedOpenApplication(application)) {
+        return yield* Effect.fail(new Error(`Unsupported application: ${application}`))
+      }
+
+      const executable = yield* resolveAppPath(application).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      )
+
+      if (!executable) {
+        return yield* Effect.fail(new Error(`Application not found: ${application}`))
+      }
+
       yield* Effect.tryPromise(
         () =>
           new Promise<void>((resolve, reject) => {
+            if (process.platform === "win32" && application === "powershell") {
+              const dir = info.type === "Directory" ? target : path.dirname(target)
+
+              execFile(
+                executable,
+                ["-NoExit", "-Command", "Set-Location -LiteralPath $env:OMNIXA_OPEN_DIR"],
+                { env: { ...process.env, OMNIXA_OPEN_DIR: dir } },
+                (error) => (error ? reject(error) : resolve()),
+              )
+
+              return
+            }
+
             const command =
               process.platform === "darwin"
-                ? { file: "open", arguments: ["-a", application, target] }
-                : { file: application, arguments: [target] }
+                ? { file: "open", arguments: ["-a", executable, target] }
+                : { file: executable, arguments: [target] }
 
             execFile(command.file, command.arguments, (error) => (error ? reject(error) : resolve()))
           }),

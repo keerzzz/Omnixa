@@ -64,14 +64,7 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     openBrowser: (url: string) => api.openBrowser(url),
     openLocalFile: (url: string) => api.openLocalFile(url),
     async openPath(path: string, app?: string) {
-      if (os !== "windows") {
-        await api.openPath(path, app)
-
-        return
-      }
-
-      const resolvedApp = app ? await api.resolveAppPath(app).catch(() => null) : null
-      await api.openPath(path, resolvedApp ?? undefined)
+      await api.openPath(path, app)
     },
     async revealPath(path: string) {
       return api.revealPath(path)

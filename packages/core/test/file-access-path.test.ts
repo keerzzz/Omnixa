@@ -110,7 +110,7 @@ describe("FileAccess.resolve", () => {
     ),
   )
 
-  it.live("resolves a prospective target below an external symlink lexically", () =>
+  it.live("requires the real external directory for a prospective target below a symlink", () =>
     withTempDir(({ path: directory }) =>
       Effect.gen(function* () {
         if (process.platform === "win32") return
@@ -119,11 +119,121 @@ describe("FileAccess.resolve", () => {
         const access = yield* FileAccess.Service
         const target = yield* access.resolve({ path: path.join("escape", "new.txt") })
         expect(target).toMatchObject({
-          absolute: path.join(directory, "escape", "new.txt"),
-          resource: "escape/new.txt",
+          absolute: path.join(outside.path, "new.txt"),
+          resource: path.join(outside.path, "new.txt").replaceAll("\\", "/"),
+          externalDirectory: {
+            directory: outside.path,
+            resource: path.join(outside.path, "*").replaceAll("\\", "/"),
+          },
         })
-        expect(target.externalDirectory).toBeUndefined()
       }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("resolves an existing linked file against its real external permission resource", () =>
+    withTempDir(({ path: directory }) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const outside = yield* tmpdirScoped()
+        const file = path.join(outside.path, "existing.txt")
+        yield* Effect.promise(async () => {
+          await fs.writeFile(file, "existing")
+          await fs.symlink(file, path.join(directory, "linked.txt"))
+        })
+        const access = yield* FileAccess.Service
+        expect(yield* access.resolve({ path: "linked.txt" })).toMatchObject({
+          absolute: file,
+          resource: file.replaceAll("\\", "/"),
+          externalDirectory: {
+            directory: outside.path,
+            resource: path.join(outside.path, "*").replaceAll("\\", "/"),
+          },
+        })
+      }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("resolves missing descendant directories through the nearest existing linked parent", () =>
+    withTempDir(({ path: directory }) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const outside = yield* tmpdirScoped()
+        yield* Effect.promise(() => fs.symlink(outside.path, path.join(directory, "linked")))
+        const access = yield* FileAccess.Service
+        const file = path.join(outside.path, "new", "nested", "file.txt")
+        expect(yield* access.resolve({ path: "linked/new/nested/file.txt", kind: "file" })).toMatchObject({
+          absolute: file,
+          resource: file.replaceAll("\\", "/"),
+          externalDirectory: {
+            directory: path.dirname(file),
+            resource: path.join(path.dirname(file), "*").replaceAll("\\", "/"),
+          },
+        })
+      }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("resolves a linked prospective file even when its external target does not exist", () =>
+    withTempDir(({ path: directory }) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const outside = yield* tmpdirScoped()
+        const file = path.join(outside.path, "new", "file.txt")
+        yield* Effect.promise(() => fs.symlink(file, path.join(directory, "linked.txt")))
+        const access = yield* FileAccess.Service
+        expect(yield* access.resolve({ path: "linked.txt", kind: "file" })).toMatchObject({
+          absolute: file,
+          resource: file.replaceAll("\\", "/"),
+          externalDirectory: {
+            directory: path.dirname(file),
+            resource: path.join(path.dirname(file), "*").replaceAll("\\", "/"),
+          },
+        })
+      }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("resolves a linked prospective file through an external non-directory ancestor", () =>
+    withTempDir(({ path: directory }) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const outside = yield* tmpdirScoped()
+        const file = path.join(outside.path, "existing-file", "child.txt")
+        yield* Effect.promise(async () => {
+          await fs.writeFile(path.dirname(file), "existing")
+          await fs.symlink(file, path.join(directory, "linked.txt"))
+        })
+        const access = yield* FileAccess.Service
+        expect(yield* access.resolve({ path: "linked.txt", kind: "file" })).toMatchObject({
+          absolute: file,
+          resource: file.replaceAll("\\", "/"),
+          externalDirectory: {
+            directory: path.dirname(file),
+            resource: path.join(path.dirname(file), "*").replaceAll("\\", "/"),
+          },
+        })
+      }).pipe(provide(directory)),
+    ),
+  )
+
+  it.live("keeps a symlinked Location and its real files inside the same boundary", () =>
+    withTempDir(({ path: directory }) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const actual = path.join(directory, "actual")
+        const linked = path.join(directory, "linked")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(actual)
+          await fs.writeFile(path.join(actual, "existing.txt"), "existing")
+          await fs.symlink(actual, linked)
+        })
+        yield* Effect.gen(function* () {
+          const access = yield* FileAccess.Service
+          const target = yield* access.resolve({ path: "existing.txt" })
+          expect(target).toMatchObject({ absolute: path.join(linked, "existing.txt"), resource: "existing.txt" })
+          expect(target.externalDirectory).toBeUndefined()
+        }).pipe(provide(linked))
+      }),
     ),
   )
 

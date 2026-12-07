@@ -18,7 +18,7 @@ if (built) {
 
 const serverHost = process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"
 
-const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4196"
 
 const command = built
   ? `bun run build && bun run serve -- --host 127.0.0.1 --port ${port} --strictPort`

@@ -3,7 +3,7 @@ import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { base64Encode, checksum } from "@omnixa/util/encode"
 
 // The mocked default server. Production builds connect to their own origin, so CI points this at the app.
-export const SERVER = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+export const SERVER = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4196"}`
 
 export const REMOTE_SERVER = "http://127.0.0.1:4097"
 

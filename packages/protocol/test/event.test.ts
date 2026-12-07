@@ -20,6 +20,11 @@ type JsonShape<Value> = Value extends string | number | boolean | null
 // JSON.stringify omits undefined object properties, so normalize them before
 // requiring every runtime event shape to fit its encoded wire contract.
 const wireReady: [JsonShape<OmnixaEvent>] extends [JsonShape<OmnixaEventEncoded>] ? true : false = true
+const publicLocationOnly: keyof NonNullable<
+  Extract<OmnixaEvent, { type: "agent.updated" }>["location"]
+> extends "directory"
+  ? true
+  : false = true
 
 test("classifies public events by type", () => {
   expect(isOmnixaEvent({ type: "server.connected" })).toBe(true)
@@ -31,4 +36,5 @@ test("classifies public events by type", () => {
 
 test("keeps public event runtime values within the encoded contract", () => {
   expect(wireReady).toBe(true)
+  expect(publicLocationOnly).toBe(true)
 })

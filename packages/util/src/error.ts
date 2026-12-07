@@ -11,3 +11,16 @@ export function errorMessage(error: unknown, fallback: string) {
 
   return fallback
 }
+
+export function defectDetail(cause: unknown): string | undefined {
+  if (cause === undefined || cause === null) return undefined
+  if (cause instanceof Error) return cause.message
+  if (typeof cause === "string") return cause
+  if (typeof cause === "object" && "message" in cause && typeof cause.message === "string" && cause.message)
+    return cause.message
+  try {
+    return JSON.stringify(cause)
+  } catch {
+    return String(cause)
+  }
+}

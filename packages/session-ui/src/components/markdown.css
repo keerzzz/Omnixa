@@ -158,8 +158,56 @@
     opacity: 1;
   }
 
+  .markdown-file-link-icon {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-inline-end: 4px;
+    vertical-align: -0.125em;
+    pointer-events: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  &:not([data-local-links]) :not(pre) > code > .markdown-file-link-icon {
+    display: none;
+  }
+
   a[data-local-link] {
     cursor: pointer;
+  }
+
+  a[data-local-link]:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  a[href^="mailto:" i]:not(:has(img))::before,
+  a[href]:not(.external-link):not([data-local-link]):not([href^="mailto:" i]):not([data-blocked-link]):not(
+      :has(img)
+    )::before,
+  .markdown-session-link::before {
+    content: "";
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-inline-end: 4px;
+    vertical-align: -0.125em;
+    background: currentColor;
+  }
+
+  a[href^="mailto:" i]:not(:has(img))::before {
+    mask: url("./markdown-mail.svg") center / contain no-repeat;
+  }
+
+  a[href]:not(.external-link):not([data-local-link]):not([href^="mailto:" i]):not([data-blocked-link]):not(
+      :has(img)
+    )::before {
+    mask: url("./markdown-link.svg") center / contain no-repeat;
+  }
+
+  .markdown-session-link::before {
+    mask: url("./markdown-session.svg") center / contain no-repeat;
   }
 
   .markdown-session-link {

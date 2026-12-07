@@ -793,7 +793,7 @@ const dict = {
 
   "dialog.server.add.title": "Add server",
   "dialog.server.add.url": "Server address",
-  "dialog.server.add.placeholder": "http://localhost:4096",
+  "dialog.server.add.placeholder": "http://localhost:4196",
   "dialog.server.add.error": "Could not connect to server",
   "dialog.server.add.checking": "Checking…",
   "dialog.server.add.button": "Add server",
@@ -806,7 +806,7 @@ const dict = {
   "server.connect.description": "Enter your server address and password to get started.",
   "server.connect.description.pairing": "Paste the pairing link from the server, or scan its QR code.",
   "server.connect.link": "Pairing link",
-  "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
+  "server.connect.link.placeholder": "http://192.168.1.2:4196/auth/connect/…",
   "server.connect.link.invalid":
     "Paste the full pairing link from omnixa pair, or from Settings → Pairing on the server's computer.",
   "server.connect.password.prompt": "No pairing link?",

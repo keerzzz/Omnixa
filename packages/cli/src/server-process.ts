@@ -3,11 +3,13 @@ export * as ServerProcess from "./server-process"
 import { NodeServices } from "@effect/platform-node"
 import { Service } from "@omnixa/client/effect/service"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Flock } from "@omnixa/util/flock"
 import { Global } from "@omnixa/util/global"
 import { OMNIXA_ARTIFACT, OMNIXA_CHANNEL, OMNIXA_VERSION } from "./version"
 import { AppProcess } from "@omnixa/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { Effect, Option, Redacted, Schema } from "effect"
+import path from "node:path"
+import { Effect, FileSystem, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@omnixa/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -65,10 +67,28 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const serviceOptions = options.mode === "service" ? yield* ServiceConfig.options() : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
-      const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const explicitPort = options.port ?? config.port
+      const preferredPort = explicitPort ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
+      const startup = { lease: undefined as Flock.Lease | undefined }
+      const releaseStartupLease = Effect.promise(async () => {
+        const current = startup.lease
+        startup.lease = undefined
+        await current?.release()
+      }).pipe(Effect.ignore)
+      yield* Effect.addFinalizer(() => releaseStartupLease)
+      if (serviceOptions !== undefined && explicitPort === undefined) {
+        startup.lease = yield* Effect.promise(() =>
+          Flock.acquire(serviceOptions.file + ".startup", {
+            dir: path.join(global.state, "locks"),
+            staleMs: 30_000,
+            timeoutMs: 20_000,
+          }),
+        )
+        if ((yield* registeredIncumbent(serviceOptions)) !== undefined) return
+      }
       const findIncumbent =
-        serviceOptions !== undefined && port !== undefined
-          ? Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, port) })
+        serviceOptions !== undefined && explicitPort !== undefined
+          ? Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, explicitPort) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
@@ -76,11 +96,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         yield* RetainedImage.retain(global.cache, "service")
       const { start } = yield* Effect.promise(() => import("@omnixa/server/process"))
       const environmentPassword = yield* Env.password
-      // Keep the lease credential out of the environment inherited by tools.
-      if (options.mode === "stdio") {
-        delete process.env.OMNIXA_PASSWORD
-        delete process.env.OMNIXA_SERVER_PASSWORD
-      }
+      // Keep the lease credential out of the environment inherited by tools and MCP child processes.
+      delete process.env.OMNIXA_PASSWORD
+      delete process.env.OMNIXA_SERVER_PASSWORD
       const password =
         options.mode === "service"
           ? config.password || randomBytes(32).toString("base64url")
@@ -91,86 +109,112 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
-      const launch = start(
-        {
-          app: {
-            name: process.env.OMNIXA_CLIENT ?? OMNIXA_ARTIFACT,
-            version: OMNIXA_VERSION,
-            channel: OMNIXA_CHANNEL,
-          },
-          hostname,
-          port,
-          cors: options.cors ?? config.cors,
-          password,
-          pty: { handoff },
-          simulation: truthy(process.env.OMNIXA_SIMULATE),
-          database: {
-            path: databasePath(global.data),
-          },
-          models: {
-            url: process.env.OMNIXA_MODELS_URL,
-            file: process.env.OMNIXA_MODELS_PATH,
-            fetch: !truthy(process.env.OMNIXA_DISABLE_MODELS_FETCH),
-          },
-          config: {
-            directory: process.env.OMNIXA_CONFIG_DIR,
-            project: !truthy(process.env.OMNIXA_CONFIG_PROJECT_DISABLE ?? process.env.OMNIXA_DISABLE_PROJECT_CONFIG),
-            file: process.env.OMNIXA_CONFIG,
-            content: process.env.OMNIXA_CONFIG_CONTENT,
-          },
-          windows: {
-            gitbash: process.env.OMNIXA_GIT_BASH_PATH,
-          },
-          fs: {
-            filewatcher: !truthy(process.env.OMNIXA_FILEWATCHER_DISABLE ?? process.env.OMNIXA_DISABLE_FILEWATCHER),
-            fff:
-              process.env.OMNIXA_DISABLE_FFF === undefined
-                ? process.platform !== "win32"
-                : !truthy(process.env.OMNIXA_DISABLE_FFF),
-          },
-        },
-        serviceOptions === undefined
-          ? undefined
-          : {
-              onListen: (address, shutdown) =>
-                Effect.gen(function* () {
-                  if (!config.password) yield* ServiceConfig.password(password)
-                  return yield* ServiceRegistration.register({
-                    address,
-                    password,
-                    id: instanceID,
-                    file: serviceOptions.file,
-                    shutdown,
-                  })
-                }),
+      const launchAt = (candidatePort: number | undefined) =>
+        start(
+          {
+            app: {
+              name: process.env.OMNIXA_CLIENT ?? OMNIXA_ARTIFACT,
+              version: OMNIXA_VERSION,
+              channel: OMNIXA_CHANNEL,
             },
-        transform,
-        () => remote.urls,
-      )
-      const server = yield* launch.pipe(
-        Effect.catch((error) => {
-          if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
-          return Effect.gen(function* () {
-            const deadline = Date.now() + 15_000
-            while (Date.now() < deadline) {
-              const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
-              if (Option.isSome(found) && found.value !== undefined) return
-              yield* Effect.sleep("100 millis")
-              if (Date.now() >= deadline) break
-              // Failed binds close their scope; a successful bind may take longer than this window to boot.
-              const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.void))
-              if (server !== undefined) return server
-            }
-            return yield* Effect.fail(
-              new Error(
-                `Managed service port ${port} on ${hostname} is already in use by another process. ` +
-                  "Configure another port with `omnixa service set port <port>` and start the service again.",
-                { cause: error },
-              ),
+            hostname,
+            port: candidatePort,
+            cors: options.cors ?? config.cors,
+            password,
+            pty: { handoff },
+            simulation: truthy(process.env.OMNIXA_SIMULATE),
+            database: {
+              path: databasePath(global.data),
+            },
+            models: {
+              url: process.env.OMNIXA_MODELS_URL,
+              file: process.env.OMNIXA_MODELS_PATH,
+              fetch: !truthy(process.env.OMNIXA_DISABLE_MODELS_FETCH),
+            },
+            config: {
+              directory: process.env.OMNIXA_CONFIG_DIR,
+              project: !truthy(process.env.OMNIXA_CONFIG_PROJECT_DISABLE ?? process.env.OMNIXA_DISABLE_PROJECT_CONFIG),
+              file: process.env.OMNIXA_CONFIG,
+              content: process.env.OMNIXA_CONFIG_CONTENT,
+            },
+            windows: {
+              gitbash: process.env.OMNIXA_GIT_BASH_PATH,
+            },
+            fs: {
+              filewatcher: !truthy(process.env.OMNIXA_FILEWATCHER_DISABLE ?? process.env.OMNIXA_DISABLE_FILEWATCHER),
+              fff:
+                process.env.OMNIXA_DISABLE_FFF === undefined
+                  ? process.platform !== "win32"
+                  : !truthy(process.env.OMNIXA_DISABLE_FFF),
+            },
+          },
+          serviceOptions === undefined
+            ? undefined
+            : {
+                onListen: (address, shutdown) =>
+                  Effect.gen(function* () {
+                    if (!config.password) yield* ServiceConfig.password(password)
+                    const cleanup = yield* ServiceRegistration.register({
+                      address,
+                      password,
+                      id: instanceID,
+                      file: serviceOptions.file,
+                      shutdown,
+                    })
+                    yield* releaseStartupLease
+                    return cleanup
+                  }),
+              },
+          transform,
+          () => remote.urls,
+        )
+      const launchImplicitService = Effect.gen(function* () {
+        const base = preferredPort ?? ServiceConfig.defaultPort()
+        const candidates = [base, ...Array.from({ length: 15 }, (_, index) => base + (index + 1) * 10), 0]
+        let lastError: unknown
+        for (const candidate of candidates) {
+          const started = yield* launchAt(candidate).pipe(
+            Effect.catchIf(addressInUse, (error) =>
+              Effect.sync(() => {
+                lastError = error
+                return undefined
+              }),
+            ),
+          )
+          if (started !== undefined) return started
+        }
+        return yield* Effect.fail(
+          new Error(`Unable to bind a local port for managed service on ${hostname}`, { cause: lastError }),
+        )
+      })
+      const launch = launchAt(preferredPort)
+      const server =
+        serviceOptions !== undefined && explicitPort === undefined
+          ? yield* launchImplicitService
+          : yield* launch.pipe(
+              Effect.catch((error) => {
+                if (findIncumbent === undefined || !addressInUse(error)) return Effect.fail(error)
+                return Effect.gen(function* () {
+                  const deadline = Date.now() + 15_000
+                  while (Date.now() < deadline) {
+                    const found = yield* findIncumbent.pipe(Effect.timeoutOption(deadline - Date.now()))
+                    if (Option.isSome(found) && found.value !== undefined) return undefined
+                    yield* Effect.sleep("100 millis")
+                    if (Date.now() >= deadline) break
+                    // Failed binds close their scope; a successful bind may take longer than this window to boot.
+                    const server = yield* launch.pipe(Effect.catchIf(addressInUse, () => Effect.succeed(undefined)))
+                    if (server !== undefined) return server
+                  }
+                  return yield* Effect.fail(
+                    new Error(
+                      `Managed service port ${explicitPort} on ${hostname} is already in use by another process. ` +
+                        "Configure another port with `omnixa service set port <port>` and start the service again.",
+                      { cause: error },
+                    ),
+                  )
+                })
+              }),
             )
-          })
-        }),
-      )
       if (server === undefined) return
       if (serviceOptions !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
         const bound = NetAddress.formatIp(server.address.address)
@@ -199,6 +243,18 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           : Effect.never
     }).pipe(Effect.annotateLogs({ role: "server" })),
   )
+})
+
+const decodeRegistered = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
+
+const registeredIncumbent = Effect.fnUntraced(function* (serviceOptions: {
+  readonly file: string
+  readonly version?: string
+}) {
+  const fs = yield* FileSystem.FileSystem
+  const info = yield* fs.readFileString(serviceOptions.file).pipe(Effect.flatMap(decodeRegistered), Effect.option)
+  if (Option.isNone(info)) return undefined
+  return yield* Service.incumbent({ ...serviceOptions, url: info.value.url })
 })
 
 function serviceURL(hostname: string, port: number) {

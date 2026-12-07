@@ -13,7 +13,7 @@ import { setCursorPosition } from "@/composer/editor/dom"
 import { promptLength } from "@/composer/prompt-parts"
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
-import { useData } from "@/runtime/server/current"
+import { useData, useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { showToast } from "@/shell/notifications/toast"
 import { useLocal } from "@/providers/models/selection"
@@ -24,7 +24,7 @@ import { useComposerCommands } from "@/composer/commands"
 import { useSessionCommands } from "../commands/use-session-commands"
 import type { SessionModel } from "../model"
 import type { SessionScreenLayout } from "../screen-layout"
-import { syncPromptModel } from "../session-model-helpers"
+import { resolveAttachmentDownloadURL, syncPromptModel } from "../session-model-helpers"
 import type { SessionTimelineInteraction } from "../timeline/interaction"
 import { createSessionRevert } from "../revert"
 import { SessionComposerRegion } from "./session-composer-region"
@@ -48,6 +48,7 @@ export function createActiveSessionRegion(input: {
 }) {
   const command = useCommand()
   const data = useData()
+  const currentServer = useServer()
   const server = useServerSDK()
   const dialog = useDialog()
   const language = useLanguage()
@@ -95,9 +96,10 @@ export function createActiveSessionRegion(input: {
   )
 
   const openAttachment: NonNullable<SessionUserActions["openAttachment"]> = (file) => {
-    const url = file.source.type === "uri" ? file.source.uri : `data:${file.mime};base64,${file.data}`
+    const url = resolveAttachmentDownloadURL(file)
 
     const download = () => {
+      if (!url) return
       const anchor = document.createElement("a")
       anchor.href = url
       anchor.download = getFilename(file.name) || "attachment"
@@ -107,7 +109,7 @@ export function createActiveSessionRegion(input: {
     const path = file.name ?? ""
     const absolute = path.startsWith("/") || path.startsWith("\\\\") || /^[a-zA-Z]:[\\/]/.test(path)
 
-    if (!platform.revealPath || !absolute) return download()
+    if (!currentServer.isLocal || !platform.revealPath || !absolute) return download()
     void platform.revealPath(path).then((revealed) => {
       if (!revealed) download()
     }, download)

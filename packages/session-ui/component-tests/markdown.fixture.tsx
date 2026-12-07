@@ -33,6 +33,9 @@ export async function mountMarkdown(options: {
   streaming?: boolean
   cached?: boolean
   images?: boolean
+  openLocalFile?: (path: string) => void
+  openSession?: (id: string) => void
+  sessionTitle?: (id: string) => string | undefined
 }) {
   if (options.cached) await preloadMarkdown(options.text, "markdown-test")
   const host = document.createElement("div")
@@ -63,6 +66,9 @@ export async function mountMarkdown(options: {
             options.images ? readLocalImage(api, "C:/project", path, signal) : Promise.resolve(undefined)
           }
           localFileExists={(path) => Promise.resolve(existingFiles.has(path))}
+          openLocalFile={options.openLocalFile}
+          openSession={options.openSession}
+          sessionTitle={options.sessionTitle}
         >
           <Show when={visible()}>
             <Markdown

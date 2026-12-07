@@ -8,12 +8,13 @@ import details from "../../../../gui-extensions/src/details/index"
 import context from "../../../../gui-extensions/src/context/index"
 import { openDatabase } from "../storage/database"
 import { extension } from "../storage/schema"
+import { archiveLimit, readArchive } from "./archive"
 import { extensionAsset } from "./assets"
 import { readEnableState } from "./enable-state"
 import { ExtensionError } from "./error"
 import { createLifecycle } from "./lifecycle"
 import { createManager, PACKAGED_EXTENSION_BLOCKED } from "./manager"
-import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
+import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { createHash } from "node:crypto"
 import { extensionFile } from "../storage/schema"
 
@@ -29,7 +30,7 @@ test("previews exact archive bytes without replacing an installed version or eva
     installed: database.db.select().from(extension).all(),
     files: database.db.select().from(extensionFile).all(),
   }
-  const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
+  const writer = new ZipWriter(new Uint8ArrayWriter())
   await writer.add(
     "manifest.json",
     new TextReader(
@@ -271,4 +272,38 @@ test("packaged loader gate blocks historical installed extensions on demand and 
     // Bun's node:sqlite shim pins WAL files on Windows after close(); tolerate the leftover here as in storage.test.ts.
     await rm(root, { recursive: true, force: true }).catch(() => undefined)
   }
+})
+
+test("rejects archives whose decompressed stream exceeds archiveLimit despite spoofed ZIP size headers", async () => {
+  const writer = new ZipWriter(new Uint8ArrayWriter())
+  await writer.add(
+    "manifest.json",
+    new TextReader(
+      JSON.stringify({
+        schema: "omnixa.gui-extension/1",
+        id: "zip-bomb",
+        name: "Zip Bomb",
+        version: "1.0.0",
+        renderer: "index.js",
+        imports: { renderer: [], main: [] },
+      }),
+    ),
+  )
+  await writer.add("index.js", new TextReader("export default {}"))
+  const payload = new Uint8Array(archiveLimit + 4_096).fill(0x41)
+  await writer.add("payload.bin", new Uint8ArrayReader(payload))
+  const bytes = await writer.close()
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+  for (let offset = 0; offset + 30 <= bytes.byteLength; offset += 1) {
+    const sig = view.getUint32(offset, true)
+    if (sig === 0x04034b50 && view.getUint32(offset + 22, true) === payload.byteLength) {
+      view.setUint32(offset + 22, 1, true)
+    }
+    if (sig === 0x02014b50 && view.getUint32(offset + 24, true) === payload.byteLength) {
+      view.setUint32(offset + 24, 1, true)
+    }
+  }
+
+  await expect(readArchive(bytes)).rejects.toMatchObject({ code: "tooLarge" })
 })

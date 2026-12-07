@@ -25,15 +25,7 @@
       "dependsOn": [],
       "outputs": ["dist/**"]
     },
-    "@omnixa/ai#test": {
-      "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@omnixa/codemode#test": {
-      "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@omnixa/core#test": {
+    "test": {
       "dependsOn": ["^build"],
       "outputs": []
     },
@@ -41,27 +33,8 @@
       "outputs": [],
       "cache": false
     },
-    "@omnixa/httpapi-codegen#test": {
-      "outputs": []
-    },
     "@omnixa/script#test": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/script/lint-changed.ts"],
-      "outputs": []
-    },
-    "@omnixa/server#test": {
-      "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@omnixa/app#test": {
-      "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@omnixa/ui#test": {
-      "dependsOn": ["^build"],
-      "outputs": []
-    },
-    "@omnixa/session-ui#test": {
-      "dependsOn": ["^build"],
       "outputs": []
     }
   }

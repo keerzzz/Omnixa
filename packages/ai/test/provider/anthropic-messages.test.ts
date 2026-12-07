@@ -2397,4 +2397,24 @@ describe("Anthropic Messages route", () => {
       expect(body.messages[0]?.content[0]?.cache_control).toBeUndefined()
     }),
   )
+
+  it.effect("accepts content_block_start blocks that omit initial empty text or thinking strings", () =>
+    Effect.gen(function* () {
+      const body = sseEvents(
+        { type: "message_start", message: { usage: { input_tokens: 4 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+        { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1" } },
+        { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig_omit" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "content_block_start", index: 1, content_block: { type: "text" } },
+        { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Answer" } },
+        { type: "content_block_stop", index: 1 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+        { type: "message_stop" },
+      )
+      const response = yield* LLMClient.generate(request).pipe(Effect.provide(fixedResponse(body)))
+      expect(response.reasoning).toBe("Step 1")
+      expect(response.text).toBe("Answer")
+    }),
+  )
 })

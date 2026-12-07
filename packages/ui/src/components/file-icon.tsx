@@ -11,7 +11,7 @@ export type FileIconProps = JSX.GSVGAttributes<SVGSVGElement> & {
 
 export const FileIcon: Component<FileIconProps> = (props) => {
   const [local, rest] = splitProps(props, ["node", "class", "classList", "expanded", "mono"])
-  const name = createMemo(() => chooseIconName(local.node.path, local.node.type, local.expanded || false))
+  const href = createMemo(() => fileIconHref(local.node.path, local.node.type, local.expanded || false))
   const id = `file-icon-mono-${createUniqueId()}`
 
   return (
@@ -23,10 +23,10 @@ export const FileIcon: Component<FileIconProps> = (props) => {
         [local.class ?? ""]: !!local.class,
       }}
     >
-      <Show when={local.mono} fallback={<use href={`${sprite}#${name()}`} />}>
+      <Show when={local.mono} fallback={<use href={href()} />}>
         <defs>
           <mask id={id} mask-type="alpha">
-            <use href={`${sprite}#${name()}`} />
+            <use href={href()} />
           </mask>
         </defs>
         <rect width="100%" height="100%" fill="currentColor" mask={`url(#${id})`} />
@@ -597,4 +597,8 @@ export function chooseIconName(path: string, type: "directory" | "file", expande
   }
 
   return ICON_MAPS.defaults.file
+}
+
+export function fileIconHref(path: string, type: "file" | "directory" = "file", expanded = false) {
+  return `${sprite}#${chooseIconName(path, type, expanded)}`
 }

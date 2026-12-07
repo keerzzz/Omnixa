@@ -193,6 +193,18 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
           dialog.clear()
         },
       },
+      {
+        id: "panel.close",
+        title: "Close panel",
+        group: "Session",
+        palette: true,
+        enabled: activePanel() !== undefined,
+        run: () => {
+          dialog.clear()
+          panels.close()
+          focusSession()
+        },
+      },
       ...(sessions.available()
         ? [
             {
@@ -255,6 +267,22 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
             },
           ]
         : []),
+    ],
+  }))
+
+  Keymap.createLayer(() => ({
+    mode: "global",
+    priority: -10,
+    enabled: () => fullscreen() && dialog.stack.length === 0,
+    commands: [
+      {
+        bind: "escape",
+        title: "Exit fullscreen panel",
+        run: () => {
+          panels.close()
+          focusSession()
+        },
+      },
     ],
   }))
 
@@ -369,6 +397,7 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
                         return
                       }
                       setActivePane("session")
+                      if (!selectedTerminal()) prompt.current?.focus()
                     }}
                   />
                 )}

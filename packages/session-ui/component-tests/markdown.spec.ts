@@ -867,3 +867,84 @@ story("loads file URLs and Windows paths, and leaves unreadable images as alt te
   await harness.getByLabel("Markdown text").fill("Still usable")
   await expect(harness.locator('[data-component="markdown"]')).toHaveText("Still usable")
 })
+
+story("decorates local file, session, mailto, and in-page links and delegates local clicks", async ({ page }) => {
+  const sessionID = "ses_0123456789abcdefghijklmnop"
+  await page.evaluate(
+    async ({ fixture, sessionID }) => {
+      const local: string[] = []
+      const sessions: string[] = []
+      const { mountMarkdown } = await import(fixture)
+      await mountMarkdown({
+        text: [
+          "`src/file.ts`",
+          "[app.tsx](packages/ui/src/app.tsx#L17-L28)",
+          "[`src/file.ts`](src/file.ts:13)",
+          "[dir](./packages/ui/)",
+          sessionID,
+          "[mail](mailto:dev@example.com)",
+          "[section](#usage)",
+          "[blocked](javascript:alert(1))",
+        ].join(" · "),
+        cached: true,
+        openLocalFile: (path: string) => {
+          local.push(path)
+          document.body.dataset.openedLocal = JSON.stringify(local)
+        },
+        openSession: (id: string) => {
+          sessions.push(id)
+          document.body.dataset.openedSessions = JSON.stringify(sessions)
+        },
+        sessionTitle: (id: string) => (id === sessionID ? "Linked session" : undefined),
+      })
+    },
+    { fixture, sessionID },
+  )
+
+  const markdown = page.getByTestId("markdown-fixture").locator('[data-component="markdown"]')
+  await expect(markdown).toHaveAttribute("data-markdown-ready", "")
+  await expect(markdown).toHaveAttribute("data-local-links", "")
+
+  const inlineCode = markdown.locator(':not(pre) > code[data-inline-code-kind="path"]')
+  await expect(inlineCode).toHaveCount(1)
+  await expect(inlineCode.locator("svg.markdown-file-link-icon")).toHaveCount(1)
+  await expect(inlineCode.locator("svg.markdown-file-link-icon")).toHaveCSS("width", "14px")
+
+  const fileLink = markdown.getByRole("link", { name: "app.tsx" })
+  await expect(fileLink.locator("svg.markdown-file-link-icon")).toHaveCount(1)
+  await expect(fileLink.locator("svg.markdown-file-link-icon use")).toHaveAttribute("href", /#React_ts$/)
+
+  const nestedCodeLink = markdown.getByRole("link", { name: "src/file.ts" })
+  await expect(nestedCodeLink.locator("svg.markdown-file-link-icon")).toHaveCount(1)
+
+  const dirLink = markdown.getByRole("link", { name: "dir" })
+  await expect(dirLink.locator("svg.markdown-file-link-icon use")).toHaveAttribute("href", /#Folder/)
+
+  const sessionBtn = markdown.getByRole("button", { name: "Linked session" })
+  expect(await sessionBtn.evaluate((el) => getComputedStyle(el, "::before").width)).toBe("14px")
+  expect(
+    await markdown.getByRole("link", { name: "mail" }).evaluate((el) => getComputedStyle(el, "::before").width),
+  ).toBe("14px")
+
+  const sectionLink = markdown.getByRole("link", { name: "section" })
+  await expect(sectionLink).not.toHaveAttribute("target")
+  expect(await sectionLink.evaluate((el) => getComputedStyle(el, "::before").width)).toBe("14px")
+
+  const blockedLink = markdown.locator("a[data-blocked-link]")
+  await expect(blockedLink).toHaveText("blocked")
+  expect(await blockedLink.evaluate((el) => getComputedStyle(el, "::before").content)).toBe("none")
+
+  await inlineCode.click()
+  await fileLink.click()
+  await nestedCodeLink.click()
+  await sessionBtn.click()
+  expect(
+    await page.evaluate(() => ({
+      local: JSON.parse(document.body.dataset.openedLocal ?? "[]"),
+      sessions: JSON.parse(document.body.dataset.openedSessions ?? "[]"),
+    })),
+  ).toEqual({
+    local: ["src/file.ts", "packages/ui/src/app.tsx#L17-L28", "src/file.ts#L13"],
+    sessions: [sessionID],
+  })
+})

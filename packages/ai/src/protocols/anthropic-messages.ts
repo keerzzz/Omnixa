@@ -1269,7 +1269,7 @@ const onContentBlockStart = (
     ]
   }
 
-  if (block.type === "text" && block.text !== undefined) {
+  if (block.type === "text") {
     const events: LLMEvent[] = []
     const id = `text-${event.index ?? 0}`
     const lifecycle = Lifecycle.textStart(state.lifecycle, events, id)
@@ -1279,7 +1279,7 @@ const onContentBlockStart = (
     ]
   }
 
-  if (block.type === "thinking" && block.thinking !== undefined) {
+  if (block.type === "thinking") {
     const events: LLMEvent[] = []
     const id = `reasoning-${event.index ?? 0}`
     const metadata =

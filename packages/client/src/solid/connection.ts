@@ -208,6 +208,9 @@ export function createClientConnection(initialApi: OmnixaClient, options: Client
     if (!started) return
     started = false
     generation += 1
+    pending = []
+    if (flushTimer) clearTimeout(flushTimer)
+    flushTimer = undefined
     stream?.abort()
     // Nothing is listening once stopped, so consumers must treat their data as stale until start() reconnects.
     setConnection({ status: "connecting", attempt: 0, error: undefined })
@@ -277,9 +280,16 @@ export function createClientConnection(initialApi: OmnixaClient, options: Client
 }
 
 function errorMessage(error: unknown) {
-  if (error === undefined) return undefined
+  if (error === undefined || error === null) return undefined
   if (error instanceof Error) return error.message
-  return String(error)
+  if (typeof error === "string") return error
+  if (typeof error === "object" && "message" in error && typeof error.message === "string" && error.message)
+    return error.message
+  try {
+    return JSON.stringify(error)
+  } catch {
+    return String(error)
+  }
 }
 
 function wait(delay: number, signal: AbortSignal) {

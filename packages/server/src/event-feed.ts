@@ -2,10 +2,12 @@ export * as EventFeed from "./event-feed"
 
 import { Bus } from "@omnixa/core/bus"
 import { Event } from "@omnixa/schema/event"
-import { isOmnixaEvent, type OmnixaEvent } from "@omnixa/protocol/groups/event"
+import { isOmnixaEvent, OmnixaEvent } from "@omnixa/protocol/groups/event"
 import { Cause, Context, Effect, Layer, Queue, Schema, Scope, Stream } from "effect"
 
 export const SubscriberCapacity = 4_096
+
+const encodeOmnixaEvent = Schema.encodeSync(OmnixaEvent)
 
 export class SubscriberOverflowError extends Schema.TaggedError<SubscriberOverflowError>()(
   "EventFeed.SubscriberOverflow",
@@ -27,7 +29,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@omnixa/server/EventFeed") {}
 
 export function frame(event: OmnixaEvent) {
-  return `data: ${JSON.stringify(event)}\n\n`
+  return `data: ${JSON.stringify(encodeOmnixaEvent(event))}\n\n`
 }
 
 export const make = Effect.fn("EventFeed.make")(function* (

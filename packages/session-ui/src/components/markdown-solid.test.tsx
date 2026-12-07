@@ -87,3 +87,55 @@ test("marks words for animation only when requested", () => {
     animate: true,
   })
 })
+
+test("preserves inline file-link svg icon nodes without splitting into animated words", () => {
+  expect(
+    parseMarkdownNodes(
+      '<p><a data-local-link="src/app.tsx"><svg data-component="file-icon" class="markdown-file-link-icon" aria-hidden="true"><use href="/sprite.svg#React_ts"></use></svg>src/app.tsx</a></p>',
+      true,
+      true,
+    ),
+  ).toEqual([
+    {
+      key: "0",
+      type: "element",
+      tag: "p",
+      attributes: {},
+      children: [
+        {
+          key: "0.0",
+          type: "element",
+          tag: "a",
+          attributes: { "data-local-link": "src/app.tsx" },
+          children: [
+            {
+              key: "0.0.0",
+              type: "element",
+              tag: "svg",
+              attributes: {
+                "data-component": "file-icon",
+                class: "markdown-file-link-icon",
+                "aria-hidden": "true",
+              },
+              children: [
+                {
+                  key: "0.0.0.0",
+                  type: "element",
+                  tag: "use",
+                  attributes: { href: "/sprite.svg#React_ts" },
+                  children: [],
+                },
+              ],
+            },
+            {
+              key: "0.0.1:0",
+              type: "word",
+              text: "src/app.tsx",
+              animate: true,
+            },
+          ],
+        },
+      ],
+    },
+  ])
+})

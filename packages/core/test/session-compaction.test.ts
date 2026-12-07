@@ -663,3 +663,48 @@ it.effect("forked session compaction reuses the fork root prompt cache key", () 
     expect(requests[0]?.promptCacheKey).toBe(rootID)
   }),
 )
+
+it.effect("bounds recent context when one multi-step exchange overflows after a prior compaction", () =>
+  Effect.gen(function* () {
+    requests = []
+    const sessionID = Session.ID.make("ses_single_turn_overflow_after_compaction")
+    const session = yield* insertSession(sessionID)
+    const hugeChunk = "x".repeat(60_000)
+    const messages: SessionMessage.Info[] = [
+      SessionMessage.CompactionCompleted.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        summary: "## Objective\n- earlier summary",
+        recent: "[User]: earlier kept text",
+        time: { created: DateTime.makeUnsafe(0) },
+      }),
+      SessionMessage.User.make({
+        id: SessionMessage.ID.create(),
+        type: "user",
+        text: "Run a massive multi-step turn",
+        time: { created: DateTime.makeUnsafe(1) },
+      }),
+      ...Array.from({ length: 4 }, (_, idx) =>
+        Schema.decodeUnknownSync(SessionMessage.Assistant)({
+          id: SessionMessage.ID.create(),
+          type: "assistant",
+          agent: Agent.defaultID,
+          model: { id: "summary-model", providerID: "test" },
+          content: [{ type: "text", text: `Step ${idx}: ${hugeChunk}` }],
+          time: { created: idx + 2, completed: idx + 2 },
+        }),
+      ),
+    ]
+    expect(yield* compactManually(session, messages, SessionMessage.ID.make("msg_overflow_compact"))).toEqual({
+      status: "completed",
+    })
+    const store = yield* SessionStore.Service
+    const stored = (yield* store.context(sessionID))[0]
+    expect(stored?.type).toBe("compaction")
+    if (stored?.type !== "compaction" || stored.status !== "completed") throw new Error("Expected completed compaction")
+    expect(stored.recent).not.toContain("Step 0:")
+    expect(stored.recent.length).toBeLessThan(100_000)
+  }),
+)

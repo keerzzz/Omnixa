@@ -8,8 +8,16 @@ export const transpilerCache = path.join(os.tmpdir(), "omnixa-test-transpiler-ca
 export function isolatedEnv(root: string, overrides: Record<string, string | undefined> = {}) {
   return {
     ...process.env,
+    ALL_PROXY: undefined,
+    all_proxy: undefined,
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: transpilerCache,
     HOME: root,
+    HTTPS_PROXY: undefined,
+    https_proxy: undefined,
+    HTTP_PROXY: undefined,
+    http_proxy: undefined,
+    NO_PROXY: undefined,
+    no_proxy: undefined,
     OMNIXA_CLI_CONFIG_CONTENT: undefined,
     OMNIXA_CONFIG_CONTENT: "{}",
     OMNIXA_CONFIG_DIR: path.join(root, "config"),
