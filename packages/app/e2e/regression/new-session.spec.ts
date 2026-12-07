@@ -2414,7 +2414,7 @@ test("Assistant preset adoption populates Draft from My Assistants, omits implic
         recommendedAgent: "meta",
         capabilities: { kb: true, memory: false, reminders: true, websearch: true, workspaceWrite: "deny" },
         origin: "project",
-        relativePath: "research-companion.yaml",
+        relativePath: "research-companion.md",
         enabled: true,
       },
     ],

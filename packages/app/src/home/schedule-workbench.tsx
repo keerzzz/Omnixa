@@ -200,7 +200,17 @@ function ActiveSchedule(props: {
                         </span>
                         <p class="min-w-0 break-words text-13-medium text-text-strong">{item.content}</p>
                       </div>
-                      <Badge>{item.status}</Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">
+                        {item.status === "pending"
+                          ? language.t("home.schedule.status.pending")
+                          : item.status === "running"
+                            ? language.t("home.schedule.status.running")
+                            : item.status === "completed"
+                              ? language.t("home.schedule.status.completed")
+                              : item.status === "failed"
+                                ? language.t("home.schedule.status.failed")
+                                : language.t("home.schedule.status.cancelled")}
+                      </Badge>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 text-11-regular text-text-weak">
                       <Show when={dueLabel()}>

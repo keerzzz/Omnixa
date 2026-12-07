@@ -239,7 +239,7 @@ function ActivePresetsWorkbench(props: {
         open: true,
         mode,
         scope,
-        relativePath: mode === "edit" ? (preset.relativePath ?? `${preset.id}.yaml`) : "",
+        relativePath: mode === "edit" ? (preset.relativePath ?? `${preset.id}.md`) : "",
         baseRevision: mode === "edit" ? preset.revision : undefined,
         conflict: false,
         id: nextID,
@@ -285,7 +285,7 @@ function ActivePresetsWorkbench(props: {
     const guidance = state.form.guidance.trim()
     if (!resolvedID || !title || !description || !guidance || state.saving) return
     const scope = !props.directory ? "global" : state.form.scope
-    const relativePath = state.form.relativePath.trim() || `${resolvedID}.yaml`
+    const relativePath = state.form.relativePath.trim() || `${resolvedID}.md`
     set({ saving: true, error: "", notice: "" })
     try {
       await props.context.sdk.api["assistant-preset"].apply(
@@ -728,32 +728,40 @@ function ActivePresetsWorkbench(props: {
                       <h4 class="text-14-medium text-text-strong">{preset.title}</h4>
                       <span class="text-11-regular text-text-weak">{preset.id}</span>
                     </div>
-                    <div class="flex flex-wrap items-center gap-1">
-                      <Badge>{language.t(`home.assistant.presets.origin.${origin()}`)}</Badge>
+                    <div class="flex shrink-0 flex-wrap items-center gap-1">
+                      <Badge class="shrink-0 whitespace-nowrap">
+                        {language.t(`home.assistant.presets.origin.${origin()}`)}
+                      </Badge>
                       <Show when={pinned()}>
-                        <Badge>{language.t("home.work.badge.pinned")}</Badge>
+                        <Badge class="shrink-0 whitespace-nowrap">{language.t("home.work.badge.pinned")}</Badge>
                       </Show>
                       <Show when={!enabled()}>
-                        <Badge>{language.t("home.work.badge.disabled")}</Badge>
+                        <Badge class="shrink-0 whitespace-nowrap">{language.t("home.work.badge.disabled")}</Badge>
                       </Show>
                     </div>
                   </div>
                   <p class="text-12-regular text-text-base">{preset.description}</p>
                   <div class="flex flex-wrap gap-1 text-11-regular text-text-weak">
                     <Show when={preset.capabilities?.kb !== false}>
-                      <Badge>KB</Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">{language.t("home.assistant.presets.cap.kb")}</Badge>
                     </Show>
                     <Show when={preset.capabilities?.memory !== false}>
-                      <Badge>Memory</Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">
+                        {language.t("home.assistant.presets.cap.memory")}
+                      </Badge>
                     </Show>
                     <Show when={preset.capabilities?.reminders !== false}>
-                      <Badge>Reminders</Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">
+                        {language.t("home.assistant.presets.cap.reminders")}
+                      </Badge>
                     </Show>
                     <Show when={preset.capabilities?.websearch !== false}>
-                      <Badge>Web</Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">
+                        {language.t("home.assistant.presets.cap.websearch")}
+                      </Badge>
                     </Show>
                     <Show when={(preset.linkedAssets?.length ?? 0) > 0}>
-                      <Badge>
+                      <Badge class="shrink-0 whitespace-nowrap">
                         {language.t("home.work.badge.linkedCount", { count: preset.linkedAssets?.length ?? 0 })}
                       </Badge>
                     </Show>
