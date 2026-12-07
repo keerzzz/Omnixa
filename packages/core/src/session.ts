@@ -2311,11 +2311,15 @@ const layer = Layer.effect(
           : yield* Effect.gen(function* () {
               if (input.agent === undefined) yield* Plugin.awaitActivation
               const agents = yield* Agent.Service
-              const defaultAssistantAgent =
-                requestedRootAgent === undefined && mode === "assistant"
-                  ? (yield* agents.get(Agent.ID.make("meta")))?.id
-                  : undefined
-              const selected = yield* agents.select(requestedRootAgent ?? defaultAssistantAgent, mode)
+              const initial = yield* agents.select(requestedRootAgent, mode)
+              const selected =
+                requestedRootAgent === undefined &&
+                mode === "assistant" &&
+                !initial.configured &&
+                initial.id !== "meta" &&
+                (yield* agents.get(Agent.ID.make("meta"))) !== undefined
+                  ? yield* agents.select(Agent.ID.make("meta"), mode)
+                  : initial
               if (selected.info) yield* Agent.assertOrdinaryMode(selected.info, mode)
               return selected.id
             }).pipe(Effect.provide(locations.get(location)))

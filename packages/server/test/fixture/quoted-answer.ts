@@ -188,7 +188,10 @@ export const quotedAnswer = Effect.fnUntraced(function* (
     mode: "assistant",
     location: locationRefForRoute({ directory: app.directory }),
     model,
-    permissions: [{ action: "kb_read", resource: "*", effect: "allow" }],
+    permissions: [
+      { action: "kb_read", resource: "*", effect: "allow" },
+      { action: "doom_loop", resource: "kb_read", effect: "allow" },
+    ],
   })
   const ask = Effect.fnUntraced(function* () {
     const userID = SessionMessage.ID.create()
