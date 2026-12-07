@@ -81,7 +81,7 @@ describe("global", () => {
     })
 
     expect(result.exitCode, result.stderr.toString()).toBe(0)
-    expect(result.stdout.toString()).toBe(fs.realpathSync(path.join(directories[4], "omnixa")))
+    expect(result.stdout.toString()).toBe(fs.realpathSync.native(path.join(directories[4], "omnixa")))
     const created = [
       path.join(directories[0], "omnixa"),
       path.join(directories[1], "omnixa", "bin"),
