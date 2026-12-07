@@ -428,6 +428,7 @@ test("assistant Home uses the approved Simplified Chinese view labels", async ({
   await page.setViewportSize({ width: 390, height: 844 })
   const views = page.getByRole("group", { name: "Assistant home view" })
   await expect(views.getByRole("button", { name: "会话", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(views.getByRole("button", { name: "我的助手", exact: true })).toBeVisible()
   await expect(views.getByRole("button", { name: "研究笔记本", exact: true })).toBeVisible()
   await expect(views.getByRole("button", { name: "个人知识库", exact: true })).toBeVisible()
   await expect(views.getByRole("button", { name: "个人记忆审核", exact: true })).toBeVisible()

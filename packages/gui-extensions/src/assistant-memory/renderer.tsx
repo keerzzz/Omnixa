@@ -5,7 +5,7 @@ import { TextField } from "@omnixa/ui/text-field"
 import { showToast } from "@omnixa/ui/toast"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { MenuItem, Panel, Slot, WorkspaceView, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
@@ -67,25 +67,11 @@ const setup: Setup<typeof definition> = (ctx) => {
 
       const stored = createMemo(() => ctx.stores.drafts(props.session))
       const activeKey = createMemo(() => stored().value?.activeKey ?? `${props.session.key}:${MANUAL_DRAFT_KEY}`)
-      const [content, setContent] = createSignal("")
-      const [sensitivity, setSensitivity] = createSignal<Sensitivity>("low")
-      const [sourceMessageID, setSourceMessageID] = createSignal<string | undefined>(undefined)
-      const [syncedIdentity, setSyncedIdentity] = createSignal("")
+      const currentDraft = createMemo(() => stored().value?.items[activeKey()])
+      const content = () => currentDraft()?.content ?? ""
+      const sensitivity = (): Sensitivity => currentDraft()?.sensitivity ?? "low"
+      const sourceMessageID = () => currentDraft()?.sourceMessageID
       const [submitting, setSubmitting] = createSignal(false)
-
-      createEffect(() => {
-        const loaded = stored().value
-        const sessionKey = props.session.key
-        const key = activeKey()
-        if (!loaded) return
-        const identity = `${sessionKey}\0${key}`
-        if (syncedIdentity() === identity) return
-        const existing = loaded.items[key]
-        setContent(existing?.content ?? "")
-        setSensitivity(existing?.sensitivity ?? "low")
-        setSourceMessageID(existing?.sourceMessageID)
-        setSyncedIdentity(identity)
-      })
 
       const persistDraft = (nextContent: string, nextSensitivity: Sensitivity) => {
         const handle = stored()
@@ -103,12 +89,10 @@ const setup: Setup<typeof definition> = (ctx) => {
       }
 
       const updateContent = (next: string) => {
-        setContent(next)
         persistDraft(next, sensitivity())
       }
 
       const updateSensitivity = (next: Sensitivity) => {
-        setSensitivity(next)
         persistDraft(content(), next)
       }
 

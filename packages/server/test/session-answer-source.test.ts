@@ -327,8 +327,10 @@ it.live(
         (m): m is Extract<(typeof messages)[number], { type: "assistant" }> => m.type === "assistant",
       )
       expect(assistantMessages).toHaveLength(2)
-      const readID = assistantMessages[0]!.id
-      const answerID = assistantMessages[1]!.id
+      const [firstAssistant, secondAssistant] = assistantMessages
+      if (!firstAssistant || !secondAssistant) throw new Error("Expected two assistant messages")
+      const readID = firstAssistant.id
+      const answerID = secondAssistant.id
 
       const inboxRes = yield* app.request(`/delivery/${session.id}`)
       const deliveries = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(

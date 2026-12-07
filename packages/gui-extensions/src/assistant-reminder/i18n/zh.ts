@@ -1,5 +1,6 @@
 export default {
   action: "设提醒",
+  tabTitle: "设置提醒",
   title: "设置提醒",
   content: "提醒内容",
   date: "日期和时间",

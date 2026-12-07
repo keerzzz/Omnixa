@@ -6,7 +6,7 @@ import { TextField } from "@omnixa/ui/text-field"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
 import { DateTime, Option } from "effect"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { MenuItem, Panel, Slot, WorkspaceView, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
@@ -77,33 +77,44 @@ const setup: Setup<typeof definition> = (ctx) => {
 
       const stored = createMemo(() => ctx.stores.confirmations(props.session))
       const activeKey = createMemo(() => stored().value?.activeKey ?? `${props.session.key}:${MANUAL_DRAFT_KEY}`)
-
-      const [content, setContent] = createSignal("")
-      const [zone, setZone] = createSignal(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
-      const [date, setDate] = createSignal(formatLocalDatetime(Date.now() + 3_600_000, zone()))
-      const [syncedIdentity, setSyncedIdentity] = createSignal("")
-      const [waiting, setWaiting] = createSignal(false)
-      const [error, setError] = createSignal("")
-
       const pending = createMemo(() => stored().value?.pending[activeKey()])
 
-      createEffect(() => {
-        const loaded = stored().value
-        const sessionKey = props.session.key
-        const key = activeKey()
-        if (!loaded) return
-        const unresolved = loaded.pending[key]
-        const identity = `${sessionKey}\0${key}\0${unresolved?.clientIntentID ?? "draft"}`
-        if (syncedIdentity() === identity) return
-        const source = unresolved ?? loaded.drafts?.[key]
-        const nextZone = source?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
-        const nextDue = source?.dueAt ?? Date.now() + 3_600_000
-        setContent(source?.content ?? "")
-        setZone(nextZone)
-        setDate(formatLocalDatetime(nextDue, nextZone))
-        setError("")
-        setSyncedIdentity(identity)
+      const defaultZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+      const defaultDue = Date.now() + 3_600_000
+      const identity = createMemo(() => `${props.session.key}\0${activeKey()}\0${pending()?.clientIntentID ?? "draft"}`)
+      const baseFields = createMemo(() => {
+        const source = pending() ?? stored().value?.drafts?.[activeKey()]
+        const nextZone = source?.timezone ?? defaultZone
+        const nextDue = source?.dueAt ?? defaultDue
+        return {
+          content: source?.content ?? "",
+          zone: nextZone,
+          date: formatLocalDatetime(nextDue, nextZone),
+        }
       })
+
+      const [edits, setEdits] = createSignal<
+        { identity: string; content: string; date: string; zone: string; error: string } | undefined
+      >(undefined)
+      const [waiting, setWaiting] = createSignal(false)
+
+      const currentEdit = createMemo(() => {
+        const edit = edits()
+        return edit?.identity === identity() ? edit : undefined
+      })
+      const content = () => currentEdit()?.content ?? baseFields().content
+      const zone = () => currentEdit()?.zone ?? baseFields().zone
+      const date = () => currentEdit()?.date ?? baseFields().date
+      const error = () => currentEdit()?.error ?? ""
+      const setErrorForCurrent = (nextError: string) => {
+        setEdits({
+          identity: identity(),
+          content: content(),
+          date: date(),
+          zone: zone(),
+          error: nextError,
+        })
+      }
 
       const time = createMemo(() =>
         Option.getOrUndefined(
@@ -141,18 +152,24 @@ const setup: Setup<typeof definition> = (ctx) => {
       }
 
       const updateContent = (next: string) => {
-        setContent(next)
-        persistEditableDraft(next, date(), zone())
+        const curDate = date()
+        const curZone = zone()
+        setEdits({ identity: identity(), content: next, date: curDate, zone: curZone, error: error() })
+        persistEditableDraft(next, curDate, curZone)
       }
 
       const updateDate = (next: string) => {
-        setDate(next)
-        persistEditableDraft(content(), next, zone())
+        const curContent = content()
+        const curZone = zone()
+        setEdits({ identity: identity(), content: curContent, date: next, zone: curZone, error: error() })
+        persistEditableDraft(curContent, next, curZone)
       }
 
       const updateZone = (next: string) => {
-        setZone(next)
-        persistEditableDraft(content(), date(), next)
+        const curContent = content()
+        const curDate = date()
+        setEdits({ identity: identity(), content: curContent, date: curDate, zone: next, error: error() })
+        persistEditableDraft(curContent, curDate, next)
       }
 
       const closePanel = () => {
@@ -181,7 +198,7 @@ const setup: Setup<typeof definition> = (ctx) => {
           timezone: zone().trim(),
         }
         setWaiting(true)
-        setError("")
+        setErrorForCurrent("")
         targetStore.update((draft) => {
           draft.pending[key] = request
         })
@@ -203,7 +220,7 @@ const setup: Setup<typeof definition> = (ctx) => {
         } catch (cause) {
           if (isConflictError(cause) || isInvalidRequestError(cause)) {
             forget()
-            if (current()) setError(errorMessage(cause, ctx.t("invalid")))
+            if (current()) setErrorForCurrent(errorMessage(cause, ctx.t("invalid")))
           }
         } finally {
           if (current()) setWaiting(false)

@@ -36,8 +36,9 @@ function ActiveSchedule(props: {
 
   const sharedDelivery = () => props.context.delivery
 
-  if (sharedDelivery()) {
-    sharedDelivery()!.watchRecent(20, { hydrate: false })
+  const initialDelivery = sharedDelivery()
+  if (initialDelivery) {
+    initialDelivery.watchRecent(20, { hydrate: false })
   }
 
   const [state, set] = createStore<{

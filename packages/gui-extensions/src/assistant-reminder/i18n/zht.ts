@@ -1,5 +1,6 @@
 export default {
   action: "設定提醒",
+  tabTitle: "設定提醒",
   title: "設定提醒",
   content: "提醒內容",
   date: "日期與時間",

@@ -14,7 +14,20 @@ const sortDeliveries = (items: readonly ScheduleDelivery[]): readonly ScheduleDe
     (a, b) => epochOf(b.deliveredAt) - epochOf(a.deliveredAt) || b.deliveryKey.localeCompare(a.deliveryKey),
   )
 
-export function createServerDeliveryState(input: { sdk: ServerSDK }) {
+export type DeliverySDK = {
+  readonly scope: ServerScope
+  readonly connection: {
+    readonly attempt: () => number
+  }
+  readonly event: Pick<ServerSDK["event"], "listen">
+  readonly api: {
+    readonly schedule: {
+      readonly delivery: Pick<ServerSDK["api"]["schedule"]["delivery"], "inbox" | "recent" | "read">
+    }
+  }
+}
+
+export function createServerDeliveryState(input: { sdk: DeliverySDK }) {
   const isCanonicalLocal = input.sdk.scope === ServerScope.local
   const [store, setStore] = createStore<{
     byKey: Record<string, ScheduleDelivery>

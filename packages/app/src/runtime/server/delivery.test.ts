@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test"
 import type { OmnixaEvent, ScheduleDelivery } from "@omnixa/client/promise"
 import { createRoot, createSignal } from "solid-js"
-import type { ServerSDK } from "./client"
-import { createServerDeliveryState } from "./delivery"
+import { createServerDeliveryState, type DeliverySDK } from "./delivery"
 import { ServerScope } from "./scope"
 
 const makeDelivery = (overrides: Partial<ScheduleDelivery> = {}): ScheduleDelivery => ({
   deliveryKey: overrides.deliveryKey ?? "del_1",
-  scheduleID: overrides.scheduleID ?? ("sch_1" as ScheduleDelivery["scheduleID"]),
+  scheduleID: overrides.scheduleID ?? "sch_1",
   sessionID: overrides.sessionID ?? "ses_1",
   kind: "reminder",
   content: overrides.content ?? "Check sprint notes",
@@ -25,15 +24,13 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
   let inboxDeferred = Promise.withResolvers<ScheduleDelivery[]>()
   const [attempt] = createSignal(1)
 
-  const sdk = {
+  const sdk: DeliverySDK = {
     scope: ServerScope.local,
     connection: {
       attempt,
-      status: () => "connected" as const,
-      error: () => undefined,
     },
     event: {
-      listen(fn: (event: OmnixaEvent) => void) {
+      listen(fn) {
         listener = fn
         return () => {
           listener = undefined
@@ -43,22 +40,22 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
     api: {
       schedule: {
         delivery: {
-          inbox: async ({ sessionID }: { sessionID: string }) => {
+          inbox: async ({ sessionID }) => {
             inboxCalls.push(sessionID)
             return inboxDeferred.promise
           },
-          recent: async ({ limit }: { limit?: number }) => {
+          recent: async ({ limit }) => {
             recentCalls.push(limit ?? 20)
             return [makeDelivery({ deliveryKey: "del_recent", sessionID: "ses_2", deliveredAt: 100 })]
           },
-          read: async ({ deliveryKey }: { deliveryKey: string }) => {
+          read: async ({ deliveryKey }) => {
             readCalls.push(deliveryKey)
             return makeDelivery({ deliveryKey, isRead: true })
           },
         },
       },
     },
-  } as unknown as ServerSDK
+  }
 
   const root = createRoot((dispose) => {
     const state = createServerDeliveryState({ sdk })
@@ -79,7 +76,7 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
       sessionID: "ses_1",
       delivery: makeDelivery({ deliveryKey: "del_live_sse", sessionID: "ses_1", deliveredAt: 500, isRead: false }),
     },
-  } as unknown as OmnixaEvent)
+  })
   expect(root.state.unreadCount()).toBe(1)
   expect(root.state.unreadForSession("ses_1").map((d) => d.deliveryKey)).toEqual(["del_live_sse"])
 
@@ -92,8 +89,8 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
     id: "evt_2",
     created: 2,
     type: "schedule.delivery.read",
-    data: { sessionID: "ses_1", deliveryKey: "del_stale_http" },
-  } as unknown as OmnixaEvent)
+    data: { sessionID: "ses_1", deliveryKey: "del_stale_http", isRead: true },
+  })
 
   // Now resolve the older in-flight inbox response carrying `del_stale_http` with `isRead: false`!
   inboxDeferred.resolve([
@@ -122,10 +119,9 @@ test("createServerDeliveryState fires zero HTTP calls on mount, preserves SSE ev
   ])
   listener?.({
     id: "evt_3",
-    created: 3,
     type: "server.connected",
     data: {},
-  } as unknown as OmnixaEvent)
+  })
   await new Promise((r) => setTimeout(r, 0))
   expect(inboxCalls).toEqual(["ses_1", "ses_1"])
   expect(root.state.unreadForSession("ses_1").map((d) => d.deliveryKey)).toEqual(["del_after_reconnect"])

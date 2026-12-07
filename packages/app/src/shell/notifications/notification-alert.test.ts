@@ -105,7 +105,7 @@ test.each([
 test("schedule.delivered fires system alert on canonical local server even when session tab is closed", async () => {
   alerts.length = 0
   tabs.store = [{ type: "session", server, sessionId: "another-session" }]
-  let listener: ((event: unknown) => void) | undefined
+  let listener: Parameters<Parameters<typeof createServerNotificationState>[0]["sdk"]["event"]["listen"]>[0] | undefined
 
   const dispose = createRoot((dispose) => {
     const state = createServerNotificationState({
@@ -113,27 +113,34 @@ test("schedule.delivered fires system alert on canonical local server even when 
       sdk: {
         scope: ServerScope.local,
         event: {
-          listen: (fn: typeof listener) => {
+          listen: (fn) => {
             listener = fn
 
             return () => {}
           },
         },
-      } as unknown as ServerSDK,
-      data: { session: { get: () => session } } as unknown as Data,
+      },
+      data: {
+        session: {
+          get: () => session,
+          sync: async () => undefined,
+        },
+      },
       coordinator: {
         sound: async (_id: string, fn: () => Promise<void>) => fn(),
         system: async (_id: string, fn: () => Promise<void>) => fn(),
       },
-    } as Parameters<typeof createServerNotificationState>[0])
+    })
 
     return { dispose, state }
   })
 
   listener?.({
     type: "schedule.delivered",
-    id: "event-rem-1",
+    id: "evt_rem_1",
+    created: 1_700_000_000_500,
     data: {
+      sessionID: session.id,
       delivery: {
         deliveryKey: "sch_1:1700000000000",
         scheduleID: "sch_1",

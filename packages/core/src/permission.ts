@@ -630,8 +630,8 @@ const layer = Layer.effect(
                 reason: result.message,
               })
             }
-            if (result.effect === "allow") return
-            if (!result.skipGrants && (yield* consultGrant(input))) return
+            if (result.effect === "allow") return undefined
+            if (!result.skipGrants && (yield* consultGrant(input))) return undefined
             // A legacy SSE client cannot observe custom asks, so it cannot
             // keep a custom prompt parked (ADR-20 §2.7).
             yield* requireResponder(input.sessionID)

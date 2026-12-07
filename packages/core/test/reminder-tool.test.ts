@@ -339,7 +339,8 @@ describe("Assistant reminders capability × standalone reminder_* and generic sc
         expect(createdPrompt.status).toBe("completed")
         if (createdPrompt.status !== "completed") throw new Error("Expected prompt schedule to succeed")
         const promptDecoded = Schema.decodeUnknownSync(ScheduleTool.Output)(createdPrompt.output)
-        const promptRule = promptDecoded.data[0]!
+        const promptRule = promptDecoded.data[0]
+        if (!promptRule) throw new Error("Expected prompt schedule rule")
         expect(promptRule.kind).toBe("prompt")
 
         const savedGoal = yield* goals.set({
@@ -399,7 +400,8 @@ describe("Assistant reminders capability × standalone reminder_* and generic sc
         })
         expect(pausedPrompt.status).toBe("completed")
         if (pausedPrompt.status !== "completed") throw new Error("Expected pause to succeed")
-        const pausedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(pausedPrompt.output).data[0]!
+        const pausedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(pausedPrompt.output).data[0]
+        if (!pausedRule) throw new Error("Expected paused rule")
 
         const resumedPrompt = yield* executeTool(tools, {
           sessionID: session.id,
@@ -414,7 +416,8 @@ describe("Assistant reminders capability × standalone reminder_* and generic sc
         })
         expect(resumedPrompt.status).toBe("completed")
         if (resumedPrompt.status !== "completed") throw new Error("Expected resume to succeed")
-        const resumedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(resumedPrompt.output).data[0]!
+        const resumedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(resumedPrompt.output).data[0]
+        if (!resumedRule) throw new Error("Expected resumed rule")
 
         const editedPrompt = yield* executeTool(tools, {
           sessionID: session.id,
@@ -434,7 +437,8 @@ describe("Assistant reminders capability × standalone reminder_* and generic sc
         })
         expect(editedPrompt.status).toBe("completed")
         if (editedPrompt.status !== "completed") throw new Error("Expected edit to succeed")
-        const editedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(editedPrompt.output).data[0]!
+        const editedRule = Schema.decodeUnknownSync(ScheduleTool.Output)(editedPrompt.output).data[0]
+        if (!editedRule) throw new Error("Expected edited rule")
 
         const cancelledPrompt = yield* executeTool(tools, {
           sessionID: session.id,

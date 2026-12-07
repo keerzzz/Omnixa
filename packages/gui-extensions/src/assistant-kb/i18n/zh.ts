@@ -1,5 +1,6 @@
 export default {
   action: "存入知识库",
+  tabTitle: "存入知识库",
   defaultTitle: "助手笔记",
   title: "存入个人知识库",
   description: "将该回复保存至个人知识库，便于后续检索与复用。",

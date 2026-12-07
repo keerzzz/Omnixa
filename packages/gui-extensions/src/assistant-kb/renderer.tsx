@@ -5,7 +5,7 @@ import { TextField } from "@omnixa/ui/text-field"
 import { showToast } from "@omnixa/ui/toast"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { MenuItem, Panel, Slot, WorkspaceView, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
@@ -71,43 +71,28 @@ const setup: Setup<typeof definition> = (ctx) => {
 
       const stored = createMemo(() => ctx.stores.drafts(props.session))
       const activeKey = createMemo(() => stored().value?.activeKey ?? `${props.session.key}:${MANUAL_DRAFT_KEY}`)
-      const [title, setTitle] = createSignal("")
-      const [content, setContent] = createSignal("")
-      const [syncedIdentity, setSyncedIdentity] = createSignal("")
+      const currentDraft = createMemo(() => stored().value?.items[activeKey()])
+      const title = () => currentDraft()?.title ?? ""
+      const content = () => currentDraft()?.content ?? ""
       const [submitting, setSubmitting] = createSignal(false)
 
-      createEffect(() => {
-        const loaded = stored().value
-        const sessionKey = props.session.key
-        const key = activeKey()
-        if (!loaded) return
-        const identity = `${sessionKey}\0${key}`
-        if (syncedIdentity() === identity) return
-        const existing = loaded.items[key]
-        setTitle(existing?.title ?? "")
-        setContent(existing?.content ?? "")
-        setSyncedIdentity(identity)
-      })
-
       const updateTitle = (next: string) => {
-        setTitle(next)
         const handle = stored()
         const key = activeKey()
         if (!handle.value) return
         handle.update((draft) => {
           draft.activeKey = key
-          draft.items[key] = { title: next, content: content() }
+          draft.items[key] = { title: next, content: draft.items[key]?.content ?? "" }
         })
       }
 
       const updateContent = (next: string) => {
-        setContent(next)
         const handle = stored()
         const key = activeKey()
         if (!handle.value) return
         handle.update((draft) => {
           draft.activeKey = key
-          draft.items[key] = { title: title(), content: next }
+          draft.items[key] = { title: draft.items[key]?.title ?? "", content: next }
         })
       }
 

@@ -3,7 +3,6 @@ import { Schema } from "effect"
 import { SessionError } from "@omnixa/schema/session-error"
 import { batch, createEffect, onCleanup } from "solid-js"
 import type { ServerSDK } from "@/runtime/server/client"
-import type { Data } from "@omnixa/client/solid"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useSettings } from "@/settings/model"
@@ -129,11 +128,29 @@ function buildNotificationIndex(list: Notification[]) {
   return index
 }
 
+export type NotificationSDK = {
+  readonly scope: ServerSDK["scope"]
+  readonly event: Pick<ServerSDK["event"], "listen">
+}
+
+export type NotificationData = {
+  readonly session: {
+    readonly get: (sessionID: string) =>
+      | {
+          readonly id: string
+          readonly parentID?: string
+          readonly location: { readonly directory: string }
+        }
+      | undefined
+    readonly sync: (sessionID: string) => Promise<unknown>
+  }
+}
+
 export function createServerNotificationState(input: {
-  sdk: ServerSDK
-  data: Data
+  sdk: NotificationSDK
+  data: NotificationData
   key: ServerConnection.Key
-  coordinator: ReturnType<typeof createNotificationCoordinator>
+  coordinator: Pick<ReturnType<typeof createNotificationCoordinator>, "sound" | "system">
 }) {
   const platform = usePlatform()
   const settings = useSettings()
