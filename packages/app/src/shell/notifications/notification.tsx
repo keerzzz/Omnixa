@@ -12,6 +12,7 @@ import { Persistence } from "@/runtime/persistence/schema"
 import { playSoundById } from "@/shell/notifications/sound"
 import type { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { ServerConnection } from "@/runtime/server/registry"
+import { ServerScope } from "@/runtime/server/scope"
 import { sessionIDHasOpenTab, useTabs } from "@/shell/tabs/tabs"
 import { sessionHref } from "@/shell/routes/session"
 import { useServer } from "@/runtime/server/current"
@@ -27,6 +28,12 @@ const NotificationBase = {
 export const Notification = Schema.Union([
   Persistence.struct({ ...NotificationBase, type: Schema.Literal("turn-complete") }),
   Persistence.struct({ ...NotificationBase, type: Schema.Literal("error"), error: SessionError.Error }),
+  Persistence.struct({
+    ...NotificationBase,
+    type: Schema.Literal("reminder-due"),
+    deliveryKey: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+  }),
 ])
 
 export type Notification = typeof Notification.Type
@@ -306,7 +313,52 @@ export function createServerNotificationState(input: {
     })
   }
 
+  const handleReminderDelivered = (
+    delivery: {
+      readonly deliveryKey: string
+      readonly sessionID: string
+      readonly content: string
+    },
+    time: number,
+  ) => {
+    if (input.sdk.scope !== ServerScope.local) return
+
+    void lookup(delivery.sessionID).then((session) => {
+      if (meta.disposed) return
+
+      const notificationKey = `${input.key}\0reminder\0${delivery.deliveryKey}`
+
+      if (settings.sounds.agentEnabled()) {
+        void input.coordinator.sound(notificationKey, () => playSoundById(settings.sounds.agent()))
+      }
+
+      append({
+        directory: session?.location.directory,
+        time,
+        viewed: viewedInCurrentSession(delivery.sessionID),
+        type: "reminder-due",
+        session: delivery.sessionID,
+        deliveryKey: delivery.deliveryKey,
+        content: delivery.content,
+      })
+
+      if (settings.notifications.agent()) {
+        void input.coordinator.system(notificationKey, () =>
+          platform.notify(language.t("notification.reminder.due.title"), delivery.content, () =>
+            openNotificationSession(tabs, input.key, delivery.sessionID),
+          ),
+        )
+      }
+    })
+  }
+
   const unsub = input.sdk.event.listen((event) => {
+    if (event.type === "schedule.delivered") {
+      handleReminderDelivered(event.data.delivery, Date.now())
+
+      return
+    }
+
     if (event.type !== "session.execution.succeeded" && event.type !== "session.execution.failed") return
 
     const time = Date.now()

@@ -943,6 +943,12 @@ const dict = {
   "notification.session.responseReady.title": "Response ready",
   "notification.session.error.title": "Session error",
   "notification.session.error.fallbackDescription": "An error occurred",
+  "notification.reminder.due.title": "Reminder",
+
+  "session.reminder.noticeLabel": "Session reminders",
+  "session.reminder.caughtUp": "Delivered after offline catch-up",
+  "session.reminder.markRead": "Mark read",
+  "session.reminder.markFailed": "Could not mark reminder as read. Try again.",
 
   "home.title": "Home",
   "home.projects": "Projects",

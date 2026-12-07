@@ -47,6 +47,7 @@ import { MessageTimeline } from "./timeline/message-timeline"
 import { TimelineSearchBar } from "./timeline/search-bar"
 import { createTimelineSearchController } from "./timeline/search-controller"
 import { SessionFooterNavigation } from "./footer-navigation"
+import { SessionReminderNoticeBar } from "./reminder-notice"
 
 /** One conversation implementation for the routed view and target views in source panels. */
 export function createSessionContent(input: {
@@ -278,6 +279,16 @@ export function createSessionContent(input: {
               title={input.session.data.parentID() ? input.session.data.info()?.title : undefined}
             />
           </SessionIdentityHeader>
+        </Show>
+        <Show
+          when={
+            !embedded && input.session.data.info()?.mode === "assistant"
+              ? input.session.identity.sessionID()
+              : undefined
+          }
+          keyed
+        >
+          {(sessionID) => <SessionReminderNoticeBar sessionID={sessionID} />}
         </Show>
         <Show when={timeline.ready() && input.session.identity.params.id}>{timelineView()}</Show>
       </>

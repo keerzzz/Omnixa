@@ -7,6 +7,7 @@ export default Extension.define({
   stores: {
     confirmations: Store.session(
       Schema.Struct({
+        activeKey: Schema.optional(Schema.String),
         pending: Schema.Record(
           Schema.String,
           Schema.Struct({
@@ -16,8 +17,19 @@ export default Extension.define({
             timezone: Schema.String,
           }),
         ),
+        drafts: Schema.optional(
+          Schema.Record(
+            Schema.String,
+            Schema.Struct({
+              content: Schema.String,
+              dueAt: Schema.Number,
+              timezone: Schema.String,
+            }),
+          ),
+        ),
+        saved: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
       }),
-      { pending: {} },
+      { pending: {}, drafts: {}, saved: {} },
     ),
   },
   i18n: { en, zh: () => import("./i18n/zh"), zht: () => import("./i18n/zht") },

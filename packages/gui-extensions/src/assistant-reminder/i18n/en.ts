@@ -1,5 +1,6 @@
 export default {
   action: "Set Reminder",
+  tabTitle: "Schedule Reminder",
   title: "Schedule Reminder",
   content: "Reminder Content",
   date: "Date and time",

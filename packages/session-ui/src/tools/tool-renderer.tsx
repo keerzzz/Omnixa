@@ -370,8 +370,48 @@ function getToolInfo(
     case "reminder_update":
     case "reminder_cancel":
       return {
-        icon: "cube",
+        icon: "bell-plus",
         title: i18n.t("ui.tool.reminder"),
+      }
+    case "kb_create":
+      return {
+        icon: "bookmark-plus",
+        title: i18n.t("ui.tool.kbCreate"),
+      }
+    case "kb_search":
+      return {
+        icon: "magnifying-glass",
+        title: i18n.t("ui.tool.kbSearch"),
+      }
+    case "kb_read":
+      return {
+        icon: "glasses",
+        title: i18n.t("ui.tool.kbRead"),
+      }
+    case "kb_update":
+      return {
+        icon: "edit",
+        title: i18n.t("ui.tool.kbUpdate"),
+      }
+    case "kb_delete":
+      return {
+        icon: "trash",
+        title: i18n.t("ui.tool.kbDelete"),
+      }
+    case "kb_list_dangling":
+      return {
+        icon: "link",
+        title: i18n.t("ui.tool.kbListDangling"),
+      }
+    case "propose_note":
+      return {
+        icon: "bookmark-plus",
+        title: i18n.t("ui.tool.proposeNote"),
+      }
+    case "memory_propose":
+      return {
+        icon: "memory-sparkle",
+        title: i18n.t("ui.tool.memoryPropose"),
       }
     case "goal":
       return {
