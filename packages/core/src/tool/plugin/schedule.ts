@@ -156,14 +156,18 @@ export const Plugin = {
       },
       scheduleKind?: Schedule.Kind,
     ) =>
-      permission.assert({
-        action: name,
-        resources: [context.sessionID],
-        sessionID: context.sessionID,
-        agent: context.agent,
-        source: { type: "tool", messageID: context.messageID, id: context.id },
-        ...(scheduleKind !== undefined ? { internal: { kind: "schedule", scheduleKind } } : {}),
-      })
+      permission.assert(
+        Permission.withInternal(
+          {
+            action: name,
+            resources: [context.sessionID],
+            sessionID: context.sessionID,
+            agent: context.agent,
+            source: { type: "tool", messageID: context.messageID, id: context.id },
+          },
+          scheduleKind !== undefined ? { kind: "schedule", scheduleKind } : undefined,
+        ),
+      )
 
     yield* ctx.tool
       .transform((editor) =>

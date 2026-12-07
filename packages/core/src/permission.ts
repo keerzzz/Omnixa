@@ -72,8 +72,22 @@ export type InternalClassification =
       readonly servers?: ReadonlyArray<string>
     }
 
-export type AssertCallInput = AssertInput & {
-  readonly internal?: InternalClassification
+const InternalClassificationKey: unique symbol = Symbol.for("@omnixa/core/Permission.internal")
+
+export function withInternal<T extends AssertInput>(input: T, classification: InternalClassification | undefined): T {
+  if (classification === undefined) return input
+  Object.defineProperty(input, InternalClassificationKey, {
+    value: classification,
+    enumerable: false,
+    configurable: true,
+  })
+  return input
+}
+
+export function getInternal(input: AssertInput): InternalClassification | undefined {
+  return (input as AssertInput & { readonly [InternalClassificationKey]?: InternalClassification })[
+    InternalClassificationKey
+  ]
 }
 
 export const ReplyInput = Schema.Struct({
@@ -153,13 +167,13 @@ export function merge(...rulesets: Permission.Ruleset[]): Permission.Ruleset {
 
 export interface Interface {
   readonly close: Effect.Effect<void>
-  readonly ask: (input: AssertCallInput) => Effect.Effect<AskResult, SessionErrors.NotFoundError>
+  readonly ask: (input: AssertInput) => Effect.Effect<AskResult, SessionErrors.NotFoundError>
   /** Configured posture; ordinary Coding consults saved approvals separately after its per-request deny guard. */
   readonly effectiveRules: (
     sessionID: SessionSchema.ID,
     agentID?: Agent.ID,
   ) => Effect.Effect<Permission.Ruleset, SessionErrors.NotFoundError | BlockedError>
-  readonly assert: (input: AssertCallInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
+  readonly assert: (input: AssertInput) => Effect.Effect<void, Error | SessionErrors.NotFoundError>
   readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError>
   readonly get: (id: ID) => Effect.Effect<Request | undefined>
   readonly forSession: (sessionID: SessionSchema.ID) => Effect.Effect<ReadonlyArray<Request>>
@@ -284,7 +298,7 @@ const layer = Layer.effect(
                 }),
             ),
           )
-        : agents.resolve(agentID ?? session.agent, session.mode)
+        : agents.resolve(agentID ?? session.agent)
       const input = {
         mode: session.mode,
         agent: String(agentID ?? agent?.id ?? session.agent ?? ""),
@@ -381,7 +395,7 @@ const layer = Layer.effect(
     const applyAssistantCeiling = Effect.fnUntraced(function* (
       session: SessionSchema.Info,
       attended: boolean,
-      input: AssertCallInput,
+      input: AssertInput,
       evaluated: {
         readonly effect: Permission.Effect
         readonly message?: string
@@ -402,6 +416,7 @@ const layer = Layer.effect(
       }
       const snapshot = snapshotResult.success ?? SessionAssistantSnapshot.makeDefaultSnapshot()
       const caps = snapshot.capabilities
+      const internal = getInternal(input)
 
       if (!caps.kb && ASSISTANT_KB_ACTIONS.has(input.action)) {
         return {
@@ -422,7 +437,7 @@ const layer = Layer.effect(
       }
 
       const isReminderSchedule =
-        input.action === "schedule" && input.internal?.kind === "schedule" && input.internal.scheduleKind === "reminder"
+        input.action === "schedule" && internal?.kind === "schedule" && internal.scheduleKind === "reminder"
       if (!caps.reminders && (ASSISTANT_REMINDER_ACTIONS.has(input.action) || isReminderSchedule)) {
         return {
           effect: "deny" as const,
@@ -441,8 +456,8 @@ const layer = Layer.effect(
         }
       }
 
-      if (input.internal?.kind === "mcp") {
-        const mcpMeta = input.internal
+      if (internal?.kind === "mcp") {
+        const mcpMeta = internal
         if (snapshot.mcps.length > 0) {
           const boundAllowed =
             mcpMeta.tool !== undefined
@@ -507,8 +522,8 @@ const layer = Layer.effect(
       return { ...evaluated, skipGrants: false }
     })
 
-    const evaluateInput = Effect.fnUntraced(function* (input: AssertCallInput) {
-      const ignoreSaved = input.internal?.kind === "mcp"
+    const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
+      const ignoreSaved = getInternal(input)?.kind === "mcp"
       const configuration = yield* configured(input.sessionID, input.agent, { ignoreSaved })
       if (
         configuration.boundChild &&
@@ -550,7 +565,7 @@ const layer = Layer.effect(
       })
     })
 
-    function request(input: AssertCallInput, message?: string, omitSave = false): Request {
+    function request(input: AssertInput, message?: string, omitSave = false): Request {
       // Omit absent optionals so the payload matches its JSON wire form: the
       // schema's `optional` requires the key to be absent, and an explicit
       // `undefined` fails decode — in-process listeners decode the same
@@ -591,7 +606,7 @@ const layer = Layer.effect(
         }),
       )
 
-    const ask = Effect.fn("Permission.ask")(function* (input: AssertCallInput) {
+    const ask = Effect.fn("Permission.ask")(function* (input: AssertInput) {
       if (closed) return { id: input.id ?? ID.create(), effect: "deny" as const }
       const captured = yield* hooks.snapshot()
       const result = yield* evaluateInput(input).pipe(
@@ -609,13 +624,13 @@ const layer = Layer.effect(
       if (result.effect === "ask") {
         const granted = result.skipGrants ? false : yield* consultGrant(input)
         const effect = granted ? ("allow" as const) : result.effect
-        if (!granted) yield* create(value, input.agent, captured, input.internal)
+        if (!granted) yield* create(value, input.agent, captured, getInternal(input))
         return { id: value.id, effect }
       }
       return { id: value.id, effect: result.effect }
     })
 
-    const assert = Effect.fn("Permission.assert")((input: AssertCallInput) =>
+    const assert = Effect.fn("Permission.assert")((input: AssertInput) =>
       Effect.gen(function* () {
         if (closed) return yield* Effect.die(new DeclinedError())
         const captured = yield* hooks.snapshot()
@@ -639,7 +654,7 @@ const layer = Layer.effect(
               request(input, result.message, result.skipGrants),
               input.agent,
               captured,
-              input.internal,
+              getInternal(input),
             )
             return yield* restore(
               Deferred.await(item.deferred).pipe(
@@ -726,11 +741,15 @@ const layer = Layer.effect(
           if (input.reply !== "always" || !existing.request.save?.length) return
 
           for (const [id, item] of pending) {
-            const result = yield* evaluateInput({
-              ...item.request,
-              agent: item.agent,
-              ...(item.internal !== undefined ? { internal: item.internal } : {}),
-            }).pipe(
+            const result = yield* evaluateInput(
+              withInternal(
+                {
+                  ...item.request,
+                  agent: item.agent,
+                },
+                item.internal,
+              ),
+            ).pipe(
               PluginHooks.withSnapshot(item.hooks),
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
               Effect.catchTag("Permission.BlockedError", () => Effect.undefined),

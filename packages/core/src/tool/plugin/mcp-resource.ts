@@ -33,16 +33,20 @@ export const Plugin = {
               // Listing every server checks each server name so per-server rules still apply.
               const servers =
                 input.server === undefined ? (yield* mcp.servers()).map((server) => server.name) : [input.server]
-              yield* permission.assert({
-                action: "omnixa_list_mcp_resources",
-                resources: servers,
-                save: servers,
-                metadata: {},
-                sessionID: context.sessionID,
-                agent: context.agent,
-                source: { type: "tool", messageID: context.messageID, id: context.id },
-                internal: { kind: "mcp", server: input.server ?? "*", servers },
-              })
+              yield* permission.assert(
+                Permission.withInternal(
+                  {
+                    action: "omnixa_list_mcp_resources",
+                    resources: servers,
+                    save: servers,
+                    metadata: {},
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source: { type: "tool", messageID: context.messageID, id: context.id },
+                  },
+                  { kind: "mcp", server: input.server ?? "*", servers },
+                ),
+              )
               if (input.server === undefined) return { output: yield* mcp.resourceCatalog() }
               return { output: yield* mcp.resources({ server: input.server }) }
             }).pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error }))),
@@ -63,16 +67,20 @@ export const Plugin = {
           output: Mcp.ResourceContent,
           execute: (input, context) =>
             Effect.gen(function* () {
-              yield* permission.assert({
-                action: "omnixa_read_mcp_resource",
-                resources: [`${input.server}:${input.uri}`],
-                save: [`${input.server}:*`],
-                metadata: { server: input.server, uri: input.uri },
-                sessionID: context.sessionID,
-                agent: context.agent,
-                source: { type: "tool", messageID: context.messageID, id: context.id },
-                internal: { kind: "mcp", server: input.server, servers: [input.server] },
-              })
+              yield* permission.assert(
+                Permission.withInternal(
+                  {
+                    action: "omnixa_read_mcp_resource",
+                    resources: [`${input.server}:${input.uri}`],
+                    save: [`${input.server}:*`],
+                    metadata: { server: input.server, uri: input.uri },
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    source: { type: "tool", messageID: context.messageID, id: context.id },
+                  },
+                  { kind: "mcp", server: input.server, servers: [input.server] },
+                ),
+              )
               const resource = yield* mcp.readResource(input)
               if (!resource)
                 return yield* new ToolFailure({

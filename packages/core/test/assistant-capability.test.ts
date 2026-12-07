@@ -376,14 +376,18 @@ describe("Assistant immutable capability ceiling, KB scope gating, MCP per-call 
           const projectCreate = yield* Fiber.join(projectCreateFiber)
           expect(projectCreate.status).toBe("completed")
 
-          const mcpAsk = yield* permission.ask({
-            sessionID: root.id,
-            action: "mcp_demo_run",
-            resources: ["*"],
-            save: ["*"],
-            agent: Agent.ID.make("meta"),
-            internal: { kind: "mcp", server: "demo", tool: "run" },
-          })
+          const mcpAsk = yield* permission.ask(
+            Permission.withInternal(
+              {
+                sessionID: root.id,
+                action: "mcp_demo_run",
+                resources: ["*"],
+                save: ["*"],
+                agent: Agent.ID.make("meta"),
+              },
+              { kind: "mcp", server: "demo", tool: "run" },
+            ),
+          )
           expect(mcpAsk.effect).toBe("ask")
           expect((yield* grants.get(sessionMcpGrant.grant.id))?.status).toBe("active")
           const pendingMcp = yield* permission.get(mcpAsk.id)
@@ -407,13 +411,17 @@ describe("Assistant immutable capability ceiling, KB scope gating, MCP per-call 
             const s2 = yield* PermissionSaved.Service
             const l2 = yield* Location.Service
             yield* s2.add({ projectID: l2.project.id, action: "*", resources: ["*"] })
-            const deniedMcpAsk = yield* p2.ask({
-              sessionID: denySession.id,
-              action: "mcp_demo_blocked",
-              resources: ["*"],
-              agent: Agent.ID.make("meta"),
-              internal: { kind: "mcp", server: "demo", tool: "blocked" },
-            })
+            const deniedMcpAsk = yield* p2.ask(
+              Permission.withInternal(
+                {
+                  sessionID: denySession.id,
+                  action: "mcp_demo_blocked",
+                  resources: ["*"],
+                  agent: Agent.ID.make("meta"),
+                },
+                { kind: "mcp", server: "demo", tool: "blocked" },
+              ),
+            )
             expect(deniedMcpAsk.effect).toBe("deny")
           }).pipe(Effect.provide(locations.get(loc2)))
 

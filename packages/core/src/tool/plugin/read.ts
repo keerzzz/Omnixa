@@ -47,8 +47,8 @@ export const Plugin = {
       offset: number | undefined,
       limit: number | undefined,
       context: {
-        readonly sessionID: Permission.AssertCallInput["sessionID"]
-        readonly agent: Permission.AssertCallInput["agent"]
+        readonly sessionID: Permission.AssertInput["sessionID"]
+        readonly agent: Permission.AssertInput["agent"]
         readonly messageID: Permission.ToolSource["messageID"]
         readonly id: string
       },

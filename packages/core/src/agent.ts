@@ -94,10 +94,6 @@ const layer = Layer.effect(
       const data = state.get()
       const configured = data.default ? selectable(data.agents.get(data.default), mode) : undefined
       if (configured) return configured
-      if (mode === "assistant") {
-        const meta = selectable(data.agents.get(ID.make("meta")), mode)
-        if (meta) return meta
-      }
       const build = selectable(data.agents.get(ID.make("build")), mode)
       if (build) return build
       for (const agent of data.agents.values()) {

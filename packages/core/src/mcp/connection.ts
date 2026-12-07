@@ -998,16 +998,20 @@ export const layer = Layer.effect(
             output: t.outputSchema ?? {},
             execute: (callInput, context) =>
               Effect.gen(function* () {
-                yield* permission.assert({
-                  action: canonicalToolName(serverName, t.name),
-                  resources: ["*"],
-                  save: ["*"],
-                  metadata: {},
-                  sessionID: context.sessionID,
-                  agent: context.agent,
-                  source: { type: "tool", messageID: context.messageID, id: context.id },
-                  internal: { kind: "mcp", server: serverName, tool: t.name },
-                })
+                yield* permission.assert(
+                  Permission.withInternal(
+                    {
+                      action: canonicalToolName(serverName, t.name),
+                      resources: ["*"],
+                      save: ["*"],
+                      metadata: {},
+                      sessionID: context.sessionID,
+                      agent: context.agent,
+                      source: { type: "tool", messageID: context.messageID, id: context.id },
+                    },
+                    { kind: "mcp", server: serverName, tool: t.name },
+                  ),
+                )
                 const result = yield* callServer(serverName, t.name, callInput)
                 return yield* toolResultOf(result, t.outputSchema)
               }).pipe(
