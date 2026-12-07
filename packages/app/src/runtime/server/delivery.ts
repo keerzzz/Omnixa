@@ -254,10 +254,11 @@ export function createServerDeliveryState(input: { sdk: ServerSDK }) {
       onCleanup(unwatch)
       return unwatch
     },
-    watchRecent(limit = 20): () => void {
+    watchRecent(limit = 20, options?: { hydrate?: boolean }): () => void {
       if (!isCanonicalLocal) return () => {}
+      recentLimit = limit
       watchedRecentCount += 1
-      void hydrateRecent(limit)
+      if (options?.hydrate !== false) void hydrateRecent(limit)
       let active = true
       const unwatch = () => {
         if (!active) return

@@ -7,7 +7,7 @@ import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
 import { DateTime, Option } from "effect"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
-import { MenuItem, Panel, Slot, type PanelTab, type Setup } from "../sdk"
+import { MenuItem, Panel, Slot, WorkspaceView, type PanelTab, type Setup } from "../sdk"
 import type definition from "./index"
 
 const MANUAL_DRAFT_KEY = "__manual__"
@@ -26,6 +26,8 @@ const formatLocalDatetime = (epochMs: number, zone: string) => {
 }
 
 const setup: Setup<typeof definition> = (ctx) => {
+  ctx.add(WorkspaceView, { kind: "assistant-schedule", render: (input) => input.content() })
+
   const tab: PanelTab = {
     id: "main",
     get title() {

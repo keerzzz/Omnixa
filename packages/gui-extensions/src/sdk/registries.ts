@@ -876,12 +876,26 @@ export interface WorkspaceView {
    * The existing view or asset picker rendered by this contribution.
    * - `work`: The Home Work workbench.
    * - `notebook`: The Assistant Notebook workbench.
+   * - `assistant-schedule`: The Assistant Reminders & Schedules workbench.
+   * - `assistant-presets`: The Assistant Presets (My Assistants) workbench.
+   * - `assistant-kb`: The Assistant Personal Knowledge Base workbench.
+   * - `assistant-memory`: The Assistant Personal Memory review workbench.
    * - `home-sessions`: The Home session list.
    * - `session-projects`: The Session project's navigation.
    * - `prompt-assets`: Prompt inventory and selection.
    * - `skill-assets`: Skill inventory and selection.
    */
-  readonly kind: "work" | "notebook" | "home-sessions" | "session-projects" | "prompt-assets" | "skill-assets"
+  readonly kind:
+    | "work"
+    | "notebook"
+    | "assistant-schedule"
+    | "assistant-presets"
+    | "assistant-kb"
+    | "assistant-memory"
+    | "home-sessions"
+    | "session-projects"
+    | "prompt-assets"
+    | "skill-assets"
   /**
    * Renders this view under the contribution's lifetime and error boundary.
    * @param input The existing view, bound to its live owner and target.

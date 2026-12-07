@@ -49,6 +49,8 @@ import workWorkbench from "./work-workbench"
 import workWorkbenchRenderer from "./work-workbench/renderer"
 import assistantNotebook from "./assistant-notebook"
 import assistantNotebookRenderer from "./assistant-notebook/renderer"
+import assistantPresets from "./assistant-presets"
+import assistantPresetsRenderer from "./assistant-presets/renderer"
 import sessionNavigation from "./session-navigation"
 import sessionNavigationRenderer from "./session-navigation/renderer"
 import assetPrompts from "./asset-prompts"
@@ -91,6 +93,7 @@ export const builtins = Extension.compose(
   { ...toolResults, renderer: eager(toolResultsRenderer) },
   { ...workWorkbench, renderer: eager(workWorkbenchRenderer) },
   { ...assistantNotebook, renderer: eager(assistantNotebookRenderer) },
+  { ...assistantPresets, renderer: eager(assistantPresetsRenderer) },
   { ...sessionNavigation, renderer: eager(sessionNavigationRenderer) },
   { ...assetPrompts, renderer: eager(assetPromptsRenderer) },
   { ...assetSkills, renderer: eager(assetSkillsRenderer) },

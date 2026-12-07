@@ -131,6 +131,13 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
     return record.projectName
   }
 
+  const rowTone = (groupID: string, record: ReturnType<HomeSessionsController["data"]["records"]>[number]) => {
+    if (groupID === "waiting" || groupID === "reviewPending") return "warning"
+    if (groupID === "running") return "info"
+    if (record.session.outcome === "failed") return "danger"
+    return "success"
+  }
+
   return (
     <aside data-component="home-work-summary" aria-label={language.t("home.workSummary.title")}>
       <Show when={read.error}>
@@ -168,7 +175,9 @@ export function HomeWorkSummary(props: { home: HomeController; sessions: HomeSes
                   data-slot="summary-row"
                   onClick={() => props.sessions.session.open(record.session)}
                 >
-                  <Icon name={group.icon} size="small" />
+                  <span data-slot="summary-status-icon" data-status-tone={rowTone(group.id, record)}>
+                    <Icon name={group.icon} size="small" />
+                  </span>
                   <span data-slot="summary-copy">
                     <strong>{sessionTitle(record.session.title) ?? language.t("command.session.new")}</strong>
                     <span>

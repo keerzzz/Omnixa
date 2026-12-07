@@ -40,41 +40,78 @@
   }
 }
 
-[data-component="assistant-home-header"],
-[data-component="assistant-home-tools"] {
+[data-component="assistant-home-header"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  padding-block: 8px;
-}
-
-[data-component="assistant-home-header"] {
   justify-content: space-between;
-  padding-top: 16px;
-}
-
-[data-component="assistant-home-tools"] {
-  border-block-start: 1px solid var(--border-weak-base);
+  gap: 8px 12px;
+  padding-block: 16px 12px;
+  border-block-end: 1px solid var(--border-weak-base);
 }
 
 [data-slot="assistant-view"] {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
   border: 1px solid var(--border-weak-base);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: var(--surface-base);
+}
+
+[data-slot="assistant-tab-badge"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-inline-start: 4px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  background: var(--v2-state-fg-warning);
+  color: var(--v2-background-bg-base);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 [data-component="schedule-workbench"] {
-  display: grid;
-  gap: 8px;
-  padding-block: 12px;
-  border-block-end: 1px solid var(--border-weak-base);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block: 14px;
   overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 20px;
+}
+
+[data-slot="schedule-cards"],
+[data-slot="delivery-cards"],
+[data-slot="assistant-preset-cards"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+[data-slot="schedule-card"],
+[data-slot="delivery-card"],
+[data-slot="assistant-preset-card"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-weak-base);
+  border-radius: 10px;
+  background: var(--surface-raised-base);
+}
+
+[data-slot="delivery-card"][data-unread="true"] {
+  border-color: var(--border-base);
 }
 
 [data-component="home-workspace-grid"][data-mode="custom"] {
@@ -192,6 +229,24 @@
     flex-shrink: 0;
     margin-top: 3px;
     color: var(--text-weak);
+  }
+  [data-slot="summary-status-icon"] {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-top: 3px;
+    color: var(--text-weak);
+  }
+  [data-slot="summary-status-icon"][data-status-tone="warning"] {
+    color: var(--v2-state-fg-warning);
+  }
+  [data-slot="summary-status-icon"][data-status-tone="info"] {
+    color: var(--v2-state-fg-info);
+  }
+  [data-slot="summary-status-icon"][data-status-tone="success"] {
+    color: var(--v2-state-fg-success);
+  }
+  [data-slot="summary-status-icon"][data-status-tone="danger"] {
+    color: var(--v2-state-fg-danger);
   }
   [data-slot="summary-copy"] {
     display: flex;

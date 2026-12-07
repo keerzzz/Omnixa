@@ -316,41 +316,44 @@ test("assistant Home switches in place, restores its layout and only loads opene
   page.on("request", (request) => {
     const url = new URL(request.url())
     if (url.origin !== SERVER || request.method() === "OPTIONS") return
-    if (/^\/(notebook|kb|memory|delivery|schedule)(\/|$)/.test(url.pathname)) personalRequests.push(url.pathname)
+    if (/^\/(notebook|kb|memory|delivery|schedule|assistant-preset)(\/|$)/.test(url.pathname))
+      personalRequests.push(url.pathname)
     if (request.method() === "POST" && /^\/(api\/session|notebook)(\/|$)/.test(url.pathname)) writes.push(url.pathname)
   })
   await selectGlobalMode(page, "Assistant")
   const views = page.getByRole("group", { name: "Assistant home view" })
-  const sessionsView = views.getByRole("button", { name: "Sessions first" })
-  const scheduleView = views.getByRole("button", { name: "Schedule first" })
+  const sessionsView = views.getByRole("button", { name: "Sessions", exact: true })
+  const scheduleView = views.getByRole("button", { name: "Reminders & Schedules", exact: true })
+  const presetsView = views.getByRole("button", { name: "My Assistants", exact: true })
   const recent = page.getByRole("region", { name: "Recent sessions" })
   const meeting = recent.getByText("Home assistant session", { exact: true })
   const start = page.getByRole("button", { name: "New Assistant session", exact: true })
   const schedule = page.getByRole("region", { name: "Reminders & Schedules" })
-  const notebooks = page.getByRole("button", { name: "Research Notebooks", exact: true })
-  const layout = start.or(recent).or(notebooks).or(schedule)
-  const order = () =>
-    layout.evaluateAll((elements) => elements.map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim()))
+  const notebooks = views.getByRole("button", { name: "Research Notebooks", exact: true })
+  const tabOrder = () => views.locator("button").evaluateAll((elements) => elements.map((el) => el.textContent?.trim()))
 
   await expect(sessionsView).toHaveAttribute("aria-pressed", "true")
   await expect(start).toBeInViewport()
   await expect(meeting).toBeInViewport()
   await expect(notebooks).toBeInViewport()
+  await expect(presetsView).toBeInViewport()
   await expect(schedule).toHaveCount(0)
-  expect(await order()).toEqual(["New Assistant session", "Recent sessions", "Research Notebooks"])
+  expect(await tabOrder()).toEqual([
+    "Sessions",
+    "Reminders & Schedules",
+    "My Assistants",
+    "Research Notebooks",
+    "Personal Knowledge Base",
+    "Personal memory",
+  ])
   expect(personalRequests).toEqual([])
 
   await scheduleView.press("Enter")
   await expect(scheduleView).toBeFocused()
   await expect(scheduleView).toHaveAttribute("aria-pressed", "true")
   await expect(schedule.getByText("Current reminder", { exact: true })).toBeInViewport()
-  await expect(recent).toHaveCount(1)
-  expect(await order()).toEqual([
-    "New Assistant session",
-    "Reminders & Schedules",
-    "Recent sessions",
-    "Research Notebooks",
-  ])
+  await expect(schedule.locator('[data-slot="delivery-card"]')).toHaveCount(2)
+  await expect(recent).toBeHidden()
   expect([...personalRequests].sort()).toEqual(["/delivery/recent", "/schedule/pending"])
   await page.screenshot({ path: testInfo.outputPath("assistant-schedule-desktop.png"), animations: "disabled" })
 
@@ -362,7 +365,7 @@ test("assistant Home switches in place, restores its layout and only loads opene
   await page.screenshot({ path: testInfo.outputPath("assistant-schedule-390.png"), animations: "disabled" })
   await sessionsView.press("Space")
   await expect(sessionsView).toHaveAttribute("aria-pressed", "true")
-  await expect(schedule).toHaveCount(0)
+  await expect(schedule).toBeHidden()
   await expect(meeting).toBeInViewport()
   await expect(start).toBeInViewport()
   await expect(notebooks).toBeInViewport()
@@ -376,19 +379,17 @@ test("assistant Home switches in place, restores its layout and only loads opene
     "/schedule/pending",
   ])
 
+  await recent.getByText("Older assistant session 11", { exact: true }).scrollIntoViewIfNeeded()
+  await expect(recent.getByText("Older assistant session 11", { exact: true })).toBeInViewport()
+
   await notebooks.click()
   const notebook = page.getByRole("region", { name: "Research Notebooks" })
   await expect(notebook.getByText("Only in first notebook", { exact: true })).toBeVisible()
-  await expect(meeting).toBeInViewport()
-  expect(
-    await recent.or(notebook).evaluateAll((elements) => elements.map((el) => el.getAttribute("aria-label"))),
-  ).toEqual(["Recent sessions", "Research Notebooks"])
-  await recent.getByText("Older assistant session 11", { exact: true }).scrollIntoViewIfNeeded()
-  await expect(recent.getByText("Older assistant session 11", { exact: true })).toBeInViewport()
+  await expect(recent).toBeHidden()
   expect(personalRequests).toContain("/notebook")
   expect(personalRequests.every((path) => /^\/(notebook|delivery|schedule)(\/|$)/.test(path))).toBe(true)
-  await notebooks.click()
-  await expect(notebook).toHaveCount(0)
+  await sessionsView.click()
+  await expect(notebook).toBeHidden()
   await start.click()
   await expect(
     page.locator('[data-component="new-session"]').getByRole("button", { name: /^Session mode/ }),
@@ -408,7 +409,7 @@ test("assistant Home keeps New with no sessions and distinguishes a failed sched
   await expect(start).toBeInViewport()
   await expect(recent.getByText("Nothing here yet", { exact: true })).toBeInViewport()
   await expect(page.getByRole("button", { name: "Research Notebooks", exact: true })).toBeInViewport()
-  await page.getByRole("button", { name: "Schedule first", exact: true }).click()
+  await page.getByRole("button", { name: "Reminders & Schedules", exact: true }).click()
   const schedule = page.getByRole("region", { name: "Reminders & Schedules" })
   const empty = schedule.getByText("No upcoming schedules or recent reminders.")
   await expect(schedule.getByRole("alert")).toHaveText("Could not load reminders and schedules. Refresh to try again.")
@@ -426,8 +427,11 @@ test("assistant Home uses the approved Simplified Chinese view labels", async ({
   await page.goto("/mode/assistant")
   await page.setViewportSize({ width: 390, height: 844 })
   const views = page.getByRole("group", { name: "Assistant home view" })
-  await expect(views.getByRole("button", { name: "会话优先", exact: true })).toHaveAttribute("aria-pressed", "true")
-  const schedule = views.getByRole("button", { name: "日程优先", exact: true })
+  await expect(views.getByRole("button", { name: "会话", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(views.getByRole("button", { name: "研究笔记本", exact: true })).toBeVisible()
+  await expect(views.getByRole("button", { name: "个人知识库", exact: true })).toBeVisible()
+  await expect(views.getByRole("button", { name: "个人记忆审核", exact: true })).toBeVisible()
+  const schedule = views.getByRole("button", { name: "提醒与日程", exact: true })
   await schedule.press("Enter")
   await expect(schedule).toHaveAttribute("aria-pressed", "true")
   await expect(
@@ -633,16 +637,20 @@ test("assistant Studio copies only a saved artifact after review and recovers th
   await kb.getByRole("button", { name: "Edit note" }).click()
   const unsaved = kb.getByRole("textbox", { name: "Note text" })
   await unsaved.fill("Keep my pending edit")
+  await page.getByRole("button", { name: "Research Notebooks", exact: true }).click()
+  await expect(book.getByText("Saved original", { exact: true })).toBeVisible()
   await read.click()
   await expect(kb.getByRole("alert")).toHaveText(
     "Save or cancel your current knowledge edit before opening the copied entry.",
   )
   await expect(unsaved).toHaveValue("Keep my pending edit")
   await kb.getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.getByRole("button", { name: "Research Notebooks", exact: true }).click()
   await read.click()
   await expect(kb.getByRole("heading", { name: "Public guide" })).toBeVisible()
   await expect(kb.getByText("Published copy with [[Target]].", { exact: true })).toBeVisible()
   await expect(kb.getByRole("button", { name: "Public guide", exact: true })).toHaveCount(1)
+  await page.getByRole("button", { name: "Research Notebooks", exact: true }).click()
   await expect(book.getByText("Saved original", { exact: true })).toBeVisible()
 })
 
@@ -768,7 +776,7 @@ test("assistant keeps personal material on the canonical local connection when t
   await selectGlobalMode(page, "Assistant")
   await page.getByRole("button", { name: "Research Notebooks", exact: true }).click()
   await expect(page.getByText("Only in first notebook", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Schedule first", exact: true }).click()
+  await page.getByRole("button", { name: "Reminders & Schedules", exact: true }).click()
   await expect(page.getByText("Current reminder", { exact: true })).toBeVisible()
   const remote = page
     .locator("[data-home-row]")
