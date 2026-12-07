@@ -71,8 +71,13 @@ export const promptLocationNode = makeGlobalNode({
                 Agent.node.replace(
                   Layer.mock(Agent.Service, {
                     get: (id) => Effect.succeed(virtualAgent(id)),
-                    select: (id) => {
-                      const selected = id === undefined ? Agent.defaultID : Agent.ID.make(id)
+                    select: (id, mode) => {
+                      const selected =
+                        id === undefined
+                          ? mode === "assistant"
+                            ? Agent.ID.make("meta")
+                            : Agent.defaultID
+                          : Agent.ID.make(id)
                       return Effect.succeed({ id: selected, info: virtualAgent(selected) })
                     },
                   }),

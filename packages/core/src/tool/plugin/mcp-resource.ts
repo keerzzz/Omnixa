@@ -41,6 +41,7 @@ export const Plugin = {
                 sessionID: context.sessionID,
                 agent: context.agent,
                 source: { type: "tool", messageID: context.messageID, id: context.id },
+                internal: { kind: "mcp", server: input.server ?? "*", servers },
               })
               if (input.server === undefined) return { output: yield* mcp.resourceCatalog() }
               return { output: yield* mcp.resources({ server: input.server }) }
@@ -70,6 +71,7 @@ export const Plugin = {
                 sessionID: context.sessionID,
                 agent: context.agent,
                 source: { type: "tool", messageID: context.messageID, id: context.id },
+                internal: { kind: "mcp", server: input.server, servers: [input.server] },
               })
               const resource = yield* mcp.readResource(input)
               if (!resource)

@@ -3,12 +3,16 @@ export * as ReadTool from "./read.js"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { basename, dirname, join } from "path"
 import { ToolFailure } from "@omnixa/ai"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { FSUtil } from "@omnixa/util/fs-util"
+import { Database } from "../../database/database.js"
 import { Location } from "../../location.js"
 import { FileAccess } from "../../file-access.js"
+import { Permission } from "../../permission.js"
+import { SessionAssistantSnapshot } from "../../session/assistant-snapshot.js"
 import { SessionInstructions } from "../../session/instructions.js"
-import { AbsolutePath } from "../../schema.js"
+import { SessionStore } from "../../session/store.js"
+import { AbsolutePath, PositiveInt, RelativePath } from "../../schema.js"
 import { ReadToolFileSystem } from "../read-filesystem.js"
 import { Environment } from "../../environment/index.js"
 
@@ -34,6 +38,105 @@ export const Plugin = {
     const sessionInstructions = yield* SessionInstructions.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
+    const sessionsOpt = yield* Effect.serviceOption(SessionStore.Service)
+    const permission = yield* Permission.Service
+    const dbOpt = yield* Effect.serviceOption(Database.Service)
+
+    const readVirtualAssistantSkill = Effect.fn("ReadTool.readVirtualAssistantSkill")(function* (
+      rawPath: string,
+      offset: number | undefined,
+      limit: number | undefined,
+      context: {
+        readonly sessionID: Permission.AssertCallInput["sessionID"]
+        readonly agent: Permission.AssertCallInput["agent"]
+        readonly messageID: Permission.ToolSource["messageID"]
+        readonly id: string
+      },
+    ) {
+      const parsed = SessionAssistantSnapshot.parseVirtualSkillPath(rawPath)
+      if (!parsed || !parsed.valid) {
+        return yield* new ToolFailure({ message: `Invalid frozen skill path: ${rawPath}` })
+      }
+      if (Option.isNone(sessionsOpt) || Option.isNone(dbOpt)) {
+        return yield* new ToolFailure({ message: `File not found: ${rawPath}` })
+      }
+      const sessions = sessionsOpt.value
+      const session = yield* sessions.get(context.sessionID)
+      if (session?.mode !== "assistant") {
+        return yield* new ToolFailure({ message: `File not found: ${rawPath}` })
+      }
+      const snapshot = yield* SessionAssistantSnapshot.readEffective(dbOpt.value.db, session, sessions.get).pipe(
+        Effect.mapError((error) => new ToolFailure({ message: error.message, error })),
+      )
+      const frozenSkill = snapshot?.skills.find((item) => item.id === parsed.skillID)
+      if (!frozenSkill) {
+        return yield* new ToolFailure({ message: `File not found: ${rawPath}` })
+      }
+      yield* permission
+        .assert({
+          action: name,
+          resources: [parsed.canonical],
+          save: [parsed.canonical],
+          sessionID: context.sessionID,
+          agent: context.agent,
+          source: { type: "tool", messageID: context.messageID, id: context.id },
+        })
+        .pipe(Effect.mapError((error) => new ToolFailure({ message: error.message, error })))
+
+      if (parsed.relativePath === "SKILL.md") {
+        return yield* paginateText(parsed.canonical, frozenSkill.content, "text/markdown", offset, limit)
+      }
+      const exactHelper = frozenSkill.helpers.find((item) => item.relativePath === parsed.relativePath)
+      if (exactHelper) {
+        if (exactHelper.encoding === "base64") {
+          const mime = exactHelper.mime ?? "application/octet-stream"
+          if (!ReadToolFileSystem.MEDIA_MIMES.has(mime)) {
+            return yield* Effect.fail(new ReadToolFileSystem.BinaryFileError({ resource: parsed.canonical }))
+          }
+          const content: ReadToolFileSystem.FileContent = {
+            type: "file",
+            uri: parsed.canonical,
+            content: exactHelper.content,
+            encoding: "base64",
+            mime,
+          }
+          return { output: content, path: parsed.canonical }
+        }
+        return yield* paginateText(
+          parsed.canonical,
+          exactHelper.content,
+          exactHelper.mime ?? "text/plain",
+          offset,
+          limit,
+        )
+      }
+
+      const dirPrefix = parsed.relativePath === "" ? "" : `${parsed.relativePath}/`
+      const childHelpers =
+        parsed.relativePath === ""
+          ? [{ relativePath: "SKILL.md" }, ...frozenSkill.helpers]
+          : frozenSkill.helpers.filter((item) => item.relativePath.startsWith(dirPrefix))
+      if (childHelpers.length === 0) {
+        return yield* new ToolFailure({ message: `File not found: ${rawPath}` })
+      }
+      const allEntries = childHelpers
+        .map((item) => ({
+          path: RelativePath.make(dirPrefix === "" ? item.relativePath : item.relativePath.slice(dirPrefix.length)),
+          type: "file" as const,
+        }))
+        .toSorted((a, b) => a.path.localeCompare(b.path))
+      const startIndex = Math.max(0, (offset ?? 1) - 1)
+      const maxEntries = Math.min(limit ?? 2000, 2000)
+      const sliced = allEntries.slice(startIndex, startIndex + maxEntries)
+      const truncated = startIndex + maxEntries < allEntries.length
+      const listPage = new ReadToolFileSystem.ListPage({
+        type: "list-page",
+        entries: sliced,
+        truncated,
+        ...(truncated ? { next: PositiveInt.make(startIndex + maxEntries + 1) } : {}),
+      })
+      return { output: listPage, path: parsed.canonical }
+    })
 
     yield* ctx.tool
       .transform((editor) =>
@@ -46,6 +149,9 @@ export const Plugin = {
           output: Output,
           execute: (input, context) => {
             return Effect.gen(function* () {
+              if (SessionAssistantSnapshot.parseVirtualSkillPath(input.path) !== undefined) {
+                return yield* readVirtualAssistantSkill(input.path, input.offset, input.limit, context)
+              }
               const read = (target: FileAccess.Target) =>
                 reader.read(target.absolute, target.resource, {
                   offset: input.offset,
@@ -208,4 +314,33 @@ export const toModelContent = (path: string, offset: number | undefined, output:
   if (output.type === "text-page" && output.truncated && output.next !== undefined)
     content.push(`[Output truncated. Continue reading with offset: ${output.next}]`)
   return content.join("\n")
+}
+
+function paginateText(
+  canonicalPath: string,
+  rawText: string,
+  mime: string,
+  offset: number | undefined,
+  limit: number | undefined,
+) {
+  const normalized = rawText.replace(/\r\n/g, "\n")
+  const allLines = normalized === "" ? [] : normalized.replace(/\n$/, "").split("\n")
+  const startLine = Math.max(1, offset ?? 1)
+  if (allLines.length > 0 && startLine > allLines.length) {
+    return Effect.fail(new ReadToolFileSystem.OffsetOutOfRangeError({ offset: startLine, lines: allLines.length }))
+  }
+  const maxLines = Math.min(limit ?? 2000, 2000)
+  const selected = allLines
+    .slice(startLine - 1, startLine - 1 + maxLines)
+    .map((line) => (line.length > 2000 ? `${line.slice(0, 2000)}... (line truncated to 2000 chars)` : line))
+  const truncated = startLine - 1 + maxLines < allLines.length
+  const page = new ReadToolFileSystem.TextPage({
+    type: "text-page",
+    content: selected.join("\n"),
+    mime,
+    offset: PositiveInt.make(startLine),
+    truncated,
+    ...(truncated ? { next: PositiveInt.make(startLine + maxLines) } : {}),
+  })
+  return Effect.succeed({ output: page, path: canonicalPath })
 }

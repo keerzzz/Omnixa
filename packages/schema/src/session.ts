@@ -6,6 +6,7 @@ import { Location } from "./location.js"
 import { Model } from "./model.js"
 import { PermissionTier } from "./permission-tier.js"
 import { ProductMode } from "./product-mode.js"
+import { AssistantContract } from "./assistant-contract.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkPreset } from "./work-preset.js"
 import { WorkReview } from "./work-review.js"
@@ -94,6 +95,7 @@ export const Info = Schema.Struct({
   ),
   presetCategoryId: WorkPreset.Category.pipe(optional),
   workContract: WorkContract.Snapshot.pipe(optional),
+  assistantContract: AssistantContract.Summary.pipe(optional),
   workReview: WorkReview.Review.pipe(optional),
   workSummary: WorkSummary.pipe(optional),
   agent: Agent.ID.pipe(optional),

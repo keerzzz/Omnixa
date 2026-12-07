@@ -53,6 +53,12 @@ const lifecycleErrorHandlers = {
   "SessionComposition.AgentDelegationForbiddenError": failedSnapshot,
   "SessionWork.AdoptionError": (error: Session.WorkAdoptionError) =>
     new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+  "SessionAssistant.AdoptionError": (error: Session.AssistantAdoptionError) =>
+    new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+  "SessionAssistant.SnapshotMissing": (error: { readonly message: string }) =>
+    new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_missing" }),
+  "SessionAssistant.SnapshotCorrupted": (error: { readonly message: string }) =>
+    new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_corrupted" }),
 }
 
 export const CustomCompositionHandler = HttpApiBuilder.group(Api, "custom-composition", (handlers) =>

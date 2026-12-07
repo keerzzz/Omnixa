@@ -1006,6 +1006,7 @@ export const layer = Layer.effect(
                   sessionID: context.sessionID,
                   agent: context.agent,
                   source: { type: "tool", messageID: context.messageID, id: context.id },
+                  internal: { kind: "mcp", server: serverName, tool: t.name },
                 })
                 const result = yield* callServer(serverName, t.name, callInput)
                 return yield* toolResultOf(result, t.outputSchema)

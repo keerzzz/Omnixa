@@ -60,6 +60,7 @@ const layer = Layer.effect(
                         messageID: context.messageID,
                         id: context.id,
                       },
+                      internal: { kind: "mcp", server: tool.server, tool: tool.name },
                     })
                     const result = yield* mcp
                       .callTool({

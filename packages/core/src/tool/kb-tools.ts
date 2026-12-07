@@ -1,5 +1,6 @@
 export * as KBTools from "./kb-tools.js"
 
+import path from "path"
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
 import { Effect, Schema } from "effect"
@@ -44,14 +45,21 @@ export const Plugin = {
     const location = yield* Location.Service
     const permission = yield* Permission.Service
 
+    const scopeResource = (scope: KBNote.NoteScope) =>
+      scope === "global"
+        ? path.resolve(global.config, "knowledge-base")
+        : path.resolve(location.directory, ".omnixa/knowledge-base")
+
+    const cannotModify = (verb: "update" | "delete") => new ToolFailure({ message: `Unable to ${verb} requested note` })
+
     // Runtime permission gate (review BLOCKER #1): every tool self-asserts its
     // action so the configured agent ruleset (assistant whitelist / meta write
     // convergence) is enforced per invocation — matching question/webfetch.
-    const assertTool = (action: string, context: Tool.Context) =>
+    const assertTool = (action: string, resources: readonly string[], context: Tool.Context) =>
       permission
         .assert({
           action,
-          resources: ["*"],
+          resources: [...resources],
           sessionID: context.sessionID,
           agent: context.agent,
           source: { type: "tool" as const, messageID: context.messageID, id: context.id },
@@ -82,7 +90,7 @@ Input:
             danglingLinks: Schema.Array(Schema.String),
           }),
           execute: (input, context) =>
-            assertTool(kbCreateName, context).pipe(
+            assertTool(kbCreateName, [scopeResource(input.scope)], context).pipe(
               Effect.andThen(
                 Effect.gen(function* () {
                   const created = yield* kb.create({
@@ -132,7 +140,7 @@ fallback for Chinese phrases.`,
             ),
           }),
           execute: (input, context) =>
-            assertTool(kbSearchName, context).pipe(
+            assertTool(kbSearchName, [input.scope ? scopeResource(input.scope) : "*"], context).pipe(
               Effect.andThen(
                 Effect.gen(function* () {
                   const notes = yield* kb.search(input.query, { scope: input.scope, limit: 8 })
@@ -165,7 +173,7 @@ fallback for Chinese phrases.`,
             format: KBNote.NoteFormat,
           }),
           execute: (input, context) =>
-            assertTool(kbReadName, context).pipe(
+            assertTool(kbReadName, ["*"], context).pipe(
               Effect.andThen(
                 Effect.gen(function* () {
                   const note = yield* kb.get(input.id)
@@ -202,40 +210,41 @@ fallback for Chinese phrases.`,
           }),
           output: Schema.Struct({ id: Schema.String, updated: Schema.Boolean }),
           execute: (input, context) =>
-            assertTool(kbUpdateName, context).pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  // The mirror directory follows the note's own scope (review fix):
-                  // unconditional global.config wrote project-note mirrors into
-                  // the config dir and left the real project file stale.
-                  const prior = yield* kb.get(input.id)
-                  if (!prior)
-                    return { output: { id: input.id, updated: false }, content: `Note ${input.id} not found.` }
-                  const updated = yield* kb
-                    .update({
-                      id: input.id,
-                      ...(input.title !== undefined ? { title: input.title } : {}),
-                      ...(input.content !== undefined ? { content: input.content } : {}),
-                      ...(input.tags !== undefined ? { tags: input.tags } : {}),
-                      ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
-                      baseDir: prior.scope === "global" ? global.config : location.directory,
-                    })
-                    .pipe(
-                      Effect.mapError(
-                        () =>
-                          new ToolFailure({
-                            message: "The Markdown file changed. Reload the knowledge base before editing.",
-                          }),
-                      ),
-                    )
-                  const changed = updated !== undefined
-                  return {
-                    output: { id: input.id, updated: changed },
-                    content: changed ? `Note ${input.id} updated.` : `Note ${input.id} not found.`,
-                  }
-                }),
-              ),
-            ),
+            Effect.gen(function* () {
+              const meta = yield* kb.getMeta(input.id)
+              if (!meta) return yield* cannotModify("update")
+              yield* permission
+                .assert({
+                  action: kbUpdateName,
+                  resources: [scopeResource(meta.scope)],
+                  sessionID: context.sessionID,
+                  agent: context.agent,
+                  source: { type: "tool" as const, messageID: context.messageID, id: context.id },
+                })
+                .pipe(Effect.mapError(() => cannotModify("update")))
+              const updated = yield* kb
+                .update({
+                  id: input.id,
+                  ...(input.title !== undefined ? { title: input.title } : {}),
+                  ...(input.content !== undefined ? { content: input.content } : {}),
+                  ...(input.tags !== undefined ? { tags: input.tags } : {}),
+                  ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
+                  baseDir: meta.scope === "global" ? global.config : location.directory,
+                })
+                .pipe(
+                  Effect.mapError(
+                    () =>
+                      new ToolFailure({
+                        message: "The Markdown file changed. Reload the knowledge base before editing.",
+                      }),
+                  ),
+                )
+              if (!updated) return yield* cannotModify("update")
+              return {
+                output: { id: input.id, updated: true },
+                content: `Note ${input.id} updated.`,
+              }
+            }),
         })
 
         editor.add({
@@ -246,29 +255,33 @@ links pointing at it become dangling.`,
           input: Schema.Struct({ id: KBNote.NoteID }),
           output: Schema.Struct({ id: Schema.String, deleted: Schema.Boolean }),
           execute: (input, context) =>
-            assertTool(kbDeleteName, context).pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  const prior = yield* kb.get(input.id)
-                  if (!prior)
-                    return { output: { id: input.id, deleted: false }, content: `Note ${input.id} not found.` }
-                  yield* kb
-                    .remove({
-                      id: prior.id,
-                      baseDir: prior.scope === "global" ? global.config : location.directory,
-                    })
-                    .pipe(
-                      Effect.mapError(
-                        () =>
-                          new ToolFailure({
-                            message: "The Markdown file changed. Reload the knowledge base before deleting.",
-                          }),
-                      ),
-                    )
-                  return { output: { id: input.id, deleted: true }, content: `Note ${input.id} deleted.` }
-                }),
-              ),
-            ),
+            Effect.gen(function* () {
+              const meta = yield* kb.getMeta(input.id)
+              if (!meta) return yield* cannotModify("delete")
+              yield* permission
+                .assert({
+                  action: kbDeleteName,
+                  resources: [scopeResource(meta.scope)],
+                  sessionID: context.sessionID,
+                  agent: context.agent,
+                  source: { type: "tool" as const, messageID: context.messageID, id: context.id },
+                })
+                .pipe(Effect.mapError(() => cannotModify("delete")))
+              yield* kb
+                .remove({
+                  id: meta.id,
+                  baseDir: meta.scope === "global" ? global.config : location.directory,
+                })
+                .pipe(
+                  Effect.mapError(
+                    () =>
+                      new ToolFailure({
+                        message: "The Markdown file changed. Reload the knowledge base before deleting.",
+                      }),
+                  ),
+                )
+              return { output: { id: input.id, deleted: true }, content: `Note ${input.id} deleted.` }
+            }),
         })
 
         editor.add({
@@ -280,7 +293,7 @@ links pointing at it become dangling.`,
             dangling: Schema.Array(Schema.Struct({ sourceTitle: Schema.String, targetTitle: Schema.String })),
           }),
           execute: (_input, context) =>
-            assertTool(kbListDanglingName, context).pipe(
+            assertTool(kbListDanglingName, ["*"], context).pipe(
               Effect.andThen(
                 Effect.gen(function* () {
                   const dangling = yield* kb.listDangling()

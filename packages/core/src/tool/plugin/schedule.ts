@@ -2,7 +2,7 @@ export * as ScheduleTool from "./schedule.js"
 
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
-import { Effect, Schema, SchemaGetter } from "effect"
+import { Effect, Option, Schema, SchemaGetter } from "effect"
 import { Agent } from "@omnixa/schema/agent"
 import { Location } from "@omnixa/schema/location"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
@@ -12,10 +12,13 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { optional, PositiveInt } from "@omnixa/schema/schema"
 import { SessionID } from "@omnixa/schema/session-id"
 import { SessionTask } from "@omnixa/schema/session-task"
+import { Database } from "../../database/database.js"
 import { MetaAgentService } from "../../meta-agent/service.js"
 import { Permission } from "../../permission.js"
+import { SessionAssistantSnapshot } from "../../session/assistant-snapshot.js"
 import { ScheduleService } from "../../session/schedule-service.js"
 import { serializedSelection } from "../../session/session.js"
+import { SessionStore } from "../../session/store.js"
 
 export const name = "schedule"
 
@@ -141,6 +144,27 @@ export const Plugin = {
     const schedules = yield* ScheduleService.Service
     const metas = yield* MetaAgentService.Service
     const permission = yield* Permission.Service
+    const sessions = yield* SessionStore.Service
+    const dbOpt = yield* Effect.serviceOption(Database.Service)
+
+    const assertSchedule = (
+      context: {
+        readonly sessionID: SessionID
+        readonly agent: Agent.ID
+        readonly messageID: Permission.ToolSource["messageID"]
+        readonly id: string
+      },
+      scheduleKind?: Schedule.Kind,
+    ) =>
+      permission.assert({
+        action: name,
+        resources: [context.sessionID],
+        sessionID: context.sessionID,
+        agent: context.agent,
+        source: { type: "tool", messageID: context.messageID, id: context.id },
+        ...(scheduleKind !== undefined ? { internal: { kind: "schedule", scheduleKind } } : {}),
+      })
+
     yield* ctx.tool
       .transform((editor) =>
         editor.add({
@@ -156,13 +180,18 @@ export const Plugin = {
                 agent: context.agent,
                 tool: name,
               })
-              yield* permission.assert({
-                action: name,
-                resources: [context.sessionID],
-                sessionID: context.sessionID,
-                agent: context.agent,
-                source: { type: "tool", messageID: context.messageID, id: context.id },
-              })
+              if (input.action === "list") {
+                yield* assertSchedule(context)
+              }
+              if (input.action === "create") {
+                yield* assertSchedule(context, input.kind)
+              }
+              if (input.action !== "list" && input.action !== "create") {
+                const meta = yield* schedules.getRuleMeta(input.scheduleID)
+                if (meta?.sessionID !== context.sessionID)
+                  return yield* new ToolFailure({ message: "Schedule does not belong to this Session" })
+                yield* assertSchedule(context, meta.kind)
+              }
               const data = yield* serializedSelection(
                 context.sessionID,
                 Effect.gen(function* () {
@@ -171,7 +200,20 @@ export const Plugin = {
                     selection: capability.selection,
                     tool: name,
                   })
-                  if (input.action === "list") return yield* schedules.listRules(context.sessionID)
+                  if (input.action === "list") {
+                    const listed = yield* schedules.listRules(context.sessionID)
+                    const session = yield* sessions.get(context.sessionID)
+                    if (session?.mode !== "assistant" || Option.isNone(dbOpt)) return listed
+                    const snapshot = yield* SessionAssistantSnapshot.readEffective(
+                      dbOpt.value.db,
+                      session,
+                      sessions.get,
+                    )
+                    if (snapshot?.capabilities.reminders === false) {
+                      return listed.filter((rule) => rule.kind !== "reminder")
+                    }
+                    return listed
+                  }
                   if (input.action === "create") {
                     const recurrence =
                       input.recurrence?.enabled === false && input.dueAt !== undefined ? undefined : input.recurrence
@@ -193,8 +235,8 @@ export const Plugin = {
                       ),
                     ]
                   }
-                  const rule = yield* schedules.getRule(input.scheduleID)
-                  if (rule?.sessionID !== context.sessionID)
+                  const ruleMeta = yield* schedules.getRuleMeta(input.scheduleID)
+                  if (ruleMeta?.sessionID !== context.sessionID)
                     return yield* new ToolFailure({ message: "Schedule does not belong to this Session" })
                   if (input.action === "edit")
                     return [
@@ -206,7 +248,7 @@ export const Plugin = {
                           dueAt: input.dueAt,
                           recurrence: input.recurrence,
                           timezone: input.timezone,
-                          target: toPublicTarget(input.target, context.sessionID, rule.kind),
+                          target: toPublicTarget(input.target, context.sessionID, ruleMeta.kind),
                           executionPolicy: input.executionPolicy,
                           clientIntentID: input.clientIntentID,
                         }),

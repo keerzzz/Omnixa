@@ -1,7 +1,16 @@
 import { expect } from "bun:test"
-import { Effect, Layer, Schema } from "effect"
+import { TestLLM } from "@omnixa/ai/testing"
+import { Model } from "@omnixa/core/model"
+import { Provider } from "@omnixa/core/provider"
+import { KBNote } from "@omnixa/schema/kb-note"
+import { Schedule } from "@omnixa/schema/schedule"
 import { SessionID } from "@omnixa/schema/session-id"
-import { testEffect } from "../../core/test/lib/effect"
+import { SessionMessage } from "@omnixa/schema/session-message"
+import { Deferred, Effect, Layer, Schema, Stream } from "effect"
+import { useOfflineCatalog } from "../../core/test/fixture/models"
+import { pollWithTimeout, testEffect } from "../../core/test/lib/effect"
+import { locationRefForRoute } from "../src/middleware/workspace-routing"
+import { AssetHttpFixture } from "./fixture/asset-http"
 import { quotedAnswer } from "./fixture/quoted-answer"
 
 const it = testEffect(Layer.empty)
@@ -211,3 +220,138 @@ for (const mixed of ["parallel", "sequential"] as const)
       }),
     20_000,
   )
+
+it.live(
+  "firing a due reminder mid-step between kb_read and answer does not add SessionMessage rows, trigger extra LLM calls, or invalidate answerSource citations",
+  () =>
+    Effect.gen(function* () {
+      const model = Model.Ref.make({ id: Model.ID.make("mid-step-fixture"), providerID: Provider.ID.make("test") })
+      const app = yield* AssetHttpFixture.setup({
+        prefix: "omnixa-midstep-reminder-",
+        assetDirectory: ".omnixa",
+        files: [],
+        model,
+      })
+      yield* useOfflineCatalog([
+        {
+          info: Provider.Info.make({
+            ...Provider.Info.empty(model.providerID),
+            activation: "enabled",
+            package: "@omnixa/ai/providers/openai/responses",
+          }),
+          models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
+        },
+      ]).pipe(Effect.provideContext(app.local))
+
+      const quote = "Saturday admission is free."
+      const createdNoteRes = yield* app.request("/kb", {
+        body: {
+          title: "Desk guide",
+          content: `Hours: 10am-5pm\n${quote}\nEast entrance only.`,
+          scope: "global",
+        },
+      })
+      expect(createdNoteRes.status).toBe(200)
+      const note = Schema.decodeUnknownSync(KBNote.Note)(yield* Effect.promise(() => createdNoteRes.json()))
+
+      const session = yield* app.sessions.create({
+        title: "Visitor question",
+        mode: "assistant",
+        location: locationRefForRoute({ directory: app.directory }),
+        model,
+      })
+
+      const createdRuleRes = yield* app.request("/schedule/rule", {
+        body: {
+          sessionID: session.id,
+          kind: "reminder",
+          content: "MID_STEP_REMINDER_PAYLOAD",
+          dueAt: Date.now() + 300_000,
+          timezone: "UTC",
+        },
+      })
+      expect(createdRuleRes.status).toBe(200)
+      const rule = Schema.decodeUnknownSync(Schedule.Rule)(yield* Effect.promise(() => createdRuleRes.json()))
+
+      const step2Entered = yield* Deferred.make<void>()
+      const releaseAnswer = yield* Deferred.make<void>()
+
+      yield* app.llm.push(
+        TestLLM.tool("desk-read", "kb_read", { id: note.id, line: 2 }),
+        Stream.unwrap(
+          Effect.gen(function* () {
+            yield* Deferred.succeed(step2Entered, undefined)
+            yield* Deferred.await(releaseAnswer)
+            return Stream.fromIterable(TestLLM.text(`For visitors: “${quote}”`, "mid-step-answer"))
+          }),
+        ),
+      )
+
+      const userID = SessionMessage.ID.create()
+      yield* app.sessions.prompt({
+        sessionID: session.id,
+        id: userID,
+        text: "Quote line 2 of the desk guide.",
+        resume: true,
+      })
+
+      // Wait until kb_read has completed and step 2 has started, then fire & settle the reminder!
+      yield* Deferred.await(step2Entered)
+      const runRes = yield* app.request(`/schedule/rule/${rule.id}/run`, {
+        body: { expectedRevision: rule.revision },
+      })
+      expect(runRes.status).toBe(200)
+      yield* pollWithTimeout(
+        Effect.gen(function* () {
+          const inboxRes = yield* app.request(`/delivery/${session.id}`)
+          const deliveries = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
+            yield* Effect.promise(() => inboxRes.json()),
+          )
+          return deliveries.find((d) => d.content === "MID_STEP_REMINDER_PAYLOAD")
+        }),
+        "Mid-step reminder delivery did not settle",
+      )
+
+      yield* Deferred.succeed(releaseAnswer, undefined)
+      yield* app.sessions.wait(session.id)
+
+      const llmRequests = yield* app.llm.requests()
+      expect(llmRequests).toHaveLength(2)
+      expect(JSON.stringify(llmRequests)).not.toContain("MID_STEP_REMINDER_PAYLOAD")
+
+      const messages = yield* app.sessions.messages({ sessionID: session.id, order: "asc" })
+      expect(messages.some((m) => m.type === "synthetic")).toBe(false)
+      expect(JSON.stringify(messages)).not.toContain("MID_STEP_REMINDER_PAYLOAD")
+
+      const assistantMessages = messages.filter(
+        (m): m is Extract<(typeof messages)[number], { type: "assistant" }> => m.type === "assistant",
+      )
+      expect(assistantMessages).toHaveLength(2)
+      const readID = assistantMessages[0]!.id
+      const answerID = assistantMessages[1]!.id
+
+      const inboxRes = yield* app.request(`/delivery/${session.id}`)
+      const deliveries = Schema.decodeUnknownSync(Schema.Array(Schedule.Delivery))(
+        yield* Effect.promise(() => inboxRes.json()),
+      )
+      expect(deliveries.some((d) => d.content === "MID_STEP_REMINDER_PAYLOAD" && !d.isRead)).toBe(true)
+
+      const query = new URLSearchParams({
+        userMessageID: userID,
+        readMessageID: readID,
+        callID: "desk-read",
+        contentIndex: "0",
+      })
+      const base = `/api/session/${session.id}/message/${answerID}/answer-source?${query}`
+      const listed = yield* app.request(base)
+      expect(yield* Effect.promise(() => listed.json())).toEqual({ status: "listed", kinds: ["kb"] })
+      const kbOpen = yield* app.request(`${base}&kind=kb`)
+      expect(yield* Effect.promise(() => kbOpen.json())).toEqual({
+        status: "available",
+        title: "Desk guide",
+        line: 2,
+        text: quote,
+      })
+    }),
+  20_000,
+)

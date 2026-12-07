@@ -110,6 +110,15 @@ export const Event = {
 export interface Interface {
   readonly createRule: ScheduleRule.Interface["create"]
   readonly getRule: ScheduleRule.Interface["get"]
+  /** Metadata-only lookup returning solely scheduleID, sessionID, and kind without reading body content. */
+  readonly getRuleMeta: (id: Schedule.ID) => Effect.Effect<
+    | {
+        readonly id: Schedule.ID
+        readonly sessionID: SessionSchema.ID
+        readonly kind: Schedule.Kind
+      }
+    | undefined
+  >
   readonly listRules: ScheduleRule.Interface["list"]
   readonly editRule: ScheduleRule.Interface["edit"]
   readonly pauseRule: ScheduleRule.Interface["pause"]
@@ -255,6 +264,22 @@ export const layer = Layer.effect(
       }),
     )
 
+    const getRuleMeta = Effect.fn("ScheduleService.getRuleMeta")((id: Schedule.ID) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .select({
+            id: ScheduleTable.id,
+            sessionID: ScheduleTable.session_id,
+            kind: ScheduleTable.kind,
+          })
+          .from(ScheduleTable)
+          .where(eq(ScheduleTable.id, id))
+          .get()
+          .pipe(Effect.orDie)
+        return row
+      }),
+    )
+
     const cancel = Effect.fn("ScheduleService.cancel")((id: Schedule.ID) =>
       Effect.gen(function* () {
         const row = yield* db.select().from(ScheduleTable).where(eq(ScheduleTable.id, id)).get().pipe(Effect.orDie)
@@ -397,6 +422,7 @@ export const layer = Layer.effect(
       recoverClaim,
       createRule: rules.create,
       getRule: rules.get,
+      getRuleMeta,
       listRules: rules.list,
       editRule: rules.edit,
       pauseRule: rules.pause,
@@ -447,6 +473,7 @@ export const deliveryLayer = Layer.effect(
   DeliveryService,
   Effect.gen(function* () {
     const { db } = yield* Database.Service
+    const events = yield* Bus.Service
 
     const deliver = Effect.fn("DeliveryService.deliver")(
       (input: {
@@ -507,12 +534,20 @@ export const deliveryLayer = Layer.effect(
 
     const markRead = Effect.fn("DeliveryService.markRead")((deliveryKey: string) =>
       Effect.gen(function* () {
-        yield* db
+        const updated = yield* db
           .update(DeliveryTable)
           .set({ is_read: true })
-          .where(eq(DeliveryTable.delivery_key, deliveryKey))
-          .run()
+          .where(and(eq(DeliveryTable.delivery_key, deliveryKey), eq(DeliveryTable.is_read, false)))
+          .returning({ sessionID: DeliveryTable.session_id })
+          .get()
           .pipe(Effect.orDie)
+        if (updated) {
+          yield* events.publish(Schedule.DeliveryRead, {
+            deliveryKey,
+            sessionID: updated.sessionID,
+            isRead: true,
+          })
+        }
       }),
     )
 
@@ -532,7 +567,11 @@ export const deliveryLayer = Layer.effect(
   }),
 )
 
-export const deliveryNode = LayerNode.make({ name: "ScheduleDelivery", layer: deliveryLayer, deps: [Database.node] })
+export const deliveryNode = LayerNode.make({
+  name: "ScheduleDelivery",
+  layer: deliveryLayer,
+  deps: [Database.node, Bus.node],
+})
 
 const publishSchedules = Effect.fn("ScheduleService.publishSchedules")(
   (input: { db: Database.Interface["db"]; events: Bus.Interface; sessionID: SessionSchema.ID }) =>

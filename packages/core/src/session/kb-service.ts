@@ -78,6 +78,9 @@ export interface Interface {
     readonly baseDir?: string
   }) => Effect.Effect<KBNote.Note>
   readonly get: (id: KBNote.NoteID) => Effect.Effect<KBNote.Note | undefined>
+  readonly getMeta: (
+    id: KBNote.NoteID,
+  ) => Effect.Effect<{ readonly id: KBNote.NoteID; readonly scope: KBNote.NoteScope } | undefined>
   readonly list: (options?: {
     readonly scope?: KBNote.NoteScope
     readonly limit?: number
@@ -358,6 +361,18 @@ export const layer = Layer.effect(
       Effect.gen(function* () {
         const row = yield* db.select().from(KBNoteTable).where(eq(KBNoteTable.id, id)).get().pipe(Effect.orDie)
         return row ? toNote(row) : undefined
+      }),
+    )
+
+    const getMeta = Effect.fn("KBService.getMeta")((id: KBNote.NoteID) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .select({ id: KBNoteTable.id, scope: KBNoteTable.scope })
+          .from(KBNoteTable)
+          .where(eq(KBNoteTable.id, id))
+          .get()
+          .pipe(Effect.orDie)
+        return row ?? undefined
       }),
     )
 
@@ -849,6 +864,7 @@ export const layer = Layer.effect(
     return Service.of({
       create,
       get,
+      getMeta,
       list,
       update,
       remove,

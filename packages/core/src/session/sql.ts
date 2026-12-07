@@ -30,6 +30,7 @@ import type { WorkArtifact } from "@omnixa/schema/work-artifact"
 import type { WorkContract } from "@omnixa/schema/work-contract"
 import type { WorkPreset } from "@omnixa/schema/work-preset"
 import type { WorkReview } from "@omnixa/schema/work-review"
+import type { AssistantContract } from "@omnixa/schema/assistant-contract"
 import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -73,6 +74,7 @@ export const SessionTable = sqliteTable(
     preset_category_id: text().$type<WorkPreset.Category>(),
     work_contract: text({ mode: "json" }).$type<typeof WorkContract.Snapshot.Encoded>(),
     work_review: text({ mode: "json" }).$type<typeof WorkReview.Review.Encoded>(),
+    assistant_contract: text({ mode: "json" }).$type<typeof AssistantContract.Summary.Encoded>(),
     slug: text().notNull(),
     directory: directoryColumn().notNull(),
     path: pathColumn(),
@@ -355,6 +357,18 @@ export const SessionWorkSnapshotTable = sqliteTable("session_work_snapshot", {
     .references(() => SessionTable.id, { onDelete: "cascade" }),
   digest: text().notNull(),
   data: text({ mode: "json" }).notNull().$type<typeof WorkContract.FrozenSnapshot.Encoded>(),
+  time_created: integer()
+    .notNull()
+    .$default(() => Date.now()),
+})
+
+export const SessionAssistantSnapshotTable = sqliteTable("session_assistant_snapshot", {
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  digest: text().notNull(),
+  data: text({ mode: "json" }).notNull().$type<typeof AssistantContract.FrozenSnapshot.Encoded>(),
   time_created: integer()
     .notNull()
     .$default(() => Date.now()),

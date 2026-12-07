@@ -58,6 +58,7 @@ test("exposes every standard HTTP API group", () => {
     "agent-task",
     "work-artifact",
     "work-preset",
+    "assistant-preset",
     "controlPlane",
     "control",
     "sync",

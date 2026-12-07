@@ -19,6 +19,8 @@ import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
 import { WorkArtifact } from "@omnixa/core/session/artifact"
 import { SessionComposition } from "@omnixa/core/session/composition"
+import { KBService } from "@omnixa/core/session/kb-service"
+import { PersonalMemory } from "@omnixa/core/session/personal-memory"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { SessionIdentityProjection } from "@omnixa/core/session/session-identity"
 import { SessionStore } from "@omnixa/core/session/store"
@@ -167,14 +169,31 @@ const workArtifactLayer = (artifact: WorkArtifact.ArtifactSnapshot | undefined) 
     get: () => Effect.succeed(artifact),
   })
 
-const assistantOwnerLayers = Layer.mergeAll(
-  Layer.mock(ScheduleService.Service, {
-    list: () => Effect.succeed([] as ReadonlyArray<Schedule.Info>),
-  }),
-  Layer.mock(ScheduleService.DeliveryService, {
-    listInbox: () => Effect.succeed([] as ReadonlyArray<Schedule.Delivery>),
-  }),
-)
+const makeAssistantOwnerLayers = (
+  owners: { readonly reminders?: boolean; readonly memory?: boolean; readonly knowledge?: boolean } = {},
+) =>
+  Layer.mergeAll(
+    owners.reminders === false
+      ? Layer.empty
+      : Layer.merge(
+          Layer.mock(ScheduleService.Service, {
+            list: () => Effect.succeed([] as ReadonlyArray<Schedule.Info>),
+          }),
+          Layer.mock(ScheduleService.DeliveryService, {
+            listInbox: () => Effect.succeed([] as ReadonlyArray<Schedule.Delivery>),
+          }),
+        ),
+    owners.memory === false
+      ? Layer.empty
+      : Layer.mock(PersonalMemory.Service, {
+          listInjectable: () => Effect.succeed([]),
+        }),
+    owners.knowledge === false
+      ? Layer.empty
+      : Layer.mock(KBService.Service, {
+          countDangling: () => Effect.succeed(0),
+        }),
+  )
 
 type ProjectionOptions = {
   readonly session?: Session.Info
@@ -185,6 +204,11 @@ type ProjectionOptions = {
   readonly workflowRun?: WorkflowAsset.WorkflowRunInfo
   readonly artifact?: WorkArtifact.ArtifactSnapshot
   readonly coordination?: SessionIdentity.Coordination
+  readonly assistantOwners?: {
+    readonly reminders?: boolean
+    readonly memory?: boolean
+    readonly knowledge?: boolean
+  }
 }
 
 const projectionLayer = (options: ProjectionOptions = {}) =>
@@ -208,7 +232,7 @@ const projectionLayer = (options: ProjectionOptions = {}) =>
         assetLayers(options.assetCounts),
         workflowRunLayer(options.workflowRun),
         workArtifactLayer(options.artifact),
-        assistantOwnerLayers,
+        makeAssistantOwnerLayers(options.assistantOwners),
       ),
     ),
   )
@@ -374,32 +398,81 @@ describe("SessionIdentityProjection: Work detail", () => {
 })
 
 describe("SessionIdentityProjection: Assistant detail", () => {
-  const itAssistant = testEffect(projectionLayer({ session: sessionInfo({ mode: "assistant" }) }))
+  const itAssistantReady = testEffect(projectionLayer({ session: sessionInfo({ mode: "assistant" }) }))
+  const itAssistantMissingMemory = testEffect(
+    projectionLayer({
+      session: sessionInfo({ mode: "assistant" }),
+      assistantOwners: { memory: false },
+    }),
+  )
+  const itAssistantMissingKb = testEffect(
+    projectionLayer({
+      session: sessionInfo({ mode: "assistant" }),
+      assistantOwners: { knowledge: false },
+    }),
+  )
 
-  itAssistant.effect("reads the real reminder owners and keeps Memory/KB explicitly M2-degraded", () =>
+  itAssistantReady.effect(
+    "returns ready across top-level capability and detail when Reminder, Memory, and KB owners exist",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* SessionIdentityProjection.Service
+        const identity = yield* projection.project(Session.ID.make("ses_identity_fixture"))
+        expect(Schema.is(SessionIdentity.Identity)(identity)).toBe(true)
+
+        if (identity.detail.status !== "ready" || identity.detail.detail.source !== "assistant") {
+          throw new Error("expected a ready assistant detail")
+        }
+        expect(identity.detail.detail.scope).toEqual({ kind: "personal" })
+        expect(identity.detail.detail.reminders).toEqual({ health: "ready", reasons: [] })
+        expect(identity.detail.detail.memory).toEqual({ health: "ready", reasons: [] })
+        expect(identity.detail.detail.knowledge).toEqual({ health: "ready", reasons: [] })
+        expect(identity.capability).toEqual({ health: "ready", reasons: [] })
+      }),
+  )
+
+  itAssistantMissingMemory.effect(
+    "degrades only memory and top-level capability when PersonalMemory owner is absent",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* SessionIdentityProjection.Service
+        const identity = yield* projection.project(Session.ID.make("ses_identity_fixture"))
+        expect(Schema.is(SessionIdentity.Identity)(identity)).toBe(true)
+
+        if (identity.detail.status !== "ready" || identity.detail.detail.source !== "assistant") {
+          throw new Error("expected a ready assistant detail")
+        }
+        expect(identity.detail.detail.reminders).toEqual({ health: "ready", reasons: [] })
+        expect(identity.detail.detail.knowledge).toEqual({ health: "ready", reasons: [] })
+        expect(identity.detail.detail.memory).toEqual({
+          health: "degraded",
+          reasons: [{ code: SessionIdentity.ReasonCodes.assistantMemoryUnavailable, severity: "warning" }],
+        })
+        expect(identity.capability).toEqual({
+          health: "degraded",
+          reasons: [{ code: SessionIdentity.ReasonCodes.assistantMemoryUnavailable, severity: "warning" }],
+        })
+      }),
+  )
+
+  itAssistantMissingKb.effect("degrades only knowledge and top-level capability when KBService owner is absent", () =>
     Effect.gen(function* () {
       const projection = yield* SessionIdentityProjection.Service
       const identity = yield* projection.project(Session.ID.make("ses_identity_fixture"))
+      expect(Schema.is(SessionIdentity.Identity)(identity)).toBe(true)
 
       if (identity.detail.status !== "ready" || identity.detail.detail.source !== "assistant") {
         throw new Error("expected a ready assistant detail")
       }
-      expect(identity.detail.detail.scope).toEqual({ kind: "personal" })
       expect(identity.detail.detail.reminders).toEqual({ health: "ready", reasons: [] })
-      expect(identity.detail.detail.memory).toEqual({
-        health: "degraded",
-        reasons: [{ code: SessionIdentity.ReasonCodes.assistantMemoryM2Pending, severity: "info" }],
-      })
+      expect(identity.detail.detail.memory).toEqual({ health: "ready", reasons: [] })
       expect(identity.detail.detail.knowledge).toEqual({
         health: "degraded",
-        reasons: [{ code: SessionIdentity.ReasonCodes.assistantKbM2Pending, severity: "info" }],
+        reasons: [{ code: SessionIdentity.ReasonCodes.assistantKbUnavailable, severity: "warning" }],
       })
       expect(identity.capability).toEqual({
         health: "degraded",
-        reasons: [
-          { code: SessionIdentity.ReasonCodes.assistantMemoryM2Pending, severity: "info" },
-          { code: SessionIdentity.ReasonCodes.assistantKbM2Pending, severity: "info" },
-        ],
+        reasons: [{ code: SessionIdentity.ReasonCodes.assistantKbUnavailable, severity: "warning" }],
       })
     }),
   )

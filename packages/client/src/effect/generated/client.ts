@@ -546,6 +546,16 @@ import type {
   WorkPresetRemoveOutput,
   WorkPresetPreferencesInput,
   WorkPresetPreferencesOutput,
+  AssistantPresetListInput,
+  AssistantPresetListOutput,
+  AssistantPresetContentInput,
+  AssistantPresetContentOutput,
+  AssistantPresetApplyInput,
+  AssistantPresetApplyOutput,
+  AssistantPresetRemoveInput,
+  AssistantPresetRemoveOutput,
+  AssistantPresetPreferencesInput,
+  AssistantPresetPreferencesOutput,
   ControlPlaneMoveSessionInput,
   ControlPlaneMoveSessionOutput,
   ControlAuthSetInput,
@@ -1052,6 +1062,7 @@ const EndpointSessionCreate = (raw: RawClient["server.session"]) => (input?: Ses
           presetCategoryId: input?.["presetCategoryId"],
           workContract: input?.["workContract"],
           workAdoption: input?.["workAdoption"],
+          assistantAdoption: input?.["assistantAdoption"],
           linkedAssets: input?.["linkedAssets"],
         },
         {
@@ -4682,6 +4693,87 @@ const adaptGroupWorkPreset = (raw: RawClient["work-preset"]) => ({
   preferences: EndpointWorkPresetPreferences(raw),
 })
 
+const EndpointAssistantPresetList = (raw: RawClient["assistant-preset"]) => (input?: AssistantPresetListInput) =>
+  preserveEffect<AssistantPresetListOutput>()(
+    raw["assistant-preset.list"]({
+      query: { directory: input?.["directory"], workspace: input?.["workspace"], search: input?.["search"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointAssistantPresetContent = (raw: RawClient["assistant-preset"]) => (input?: AssistantPresetContentInput) =>
+  preserveEffect<AssistantPresetContentOutput>()(
+    raw["assistant-preset.content"]({
+      query: {
+        directory: input?.["directory"],
+        workspace: input?.["workspace"],
+        id: input?.["id"],
+        scope: input?.["scope"],
+        path: input?.["path"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+type AssistantPresetApplyRequest = Parameters<RawClient["assistant-preset"]["assistant-preset.apply"]>[0]
+const EndpointAssistantPresetApplyPayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<AssistantPresetApplyRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["assistant-preset"].endpoints["assistant-preset.apply"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
+const EndpointAssistantPresetApply = (raw: RawClient["assistant-preset"]) => (input: AssistantPresetApplyInput) =>
+  preserveEffect<AssistantPresetApplyOutput>()(
+    Effect.gen(function* () {
+      const payload = yield* EndpointAssistantPresetApplyPayload(
+        {
+          scope: input["scope"],
+          relativePath: input["relativePath"],
+          candidate: input["candidate"],
+          baseRevision: input["baseRevision"],
+          overwrite: input["overwrite"],
+        },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["assistant-preset"].endpoints["assistant-preset.apply"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["assistant-preset.apply"]({
+        query: { directory: input["directory"], workspace: input["workspace"] },
+        payload,
+      }).pipe(Effect.mapError(mapClientError))
+    }),
+  )
+
+const EndpointAssistantPresetRemove = (raw: RawClient["assistant-preset"]) => (input: AssistantPresetRemoveInput) =>
+  preserveEffect<AssistantPresetRemoveOutput>()(
+    raw["assistant-preset.remove"]({
+      query: { directory: input["directory"], workspace: input["workspace"] },
+      payload: { scope: input["scope"], relativePath: input["relativePath"], baseRevision: input["baseRevision"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointAssistantPresetPreferences =
+  (raw: RawClient["assistant-preset"]) => (input: AssistantPresetPreferencesInput) =>
+    preserveEffect<AssistantPresetPreferencesOutput>()(
+      raw["assistant-preset.preferences"]({
+        query: { directory: input["directory"], workspace: input["workspace"] },
+        payload: { id: input["id"], scope: input["scope"], pinned: input["pinned"], enabled: input["enabled"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupAssistantPreset = (raw: RawClient["assistant-preset"]) => ({
+  list: EndpointAssistantPresetList(raw),
+  content: EndpointAssistantPresetContent(raw),
+  apply: EndpointAssistantPresetApply(raw),
+  remove: EndpointAssistantPresetRemove(raw),
+  preferences: EndpointAssistantPresetPreferences(raw),
+})
+
 const EndpointControlPlaneMoveSession = (raw: RawClient["controlPlane"]) => (input: ControlPlaneMoveSessionInput) =>
   preserveEffect<ControlPlaneMoveSessionOutput>()(
     raw["controlPlane.moveSession"]({
@@ -6497,6 +6589,7 @@ const adaptClient = (raw: RawClient) => ({
   "agent-task": adaptGroupAgentTask(raw["agent-task"]),
   "work-artifact": adaptGroupWorkArtifact(raw["work-artifact"]),
   "work-preset": adaptGroupWorkPreset(raw["work-preset"]),
+  "assistant-preset": adaptGroupAssistantPreset(raw["assistant-preset"]),
   controlPlane: adaptGroupControlPlane(raw["controlPlane"]),
   control: adaptGroupControl(raw["control"]),
   sync: adaptGroupSync(raw["sync"]),

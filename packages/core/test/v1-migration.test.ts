@@ -42,6 +42,7 @@ const session = (
   mode: ProductMode.Default,
   preset_category_id: null,
   work_contract: null,
+  assistant_contract: null,
   work_review: null,
   slug: "test",
   directory: "/tmp/test",

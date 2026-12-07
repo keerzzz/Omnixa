@@ -162,6 +162,11 @@ const projectChanged = Effect.fn("ScheduleRule.projectChanged")(function* (
   const updated = new Schedule.Rule({
     ...rule,
     ...change,
+    content: change.content ?? rule.content,
+    dueAt: change.dueAt ?? rule.dueAt,
+    timezone: change.timezone ?? rule.timezone,
+    executionPolicy: change.executionPolicy ?? rule.executionPolicy,
+    status: change.status ?? rule.status,
     recurrence: change.recurrence === null ? undefined : (change.recurrence ?? rule.recurrence),
     target: change.target === null ? undefined : (change.target ?? rule.target),
     taskID: change.taskID === null ? undefined : (change.taskID ?? rule.taskID),
@@ -482,7 +487,15 @@ export const make = Effect.fn("ScheduleRule.make")(function* (db: ReadDatabase, 
             return yield* new ScheduleError({ scheduleID: id, reason: "missing", message: "Schedule not found" })
           const now = (yield* DateTime.nowAsDate).getTime()
           const recurrence = input.recurrence === null ? undefined : (input.recurrence ?? rule.recurrence)
-          const merged = { ...rule, ...input, recurrence }
+          const merged = {
+            ...rule,
+            ...(input.content !== undefined ? { content: input.content } : {}),
+            ...(input.dueAt !== undefined ? { dueAt: input.dueAt } : {}),
+            recurrence,
+            ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+            ...(input.target !== undefined ? { target: input.target } : {}),
+            ...(input.executionPolicy !== undefined ? { executionPolicy: input.executionPolicy } : {}),
+          }
           const due = validate(merged, now)
           if (due instanceof ScheduleError) return yield* due
           const targetChanged =

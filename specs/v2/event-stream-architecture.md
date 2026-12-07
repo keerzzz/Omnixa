@@ -182,13 +182,15 @@ The raw handler continues to own:
 
 The feed supplies complete immutable SSE frame strings for ordinary public events. The handler merges connection-local frames and performs text-to-byte encoding.
 
-Because method, path, schema, and wire representation do not change:
+For pure transport-layer changes where method, path, `OmnixaEvent` schema, and wire representation do not change:
 
 - OpenAPI does not change;
 - generated Promise clients do not change;
 - generated Effect clients do not change;
 - TUI decoding and reconnect behavior do not change;
 - client regeneration is not required.
+
+Adding, removing, or modifying a public event definition in `EventManifest` changes the `OmnixaEvent` SSE union and requires updating OpenAPI (`packages/protocol` `generate`) and regenerating clients (`packages/client` `generate`).
 
 ## Core Cleanup
 

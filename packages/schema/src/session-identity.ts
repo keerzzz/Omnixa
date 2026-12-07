@@ -74,6 +74,8 @@ export const ReasonCodes = {
   modeDetailNotProjected: code("mode-detail-not-projected"),
   workPresetRevisionPending: code("work-preset-revision-pending"),
   assistantRemindersUnavailable: code("assistant-reminders-unavailable"),
+  assistantMemoryUnavailable: code("assistant-memory-unavailable"),
+  assistantKbUnavailable: code("assistant-kb-unavailable"),
   assistantMemoryM2Pending: code("assistant-memory-m2-pending"),
   assistantKbM2Pending: code("assistant-kb-m2-pending"),
   customModeDisabled: code("custom-mode-disabled"),

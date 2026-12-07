@@ -191,6 +191,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 presetCategoryId: ctx.payload.presetCategoryId,
                 workContract: ctx.payload.workContract,
                 workAdoption: ctx.payload.workAdoption,
+                assistantAdoption: ctx.payload.assistantAdoption,
                 linkedAssets: ctx.payload.linkedAssets,
                 agent: ctx.payload.agent,
                 model: ctx.payload.model,
@@ -234,6 +235,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                       field: error.field,
                       kind: error.code,
                     }),
+                ),
+                Effect.catchTag("SessionAssistant.AdoptionError", (error) =>
+                  Effect.fail(
+                    error.code === "preset_revision_mismatch"
+                      ? new ConflictError({ message: error.message, resource: error.field })
+                      : new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                  ),
+                ),
+                Effect.catchTag(
+                  "SessionAssistant.SnapshotMissing",
+                  (error) => new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_missing" }),
+                ),
+                Effect.catchTag(
+                  "SessionAssistant.SnapshotCorrupted",
+                  (error) => new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_corrupted" }),
                 ),
                 locationErrors,
                 Effect.catchTag(
@@ -320,15 +336,28 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                   (error) =>
                     new InvalidRequestError({ message: error.message, field: "agent", kind: "agent_mode_unavailable" }),
                 ),
-                Effect.catchTag(
-                  "SessionWork.AdoptionError",
-                  (error) => new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
-                ),
-                Effect.catchTag(
-                  "Session.WorkWorkflowError",
-                  (error) =>
-                    new InvalidRequestError({ message: error.message, field: error.field, kind: "work_workflow" }),
-                ),
+                Effect.catchTags({
+                  "SessionWork.AdoptionError": (error) =>
+                    Effect.fail(
+                      new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                    ),
+                  "SessionAssistant.AdoptionError": (error) =>
+                    Effect.fail(
+                      new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                    ),
+                  "SessionAssistant.SnapshotMissing": (error) =>
+                    Effect.fail(
+                      new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_missing" }),
+                    ),
+                  "SessionAssistant.SnapshotCorrupted": (error) =>
+                    Effect.fail(
+                      new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_corrupted" }),
+                    ),
+                  "Session.WorkWorkflowError": (error) =>
+                    Effect.fail(
+                      new InvalidRequestError({ message: error.message, field: error.field, kind: "work_workflow" }),
+                    ),
+                }),
                 Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
                 locationErrors,
               ),
@@ -444,10 +473,22 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 (error) =>
                   new InvalidRequestError({ message: error.message, field: "agent", kind: "agent_mode_unavailable" }),
               ),
-              Effect.catchTag(
-                "SessionWork.AdoptionError",
-                (error) => new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
-              ),
+              Effect.catchTags({
+                "SessionWork.AdoptionError": (error) =>
+                  Effect.fail(
+                    new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                  ),
+                "SessionAssistant.AdoptionError": (error) =>
+                  Effect.fail(
+                    new InvalidRequestError({ message: error.message, field: error.field, kind: error.code }),
+                  ),
+                "SessionAssistant.SnapshotMissing": (error) =>
+                  Effect.fail(new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_missing" })),
+                "SessionAssistant.SnapshotCorrupted": (error) =>
+                  Effect.fail(
+                    new InvalidRequestError({ message: error.message, kind: "assistant_snapshot_corrupted" }),
+                  ),
+              }),
               Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
               Effect.catchTag(
                 "Session.ForkConflictError",
