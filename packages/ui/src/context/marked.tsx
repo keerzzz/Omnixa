@@ -18,7 +18,7 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
         preferredHighlighter: "shiki-wasm",
       })
 
-      const name = language in bundledLanguages ? language : "text"
+      const name = Object.hasOwn(bundledLanguages, language) ? language : "text"
 
       if (!highlighter.getLoadedLanguages().includes(name)) await highlighter.loadLanguage(name as BundledLanguage)
 

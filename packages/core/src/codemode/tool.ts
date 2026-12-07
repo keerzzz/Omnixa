@@ -1,8 +1,10 @@
 export * as CodeModeTool from "./tool.js"
 
 import { CodeMode, Namespace, Tool, toolError } from "@omnixa/codemode"
-import type { Content, Context, Error, Info, Metadata, Namespace as ToolNamespace, Result } from "@omnixa/schema/tool"
-import { Effect, Ref, Schema, Semaphore } from "effect"
+import type { Namespace as ToolNamespace } from "@omnixa/schema/tool"
+import { Error, type Content, type Context, type Info, type Metadata, type Result } from "@omnixa/schema/tool"
+import { Cause, Effect, Ref, Schema, Semaphore } from "effect"
+import type { Permission } from "../permission.js"
 import { definition, normalizedName } from "../tool/runtime.js"
 import { CodeModeCatalog } from "./catalog.js"
 import { CodeModeWeb } from "./web.js"
@@ -60,9 +62,21 @@ const description = [
   "Await every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.allSettled`.",
 ].join("\n")
 
+const DEFAULT_LIMITS = {
+  timeoutMs: 120_000,
+  maxOutputBytes: CodeModeWeb.MAX_RESPONSE_BYTES,
+} satisfies CodeMode.ExecutionLimits
+
+export type ExecutionSecurity = {
+  readonly permission?: Permission.Interface
+  readonly fatal?: Ref.Ref<Cause.Cause<Error> | undefined>
+  readonly limits?: CodeMode.ExecutionLimits
+}
+
 export const create = (
   inventory: Inventory,
   executeTool: (name: string, tool: Info, input: unknown, context: Context) => Effect.Effect<Result, Error>,
+  security?: ExecutionSecurity,
 ) => {
   return {
     name: "execute",
@@ -75,10 +89,42 @@ export const create = (
         const files = yield* Ref.make<Array<CollectedFiles>>([])
         const calls = yield* Ref.make<Array<ExecuteCall>>([])
         const lock = Semaphore.makeUnsafe(1)
+        const fetchGates: CodeModeWeb.Gate[] = []
         const record = (update: (items: Array<ExecuteCall>) => Array<ExecuteCall>) =>
           lock.withPermit(
             Ref.updateAndGet(calls, update).pipe(Effect.tap((toolCalls) => context.progress({ toolCalls }))),
           )
+        const authorizeFetch = (args: ReadonlyArray<unknown>) =>
+          Effect.gen(function* () {
+            const url = yield* Effect.try({
+              try: () => CodeModeWeb.parseHttpUrl(args[0]),
+              catch: (error) => error,
+            })
+            if (!security?.permission)
+              return yield* Effect.fail(new globalThis.Error("Permission service is required for Code Mode fetch"))
+            yield* security.permission
+              .assert({
+                action: "webfetch",
+                resources: [url.href],
+                save: ["*"],
+                metadata: CodeModeWeb.display(args),
+                sessionID: context.sessionID,
+                agent: context.agent,
+                source: { type: "tool", messageID: context.messageID, id: context.id },
+              })
+              .pipe(
+                Effect.mapError((error) => new Error({ message: error.message, error })),
+                Effect.catchCause((cause) => {
+                  const fatalCause =
+                    Cause.hasDies(cause) || (Cause.hasInterrupts(cause) && !Cause.hasInterruptsOnly(cause))
+                  if (security.fatal === undefined || !fatalCause) return Effect.failCause(cause)
+                  return Ref.update(security.fatal, (current) => current ?? cause).pipe(
+                    Effect.andThen(Effect.interrupt),
+                  )
+                }),
+              )
+            return url
+          })
         const result = yield* runtime(
           inventory,
           (name, tool, input) =>
@@ -96,7 +142,9 @@ export const create = (
               const text = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
               return text === "" ? null : text
             }),
-          progressHooks(record),
+          progressHooks(record, () => fetchGates.shift()?.run(authorizeFetch) ?? Effect.void),
+          CodeModeWeb.create((gate) => fetchGates.push(gate)),
+          security?.limits ?? DEFAULT_LIMITS,
         ).execute(code)
         const toolCalls = yield* Ref.get(calls)
         const collected = (yield* Ref.get(files))
@@ -132,7 +180,10 @@ export const create = (
 }
 
 // Rows appear in start order; the same call object arrives at both hooks, so a call finds its row again.
-function progressHooks(record: (update: (items: Array<ExecuteCall>) => Array<ExecuteCall>) => Effect.Effect<unknown>) {
+function progressHooks(
+  record: (update: (items: Array<ExecuteCall>) => Array<ExecuteCall>) => Effect.Effect<unknown>,
+  authorizeFetch?: (args: ReadonlyArray<unknown>) => Effect.Effect<void, unknown>,
+) {
   const rows = new WeakMap<object, number>()
   const start = (call: object, entry: ExecuteCall) =>
     record((items) => {
@@ -158,7 +209,17 @@ function progressHooks(record: (update: (items: Array<ExecuteCall>) => Array<Exe
     "extension.before": (call) => {
       switch (call.name) {
         case "fetch":
-          return start(call, { tool: call.name, status: "running", input: CodeModeWeb.display(call.args) })
+          return start(call, { tool: call.name, status: "running", input: CodeModeWeb.display(call.args) }).pipe(
+            Effect.andThen(authorizeFetch ? authorizeFetch(call.args) : Effect.void),
+            Effect.onError((cause) =>
+              settle(
+                call,
+                Cause.hasInterruptsOnly(cause)
+                  ? { status: "interrupted" }
+                  : { status: "failure", error: Cause.squash(cause) },
+              ).pipe(Effect.asVoid),
+            ),
+          )
         default:
           return Effect.void
       }
@@ -214,6 +275,8 @@ function runtime(
   inventory: Inventory,
   executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<unknown, unknown>,
   hooks?: CodeMode.Hooks,
+  webExtension = CodeModeWeb.extension,
+  limits?: CodeMode.ExecutionLimits,
 ) {
   // A path may carry namespace metadata, a callable tool, child tools, or all three.
   const root: ToolNode = { children: new Map() }
@@ -228,7 +291,7 @@ function runtime(
     })
   }
   const tools = renderTools(root)
-  return CodeMode.make<typeof tools>({ tools, extensions: [CodeModeWeb.extension], hooks })
+  return CodeMode.make<typeof tools>({ tools, extensions: [webExtension], hooks, limits })
 }
 
 function getNode<T>(root: Node<T>, path: string) {

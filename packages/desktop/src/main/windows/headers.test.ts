@@ -26,7 +26,7 @@ describe("renderer response headers", () => {
   })
 
   test("adds the crash-report document policy only to renderer documents", () => {
-    const document = {}
+    const document: Record<string, string[]> = {}
     addRendererHeaders(document, { document: true })
     expect(document[documentPolicyHeader]).toEqual([jsCallStacksDocumentPolicy])
     const asset = {}

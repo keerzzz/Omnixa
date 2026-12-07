@@ -24,7 +24,7 @@ export type ResolveInput = typeof ResolveInput.Type
 
 export interface ExternalDirectoryAuthorization {
   readonly action: "external_directory"
-  /** Lexical directory used as the external approval boundary. */
+  /** Real directory, including any missing descendants, used as the external approval boundary. */
   readonly directory: AbsolutePath
   readonly resource: string
   readonly save: string
@@ -45,7 +45,7 @@ interface ReadOptions {
 }
 
 export interface Interface {
-  /** Resolve a lexical path and its permission resources, without requesting approval. */
+  /** Resolve a path and its real filesystem permission boundary, without requesting approval. */
   readonly resolve: (input: ResolveInput) => Effect.Effect<Target, FSUtil.Error>
   /** Approve external directories in one batch, preserving first-seen resource order. */
   readonly authorizeExternal: (
@@ -82,6 +82,12 @@ const invocation = (context: Invocation) => ({
   agent: context.agent,
   source: { type: "tool" as const, messageID: context.messageID, id: context.id },
 })
+// Patch preparation can resolve descendants before replacing an ancestor file with a directory.
+const missingPath = (error: FSUtil.Error) =>
+  error._tag === "PlatformError" &&
+  (error.reason._tag === "NotFound" ||
+    (error.reason._tag === "BadResource" &&
+      Schema.is(Schema.Struct({ code: Schema.Literal("ENOTDIR") }))(error.reason.cause)))
 
 const layer = Layer.effect(
   Service,
@@ -90,12 +96,27 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const permission = yield* Permission.Service
 
+    const canonical = (absolute: string): Effect.Effect<string, FSUtil.Error> =>
+      fs.realPath(absolute).pipe(
+        Effect.catchIf(missingPath, () =>
+          fs.readLink(absolute).pipe(
+            Effect.flatMap((target) => canonical(path.resolve(path.dirname(absolute), target))),
+            Effect.catchIf(missingPath, () => {
+              const parent = path.dirname(absolute)
+              if (parent === absolute) return Effect.succeed(absolute)
+              return canonical(parent).pipe(Effect.map((real) => path.join(real, path.basename(absolute))))
+            }),
+          ),
+        ),
+      )
+
     const resolve = Effect.fn("FileAccess.resolve")(function* (input: ResolveInput) {
       const absolute = AbsolutePath.make(resolvePath(location.directory, input.path))
       const worktree = path.resolve(location.project.directory)
-      const internal =
-        FSUtil.contains(location.directory, absolute) ||
-        (worktree !== path.parse(worktree).root && FSUtil.contains(worktree, absolute))
+      const real = yield* canonical(absolute)
+      const root = yield* canonical(location.directory)
+      const project = worktree === path.parse(worktree).root ? undefined : yield* canonical(worktree)
+      const internal = FSUtil.contains(root, real) || (project !== undefined && FSUtil.contains(project, real))
       if (internal) {
         return {
           absolute,
@@ -107,12 +128,11 @@ const layer = Layer.effect(
           ? "Directory"
           : input.kind === "file"
             ? "File"
-            : (yield* fs.stat(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined)))
-                ?.type
-      const directory = AbsolutePath.make(type === "Directory" ? absolute : path.dirname(absolute))
+            : (yield* fs.stat(real).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined)))?.type
+      const directory = AbsolutePath.make(type === "Directory" ? real : path.dirname(real))
       return {
-        absolute,
-        resource: slash(absolute),
+        absolute: AbsolutePath.make(real),
+        resource: slash(real),
         externalDirectory: {
           action: "external_directory",
           directory,

@@ -236,7 +236,7 @@ describe("EditTool", () => {
     }),
   )
 
-  it.live("edits an external symlink target with only its in-location permission", () =>
+  it.live("authorizes a symlink's real external target before editing", () =>
     Effect.acquireUseRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),
       ([active, outside]) => {
@@ -255,9 +255,15 @@ describe("EditTool", () => {
           ),
           Effect.andThen((result) =>
             Effect.sync(() => {
-              expect(result.status).toBe("completed")
-              expect(edit.assertions.map((input) => input.action)).toEqual(["edit"])
-              expect(edit.assertions[0]?.resources).toEqual(["link.txt"])
+              expect(result).toMatchObject({
+                status: "completed",
+                output: { replacements: 1, files: [{ file: target.replaceAll("\\", "/"), status: "modified" }] },
+                content: [{ type: "text", text: `Edited ${target.replaceAll("\\", "/")} (1 replacement)` }],
+              })
+              expect(edit.assertions.map((input) => input.action)).toEqual(["external_directory", "edit"])
+              expect(edit.assertions[0]?.resources).toEqual([path.join(outside.path, "*").replaceAll("\\", "/")])
+              expect(edit.assertions[1]?.resources).toEqual([target.replaceAll("\\", "/")])
+              expect(edit.writes).toEqual([target])
             }),
           ),
           Effect.andThen(Effect.promise(() => fs.readFile(target, "utf8"))),

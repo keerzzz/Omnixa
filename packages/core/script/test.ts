@@ -18,6 +18,7 @@ const environment = {
       ) {
         return false
       }
+      if (/^(?:HTTP|HTTPS|ALL|NO)_PROXY$/i.test(name)) return false
       return !/(?:^|_)(?:API_KEY|AUTHORIZATION|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$/i.test(name)
     }),
   ),

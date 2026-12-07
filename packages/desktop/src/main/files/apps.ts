@@ -4,7 +4,36 @@ import { Effect, FileSystem, Path } from "effect"
 
 const execFilePromise = util.promisify(execFile)
 
+const MAC_OPEN_APPLICATIONS = new Set([
+  "Visual Studio Code",
+  "Cursor",
+  "Zed",
+  "TextMate",
+  "Antigravity",
+  "Terminal",
+  "iTerm",
+  "Ghostty",
+  "Warp",
+  "Xcode",
+  "Android Studio",
+  "Sublime Text",
+])
+
+const WINDOWS_OPEN_APPLICATIONS = new Set(["code", "cursor", "zed", "powershell", "Sublime Text"])
+
+const LINUX_OPEN_APPLICATIONS = new Set(["code", "cursor", "zed", "Sublime Text"])
+
+export function isAllowedOpenApplication(appName: string, platform: NodeJS.Platform = process.platform) {
+  if (platform === "darwin") return MAC_OPEN_APPLICATIONS.has(appName)
+
+  if (platform === "win32") return WINDOWS_OPEN_APPLICATIONS.has(appName)
+
+  return LINUX_OPEN_APPLICATIONS.has(appName)
+}
+
 export const checkAppExists = Effect.fn("DesktopFiles.checkAppExists")(function* (appName: string) {
+  if (!isAllowedOpenApplication(appName)) return false
+
   if (process.platform === "win32") return true
 
   if (process.platform === "linux") return true
@@ -13,6 +42,8 @@ export const checkAppExists = Effect.fn("DesktopFiles.checkAppExists")(function*
 })
 
 export const resolveAppPath = Effect.fn("DesktopFiles.resolveAppPath")(function* (appName: string) {
+  if (!isAllowedOpenApplication(appName)) return null
+
   if (process.platform !== "win32") return appName
 
   return yield* resolveWindowsAppPath(appName)

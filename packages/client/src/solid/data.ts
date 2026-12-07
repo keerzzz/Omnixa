@@ -956,14 +956,16 @@ export function createData(config: CreateDataInput) {
   }
 
   function removePermission(sessionID: string, requestID: string) {
+    sync.invalidate(`session.permission:${sessionID}`)
     const requests = store.session.permission[sessionID]
-    if (!requests?.some((request) => request.id === requestID)) return
-    setStore(
-      "session",
-      "permission",
-      sessionID,
-      requests.filter((request) => request.id !== requestID),
-    )
+    if (requests?.some((request) => request.id === requestID))
+      setStore(
+        "session",
+        "permission",
+        sessionID,
+        requests.filter((request) => request.id !== requestID),
+      )
+    if (sync.pending(`session.permission:${sessionID}`)) refresh(() => result.session.permission.sync(sessionID))
   }
 
   function removeOperationPermissions(sessionID: string, operationID: string) {
@@ -1616,27 +1618,36 @@ export function createData(config: CreateDataInput) {
           )
         communicationLifecycle(event.data.sessionID, event.data.inboxID, "visible", event.durable.seq)
         const admitted = result.session.input.has(event.data.sessionID, event.data.inboxID)
+        const known = messageIndex.get(event.data.sessionID)?.has(event.data.inboxID) ?? false
+        const hydrated =
+          store.session.message[event.data.sessionID] !== undefined ||
+          sync.has(`session.message:${event.data.sessionID}`)
         removePending(event.data.sessionID, event.data.inboxID)
-        message.update(event.data.sessionID, (draft, index) => {
-          const position = index.get(event.data.inboxID)
-          if (position === undefined) return
-          const existing = draft[position]
-          if (!existing || !admitted) return
-          existing.time.created = event.created
-          existing.origin =
-            existing.type === "user" && event.data.correctionSourceVersion !== 1
-              ? { kind: "historical" }
-              : {
-                  kind: existing.type === "user" ? "inbox-user" : "inbox-synthetic",
-                  sessionID: event.data.sessionID,
-                  id: event.id,
-                  seq: event.durable.seq,
-                }
-          draft.splice(position, 1)
-          draft.push(existing)
-          message.reindex(draft, index, position)
-        })
+        if (known)
+          message.update(event.data.sessionID, (draft, index) => {
+            const position = index.get(event.data.inboxID)
+            if (position === undefined) return
+            const existing = draft[position]
+            if (!existing || !admitted) return
+            existing.time.created = event.created
+            existing.origin =
+              existing.type === "user" && event.data.correctionSourceVersion !== 1
+                ? { kind: "historical" }
+                : {
+                    kind: existing.type === "user" ? "inbox-user" : "inbox-synthetic",
+                    sessionID: event.data.sessionID,
+                    id: event.id,
+                    seq: event.durable.seq,
+                  }
+            draft.splice(position, 1)
+            draft.push(existing)
+            message.reindex(draft, index, position)
+          })
         compacting.get(event.data.sessionID)?.observed.add(event.data.inboxID)
+        if (!admitted && !known && hydrated) {
+          result.session.message.invalidate(event.data.sessionID)
+          refresh(() => result.session.message.sync(event.data.sessionID))
+        }
         return
       }
       case "session.inbox.delivery.changed":
@@ -2078,9 +2089,7 @@ export function createData(config: CreateDataInput) {
           setStore("session", "info", event.data.sessionID, "revert", undefined)
         return
       case "session.revert.committed": {
-        if (store.session.info[event.data.sessionID]) {
-          setStore("session", "info", event.data.sessionID, "revert", undefined)
-        }
+        result.session.invalidate(event.data.sessionID)
         // Only the server owns inbox insertion order. Refresh pending before reconciling local input messages.
         result.session.pending.invalidate(event.data.sessionID)
         result.session.message.invalidate(event.data.sessionID)
@@ -2088,15 +2097,30 @@ export function createData(config: CreateDataInput) {
           await result.session.pending.sync(event.data.sessionID)
           await result.session.message.sync(event.data.sessionID)
         })
+        let position: number | undefined
         message.update(event.data.sessionID, (draft, index) => {
           draft.forEach((item) => {
             if (item.type !== "assistant" || !item.completion || event.data.boundarySeq === undefined) return
             if (item.completion.seq >= event.data.boundarySeq) item.completion = undefined
           })
-          const position = index.get(event.data.to)
+          position = index.get(event.data.to)
           if (position === undefined) return
           for (const item of draft.splice(position)) index.delete(item.id)
         })
+        if (store.session.info[event.data.sessionID]) {
+          const remaining =
+            position === undefined
+              ? undefined
+              : (store.session.message[event.data.sessionID] ?? []).reduce<number | undefined>(
+                  (latest, item) =>
+                    item.type === "user" || item.type === "assistant"
+                      ? Math.max(latest ?? 0, item.time.created)
+                      : latest,
+                  undefined,
+                )
+          setStore("session", "info", event.data.sessionID, "revert", undefined)
+          setStore("session", "info", event.data.sessionID, "time", "message", remaining)
+        }
         return
       }
       case "session.compaction.delta":
@@ -2184,9 +2208,17 @@ export function createData(config: CreateDataInput) {
         identityOwners.forEach((_owner, sessionID) => result.session.identity.invalidate(sessionID))
         return
       case "form.replied":
-      case "form.cancelled":
+      case "form.cancelled": {
+        result.session.form.invalidate(event.data.sessionID, event.location)
         removeForm(event.data.sessionID, event.data.id, event.location)
+        if (
+          sync.pending(
+            `session.form:${event.data.sessionID}:${event.data.sessionID === "global" ? locationKey(event.location ?? defaultLocation()) : ""}`,
+          )
+        )
+          refresh(() => result.session.form.sync(event.data.sessionID, event.location))
         return
+      }
     }
 
     if (event.type === "credential.updated" || event.type === "credential.switched") {
@@ -2350,17 +2382,23 @@ export function createData(config: CreateDataInput) {
   // also publishes under the requested key when the two differ.
   function locationResource<Field extends keyof LocationData>(
     field: Field,
-    load: (location: ReturnType<typeof locationQuery>) => Promise<{ location: LocationRef; data: LocationData[Field] }>,
+    load: (
+      location: ReturnType<typeof locationQuery>,
+      client: OmnixaClient,
+    ) => Promise<{ location: LocationRef; data: LocationData[Field] }>,
     options?: { alias?: boolean },
   ) {
     const publish = (key: string, value: LocationData[Field]) => setStore("location", key, { [field]: value })
     return {
       list: (ref?: LocationRef) => store.location[locationKey(ref ?? defaultLocation())]?.[field],
       sync: (ref?: LocationRef) => {
+        if (disposed) return Promise.resolve()
         const location = ref ?? defaultLocation()
         const id = locationKey(location)
-        return sync.run(`location.${field}:${id}`, async () => {
-          const response = await load(locationQuery(location))
+        const client = api()
+        return sync.run(`location.${field}:${id}`, async (current) => {
+          const response = await load(locationQuery(location), client)
+          if (disposed || !current() || api() !== client) return
           const key = locationKey(response.location)
           publish(key, response.data)
           if (options?.alias && key !== id) publish(id, response.data)
@@ -2370,9 +2408,9 @@ export function createData(config: CreateDataInput) {
     }
   }
 
-  const vcs = locationResource("vcs", (location) => api().vcs.get({ location }))
-  const shells = locationResource("shell", async (location) => {
-    const response = await api().shell.list({ location })
+  const vcs = locationResource("vcs", (location, client) => client.vcs.get({ location }))
+  const shells = locationResource("shell", async (location, client) => {
+    const response = await client.shell.list({ location })
     const ref = { directory: response.location.directory }
     return {
       location: response.location,
@@ -3884,12 +3922,16 @@ export function createData(config: CreateDataInput) {
           )
         },
         sync(sessionID: string, ref?: LocationRef) {
-          const key = `session.form:${sessionID}:${sessionID === "global" ? locationKey(ref ?? defaultLocation()) : ""}`
-          return sync.run(key, async () => {
+          if (disposed) return Promise.resolve()
+          const target = ref ?? defaultLocation()
+          const client = api()
+          const key = `session.form:${sessionID}:${sessionID === "global" ? locationKey(target) : ""}`
+          return sync.run(key, async (current) => {
             if (sessionID === "global") {
-              const response = await api().form.list({
-                location: locationQuery(ref ?? defaultLocation()),
+              const response = await client.form.list({
+                location: locationQuery(target),
               })
+              if (disposed || !current() || api() !== client) return
               const location = {
                 directory: response.location.directory,
               }
@@ -3902,7 +3944,9 @@ export function createData(config: CreateDataInput) {
               ])
               return
             }
-            setStore("session", "form", sessionID, await api().session.form.list({ sessionID }))
+            const forms = await client.session.form.list({ sessionID })
+            if (disposed || !current() || api() !== client) return
+            setStore("session", "form", sessionID, forms)
           })
         },
         invalidate(sessionID: string, ref?: LocationRef) {
@@ -3982,8 +4026,11 @@ export function createData(config: CreateDataInput) {
         return store.project.info[projectID]
       },
       sync() {
-        return sync.run("project", async () => {
-          const projects = await api().project.list()
+        if (disposed) return Promise.resolve()
+        const client = api()
+        return sync.run("project", async (current) => {
+          const projects = await client.project.list()
+          if (disposed || !current() || api() !== client) return
           setStore("project", "info", reconcile(Object.fromEntries(projects.map((project) => [project.id, project]))))
         })
       },
@@ -3995,8 +4042,12 @@ export function createData(config: CreateDataInput) {
           return store.project.permission[projectID]
         },
         sync(projectID: string) {
-          return sync.run(`project.permission:${projectID}`, async () => {
-            setStore("project", "permission", projectID, await api().permission.saved.list({ projectID }))
+          if (disposed) return Promise.resolve()
+          const client = api()
+          return sync.run(`project.permission:${projectID}`, async (current) => {
+            const permissions = await client.permission.saved.list({ projectID })
+            if (disposed || !current() || api() !== client) return
+            setStore("project", "permission", projectID, permissions)
           })
         },
         invalidate(projectID: string) {
@@ -4057,9 +4108,12 @@ export function createData(config: CreateDataInput) {
         return defaultLocation()
       },
       syncInfo(ref?: LocationRef) {
-        const current = ref ?? defaultLocation()
-        return sync.run(`location:${locationKey(current)}`, async () => {
-          const location = await api().location.get({ location: locationQuery(current) })
+        if (disposed) return Promise.resolve()
+        const target = ref ?? defaultLocation()
+        const client = api()
+        return sync.run(`location:${locationKey(target)}`, async (current) => {
+          const location = await client.location.get({ location: locationQuery(target) })
+          if (disposed || !current() || api() !== client) return
           const key = locationKey(location)
           if (!store.location[key]) setStore("location", key, {})
           setStore("location", key, "info", location)
@@ -4107,50 +4161,61 @@ export function createData(config: CreateDataInput) {
         result.session.form.invalidate("global", location)
       },
       vcs: { info: vcs.list, sync: vcs.sync, invalidate: vcs.invalidate },
-      agent: locationResource("agent", (location) => api().agent.list({ location })),
-      command: locationResource("command", (location) => api().command.list({ location })),
-      config: locationResource("config", async (location) => ({
+      agent: locationResource("agent", (location, client) => client.agent.list({ location })),
+      command: locationResource("command", (location, client) => client.command.list({ location })),
+      config: locationResource("config", async (location, client) => ({
         location: { directory: location.directory },
-        data: await api().config.get({ location }),
+        data: await client.config.get({ location }),
       })),
-      integration: locationResource("integration", (location) => api().integration.list({ location })),
+      integration: locationResource("integration", (location, client) => client.integration.list({ location })),
       mcp: {
-        server: locationResource("mcpServer", (location) => api().mcp.list({ location })),
-        resource: locationResource("mcpResource", async (location) => {
-          const response = await api().mcp.resource.catalog({ location })
+        server: locationResource("mcpServer", (location, client) => client.mcp.list({ location })),
+        resource: locationResource("mcpResource", async (location, client) => {
+          const response = await client.mcp.resource.catalog({ location })
           return { location: response.location, data: response.data.resources }
         }),
       },
       model: {
-        ...locationResource("model", (location) => api().model.list({ location }), { alias: true }),
+        ...locationResource("model", (location, client) => client.model.list({ location }), { alias: true }),
         group: {
-          definition: locationResource("modelGroup", (location) => api().model.group.definition.get({ location }), {
-            alias: true,
-          }),
+          definition: locationResource(
+            "modelGroup",
+            (location, client) => client.model.group.definition.get({ location }),
+            {
+              alias: true,
+            },
+          ),
         },
       },
       provider: {
-        ...locationResource("provider", (location) => api().provider.list({ location }), { alias: true }),
+        ...locationResource("provider", (location, client) => client.provider.list({ location }), { alias: true }),
         /** Opt-in authored definitions, including disabled and pending layers, with conditional-write revisions. */
-        definition: locationResource("providerDefinition", (location) => api().provider.definition.get({ location }), {
-          alias: true,
-        }),
+        definition: locationResource(
+          "providerDefinition",
+          (location, client) => client.provider.definition.get({ location }),
+          {
+            alias: true,
+          },
+        ),
         /** Opt-in saved directory snapshots and fetch diagnostics; sync never starts a provider list request. */
         discovery: providerDiscovery,
       },
-      reference: locationResource("reference", (location) => api().reference.list({ location })),
+      reference: locationResource("reference", (location, client) => client.reference.list({ location })),
       websearch: {
         list(location?: LocationRef) {
           return store.location[locationKey(location ?? defaultLocation())]?.websearch
         },
         async refresh(ref?: LocationRef) {
+          if (disposed) return
+          const client = api()
           const input = { location: locationQuery(ref ?? defaultLocation()) }
-          const providers = await api().websearch.providers(input)
+          const providers = await client.websearch.providers(input)
+          if (disposed || api() !== client) return
           const key = locationKey(providers.location)
           setStore("location", key, { websearch: providers.data })
         },
       },
-      skill: locationResource("skill", (location) => api().skill.list({ location })),
+      skill: locationResource("skill", (location, client) => client.skill.list({ location })),
     },
   }
 
@@ -4201,20 +4266,39 @@ function mergeMessageSnapshot(before: SessionMessageInfo, live: SessionMessageIn
         return Array.from({ length: Math.max(live.length, snapshot.length) }, (_, index) =>
           index < live.length ? merge(before[index], live[index], snapshot[index]) : snapshot[index],
         )
+      // Shared tools bound ordered parts; live-only tools keep later parts outside the snapshot.
+      const nonTools = new Map<string, number[]>()
+      let liveAnchor = ""
+      live.forEach((part, index) => {
+        if (tool(part)) {
+          liveAnchor = part.id
+          return
+        }
+        const key = JSON.stringify([liveAnchor, record(part) ? part.type : undefined])
+        const indices = nonTools.get(key)
+        if (indices) indices.push(index)
+        if (!indices) nonTools.set(key, [index])
+      })
+      const consumed = new Set<number>()
+      let snapshotAnchor = ""
       return [
-        ...snapshot.map((value, index) => {
+        ...snapshot.map((value) => {
           if (tool(value)) {
-            const current = live.find((part) => tool(part) && part.id === value.id)
+            const liveIndex = live.findIndex((part) => tool(part) && part.id === value.id)
+            if (liveIndex < 0) return value
+            snapshotAnchor = value.id
+            consumed.add(liveIndex)
             const previous = before.find((part) => tool(part) && part.id === value.id)
-            return current === undefined ? value : merge(previous, current, value)
+            return merge(previous, live[liveIndex], value)
           }
-          const current = live[index]
-          if (tool(current)) return value
-          return index < live.length ? merge(before[index], current, value) : value
+          const liveIndex = nonTools
+            .get(JSON.stringify([snapshotAnchor, record(value) ? value.type : undefined]))
+            ?.shift()
+          if (liveIndex === undefined) return value
+          consumed.add(liveIndex)
+          return merge(before[liveIndex], live[liveIndex], value)
         }),
-        ...live.filter((value, index) =>
-          tool(value) ? !snapshot.some((part) => tool(part) && part.id === value.id) : index >= snapshot.length,
-        ),
+        ...live.filter((value, index) => !consumed.has(index) && (tool(value) || index >= before.length)),
       ]
     }
     if (!record(before) || !record(live) || !record(snapshot)) return live

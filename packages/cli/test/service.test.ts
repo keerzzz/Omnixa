@@ -17,14 +17,42 @@ import { testEffect } from "../../core/test/lib/effect"
 
 const it = testEffect(NodeFileSystem.layer)
 
-test("managed service ports are stable per installation channel", () => {
-  expect(ServiceConfig.defaultPort("latest")).toBe(0xc0de)
-  expect(ServiceConfig.defaultPort("dev")).toBe(0xc0de)
-  expect(ServiceConfig.defaultPort("beta")).toBe(0xc0de)
-  expect(ServiceConfig.defaultPort("next")).toBe(0xc0de)
-  expect(ServiceConfig.defaultPort("local")).toBe(0xc0df)
+test("managed service ports are stable per installation channel and isolated from opencode and ephemeral ranges", () => {
+  expect(ServiceConfig.defaultPort("latest")).toBe(0x6f6d)
+  expect(ServiceConfig.defaultPort("dev")).toBe(0x6f6d)
+  expect(ServiceConfig.defaultPort("beta")).toBe(0x6f6d)
+  expect(ServiceConfig.defaultPort("next")).toBe(0x6f6d)
+  expect(ServiceConfig.defaultPort("local")).toBe(0x6f6e)
+  expect(ServiceConfig.defaultPort("latest")).not.toBe(0xc0de)
+  expect(ServiceConfig.defaultPort("local")).not.toBe(0xc0df)
+  expect(ServiceConfig.defaultPort("latest")).toBeLessThan(32_768)
+  expect(ServiceConfig.defaultPort("preview-a")).toBeLessThan(32_768)
   expect(ServiceConfig.defaultPort("preview-a")).toBe(ServiceConfig.defaultPort("preview-a"))
   expect(ServiceConfig.defaultPort("preview-a")).not.toBe(ServiceConfig.defaultPort("preview-b"))
+})
+
+test("service get redacts secret env keys and get password stays read-only when unconfigured", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-secret-hygiene-"))
+  const configDir = path.join(root, "config")
+  const stateDir = path.join(root, "state")
+  const layer = Global.layerWith({ config: configDir, state: stateDir })
+  const run = <A, E>(effect: Effect.Effect<A, E, Global.Service | FileSystem.FileSystem>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(layer), Effect.provide(NodeFileSystem.layer)))
+  try {
+    expect(await run(ServiceConfig.get("password"))).toBe("")
+    expect(await Bun.file(path.join(configDir, ServiceConfig.filename())).exists()).toBe(false)
+
+    await run(ServiceConfig.set("env", "OPENAI_API_KEY", "sk-super-secret"))
+    await run(ServiceConfig.set("env", "NORMAL_VAR", "visible"))
+    const summary = JSON.parse(await run(ServiceConfig.get()))
+    expect(summary.env).toEqual({
+      OPENAI_API_KEY: "[REDACTED]",
+      NORMAL_VAR: "visible",
+    })
+    expect(await run(ServiceConfig.get("env", "OPENAI_API_KEY"))).toBe("sk-super-secret")
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 test("service disabled accepts only booleans without changing configuration on invalid input", async () => {
@@ -609,6 +637,59 @@ test("a failed service stays registered and owns the selected port until stopped
     await fs.rm(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+test("implicit default-port service avoids an occupied port without sending credentials and converges concurrent starts", async () => {
+  const channel = `conflict-${process.pid}-${Date.now()}`
+  const preferred = ServiceConfig.defaultPort(channel)
+  const observed = { authorization: false }
+  using foreign = Bun.serve({
+    hostname: "127.0.0.1",
+    port: preferred,
+    fetch: (request) => {
+      observed.authorization ||= request.headers.has("authorization")
+      return new Response("foreign-process", { status: 401 })
+    },
+  })
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "omnixa-service-implicit-fallback-"))
+  const env = serviceEnv(root)
+  const registration = path.join(root, "state", "omnixa", ServiceConfig.filename(channel))
+  const password = "existing-service-password"
+  await fs.mkdir(path.join(root, "config", "omnixa"), { recursive: true })
+  await fs.writeFile(path.join(root, "config", "omnixa", ServiceConfig.filename(channel)), JSON.stringify({ password }))
+  const command = [
+    process.execPath,
+    "--define",
+    `OMNIXA_CHANNEL:${JSON.stringify(channel)}`,
+    path.join(import.meta.dir, "../src/index.ts"),
+    "serve",
+    "--service",
+  ]
+  const contenders = Array.from({ length: 4 }, () => Bun.spawn(command, { env, stderr: "pipe", stdout: "pipe" }))
+
+  try {
+    const info = await waitForInfo(registration)
+    const boundPort = Number(new URL(info.url).port)
+    expect(boundPort).not.toBe(preferred)
+    expect(boundPort).toBe(preferred + 10)
+    expect(info.password).toBe(password)
+    expect(observed.authorization).toBe(false)
+
+    const winner = contenders.find((proc) => proc.pid === info.pid)
+    const losers = contenders.filter((proc) => proc.pid !== info.pid)
+    const exited = await Promise.all(losers.map((proc) => waitForExit(proc, 15_000)))
+    expect(exited).toEqual(losers.map(() => true))
+    expect(losers.map((proc) => proc.exitCode)).toEqual(losers.map(() => 0))
+    expect(winner?.exitCode).toBe(null)
+    expect(foreign.port).toBe(preferred)
+
+    await Effect.runPromise(Service.stop({ file: registration }).pipe(Effect.provide(NodeFileSystem.layer)))
+    await winner?.exited
+  } finally {
+    contenders.forEach((proc) => proc.kill("SIGTERM"))
+    await Promise.all(contenders.map((proc) => proc.exited))
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}, 45_000)
 
 async function waitForInfo(file: string, accept: (info: Info) => boolean = () => true) {
   for (let attempt = 0; attempt < 400; attempt++) {

@@ -303,10 +303,31 @@ export const projectReverted = Effect.fn("SessionConsultation.projectReverted")(
   input: { sessionID: SessionSchema.ID; boundarySeq: number },
 ) {
   const record = yield* get(db, input.sessionID)
-  if (!record || !record.reference_carrier_id) return
-  const current = yield* carrier(db, record)
-  if (current && current.seq < input.boundarySeq) return
-  if (!current?.file)
+  if (!record) return
+  const firstMessage = yield* db
+    .select({ seq: SessionMessageTable.seq })
+    .from(SessionMessageTable)
+    .where(
+      and(eq(SessionMessageTable.id, record.first_message_id), eq(SessionMessageTable.session_id, record.session_id)),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  const firstPending = firstMessage
+    ? undefined
+    : yield* db
+        .select({ seq: SessionInboxTable.enqueued_seq })
+        .from(SessionInboxTable)
+        .where(
+          and(eq(SessionInboxTable.id, record.first_message_id), eq(SessionInboxTable.session_id, record.session_id)),
+        )
+        .get()
+        .pipe(Effect.orDie)
+  const firstSeq = firstMessage?.seq ?? firstPending?.seq
+  const firstReverted = record.phase === "admitted" && firstSeq !== undefined && firstSeq >= input.boundarySeq
+  const current = record.reference_carrier_id ? yield* carrier(db, record) : undefined
+  const carrierReverted = Boolean(record.reference_carrier_id && (!current || current.seq >= input.boundarySeq))
+  if (!firstReverted && !carrierReverted) return
+  if (carrierReverted && !current?.file)
     return yield* new ConsultationConflictError({
       sessionID: input.sessionID,
       field: "reference",
@@ -315,9 +336,11 @@ export const projectReverted = Effect.fn("SessionConsultation.projectReverted")(
   yield* db
     .update(SessionConsultationTable)
     .set({
-      reference_promoted: record.reference_promoted || current.promoted,
-      reference_carrier_id: null,
-      reference_file: current.file,
+      phase: firstReverted ? "cancelled" : record.phase,
+      reference_promoted:
+        carrierReverted && current ? record.reference_promoted || current.promoted : record.reference_promoted,
+      reference_carrier_id: carrierReverted ? null : record.reference_carrier_id,
+      reference_file: carrierReverted && current?.file ? current.file : record.reference_file,
     })
     .where(eq(SessionConsultationTable.session_id, input.sessionID))
     .run()

@@ -3031,6 +3031,1309 @@ export type SessionInstanceToolSummary = {
 
 export type SessionInboxMovePayload = { projectID: ProjectID; subpath?: RelativePath; location: LocationPublicRef }
 
+export type V2EventLocationShutdown = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "location.shutdown"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventModelsDevRefreshed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "models-dev.refreshed"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventCredentialUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "credential.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventCredentialSwitched = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "credential.switched"
+  location?: LocationPublicRef
+  data: { integrationID: IntegrationID; credentialID: CredentialID | null }
+}
+
+export type V2EventIntegrationUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "integration.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventProviderUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "provider.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventModelUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "model.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventAgentUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "agent.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventSessionRenamed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.renamed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; title: string }
+}
+
+export type V2EventSessionMetadataUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.metadata.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; metadata: SessionMetadata }
+}
+
+export type V2EventSessionViewed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.viewed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; idle: number }
+}
+
+export type V2EventSessionUsageUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.usage.updated"
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    cost: MoneyUSD
+    tokens: TokenUsageInfo
+    unknownPriceAttempts?: number
+    missingUsageAttempts?: number
+  }
+}
+
+export type V2EventSessionDeleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.deleted"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID }
+}
+
+export type V2EventSessionInboxCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.cancelled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; inboxID: SessionMessageID }
+}
+
+export type V2EventSessionInboxDeliveryChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.delivery.changed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; inboxID: SessionMessageID; delivery: SessionInboxDelivery }
+}
+
+export type V2EventSessionExecutionStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID }
+}
+
+export type V2EventSessionExecutionSucceeded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.succeeded"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; resultAnchorInputID?: SessionMessageID }
+}
+
+export type V2EventSessionExecutionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; error: SessionStructuredError; resultAnchorInputID?: SessionMessageID }
+}
+
+export type V2EventSessionExecutionInterrupted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution.interrupted"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    reason: "user" | "shutdown" | "superseded" | "inactivity"
+    resultAnchorInputID?: SessionMessageID
+  }
+}
+
+export type V2EventSessionInstructionsUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.instructions.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; delta: { [x: string]: InstructionHash | "removed" }; text?: string }
+}
+
+export type V2EventSessionSynthetic = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.synthetic"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; text: string; description?: string; metadata?: { [x: string]: any } }
+}
+
+export type V2EventSessionSkillActivated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.skill.activated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; id: SkillID; name: SkillName; text: string }
+}
+
+export type V2EventSessionStepStreamed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.streamed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID }
+}
+
+export type V2EventSessionStepEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    needsContinuation?: boolean
+    finish: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+    rawFinish?: string
+    providerState?: SessionMessageProviderState1
+    cost: MoneyUSD
+    tokens: TokenUsageInfo
+    unknownPriceAttempts?: number
+    missingUsageAttempts?: number
+    snapshot?: SnapshotID
+    files?: Array<RelativePath>
+  }
+}
+
+export type V2EventSessionStepCompleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.completed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; resultAnchorInputID?: SessionMessageID }
+}
+
+export type V2EventSessionStepFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    error: SessionStructuredError
+    finish?: "content-filter"
+    rawFinish?: string
+    providerState?: SessionMessageProviderState1
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+    unknownPriceAttempts?: number
+    missingUsageAttempts?: number
+    snapshot?: SnapshotID
+    files?: Array<RelativePath>
+  }
+}
+
+export type V2EventSessionTextStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.text.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number }
+}
+
+export type V2EventSessionTextDelta = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.text.delta"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; delta: string }
+}
+
+export type V2EventSessionTextEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.text.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    text: string
+    state?: SessionMessageProviderState1
+  }
+}
+
+export type V2EventSessionReasoningStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.reasoning.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    state?: SessionMessageProviderState1
+  }
+}
+
+export type V2EventSessionReasoningDelta = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.reasoning.delta"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; delta: string }
+}
+
+export type V2EventSessionReasoningEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.reasoning.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    text: string
+    state?: SessionMessageProviderState1
+  }
+}
+
+export type V2EventSessionToolInputStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.input.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; name: string }
+}
+
+export type V2EventSessionToolInputDelta = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.input.delta"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; delta: string }
+}
+
+export type V2EventSessionToolInputEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.input.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; text: string }
+}
+
+export type V2EventSessionToolCalled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.called"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    id: string
+    input: { [x: string]: any }
+    executed: boolean
+    state?: SessionMessageProviderState1
+  }
+}
+
+export type V2EventSessionToolProgress = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.progress"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; metadata: { [x: string]: JsonValue } }
+}
+
+export type V2EventSessionRetryScheduled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.retry.scheduled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    attempt: number
+    at: number
+    error: SessionStructuredError
+  }
+}
+
+export type V2EventSessionCompactionStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; reason: "auto" | "manual"; recent: string; inputID?: SessionMessageID }
+}
+
+export type V2EventSessionCompactionDelta = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.delta"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; text: string }
+}
+
+export type V2EventSessionCompactionFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    error: SessionStructuredError
+    inputID?: SessionMessageID
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
+}
+
+export type V2EventSessionRevertCleared = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.revert.cleared"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID }
+}
+
+export type V2EventSessionRevertCommitted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.revert.committed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; to: SessionMessageID; boundarySeq?: number }
+}
+
+export type V2EventSessionNextVerifyStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.next.verify.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; tool: string; packageDirectory: string }
+}
+
+export type V2EventSessionNextVerifyPassed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.next.verify.passed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; tool: string; packageDirectory: string; durationMs: number }
+}
+
+export type V2EventSessionNextVerifyFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.next.verify.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; tool: string; packageDirectory: string; durationMs: number; error: string }
+}
+
+export type V2EventScheduleUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "schedule.updated"
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    schedules: Array<{
+      id: ScheduleID
+      sessionID: string
+      kind: ScheduleKind
+      content: string
+      dueAt: number
+      timezone: string
+      status: ScheduleStatus
+      attempts: number
+      nextAttemptAt?: number
+      leaseOwner?: string
+      leaseExpiresAt?: number
+      deliveryKey: string
+      createdAt: number
+      updatedAt: number
+    }>
+  }
+}
+
+export type V2EventScheduleDelivered = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "schedule.delivered"
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    delivery: {
+      deliveryKey: string
+      scheduleID: ScheduleID
+      sessionID: string
+      kind: ScheduleKind
+      content: string
+      deliveredAt: number
+      caughtUp: boolean
+      isRead?: boolean
+      createdAt: number
+    }
+  }
+}
+
+export type V2EventScheduleOccurrenceChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "schedule.occurrence.changed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    occurrenceID: ScheduleOccurrenceID
+    change: {
+      status?: ScheduleOccurrenceStatus
+      cancelRequested?: boolean
+      targetSessionID?: SessionID
+      taskID?: string
+      taskRevision?: number
+      admission?: {
+        targetSessionID: SessionID
+        inputID: SessionMessageID
+        operationID: SessionTaskOperationID
+        admittedAt: number
+        taskID?: string
+        taskRevision?: number
+      }
+      actorAgent?: AgentID
+      receipt?: {
+        delegationID: DelegationID
+        turnID: DelegationTurnID
+        participantID: DelegationParticipantID
+        deliveryOrigin: string
+        senderParticipantID: DelegationParticipantID
+        attempt: number
+        childSessionID: SessionID
+        inputID: SessionMessageID
+      }
+      goalID?: string
+      roundID?: string
+      goalInputID?: SessionMessageID
+      result?: {
+        sessionID: SessionID
+        inputID: SessionMessageID
+        messageIDs?: Array<SessionMessageID>
+        sharedInputs?: Array<SessionMessageID>
+        resultEventID?: EventID
+        text?: string
+        digest?: SessionTaskOperationDigest
+      }
+      output?: string
+      sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
+      error?: { code: string; message: string } | null
+      completedAt?: number
+    }
+  }
+}
+
+export type V2EventFilesystemChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "filesystem.changed"
+  location?: LocationPublicRef
+  data: { file: string; event: "add" | "change" | "unlink" }
+}
+
+export type V2EventReferenceUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "reference.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventPermissionReplied = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "permission.replied"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; requestID: PermissionID; reply: PermissionReply }
+}
+
+export type V2EventPluginUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "plugin.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventProjectUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "project.updated"
+  location?: LocationPublicRef
+  data: {
+    id: ProjectID
+    canonical: AbsolutePath
+    vcs?: ProjectVcs
+    name?: string
+    icon?: ProjectIcon
+    commands?: ProjectCommands
+    time: ProjectTime
+    sandboxes: Array<string>
+  }
+}
+
+export type V2EventWorktreeUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "worktree.updated"
+  location?: LocationPublicRef
+  data: { projectID: ProjectID }
+}
+
+export type V2EventWorktreeResolved = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "worktree.resolved"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { projectID: ProjectID; directory: AbsolutePath; previous: ProjectID; adopted?: Array<ProjectID> }
+}
+
+export type V2EventCommandUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "command.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventConfigUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "config.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventSkillUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "skill.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventPtyExited = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pty.exited"
+  location?: LocationPublicRef
+  data: { id: PtyID; exitCode: number }
+}
+
+export type V2EventPtyDeleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "pty.deleted"
+  location?: LocationPublicRef
+  data: { id: PtyID }
+}
+
+export type V2EventPersistentPtyRemoved = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "persistent-pty.removed"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; ptyID: PtyID }
+}
+
+export type V2EventShellExited = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "shell.exited"
+  location?: LocationPublicRef
+  data: { id: ShellID; exit?: number; status: "running" | "exited" | "timeout" | "killed" }
+}
+
+export type V2EventShellDeleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "shell.deleted"
+  location?: LocationPublicRef
+  data: { id: ShellID }
+}
+
+export type V2EventFormCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "form.cancelled"
+  location?: LocationPublicRef
+  data: { id: FormID; sessionID: string }
+}
+
+export type V2EventWorkflowRunUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "workflow.run.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    runID: WorkflowAssetRunID
+    sessionID: string
+    status:
+      | "pending"
+      | "running"
+      | "cancelling"
+      | "completed"
+      | "partial_success"
+      | "failed"
+      | "cancelled"
+      | "recovery_required"
+    revision: number
+    currentStepId?: string
+    errorCategory?:
+      | "invalid_branch_output"
+      | "step_timeout"
+      | "step_failed"
+      | "step_cancelled"
+      | "max_attempts_exceeded"
+      | "custom_mode_disabled"
+      | "agent_not_allowed"
+      | "executor_unavailable"
+      | "root_handoff_failed"
+      | "execution_unknown"
+      | "unknown_error"
+    timeUpdated: number
+  }
+}
+
+export type V2EventDelegationCreated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.created"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    parentSessionID: SessionID
+    metaAgentID?: string
+    title: string
+    status: DelegationStatus
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationParticipantBound = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.participant_bound"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    participantID: DelegationParticipantID
+    childSessionID?: SessionID
+    externalThreadID?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationParticipantInterrupted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.participant_interrupted"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; participantID: DelegationParticipantID; reason?: string; timestamp: number }
+}
+
+export type V2EventDelegationParticipantClosed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.participant_closed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; participantID: DelegationParticipantID; reason?: string; timestamp: number }
+}
+
+export type V2EventDelegationTurnAdmitted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.turn_admitted"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    seq: number
+    kind: TurnKind
+    promptSummary?: string
+    evidenceDigest?: string
+    revisionDigest?: RevisionDigest
+    participantIDs: Array<DelegationParticipantID>
+    delivery: DeliveryIntent
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationTurnAppended = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.turn_appended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    seq: number
+    kind: TurnKind
+    promptSummary?: string
+    evidenceDigest?: string
+    revisionDigest?: RevisionDigest
+    participantIDs: Array<DelegationParticipantID>
+    delivery: DeliveryIntent
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryAdmitted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_admitted"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    status: "admitted" | "queued"
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryCompleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_completed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    externalTurnID?: string
+    summary?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    errorCode?: string
+    summary?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_cancelled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    summary?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationDeliveryRecoveryRequired = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.delivery_recovery_required"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    deliveryOrigin: string
+    senderParticipantID: DelegationParticipantID
+    attempt: number
+    errorCode?: string
+    summary?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationRevisionRecorded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.revision_recorded"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    delegationID: DelegationID
+    turnID: DelegationTurnID
+    participantID: DelegationParticipantID
+    commitSha: string
+    revisionDigest: RevisionDigest
+    changeKind: ChangeKind
+    diffSummary?: string
+    timestamp: number
+  }
+}
+
+export type V2EventDelegationRejectionRetracted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.rejection_retracted"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; participantID?: DelegationParticipantID; reason: string; timestamp: number }
+}
+
+export type V2EventDelegationClosing = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.closing"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; reason?: string; timestamp: number }
+}
+
+export type V2EventDelegationCompleted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.completed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; summary?: string; timestamp: number }
+}
+
+export type V2EventDelegationCancelled = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.cancelled"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; reason?: string; timestamp: number }
+}
+
+export type V2EventDelegationArchived = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.archived"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; timestamp: number }
+}
+
+export type V2EventDelegationUnarchived = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.unarchived"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; timestamp: number }
+}
+
+export type V2EventDelegationForked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "delegation.forked"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { delegationID: DelegationID; forkedDelegationID: DelegationID; reason?: string; timestamp: number }
+}
+
+export type V2EventTaskUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "task.updated"
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    tasks: Array<{
+      id: string
+      content: string
+      status: TaskStatus
+      priority: TaskPriority
+      sessionID: string
+      parentID?: string
+      outputDigest?: string
+      agentID?: string
+      scheduledAt?: number
+      recurrence?: TaskRecurrence
+      nextRun?: number
+      spawnedFrom?: string
+      dependsOn?: Array<string>
+      operationRef?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
+      revision: number
+      createdAt: number
+      updatedAt: number
+    }>
+  }
+}
+
+export type V2EventTodoUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "todo.updated"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; todos: Array<{ content: string; status: string; priority: string }> }
+}
+
+export type V2EventTaskProgress = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "task.progress"
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    taskID: string
+    phase: SessionTaskTaskExecutionPhase
+    progress?: number
+    current?: number
+    total?: number
+    updatedAt: number
+  }
+}
+
+export type V2EventWebsearchUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "websearch.updated"
+  location?: LocationPublicRef
+  data: {}
+}
+
+export type V2EventSessionStatusUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.status"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; status: SessionStatus }
+}
+
+export type V2EventSessionIdle = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.idle"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID }
+}
+
+export type V2EventTuiPromptAppend = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "tui.prompt.append"
+  location?: LocationPublicRef
+  data: { text: string }
+}
+
+export type V2EventTuiCommandExecute = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "tui.command.execute"
+  location?: LocationPublicRef
+  data: {
+    command:
+      | "session.list"
+      | "session.new"
+      | "session.share"
+      | "session.interrupt"
+      | "session.background"
+      | "session.compact"
+      | "session.page.up"
+      | "session.page.down"
+      | "session.line.up"
+      | "session.line.down"
+      | "session.half.page.up"
+      | "session.half.page.down"
+      | "session.first"
+      | "session.last"
+      | "prompt.clear"
+      | "prompt.submit"
+      | "agent.cycle"
+      | (string & {})
+  }
+}
+
+export type V2EventTuiToastShow = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "tui.toast.show"
+  location?: LocationPublicRef
+  data: {
+    title?: string
+    message: string
+    variant: "info" | "success" | "warning" | "error"
+    duration?: number | undefined
+  }
+}
+
+export type V2EventTuiSessionSelect = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "tui.session.select"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID }
+}
+
+export type V2EventInstallationUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "installation.updated"
+  location?: LocationPublicRef
+  data: { version: string }
+}
+
+export type V2EventInstallationUpdateAvailable = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "installation.update-available"
+  location?: LocationPublicRef
+  data: { version: string }
+}
+
+export type V2EventVcsBranchUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "vcs.branch.updated"
+  location?: LocationPublicRef
+  data: { branch?: string }
+}
+
+export type V2EventMcpStatusChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "mcp.status.changed"
+  location?: LocationPublicRef
+  data: { server: string }
+}
+
+export type V2EventMcpResourcesChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "mcp.resources.changed"
+  location?: LocationPublicRef
+  data: { server: string }
+}
+
 export type V2EventRpc = {
   id: EventID
   created: number
@@ -3067,6 +4370,23 @@ export type SessionIdentityAssistantScope = SessionIdentityAssistantScopePersona
 export type SessionStatsModelUsage = { model: ModelRef; steps: number; tokens: TokenUsageInfo; cost: MoneyUSD }
 
 export type ModelSelection2 = ModelRef | { type: "group"; groupID: ModelGroupID }
+
+export type V2EventSessionStepStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.step.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    agent: AgentID
+    model: ModelRef
+    snapshot?: SnapshotID
+    started: number
+  }
+}
 
 export type CompositionSnapshotProviderSDKSource = {
   model: ModelRef
@@ -3380,10 +4700,29 @@ export type ModelSourceIdentity = {
   configurationDigest: string
 }
 
+export type V2EventProviderDiscoveryUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "provider.discovery.updated"
+  location?: LocationPublicRef
+  data: { providerID: ProviderID; connection?: ModelSourceConnectionRef }
+}
+
 export type SessionControllerSource =
   | SessionControllerSourceTask
   | SessionControllerSourceSubagent
   | SessionControllerSourceWorkflow
+
+export type V2EventSessionRevertStaged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.revert.staged"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; revert: SessionRevert }
+}
 
 export type CustomCompositionReferencesResponse = {
   profiles: Array<CustomProfileSummary>
@@ -3430,6 +4769,39 @@ export type SessionGoalRound = {
   createdAt: number
   settledAt?: number
   outcome?: "completed" | "failed" | "interrupted" | "unverified"
+}
+
+export type V2EventSessionShellStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.shell.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; shell: ShellInfo }
+}
+
+export type V2EventSessionShellEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.shell.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    shell: ShellInfo
+    output: { output: string; cursor: number; size: number; truncated: boolean }
+  }
+}
+
+export type V2EventShellCreated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "shell.created"
+  location?: LocationPublicRef
+  data: { info: ShellInfo }
 }
 
 export type SessionGoalCommandEvidence1 = {
@@ -3973,938 +5345,14 @@ export type SessionUsageRecorded = {
   data: { sessionID: SessionID; source: "title" | "compaction"; cost: MoneyUSD; tokens: TokenUsageInfo }
 }
 
-export type LocationShutdown = {
+export type V2EventSessionMoved = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "location.shutdown"
-  location?: LocationRef
-  data: {}
-}
-
-export type ModelsDevRefreshed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "models-dev.refreshed"
-  location?: LocationRef
-  data: {}
-}
-
-export type CredentialUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "credential.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type CredentialSwitched = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "credential.switched"
-  location?: LocationRef
-  data: { integrationID: IntegrationID; credentialID: CredentialID | null }
-}
-
-export type IntegrationUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "integration.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type ProviderUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "provider.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type ProviderDiscoveryUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "provider.discovery.updated"
-  location?: LocationRef
-  data: { providerID: ProviderID; connection?: ModelSourceConnectionRef }
-}
-
-export type ModelUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "model.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type AgentUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "agent.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type SessionUsageUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.usage.updated"
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    cost: MoneyUSD
-    tokens: TokenUsageInfo
-    unknownPriceAttempts?: number
-    missingUsageAttempts?: number
-  }
-}
-
-export type SessionTextDelta = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.text.delta"
-  location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; delta: string }
-}
-
-export type SessionReasoningDelta = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.reasoning.delta"
-  location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; ordinal: number; delta: string }
-}
-
-export type SessionToolInputDelta = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.tool.input.delta"
-  location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; delta: string }
-}
-
-export type SessionToolProgress = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.tool.progress"
-  location?: LocationRef
-  data: { sessionID: SessionID; assistantMessageID: SessionMessageID; id: string; metadata: { [x: string]: JsonValue } }
-}
-
-export type SessionCompactionDelta = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.compaction.delta"
-  location?: LocationRef
-  data: { sessionID: SessionID; text: string }
-}
-
-export type ScheduleUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "schedule.updated"
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    schedules: Array<{
-      id: ScheduleID
-      sessionID: string
-      kind: ScheduleKind
-      content: string
-      dueAt: number
-      timezone: string
-      status: ScheduleStatus
-      attempts: number
-      nextAttemptAt?: number
-      leaseOwner?: string
-      leaseExpiresAt?: number
-      deliveryKey: string
-      createdAt: number
-      updatedAt: number
-    }>
-  }
-}
-
-export type ScheduleDelivered = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "schedule.delivered"
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    delivery: {
-      deliveryKey: string
-      scheduleID: ScheduleID
-      sessionID: string
-      kind: ScheduleKind
-      content: string
-      deliveredAt: number
-      caughtUp: boolean
-      isRead?: boolean
-      createdAt: number
-    }
-  }
-}
-
-export type ScheduleOccurrenceChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "schedule.occurrence.changed"
+  type: "session.moved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    occurrenceID: ScheduleOccurrenceID
-    change: {
-      status?: ScheduleOccurrenceStatus
-      cancelRequested?: boolean
-      targetSessionID?: SessionID
-      taskID?: string
-      taskRevision?: number
-      admission?: {
-        targetSessionID: SessionID
-        inputID: SessionMessageID
-        operationID: SessionTaskOperationID
-        admittedAt: number
-        taskID?: string
-        taskRevision?: number
-      }
-      actorAgent?: AgentID
-      receipt?: {
-        delegationID: DelegationID
-        turnID: DelegationTurnID
-        participantID: DelegationParticipantID
-        deliveryOrigin: string
-        senderParticipantID: DelegationParticipantID
-        attempt: number
-        childSessionID: SessionID
-        inputID: SessionMessageID
-      }
-      goalID?: string
-      roundID?: string
-      goalInputID?: SessionMessageID
-      result?: {
-        sessionID: SessionID
-        inputID: SessionMessageID
-        messageIDs?: Array<SessionMessageID>
-        sharedInputs?: Array<SessionMessageID>
-        resultEventID?: EventID
-        text?: string
-        digest?: SessionTaskOperationDigest
-      }
-      output?: string
-      sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
-      error?: { code: string; message: string } | null
-      completedAt?: number
-    }
-  }
-}
-
-export type FilesystemChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "filesystem.changed"
-  location?: LocationRef
-  data: { file: string; event: "add" | "change" | "unlink" }
-}
-
-export type ReferenceUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "reference.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type PermissionReplied = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "permission.replied"
-  location?: LocationRef
-  data: { sessionID: SessionID; requestID: PermissionID; reply: PermissionReply }
-}
-
-export type PluginUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "plugin.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type ProjectUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "project.updated"
-  location?: LocationRef
-  data: {
-    id: ProjectID
-    canonical: AbsolutePath
-    vcs?: ProjectVcs
-    name?: string
-    icon?: ProjectIcon
-    commands?: ProjectCommands
-    time: ProjectTime
-    sandboxes: Array<string>
-  }
-}
-
-export type WorktreeUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "worktree.updated"
-  location?: LocationRef
-  data: { projectID: ProjectID }
-}
-
-export type WorktreeResolved = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "worktree.resolved"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { projectID: ProjectID; directory: AbsolutePath; previous: ProjectID; adopted?: Array<ProjectID> }
-}
-
-export type CommandUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "command.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type ConfigUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "config.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type SkillUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "skill.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type PtyExited = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "pty.exited"
-  location?: LocationRef
-  data: { id: PtyID; exitCode: number }
-}
-
-export type PtyDeleted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "pty.deleted"
-  location?: LocationRef
-  data: { id: PtyID }
-}
-
-export type PersistentPtyRemoved = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "persistent-pty.removed"
-  location?: LocationRef
-  data: { sessionID: SessionID; ptyID: PtyID }
-}
-
-export type ShellCreated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "shell.created"
-  location?: LocationRef
-  data: { info: ShellInfo }
-}
-
-export type ShellExited = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "shell.exited"
-  location?: LocationRef
-  data: { id: ShellID; exit?: number; status: "running" | "exited" | "timeout" | "killed" }
-}
-
-export type ShellDeleted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "shell.deleted"
-  location?: LocationRef
-  data: { id: ShellID }
-}
-
-export type FormCancelled = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "form.cancelled"
-  location?: LocationRef
-  data: { id: FormID; sessionID: string }
-}
-
-export type WorkflowRunUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "workflow.run.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    runID: WorkflowAssetRunID
-    sessionID: string
-    status:
-      | "pending"
-      | "running"
-      | "cancelling"
-      | "completed"
-      | "partial_success"
-      | "failed"
-      | "cancelled"
-      | "recovery_required"
-    revision: number
-    currentStepId?: string
-    errorCategory?:
-      | "invalid_branch_output"
-      | "step_timeout"
-      | "step_failed"
-      | "step_cancelled"
-      | "max_attempts_exceeded"
-      | "custom_mode_disabled"
-      | "agent_not_allowed"
-      | "executor_unavailable"
-      | "root_handoff_failed"
-      | "execution_unknown"
-      | "unknown_error"
-    timeUpdated: number
-  }
-}
-
-export type DelegationCreated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.created"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    parentSessionID: SessionID
-    metaAgentID?: string
-    title: string
-    status: DelegationStatus
-    timestamp: number
-  }
-}
-
-export type DelegationParticipantBound = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.participant_bound"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    participantID: DelegationParticipantID
-    childSessionID?: SessionID
-    externalThreadID?: string
-    timestamp: number
-  }
-}
-
-export type DelegationParticipantInterrupted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.participant_interrupted"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; participantID: DelegationParticipantID; reason?: string; timestamp: number }
-}
-
-export type DelegationParticipantClosed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.participant_closed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; participantID: DelegationParticipantID; reason?: string; timestamp: number }
-}
-
-export type DelegationTurnAdmitted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.turn_admitted"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    seq: number
-    kind: TurnKind
-    promptSummary?: string
-    evidenceDigest?: string
-    revisionDigest?: RevisionDigest
-    participantIDs: Array<DelegationParticipantID>
-    delivery: DeliveryIntent
-    timestamp: number
-  }
-}
-
-export type DelegationTurnAppended = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.turn_appended"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    seq: number
-    kind: TurnKind
-    promptSummary?: string
-    evidenceDigest?: string
-    revisionDigest?: RevisionDigest
-    participantIDs: Array<DelegationParticipantID>
-    delivery: DeliveryIntent
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryAdmitted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_admitted"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    status: "admitted" | "queued"
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryStarted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_started"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryCompleted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_completed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    externalTurnID?: string
-    summary?: string
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryFailed = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_failed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    errorCode?: string
-    summary?: string
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryCancelled = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_cancelled"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    summary?: string
-    timestamp: number
-  }
-}
-
-export type DelegationDeliveryRecoveryRequired = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.delivery_recovery_required"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    deliveryOrigin: string
-    senderParticipantID: DelegationParticipantID
-    attempt: number
-    errorCode?: string
-    summary?: string
-    timestamp: number
-  }
-}
-
-export type DelegationRevisionRecorded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.revision_recorded"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    delegationID: DelegationID
-    turnID: DelegationTurnID
-    participantID: DelegationParticipantID
-    commitSha: string
-    revisionDigest: RevisionDigest
-    changeKind: ChangeKind
-    diffSummary?: string
-    timestamp: number
-  }
-}
-
-export type DelegationRejectionRetracted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.rejection_retracted"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; participantID?: DelegationParticipantID; reason: string; timestamp: number }
-}
-
-export type DelegationClosing = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.closing"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; reason?: string; timestamp: number }
-}
-
-export type DelegationCompleted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.completed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; summary?: string; timestamp: number }
-}
-
-export type DelegationCancelled = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.cancelled"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; reason?: string; timestamp: number }
-}
-
-export type DelegationArchived = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.archived"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; timestamp: number }
-}
-
-export type DelegationUnarchived = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.unarchived"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; timestamp: number }
-}
-
-export type DelegationForked = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "delegation.forked"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { delegationID: DelegationID; forkedDelegationID: DelegationID; reason?: string; timestamp: number }
-}
-
-export type TaskUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "task.updated"
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    tasks: Array<{
-      id: string
-      content: string
-      status: TaskStatus
-      priority: TaskPriority
-      sessionID: string
-      parentID?: string
-      outputDigest?: string
-      agentID?: string
-      scheduledAt?: number
-      recurrence?: TaskRecurrence
-      nextRun?: number
-      spawnedFrom?: string
-      dependsOn?: Array<string>
-      operationRef?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
-      revision: number
-      createdAt: number
-      updatedAt: number
-    }>
-  }
-}
-
-export type TodoUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "todo.updated"
-  location?: LocationRef
-  data: { sessionID: SessionID; todos: Array<{ content: string; status: string; priority: string }> }
-}
-
-export type TaskProgress = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "task.progress"
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    taskID: string
-    phase: SessionTaskTaskExecutionPhase
-    progress?: number
-    current?: number
-    total?: number
-    updatedAt: number
-  }
-}
-
-export type WebsearchUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "websearch.updated"
-  location?: LocationRef
-  data: {}
-}
-
-export type SessionStatusUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.status"
-  location?: LocationRef
-  data: { sessionID: SessionID; status: SessionStatus }
-}
-
-export type SessionIdle = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.idle"
-  location?: LocationRef
-  data: { sessionID: SessionID }
-}
-
-export type TuiPromptAppend = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "tui.prompt.append"
-  location?: LocationRef
-  data: { text: string }
-}
-
-export type TuiCommandExecute = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "tui.command.execute"
-  location?: LocationRef
-  data: {
-    command:
-      | "session.list"
-      | "session.new"
-      | "session.share"
-      | "session.interrupt"
-      | "session.background"
-      | "session.compact"
-      | "session.page.up"
-      | "session.page.down"
-      | "session.line.up"
-      | "session.line.down"
-      | "session.half.page.up"
-      | "session.half.page.down"
-      | "session.first"
-      | "session.last"
-      | "prompt.clear"
-      | "prompt.submit"
-      | "agent.cycle"
-      | (string & {})
-  }
-}
-
-export type TuiToastShow = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "tui.toast.show"
-  location?: LocationRef
-  data: {
-    title?: string
-    message: string
-    variant: "info" | "success" | "warning" | "error"
-    duration?: number | undefined
-  }
-}
-
-export type TuiSessionSelect = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "tui.session.select"
-  location?: LocationRef
-  data: { sessionID: SessionID }
-}
-
-export type InstallationUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "installation.updated"
-  location?: LocationRef
-  data: { version: string }
-}
-
-export type InstallationUpdateAvailable = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "installation.update-available"
-  location?: LocationRef
-  data: { version: string }
-}
-
-export type VcsBranchUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "vcs.branch.updated"
-  location?: LocationRef
-  data: { branch?: string }
-}
-
-export type McpStatusChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "mcp.status.changed"
-  location?: LocationRef
-  data: { server: string }
-}
-
-export type McpResourcesChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "mcp.resources.changed"
-  location?: LocationRef
-  data: { server: string }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; location: LocationRef; projectID: ProjectID; subpath?: RelativePath }
 }
 
 export type WorkContractPreset1 = {
@@ -4969,6 +5417,21 @@ export type SessionInboxDelivered = {
   type: "session.inbox.delivered"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    membership?: SessionEventInputMembership
+    correctionSourceVersion?: 1
+  }
+}
+
+export type V2EventSessionInboxDelivered = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.delivered"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     inboxID: SessionMessageID
@@ -5146,6 +5609,43 @@ export type SessionMessageToolStateError1 = {
   metadata?: { [x: string]: JsonValue }
 }
 
+export type V2EventSessionToolSuccess = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.success"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    id: string
+    content: [ToolContent1, ...Array<ToolContent1>]
+    metadata?: { [x: string]: JsonValue }
+    executed: boolean
+    resultState?: SessionMessageProviderState1
+  }
+}
+
+export type V2EventSessionToolFailed = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.tool.failed"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    id: string
+    error: SessionStructuredError
+    content?: [ToolContent1, ...Array<ToolContent1>]
+    metadata?: { [x: string]: JsonValue }
+    executed: boolean
+    resultState?: SessionMessageProviderState1
+  }
+}
+
 export type FormField =
   | FormStringField
   | FormNumberField
@@ -5168,12 +5668,12 @@ export type CredentialKey = {
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
-export type PermissionAsked = {
+export type V2EventPermissionAsked = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "permission.asked"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     id: PermissionID
     sessionID: SessionID
@@ -5186,30 +5686,30 @@ export type PermissionAsked = {
   }
 }
 
-export type PtyCreated = {
+export type V2EventPtyCreated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "pty.created"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { info: Pty }
 }
 
-export type PtyUpdated = {
+export type V2EventPtyUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "pty.updated"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { info: Pty }
 }
 
-export type PersistentPtyAdded = {
+export type V2EventPersistentPtyAdded = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "persistent-pty.added"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { sessionID: SessionID; terminal: PersistentPtyInfo }
 }
 
@@ -5228,22 +5728,22 @@ export type FormField1 =
   | FormMultiselectField1
   | FormExternalField
 
-export type FormReplied = {
+export type V2EventFormReplied = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "form.replied"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { id: FormID; sessionID: string; answer: FormAnswer2 }
 }
 
-export type DelegationReviewApproved = {
+export type V2EventDelegationReviewApproved = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "delegation.review_approved"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     delegationID: DelegationID
     turnID: DelegationTurnID
@@ -5255,13 +5755,13 @@ export type DelegationReviewApproved = {
   }
 }
 
-export type DelegationReviewChangesRequested = {
+export type V2EventDelegationReviewChangesRequested = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "delegation.review_changes_requested"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     delegationID: DelegationID
     turnID: DelegationTurnID
@@ -5273,13 +5773,13 @@ export type DelegationReviewChangesRequested = {
   }
 }
 
-export type DelegationReviewRejected = {
+export type V2EventDelegationReviewRejected = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "delegation.review_rejected"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     delegationID: DelegationID
     turnID: DelegationTurnID
@@ -5464,6 +5964,22 @@ export type SessionAgentSelected = {
   }
 }
 
+export type V2EventSessionAgentSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.agent.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    agent: AgentID
+    previous?: AgentID
+    model?: ModelSelection2
+    controller?: SessionControllerRoot
+  }
+}
+
 export type SessionExecutorPreference = { agent: AgentID; model?: ModelSelection }
 
 export type CompositionProfileInput = {
@@ -5508,6 +6024,16 @@ export type SessionPermissions = {
   type: "session.permissions"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: { sessionID: SessionID; permissions: PermissionRuleset }
+}
+
+export type V2EventSessionPermissions = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.permissions"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: { sessionID: SessionID; permissions: PermissionRuleset }
 }
 
@@ -5698,6 +6224,27 @@ export type ModelGroupDefinition = {
   affinity: "turn" | "session" | "off"
 }
 
+export type V2EventSessionModelSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.model.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    model: ModelSelection2
+    previous?: ModelSelection2
+    groupBehavior?: {
+      groupID: ModelGroupID
+      members: Array<ModelGroupMember>
+      strategy: ModelGroupStrategy
+      affinity: "turn" | "session" | "off"
+      behaviorDigest: string
+    }
+  }
+}
+
 export type SessionAttemptRecordedObservation = {
   observedAt: number
   deployment?: SessionProviderContextProvenance
@@ -5724,6 +6271,37 @@ export type SessionAttemptObserved = {
   type: "session.attempt.observed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    observation: {
+      observedAt: number
+      deployment?: SessionProviderContextProvenance
+      transport?: "http" | "websocket"
+      delivery?: SessionAttemptDelivery
+      outputStarted?: true
+      firstOutputAt?: number
+      firstTokenAt?: number
+      gatewayReport?: {
+        source: "response-headers" | "response-stream" | "route-trace"
+        provider?: string
+        model?: string
+        session?: string
+        attempt?: string
+        routeID?: string
+      }
+    }
+  }
+}
+
+export type V2EventSessionAttemptObserved = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.attempt.observed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     assistantMessageID: SessionMessageID
@@ -5784,6 +6362,48 @@ export type TaskOperationChanged = {
   type: "task.operation.changed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    operationID: SessionTaskOperationID
+    change: {
+      phase?: SessionTaskOperationPhase
+      taskID?: string
+      taskRevision?: number
+      targetSessionID?: SessionID
+      prepared?: {
+        payload: SessionInboxUserPayload1
+        delivery: SessionInboxDelivery
+        digest: SessionTaskOperationDigest
+        reference?: SessionConsultationReference
+      }
+      result?: {
+        sessionID: SessionID
+        inputID: SessionMessageID
+        messageIDs?: Array<SessionMessageID>
+        sharedInputs?: Array<SessionMessageID>
+        resultEventID?: EventID
+        text?: string
+        digest?: SessionTaskOperationDigest
+      }
+      consumers?: Array<{
+        consumerSessionID: SessionID
+        assistantMessageID: SessionMessageID
+        eventID: EventID
+        resultDigest: SessionTaskOperationDigest
+      }>
+      error?: { code: string; message: string } | null
+      cancelIntent?: boolean
+    }
+  }
+}
+
+export type V2EventTaskOperationChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "task.operation.changed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     operationID: SessionTaskOperationID
@@ -5998,6 +6618,57 @@ export type SessionAttemptStarted = {
   }
 }
 
+export type V2EventSessionAttemptStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.attempt.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    attemptID: string
+    agent: AgentID
+    selection: ModelSelection2
+    behaviorDigest?: string
+    groupMemberIndex?: number
+    model: ModelRef
+    apiModelID: string
+    connection?: ModelSourceConnectionRef
+    preparedDeployment?: SessionProviderContextProvenance
+    quote: ModelSourceQuote
+    quoteOrigin?: ModelSourceOrigin
+    quota?: ModelSourceQuota
+    goalRefs: Array<SessionGoalAttemptRef>
+    transition: "initial" | "retry" | "fallback" | "continuation"
+    reason?: {
+      reason:
+        | "InvalidRequest"
+        | "UnsupportedOperation"
+        | "NoRoute"
+        | "Authentication"
+        | "RateLimit"
+        | "QuotaExceeded"
+        | "ContentPolicy"
+        | "ProviderInternal"
+        | "Transport"
+        | "InvalidProviderOutput"
+        | "UnknownProvider"
+        | "Timeout"
+      classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
+      status?: number
+      transport?: "http" | "websocket"
+      operation?: "request" | "read" | "write"
+      phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
+      delivery?: SessionAttemptDelivery
+      recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
+    }
+    started: number
+  }
+}
+
 export type SessionAttemptGatewayAttempt = {
   ordinal: number
   correlationID?: string
@@ -6082,6 +6753,67 @@ export type ModelSourceMetadata = {
   limit?: { context?: number; input?: number; output?: number }
   quote?: ModelSourceQuote
   quota?: ModelSourceQuota
+}
+
+export type V2EventSessionAttemptEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.attempt.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    terminal: {
+      status: "completed" | "failed" | "cancelled" | "interrupted"
+      ended: number
+      providerEndedAt?: number
+      outputStarted: boolean
+      finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+      rawFinish?: string
+      usage?: TokenUsageInfo
+      cost?: MoneyUSD
+      gatewayAttempts?: Array<{
+        ordinal: number
+        correlationID?: string
+        provider?: string
+        model?: string
+        account?: string
+        endpoint?: string
+        status?: number
+        durationMs?: number
+        usage?: TokenUsageInfo
+        quote?: ModelSourceQuote
+        cost?: MoneyUSD
+        error?: string
+      }>
+      failure?: {
+        reason:
+          | "InvalidRequest"
+          | "UnsupportedOperation"
+          | "NoRoute"
+          | "Authentication"
+          | "RateLimit"
+          | "QuotaExceeded"
+          | "ContentPolicy"
+          | "ProviderInternal"
+          | "Transport"
+          | "InvalidProviderOutput"
+          | "UnknownProvider"
+          | "Timeout"
+        classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
+        status?: number
+        transport?: "http" | "websocket"
+        operation?: "request" | "read" | "write"
+        phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
+        delivery?: SessionAttemptDelivery
+        recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
+      }
+      delivery?: SessionAttemptDelivery
+    }
+  }
 }
 
 export type SessionCommunicationActor =
@@ -7004,6 +7736,16 @@ export type SessionExecutorSelected = {
   data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
 }
 
+export type V2EventSessionExecutorSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.executor.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
+}
+
 export type SessionIdentityWorkContract =
   | SessionIdentityWorkContractWorkflow
   | SessionIdentityWorkContractPreset
@@ -7101,13 +7843,13 @@ export type ModelGroupCurrent = {
   unavailable?: ModelGroupUnavailable
 }
 
-export type DelegationParticipantAdded = {
+export type V2EventDelegationParticipantAdded = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "delegation.participant_added"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     delegationID: DelegationID
     participantID: DelegationParticipantID
@@ -7147,6 +7889,26 @@ export type SessionCompactionEnded = {
   type: "session.compaction.ended"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    model?: ModelRef
+    providerState?: SessionMessageProviderState1
+    providerContext?: SessionProviderContext
+    text: string
+    recent: string
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
+}
+
+export type V2EventSessionCompactionEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     reason: "auto" | "manual"
@@ -7256,6 +8018,39 @@ export type SessionInboxEnqueued = {
   type: "session.inbox.enqueued"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    item: SessionInboxItem
+    operation?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
+    communication?: {
+      id: SessionCommunicationID
+      actor: SessionCommunicationActor
+      contentSource: {
+        sessionID: SessionID
+        scope: "text" | "reference" | "output" | "full" | "result"
+        result_source?: { messageID: SessionMessageID; id: string }
+        basis?: "summary" | "summary_partial" | "original"
+      }
+      targetSessionID: SessionID
+      replyTo?: SessionCommunicationID
+      body: { sessionID: SessionID; inputID: SessionMessageID; digest: SessionCommunicationDigest }
+      requestDigest: SessionCommunicationDigest
+      delivery: "queue" | "steer"
+      trigger: boolean
+      createdAt: number
+    }
+    consultation?: { sourceSessionID: SessionID; firstMessageID: SessionMessageID }
+  }
+}
+
+export type V2EventSessionInboxEnqueued = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.enqueued"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     inboxID: SessionMessageID
@@ -7417,12 +8212,47 @@ export type TaskOperationReserved = {
   }
 }
 
-export type ScheduleRuleUpdated = {
+export type V2EventTaskOperationReserved = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "task.operation.reserved"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    request: {
+      operationID: SessionTaskOperationID
+      inputID: SessionMessageID
+      replacesOperationID?: SessionTaskOperationID
+      taskID?: string
+      expectedRevision?: number
+      target: SessionTaskOperationTarget
+      description?: string
+      prompt: string
+      files?: Array<PromptInputFileAttachment>
+      reference?: { sourceSessionID: SessionID; boundary: SessionForkBoundary }
+      delivery: SessionInboxDelivery
+      resume: boolean
+      background?: boolean
+    }
+    source: SessionTaskOperationSource
+    selection: { agent: AgentID; eventID?: EventID; seq: EventSeq; compositionDigest?: CompositionDigest }
+    sourceLocation: LocationRef
+    sourceMode: ProductMode
+    targetSessionID: SessionID
+    taskRevision?: number
+    predecessorID?: SessionTaskOperationID
+    goalRounds?: Array<SessionGoalRoundRef>
+  }
+}
+
+export type V2EventScheduleRuleUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "schedule.rule.updated"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     rule: {
@@ -7449,12 +8279,12 @@ export type ScheduleRuleUpdated = {
   }
 }
 
-export type ScheduleOccurrenceUpdated = {
+export type V2EventScheduleOccurrenceUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "schedule.occurrence.updated"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     occurrence: {
@@ -7539,13 +8369,13 @@ export type ScheduleOccurrenceUpdated = {
   }
 }
 
-export type ScheduleRuleCreated = {
+export type V2EventScheduleRuleCreated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "schedule.rule.created"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     rule: {
@@ -7572,13 +8402,13 @@ export type ScheduleRuleCreated = {
   }
 }
 
-export type ScheduleOccurrenceClaimed = {
+export type V2EventScheduleOccurrenceClaimed = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "schedule.occurrence.claimed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     occurrence: {
@@ -7663,13 +8493,13 @@ export type ScheduleOccurrenceClaimed = {
   }
 }
 
-export type ScheduleRuleChanged = {
+export type V2EventScheduleRuleChanged = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "schedule.rule.changed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     scheduleID: ScheduleID
@@ -7829,12 +8659,12 @@ export type SessionConsultationRead = {
   admission: { state: "reserved"; id: SessionMessageID } | SessionConsultationAdmission
 }
 
-export type SessionGoalUpdated = {
+export type V2EventSessionGoalUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "session.goal.updated"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { sessionID: SessionID; goal: SessionGoalInfo1 }
 }
 
@@ -7914,12 +8744,12 @@ export type IntegrationMethod =
   | IntegrationExternalMethod
   | IntegrationEnvMethod
 
-export type FormCreated = {
+export type V2EventFormCreated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
   type: "form.created"
-  location?: LocationRef
+  location?: LocationPublicRef
   data: { form: FormInfo1 }
 }
 
@@ -8015,6 +8845,72 @@ export type SessionForked = {
   type: "session.forked"
   durable: { aggregateID: string; seq: EventSeq; version: 2 }
   location?: LocationRef
+  data: {
+    sessionID: SessionID
+    parentID: SessionID
+    boundary: SessionForkBoundary
+    child?: boolean
+    agent?: AgentID
+    instructions?: { [x: InstructionKey]: InstructionHash }
+    controller?: SessionController1
+    model?: ModelSelection2
+    groupBehavior?: {
+      groupID: ModelGroupID
+      members: Array<ModelGroupMember>
+      strategy: ModelGroupStrategy
+      affinity: "turn" | "session" | "off"
+      behaviorDigest: string
+    }
+    executorPreference?: SessionExecutorPreference1
+    instructionEntries?: InstructionEntrySnapshot
+    presetCategoryId?: WorkPresetCategory
+    workContract?: WorkContractSnapshot1
+  }
+}
+
+export type V2EventSessionCreated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.created"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    projectID: ProjectID
+    location: LocationRef
+    subpath?: RelativePath
+    parentID?: SessionID
+    mode?: ProductMode
+    presetCategoryId?: WorkPresetCategory
+    workContract?: WorkContractSnapshot1
+    slug: string
+    title?: string
+    agent?: AgentID
+    model?: ModelSelection2
+    groupBehavior?: {
+      groupID: ModelGroupID
+      members: Array<ModelGroupMember>
+      strategy: ModelGroupStrategy
+      affinity: "turn" | "session" | "off"
+      behaviorDigest: string
+    }
+    controller?: SessionController1
+    executorPreference?: SessionExecutorPreference1
+    metadata?: SessionMetadata
+    permissions?: PermissionRuleset
+    consultation?: { firstMessageID: SessionMessageID; reference: SessionConsultationReference }
+    version: string
+  }
+}
+
+export type V2EventSessionForked = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.forked"
+  durable: { aggregateID: string; seq: EventSeq; version: 2 }
+  location?: LocationPublicRef
   data: {
     sessionID: SessionID
     parentID: SessionID
@@ -8311,146 +9207,146 @@ export type SessionEventDurable =
   | SessionMessageContentUpdated
 
 export type V2Event =
-  | LocationShutdown
-  | ModelsDevRefreshed
-  | CredentialUpdated
-  | CredentialSwitched
-  | IntegrationUpdated
-  | ProviderUpdated
-  | ProviderDiscoveryUpdated
-  | ModelUpdated
-  | AgentUpdated
-  | SessionCreated
-  | SessionAgentSelected
-  | SessionModelSelected
-  | SessionExecutorSelected
-  | SessionMoved
-  | SessionRenamed
-  | SessionMetadataUpdated
-  | SessionPermissions
-  | SessionViewed
-  | SessionUsageUpdated
-  | SessionDeleted
-  | SessionForked
-  | SessionInboxDelivered
-  | SessionInboxEnqueued
-  | SessionInboxCancelled
-  | SessionInboxDeliveryChanged
-  | SessionExecutionStarted
-  | SessionExecutionSucceeded
-  | SessionExecutionFailed
-  | SessionExecutionInterrupted
-  | SessionInstructionsUpdated
-  | SessionSynthetic
-  | SessionSkillActivated
-  | SessionShellStarted
-  | SessionShellEnded
-  | SessionAttemptStarted
-  | SessionAttemptObserved
-  | SessionAttemptEnded
-  | SessionStepStarted
-  | SessionStepStreamed
-  | SessionStepEnded
-  | SessionStepCompleted
-  | SessionStepFailed
-  | SessionTextStarted
-  | SessionTextDelta
-  | SessionTextEnded
-  | SessionReasoningStarted
-  | SessionReasoningDelta
-  | SessionReasoningEnded
-  | SessionToolInputStarted
-  | SessionToolInputDelta
-  | SessionToolInputEnded
-  | SessionToolCalled
-  | SessionToolProgress
-  | SessionToolSuccess
-  | SessionToolFailed
-  | SessionRetryScheduled
-  | SessionCompactionStarted
-  | SessionCompactionDelta
-  | SessionCompactionEnded
-  | SessionCompactionFailed
-  | SessionRevertStaged
-  | SessionRevertCleared
-  | SessionRevertCommitted
-  | SessionNextVerifyStarted
-  | SessionNextVerifyPassed
-  | SessionNextVerifyFailed
-  | SessionGoalUpdated
-  | ScheduleUpdated
-  | ScheduleDelivered
-  | ScheduleRuleUpdated
-  | ScheduleOccurrenceUpdated
-  | ScheduleRuleCreated
-  | ScheduleRuleChanged
-  | ScheduleOccurrenceClaimed
-  | ScheduleOccurrenceChanged
-  | FilesystemChanged
-  | ReferenceUpdated
-  | PermissionAsked
-  | PermissionReplied
-  | PluginUpdated
-  | ProjectUpdated
-  | WorktreeUpdated
-  | WorktreeResolved
-  | CommandUpdated
-  | ConfigUpdated
-  | SkillUpdated
-  | PtyCreated
-  | PtyUpdated
-  | PtyExited
-  | PtyDeleted
-  | PersistentPtyAdded
-  | PersistentPtyRemoved
-  | ShellCreated
-  | ShellExited
-  | ShellDeleted
-  | FormCreated
-  | FormReplied
-  | FormCancelled
-  | WorkflowRunUpdated
-  | DelegationCreated
-  | DelegationParticipantAdded
-  | DelegationParticipantBound
-  | DelegationParticipantInterrupted
-  | DelegationParticipantClosed
-  | DelegationTurnAdmitted
-  | DelegationTurnAppended
-  | DelegationDeliveryAdmitted
-  | DelegationDeliveryStarted
-  | DelegationDeliveryCompleted
-  | DelegationDeliveryFailed
-  | DelegationDeliveryCancelled
-  | DelegationDeliveryRecoveryRequired
-  | DelegationRevisionRecorded
-  | DelegationReviewApproved
-  | DelegationReviewChangesRequested
-  | DelegationReviewRejected
-  | DelegationRejectionRetracted
-  | DelegationClosing
-  | DelegationCompleted
-  | DelegationCancelled
-  | DelegationArchived
-  | DelegationUnarchived
-  | DelegationForked
-  | TaskUpdated
-  | TodoUpdated
-  | TaskProgress
-  | TaskOperationReserved
-  | TaskOperationChanged
-  | WebsearchUpdated
-  | SessionStatusUpdated
-  | SessionIdle
-  | TuiPromptAppend
-  | TuiCommandExecute
-  | TuiToastShow
-  | TuiSessionSelect
-  | InstallationUpdated
-  | InstallationUpdateAvailable
-  | VcsBranchUpdated
-  | McpStatusChanged
-  | McpResourcesChanged
+  | V2EventLocationShutdown
+  | V2EventModelsDevRefreshed
+  | V2EventCredentialUpdated
+  | V2EventCredentialSwitched
+  | V2EventIntegrationUpdated
+  | V2EventProviderUpdated
+  | V2EventProviderDiscoveryUpdated
+  | V2EventModelUpdated
+  | V2EventAgentUpdated
+  | V2EventSessionCreated
+  | V2EventSessionAgentSelected
+  | V2EventSessionModelSelected
+  | V2EventSessionExecutorSelected
+  | V2EventSessionMoved
+  | V2EventSessionRenamed
+  | V2EventSessionMetadataUpdated
+  | V2EventSessionPermissions
+  | V2EventSessionViewed
+  | V2EventSessionUsageUpdated
+  | V2EventSessionDeleted
+  | V2EventSessionForked
+  | V2EventSessionInboxDelivered
+  | V2EventSessionInboxEnqueued
+  | V2EventSessionInboxCancelled
+  | V2EventSessionInboxDeliveryChanged
+  | V2EventSessionExecutionStarted
+  | V2EventSessionExecutionSucceeded
+  | V2EventSessionExecutionFailed
+  | V2EventSessionExecutionInterrupted
+  | V2EventSessionInstructionsUpdated
+  | V2EventSessionSynthetic
+  | V2EventSessionSkillActivated
+  | V2EventSessionShellStarted
+  | V2EventSessionShellEnded
+  | V2EventSessionAttemptStarted
+  | V2EventSessionAttemptObserved
+  | V2EventSessionAttemptEnded
+  | V2EventSessionStepStarted
+  | V2EventSessionStepStreamed
+  | V2EventSessionStepEnded
+  | V2EventSessionStepCompleted
+  | V2EventSessionStepFailed
+  | V2EventSessionTextStarted
+  | V2EventSessionTextDelta
+  | V2EventSessionTextEnded
+  | V2EventSessionReasoningStarted
+  | V2EventSessionReasoningDelta
+  | V2EventSessionReasoningEnded
+  | V2EventSessionToolInputStarted
+  | V2EventSessionToolInputDelta
+  | V2EventSessionToolInputEnded
+  | V2EventSessionToolCalled
+  | V2EventSessionToolProgress
+  | V2EventSessionToolSuccess
+  | V2EventSessionToolFailed
+  | V2EventSessionRetryScheduled
+  | V2EventSessionCompactionStarted
+  | V2EventSessionCompactionDelta
+  | V2EventSessionCompactionEnded
+  | V2EventSessionCompactionFailed
+  | V2EventSessionRevertStaged
+  | V2EventSessionRevertCleared
+  | V2EventSessionRevertCommitted
+  | V2EventSessionNextVerifyStarted
+  | V2EventSessionNextVerifyPassed
+  | V2EventSessionNextVerifyFailed
+  | V2EventSessionGoalUpdated
+  | V2EventScheduleUpdated
+  | V2EventScheduleDelivered
+  | V2EventScheduleRuleUpdated
+  | V2EventScheduleOccurrenceUpdated
+  | V2EventScheduleRuleCreated
+  | V2EventScheduleRuleChanged
+  | V2EventScheduleOccurrenceClaimed
+  | V2EventScheduleOccurrenceChanged
+  | V2EventFilesystemChanged
+  | V2EventReferenceUpdated
+  | V2EventPermissionAsked
+  | V2EventPermissionReplied
+  | V2EventPluginUpdated
+  | V2EventProjectUpdated
+  | V2EventWorktreeUpdated
+  | V2EventWorktreeResolved
+  | V2EventCommandUpdated
+  | V2EventConfigUpdated
+  | V2EventSkillUpdated
+  | V2EventPtyCreated
+  | V2EventPtyUpdated
+  | V2EventPtyExited
+  | V2EventPtyDeleted
+  | V2EventPersistentPtyAdded
+  | V2EventPersistentPtyRemoved
+  | V2EventShellCreated
+  | V2EventShellExited
+  | V2EventShellDeleted
+  | V2EventFormCreated
+  | V2EventFormReplied
+  | V2EventFormCancelled
+  | V2EventWorkflowRunUpdated
+  | V2EventDelegationCreated
+  | V2EventDelegationParticipantAdded
+  | V2EventDelegationParticipantBound
+  | V2EventDelegationParticipantInterrupted
+  | V2EventDelegationParticipantClosed
+  | V2EventDelegationTurnAdmitted
+  | V2EventDelegationTurnAppended
+  | V2EventDelegationDeliveryAdmitted
+  | V2EventDelegationDeliveryStarted
+  | V2EventDelegationDeliveryCompleted
+  | V2EventDelegationDeliveryFailed
+  | V2EventDelegationDeliveryCancelled
+  | V2EventDelegationDeliveryRecoveryRequired
+  | V2EventDelegationRevisionRecorded
+  | V2EventDelegationReviewApproved
+  | V2EventDelegationReviewChangesRequested
+  | V2EventDelegationReviewRejected
+  | V2EventDelegationRejectionRetracted
+  | V2EventDelegationClosing
+  | V2EventDelegationCompleted
+  | V2EventDelegationCancelled
+  | V2EventDelegationArchived
+  | V2EventDelegationUnarchived
+  | V2EventDelegationForked
+  | V2EventTaskUpdated
+  | V2EventTodoUpdated
+  | V2EventTaskProgress
+  | V2EventTaskOperationReserved
+  | V2EventTaskOperationChanged
+  | V2EventWebsearchUpdated
+  | V2EventSessionStatusUpdated
+  | V2EventSessionIdle
+  | V2EventTuiPromptAppend
+  | V2EventTuiCommandExecute
+  | V2EventTuiToastShow
+  | V2EventTuiSessionSelect
+  | V2EventInstallationUpdated
+  | V2EventInstallationUpdateAvailable
+  | V2EventVcsBranchUpdated
+  | V2EventMcpStatusChanged
+  | V2EventMcpResourcesChanged
   | V2EventRpc
   | V2EventServerConnected
 

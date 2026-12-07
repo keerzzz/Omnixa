@@ -1214,4 +1214,31 @@ describe("Session.inbox", () => {
       expect(yield* eventCount(Bus.versionedType(SessionEvent.InboxCancelled.type, 1))).toBe(1)
     }),
   )
+
+  it.effect("serializes concurrent prompts racing to commit a staged revert", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+
+      const boundary = yield* session.prompt({ sessionID, text: "Revert target", resume: false })
+      yield* SessionInbox.promote(db, bus, sessionID, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID,
+        revert: { messageID: boundary.id, files: [] },
+      })
+
+      const [first, second] = yield* Effect.all(
+        [
+          session.prompt({ sessionID, text: "Concurrent A", resume: false }),
+          session.prompt({ sessionID, text: "Concurrent B", resume: false }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      expect(first.id).not.toBe(second.id)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      expect((yield* session.inbox(sessionID)).map((item) => item.id).sort()).toEqual([first.id, second.id].sort())
+    }),
+  )
 })

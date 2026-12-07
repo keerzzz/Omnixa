@@ -10,9 +10,9 @@
 ## Local Dev
 
 - For local UI changes, run the backend and app dev servers separately.
-- Backend (from the repository root): `bun dev serve --port 4096`
+- Backend (from the repository root): `bun dev serve --port 4196`
 - App (from `packages/app`): `bun dev -- --port 4444`
-- Open `http://localhost:4444` to verify UI changes (it targets the backend at `http://localhost:4096`).
+- Open `http://localhost:4444` to verify UI changes (it targets the backend at `http://localhost:4196`).
 
 ## SolidJS
 

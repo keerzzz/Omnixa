@@ -107,7 +107,7 @@ for (const scenario of ["typing", "cursor-movement", "cursor-noop", "submit-clea
         counts: process.env.OMNIXA_PERSISTENCE_COUNTS === "1",
       },
     )
-    const server = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+    const server = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4196"}`
     await page.goto(`/server/${base64Encode(server)}/session/${sessionID}`)
     await expectSessionTitle(page, title)
     const editor = page.getByRole("textbox", { name: "Prompt", exact: true })

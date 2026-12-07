@@ -36,9 +36,9 @@ export function filename(channel = OMNIXA_CHANNEL) {
 }
 
 export function defaultPort(channel = OMNIXA_CHANNEL) {
-  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0xc0de
-  if (channel === "local") return 0xc0df
-  return 10_000 + (Number.parseInt(Hash.fast(channel).slice(0, 8), 16) % 50_000)
+  if (channel === "latest" || channel === "dev" || channel === "beta" || channel === "next") return 0x6f6d
+  if (channel === "local") return 0x6f6e
+  return 18_000 + (Number.parseInt(Hash.fast(`omnixa:${channel}`).slice(0, 8), 16) % 10_000)
 }
 
 export function versionBelongsToChannel(
@@ -129,11 +129,22 @@ export const remote = Effect.fn("cli.service-config.remote")(function* () {
   return next
 })
 
+const secretEnvKey = /(?:^|_)(?:API_KEY|AUTHORIZATION|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$/i
+
+function redactEnv(env: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [name, secretEnvKey.test(name) ? "[REDACTED]" : value]),
+  )
+}
+
+const decodeRegistration = Schema.decodeUnknownEffect(Schema.fromJsonString(Service.Info))
+
 export const get = Effect.fn("cli.service-config.get")(function* (key?: string, name?: string) {
   if (key === undefined) {
     const { password: _password, ...safe } = yield* read()
+    const sanitized = safe.env === undefined ? safe : { ...safe, env: redactEnv(safe.env) }
     // The route is as sensitive as the password: it is the unguessable half of the remote address.
-    return JSON.stringify(safe.remote === undefined ? safe : { ...safe, remote: {} }, null, 2)
+    return JSON.stringify(sanitized.remote === undefined ? sanitized : { ...sanitized, remote: {} }, null, 2)
   }
   const selected = configKey(key)
   if (selected !== "env" && name !== undefined) throw new Error(`Usage: omnixa service get ${selected}`)
@@ -152,7 +163,11 @@ export const get = Effect.fn("cli.service-config.get")(function* (key?: string, 
       return port === undefined ? "" : String(port)
     }
     case "password": {
-      return yield* password()
+      const configured = (yield* read()).password
+      if (configured) return configured
+      const { fs, file } = yield* paths
+      const registered = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRegistration), Effect.option)
+      return Option.isSome(registered) ? (registered.value.password ?? "") : ""
     }
     case "cors": {
       return JSON.stringify((yield* read()).cors ?? [], null, 2)

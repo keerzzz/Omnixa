@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { EmitterCore } from "@solid-primitives/event-bus"
 import Notifications from "../../../../src/feature-plugins/system/notifications"
-import type { OmnixaEvent, PermissionAsked } from "@omnixa/client"
+import type { OmnixaEvent } from "@omnixa/client"
 import type { AttentionNotifyOptions, Context, Route, ToastOptions } from "@omnixa/plugin/tui/context"
 
 type Session = { id: string; title: string; parentID?: string }
@@ -65,7 +65,7 @@ function form(id: string, sessionID = "session"): Extract<OmnixaEvent, { type: "
   }
 }
 
-function permission(id: string, sessionID = "session"): PermissionAsked["data"] {
+function permission(id: string, sessionID = "session"): Extract<OmnixaEvent, { type: "permission.asked" }>["data"] {
   return {
     id,
     sessionID,

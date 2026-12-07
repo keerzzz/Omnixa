@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import type { FormAnswer, FormCreated, SessionFormReplyInput, OmnixaEvent } from "@omnixa/client/promise"
+import type { FormAnswer, SessionFormReplyInput, OmnixaEvent } from "@omnixa/client/promise"
 import { replyWebSearch } from "./websearch"
 
-const consent: FormCreated["data"]["form"] = {
+type CreatedForm = Extract<OmnixaEvent, { type: "form.created" }>["data"]["form"]
+
+const consent: CreatedForm = {
   id: "frm_consent",
   sessionID: "ses_child",
   title: "Web Search",
@@ -10,7 +12,7 @@ const consent: FormCreated["data"]["form"] = {
   fields: [{ key: "choice", type: "string", required: true, custom: false }],
 }
 
-const provider: FormCreated["data"]["form"] = {
+const provider: CreatedForm = {
   ...consent,
   id: "frm_provider",
   fields: [

@@ -15,7 +15,7 @@ import { CommandGroup } from "./groups/command.js"
 import { SkillGroup } from "./groups/skill.js"
 import { RpcGroup } from "./groups/rpc.js"
 import { EventGroup, makeEventGroup } from "./groups/event.js"
-import type { Definition } from "@omnixa/schema/event"
+import type { EventDefinition } from "./groups/event.js"
 import { AgentGroup } from "./groups/agent.js"
 import { PluginGroup } from "./groups/plugin.js"
 import { ServerGroup } from "./groups/server.js"
@@ -179,7 +179,7 @@ type ApiGroups<
   | MixedMiddlewareGroups<LocationId, LocationService, SessionLocationId, SessionLocationService>
   | Event
 
-type EventGroupFor<Definitions extends ReadonlyArray<Definition>> = ReturnType<typeof makeEventGroup<Definitions>>
+type EventGroupFor<Definitions extends ReadonlyArray<EventDefinition>> = ReturnType<typeof makeEventGroup<Definitions>>
 
 export type Api<
   LocationId extends HttpApiMiddleware.AnyId,
@@ -311,7 +311,7 @@ const makeApiFromGroup = <
     .middleware(SchemaErrorMiddleware)
 
 export const makeApi = <
-  const Definitions extends ReadonlyArray<Definition>,
+  const Definitions extends ReadonlyArray<EventDefinition>,
   LocationId extends HttpApiMiddleware.AnyId,
   LocationService,
   FormLocationId extends HttpApiMiddleware.AnyId,

@@ -51,6 +51,16 @@ function MarkdownDomNode(props: { node: MarkdownNode; animate: () => boolean }) 
     )
   }
 
+  if (node.tag === "svg") {
+    return (
+      <svg {...node.attributes}>
+        <For each={node.children}>
+          {(child) => (child.type === "element" && child.tag === "use" ? <use {...child.attributes} /> : null)}
+        </For>
+      </svg>
+    )
+  }
+
   let ref: HTMLElement | undefined
   onMount(() => {
     if (props.animate() && node.animate) ref?.setAttribute("data-markdown-enter", "")
