@@ -73,6 +73,13 @@ import {
   CustomProfileListQuery,
 } from "@omnixa/protocol/groups/custom-profile"
 import {
+  AssistantPresetApplyPayload,
+  AssistantPresetContentQuery,
+  AssistantPresetListQuery,
+  AssistantPresetPreferencePayload,
+  AssistantPresetRemovePayload,
+} from "@omnixa/protocol/groups/assistant-preset"
+import {
   WorkPresetApplyPayload,
   WorkPresetContentQuery,
   WorkPresetListQuery,
@@ -247,6 +254,44 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("assistant-preset.list", "/assistant-preset", {
+      query: AssistantPresetListQuery,
+      success: Json,
+      error: InvalidRequestError,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("assistant-preset.content", "/assistant-preset/content", {
+      query: AssistantPresetContentQuery,
+      success: Json,
+      error: [InvalidRequestError, ApiNotFoundError],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("assistant-preset.apply", "/assistant-preset/apply", {
+      query: WorkspaceRoutingQuery,
+      payload: AssistantPresetApplyPayload,
+      success: Json,
+      error: [InvalidRequestError, ConflictError, Unsupported],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("assistant-preset.remove", "/assistant-preset/delete", {
+      query: WorkspaceRoutingQuery,
+      payload: AssistantPresetRemovePayload,
+      success: Schema.Void,
+      error: [InvalidRequestError, ConflictError, ApiNotFoundError, Unsupported],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("assistant-preset.preferences", "/assistant-preset/preferences", {
+      query: WorkspaceRoutingQuery,
+      payload: AssistantPresetPreferencePayload,
+      success: Json,
+      error: [InvalidRequestError, ApiNotFoundError, Unsupported],
+    }),
+  )
+  .add(
     HttpApiEndpoint.post("compositionPlan", "/custom-composition/plan", {
       query: WorkspaceRoutingQuery,
       payload: Composition.CompositionInput,
@@ -401,6 +446,18 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("kb.dangling", "/kb/dangling", { success: Schema.Array(KBNote.DanglingLink) }))
   .add(HttpApiEndpoint.get("schedule.pending", "/schedule/pending", { success: Schema.Array(Schedule.Info) }))
   .add(HttpApiEndpoint.get("delivery.recent", "/delivery/recent", { success: Schema.Array(Schedule.Delivery) }))
+  .add(
+    HttpApiEndpoint.get("delivery.inbox", "/delivery/:sessionID", {
+      params: { sessionID: Schema.String },
+      success: Schema.Array(Schedule.Delivery),
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("delivery.read", "/delivery/:deliveryKey/read", {
+      params: { deliveryKey: Schema.String },
+      success: Schema.Void,
+    }),
+  )
   .add(HttpApiEndpoint.get("memory.list", "/memory", { success: Json, error: TaskErrors }))
   .add(HttpApiEndpoint.get("memory.pending", "/memory/pending", { success: Json, error: TaskErrors }))
   .add(

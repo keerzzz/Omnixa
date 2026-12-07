@@ -1,8 +1,9 @@
 import { ScrollView } from "@omnixa/ui/scroll-view"
 import { createMediaQuery } from "@solid-primitives/media"
-import { createUniqueId, For, Show, Suspense, lazy, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show, Suspense, lazy, type JSX } from "solid-js"
 import { Schema } from "effect"
 import { createStore } from "solid-js/store"
+import type { AssistantPresetPreset } from "@omnixa/client/promise"
 import { Button } from "@omnixa/ui/button"
 import { ServerScope } from "@/runtime/server/scope"
 import type { ServerCtx } from "@/runtime/server/runtime"
@@ -46,6 +47,12 @@ const ScheduleWorkbench = lazy(async () => {
   const { ScheduleWorkbench } = await import("./schedule-workbench")
 
   return { default: ScheduleWorkbench }
+})
+
+const AssistantPresetsWorkbench = lazy(async () => {
+  const { AssistantPresetsWorkbench } = await import("./assistant-presets")
+
+  return { default: AssistantPresetsWorkbench }
 })
 
 const WorkWorkbench = lazy(async () => {
@@ -223,7 +230,17 @@ export function Home() {
                 context={personalLocal() ? home.server.focusedContext() : undefined}
                 directory={home.selection.value().directory}
                 canCreate={sessions.session.canCreate()}
-                onCreate={sessions.session.create}
+                onCreate={() => sessions.session.create()}
+                onUsePreset={(preset) =>
+                  sessions.session.create({
+                    assistant: {
+                      presetID: preset.id,
+                      presetRevision: preset.revision,
+                      presetTitle: preset.title,
+                      recommendedAgent: preset.recommendedAgent,
+                    },
+                  })
+                }
                 openSource={open}
               >
                 <HomeSessions sessions={sessions} search={search} scroll={scroll} embedded />
@@ -237,45 +254,98 @@ export function Home() {
   )
 }
 
-const assistantView = Schema.Literals(["sessions", "schedule"])
-const assistantTools = {
-  memory: "home.memory.title",
+const persistedAssistantView = Schema.Literals(["sessions", "schedule"])
+type AssistantHomeView = "sessions" | "schedule" | "presets" | "notebook" | "knowledge" | "memory"
+
+const assistantTabLabels: Record<
+  AssistantHomeView,
+  | "home.sessions.search.sessions"
+  | "home.schedule.title"
+  | "home.assistant.tab.presets"
+  | "home.notebook.title"
+  | "home.kb.title"
+  | "home.memory.title"
+> = {
+  sessions: "home.sessions.search.sessions",
+  schedule: "home.schedule.title",
+  presets: "home.assistant.tab.presets",
   notebook: "home.notebook.title",
   knowledge: "home.kb.title",
-  schedule: "home.schedule.title",
-} as const
-const assistantToolKeys = ["memory", "notebook", "knowledge", "schedule"] as const
+  memory: "home.memory.title",
+}
 
 function AssistantHome(props: {
   context?: ServerCtx
   directory?: string
   canCreate: boolean
   onCreate: () => void
+  onUsePreset: (preset: AssistantPresetPreset) => void
   openSource: (id: string) => void
   children: JSX.Element
 }) {
   const language = useLanguage()
+  const scheduleView = useWorkspaceView("assistant-schedule")
+  const presetsView = useWorkspaceView("assistant-presets")
+  const notebookView = useWorkspaceView("notebook")
+  const kbView = useWorkspaceView("assistant-kb")
+  const memoryView = useWorkspaceView("assistant-memory")
+
   const [preference, setPreference] = persisted(
     Persist.global("home.assistant"),
-    Persistence.struct({ view: assistantView }),
+    Persistence.struct({ view: persistedAssistantView }),
     { view: "sessions" },
   )
-  const scheduleFirst = () => preference.view === "schedule"
+
+  const [transientTab, setTransientTab] = createSignal<AssistantHomeView | undefined>()
+
+  const selectTab = (view: AssistantHomeView) => {
+    if (view === "sessions" || view === "schedule") {
+      setTransientTab(undefined)
+      setPreference("view", view)
+      return
+    }
+    setTransientTab(view)
+  }
+
+  const visibleTabs = createMemo<readonly AssistantHomeView[]>(() => {
+    if (!props.context) return ["sessions"]
+    return [
+      "sessions",
+      ...(scheduleView.available() ? (["schedule"] as const) : []),
+      ...(presetsView.available() ? (["presets"] as const) : []),
+      ...(notebookView.available() ? (["notebook"] as const) : []),
+      ...(kbView.available() ? (["knowledge"] as const) : []),
+      ...(memoryView.available() ? (["memory"] as const) : []),
+    ]
+  })
+
+  const activeTab = createMemo<AssistantHomeView>(() => {
+    const current = transientTab() ?? preference.view
+    return visibleTabs().includes(current) ? current : (visibleTabs()[0] ?? "sessions")
+  })
+
+  const unreadReminders = () => props.context?.delivery.unreadCount() ?? 0
 
   return (
     <>
       <div data-component="assistant-home-header">
         <div data-slot="assistant-view" role="group" aria-label={language.t("home.assistant.view")}>
-          <For each={assistantView.literals}>
+          <For each={visibleTabs()}>
             {(view) => (
               <Button
                 type="button"
                 size="small"
-                variant={preference.view === view ? "neutral" : "ghost"}
-                aria-pressed={preference.view === view}
-                onClick={() => setPreference("view", view)}
+                variant={activeTab() === view ? "neutral" : "ghost"}
+                data-assistant-tab={view}
+                aria-pressed={activeTab() === view}
+                onClick={() => selectTab(view)}
               >
-                {language.t(`home.assistant.view.${view}`)}
+                {language.t(assistantTabLabels[view])}
+                <Show when={view === "schedule" && unreadReminders() > 0}>
+                  <span data-slot="assistant-tab-badge" aria-hidden="true">
+                    {unreadReminders()}
+                  </span>
+                </Show>
               </Button>
             )}
           </For>
@@ -300,7 +370,10 @@ function AssistantHome(props: {
           <AssistantLocalHome
             context={context}
             directory={props.directory}
-            scheduleFirst={scheduleFirst()}
+            activeTab={activeTab()}
+            selectTab={selectTab}
+            canUsePreset={props.canCreate}
+            onUsePreset={props.onUsePreset}
             openSource={props.openSource}
           >
             {props.children}
@@ -314,108 +387,138 @@ function AssistantHome(props: {
 function AssistantLocalHome(props: {
   context: ServerCtx
   directory?: string
-  scheduleFirst: boolean
+  activeTab: AssistantHomeView
+  selectTab: (view: AssistantHomeView) => void
+  canUsePreset: boolean
+  onUsePreset: (preset: AssistantPresetPreset) => void
   openSource: (id: string) => void
   children: JSX.Element
 }) {
   const language = useLanguage()
-  const notebook = useWorkspaceView("notebook")
+  const scheduleView = useWorkspaceView("assistant-schedule")
+  const presetsView = useWorkspaceView("assistant-presets")
+  const notebookView = useWorkspaceView("notebook")
+  const kbView = useWorkspaceView("assistant-kb")
+  const memoryView = useWorkspaceView("assistant-memory")
+  const promptAssets = useWorkspaceView("prompt-assets")
+  const skillAssets = useWorkspaceView("skill-assets")
   const id = createUniqueId()
-  const [tools, setTools] = createStore({ memory: false, notebook: false, knowledge: false, schedule: false })
+
+  const [visited, setVisited] = createStore<Record<Exclude<AssistantHomeView, "sessions">, boolean>>({
+    schedule: props.activeTab === "schedule",
+    presets: props.activeTab === "presets",
+    notebook: props.activeTab === "notebook",
+    knowledge: props.activeTab === "knowledge",
+    memory: props.activeTab === "memory",
+  })
+
+  createEffect(() => {
+    const tab = props.activeTab
+    if (tab !== "sessions" && !visited[tab]) {
+      setVisited(tab, true)
+    }
+  })
+
   let knowledge: KnowledgeShelf | undefined
   let pendingEntry: string | undefined
-  let schedulePanel: HTMLDivElement | undefined
 
   return (
-    <For each={props.scheduleFirst ? ["schedule", "sessions"] : ["sessions", "schedule"]}>
-      {(section) => {
-        if (section === "schedule") {
-          return (
-            <div id={`${id}-schedule`} ref={schedulePanel} tabIndex={-1}>
-              <Show when={props.scheduleFirst || tools.schedule}>
-                <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
-                  <ScheduleWorkbench context={props.context} />
-                </Suspense>
-              </Show>
-            </div>
-          )
-        }
-        return (
-          <div class="flex min-w-0 flex-1 flex-col">
-            {props.children}
-            <div data-component="assistant-home-tools">
-              <For each={assistantToolKeys}>
-                {(tool) => (
-                  <Show
-                    when={
-                      (tool !== "schedule" || !props.scheduleFirst) && (tool !== "notebook" || notebook.available())
-                    }
-                  >
-                    <Button
-                      type="button"
-                      size="small"
-                      variant={tools[tool] ? "neutral" : "outline"}
-                      aria-expanded={tools[tool]}
-                      aria-controls={`${id}-${tool}`}
-                      onClick={() => {
-                        setTools(tool, !tools[tool])
-                        if (tool === "knowledge" && !tools.knowledge) pendingEntry = undefined
-                        if (tool === "schedule" && tools.schedule) schedulePanel?.focus()
-                      }}
-                    >
-                      {language.t(assistantTools[tool])}
-                    </Button>
-                  </Show>
-                )}
-              </For>
-            </div>
-            <div id={`${id}-memory`}>
-              <Show when={tools.memory}>
-                <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
-                  <MemoryInspector context={props.context} active openSource={props.openSource} />
-                </Suspense>
-              </Show>
-            </div>
-            <div id={`${id}-notebook`}>
-              <Show when={tools.notebook}>
-                <notebook.Content>
-                  {() => (
-                    <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
-                      <NotebookWorkbench
-                        context={props.context}
-                        directory={props.directory}
-                        active
-                        onCopied={() => knowledge?.refresh()}
-                        onView={(entry) => {
-                          if (knowledge) return knowledge.view(entry)
-                          pendingEntry = entry
-                          setTools("knowledge", true)
-                        }}
-                      />
-                    </Suspense>
-                  )}
-                </notebook.Content>
-              </Show>
-            </div>
-            <div id={`${id}-knowledge`}>
-              <Show when={tools.knowledge}>
-                <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
-                  <KBWorkbench
-                    context={props.context}
-                    active
-                    bind={(shelf) => {
-                      knowledge = shelf
-                      if (!shelf || !pendingEntry) return
-                      shelf.view(pendingEntry)
-                      pendingEntry = undefined
-                    }}
-                  />
-                </Suspense>
-              </Show>
-            </div>
-          </div>
-        )
-      }}
-    </For>
+    <div class="flex min-w-0 flex-1 flex-col">
+      <div id={`${id}-sessions`} hidden={props.activeTab !== "sessions"} class="flex min-w-0 flex-1 flex-col">
+        {props.children}
+      </div>
+
+      <div id={`${id}-schedule`} hidden={props.activeTab !== "schedule"}>
+        <Show when={visited.schedule && scheduleView.available()}>
+          <scheduleView.Content>
+            {() => (
+              <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                <ScheduleWorkbench
+                  context={props.context}
+                  active={props.activeTab === "schedule"}
+                  canOpenSession={(sessionID) => Boolean(props.context.data.session.get(sessionID))}
+                  openSession={props.openSource}
+                />
+              </Suspense>
+            )}
+          </scheduleView.Content>
+        </Show>
+      </div>
+
+      <div id={`${id}-presets`} hidden={props.activeTab !== "presets"}>
+        <Show when={visited.presets && presetsView.available()}>
+          <presetsView.Content>
+            {() => (
+              <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                <AssistantPresetsWorkbench
+                  context={props.context}
+                  directory={props.directory}
+                  active={props.activeTab === "presets"}
+                  canUse={props.canUsePreset}
+                  promptAssetsAvailable={promptAssets.available()}
+                  skillAssetsAvailable={skillAssets.available()}
+                  onUsePreset={props.onUsePreset}
+                />
+              </Suspense>
+            )}
+          </presetsView.Content>
+        </Show>
+      </div>
+
+      <div id={`${id}-notebook`} hidden={props.activeTab !== "notebook"}>
+        <Show when={visited.notebook && notebookView.available()}>
+          <notebookView.Content>
+            {() => (
+              <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                <NotebookWorkbench
+                  context={props.context}
+                  directory={props.directory}
+                  active
+                  onCopied={() => knowledge?.refresh()}
+                  onView={(entry) => {
+                    props.selectTab("knowledge")
+                    if (knowledge) return knowledge.view(entry)
+                    pendingEntry = entry
+                  }}
+                />
+              </Suspense>
+            )}
+          </notebookView.Content>
+        </Show>
+      </div>
+
+      <div id={`${id}-knowledge`} hidden={props.activeTab !== "knowledge"}>
+        <Show when={visited.knowledge && kbView.available()}>
+          <kbView.Content>
+            {() => (
+              <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                <KBWorkbench
+                  context={props.context}
+                  active
+                  bind={(shelf) => {
+                    knowledge = shelf
+                    if (!shelf || !pendingEntry) return
+                    shelf.view(pendingEntry)
+                    pendingEntry = undefined
+                  }}
+                />
+              </Suspense>
+            )}
+          </kbView.Content>
+        </Show>
+      </div>
+
+      <div id={`${id}-memory`} hidden={props.activeTab !== "memory"}>
+        <Show when={visited.memory && memoryView.available()}>
+          <memoryView.Content>
+            {() => (
+              <Suspense fallback={<p role="status">{language.t("common.loading")}</p>}>
+                <MemoryInspector context={props.context} active openSource={props.openSource} />
+              </Suspense>
+            )}
+          </memoryView.Content>
+        </Show>
+      </div>
+    </div>
   )
 }

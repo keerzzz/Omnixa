@@ -14,15 +14,21 @@ import { Composer } from "@/composer/composer"
 import { ComposerDropzone } from "@/composer/dropzone"
 import type { ComposerModel } from "@/composer/model"
 import type { ComposerTarget } from "@omnixa/gui-extensions/sdk"
-import type { CompositionPlan } from "@omnixa/client/promise"
+import type { AssistantPresetPreset, CompositionPlan } from "@omnixa/client/promise"
 import { PromptGitStatus, PromptWorkspaceSelector } from "@/new-session/workspace/selector"
 import {
   PromptProjectAddButton,
   PromptProjectSelector,
   type PromptProjectController,
 } from "@/new-session/project/selector"
-import { isWorkDraftWorkflowBound, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
+import {
+  isWorkDraftWorkflowBound,
+  type AssistantDraft,
+  type WorkDraft,
+  type WorkDraftLinkedAsset,
+} from "@/shell/tabs/schema"
 import { useLanguage } from "@/runtime/i18n/language"
+import { ServerScope } from "@/runtime/server/scope"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { useProviders } from "@/providers/catalog/providers"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/new-session/layout"
@@ -60,6 +66,10 @@ export function NewSessionView(props: {
     draft: () => WorkDraft | undefined
     removeMount: (asset: WorkDraftLinkedAsset) => void
     clearMounts: () => void
+  }
+  assistant?: {
+    draft: () => AssistantDraft | undefined
+    select: (next: AssistantDraft | undefined) => void
   }
 }) {
   const language = useLanguage()
@@ -126,6 +136,29 @@ export function NewSessionView(props: {
           (asset) => asset.disabled !== true && asset.hidden !== true && asset.mode !== "subagent",
         )
       : []
+  })
+
+  const assistantPresetRequest = createMemo(() => {
+    if (props.mode.current() !== "assistant" || serverSDK.scope !== ServerScope.local) return undefined
+    return { directory: agentDirectory(), api: serverSDK.api }
+  })
+
+  const [assistantPresetsResource] = createResource(assistantPresetRequest, (request) =>
+    request.api["assistant-preset"].list(request.directory ? { directory: request.directory } : undefined).then(
+      (result) => result.presets.filter((item) => item.enabled !== false),
+      () => [] as AssistantPresetPreset[],
+    ),
+  )
+
+  const availableAssistantPresets = createMemo(() => assistantPresetsResource() ?? [])
+
+  const DEFAULT_ASSISTANT_OPTION = "__default__"
+
+  const assistantSelectOptions = createMemo(() => {
+    const ids = availableAssistantPresets().map((preset) => preset.id)
+    const selectedID = props.assistant?.draft()?.presetID
+    const merged = selectedID && !ids.includes(selectedID) ? [selectedID, ...ids] : ids
+    return [DEFAULT_ASSISTANT_OPTION, ...merged]
   })
 
   const clearAgentPreview = () => {
@@ -300,6 +333,38 @@ export function NewSessionView(props: {
                         />
                       </Show>
                     </Show>
+                  </Show>
+                  <Show
+                    when={
+                      props.mode.current() === "assistant" && serverSDK.scope === ServerScope.local && props.assistant
+                    }
+                  >
+                    <Select
+                      aria-label={language.t("newSession.assistant.label")}
+                      options={assistantSelectOptions()}
+                      current={props.assistant?.draft()?.presetID ?? DEFAULT_ASSISTANT_OPTION}
+                      label={(id) => {
+                        if (id === DEFAULT_ASSISTANT_OPTION) return language.t("newSession.assistant.default")
+                        const match = availableAssistantPresets().find((item) => item.id === id)
+                        if (match) return match.title
+                        return props.assistant?.draft()?.presetID === id ? props.assistant.draft()!.presetTitle : id
+                      }}
+                      placement="bottom"
+                      onSelect={(id) => {
+                        if (!id || id === DEFAULT_ASSISTANT_OPTION) {
+                          props.assistant?.select(undefined)
+                          return
+                        }
+                        const match = availableAssistantPresets().find((item) => item.id === id)
+                        if (!match) return
+                        props.assistant?.select({
+                          presetID: match.id,
+                          presetRevision: match.revision,
+                          presetTitle: match.title,
+                          recommendedAgent: match.recommendedAgent,
+                        })
+                      }}
+                    />
                   </Show>
                 </div>
                 <Show when={props.mode.current() === "coding"}>

@@ -2390,3 +2390,96 @@ test("WK06 Workflow-bound Work draft locks agent to Meta and blocks switching aw
     },
   })
 })
+
+test("Assistant preset adoption populates Draft from My Assistants, omits implicit agent on submit, and honors explicit agent override", async ({
+  page,
+}) => {
+  const dir = "C:/Omnixa/AssistantPresetAdopt"
+  const creates: Record<string, unknown>[] = []
+  const presetRevision = "a".repeat(64)
+
+  await mockWorkspace(page, {
+    name: "AssistantPresetAdopt",
+    directory: dir,
+    project: { id: "proj_assistant_preset", name: "AssistantPresetAdopt" },
+    sessions: [],
+    provider: provider({ id: "asst-model", name: "Assistant Model" }),
+    assistantPresets: [
+      {
+        id: "research-companion",
+        revision: presetRevision,
+        title: "Research Companion",
+        description: "Synthesizes sources with citations.",
+        guidance: "Ground claims in cited passages.",
+        recommendedAgent: "meta",
+        capabilities: { kb: true, memory: false, reminders: true, websearch: true, workspaceWrite: "deny" },
+        origin: "project",
+        relativePath: "research-companion.yaml",
+        enabled: true,
+      },
+    ],
+    onSessionCreate: (body) => {
+      creates.push(body as Record<string, unknown>)
+    },
+  })
+
+  await page.goto("/")
+  await page
+    .getByRole("navigation", { name: "Modes", exact: true })
+    .getByRole("button", { name: "Assistant", exact: true })
+    .click()
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "AssistantPresetAdopt" }).click()
+  await page.getByRole("button", { name: "My Assistants", exact: true }).click()
+
+  const card = page.locator('[data-slot="assistant-preset-card"][data-preset-id="research-companion"]')
+  await expect(card).toContainText("Research Companion")
+  await card.getByRole("button", { name: "Use Assistant", exact: true }).click()
+
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  expect(creates).toHaveLength(0)
+
+  const presetPicker = page
+    .locator('[data-component="new-session"]')
+    .getByRole("button", { name: /^Personal Assistant(?: |$)/ })
+  await expect(presetPicker).toContainText("Research Companion")
+
+  // Submit without touching Composer agent picker: `agent` is omitted so server-side hierarchy decides.
+  await editor(page).fill("Summarize our research agenda.")
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/session\/ses_/)
+  expect(creates).toHaveLength(1)
+  expect(creates[0]).toMatchObject({
+    mode: "assistant",
+    assistantAdoption: {
+      source: "preset",
+      presetID: "research-companion",
+      presetRevision,
+    },
+  })
+  expect("agent" in creates[0]).toBe(false)
+
+  // Second draft: explicitly choosing "plan" in the Composer agent picker overrides recommendedAgent.
+  await page.getByRole("button", { name: "Home", exact: true }).click()
+  await page
+    .getByRole("navigation", { name: "Modes", exact: true })
+    .getByRole("button", { name: "Assistant", exact: true })
+    .click()
+  await page.getByRole("button", { name: "My Assistants", exact: true }).click()
+  await card.getByRole("button", { name: "Use Assistant", exact: true }).click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await page.locator('[data-component="composer"]').getByRole("button", { name: "Choose agent", exact: true }).click()
+  await page.getByRole("menuitemradio", { name: "plan", exact: true }).click()
+  await editor(page).fill("Draft a structured plan.")
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/session\/ses_/)
+  expect(creates).toHaveLength(2)
+  expect(creates[1]).toMatchObject({
+    mode: "assistant",
+    agent: "plan",
+    assistantAdoption: {
+      source: "preset",
+      presetID: "research-companion",
+      presetRevision,
+    },
+  })
+})

@@ -1,7 +1,7 @@
 import { createPromptProjectController } from "@/new-session/project/selector"
 import { useSettingsSurface } from "@/settings/surface"
 import { useTabs, type DraftTab } from "@/shell/tabs/tabs"
-import { TabStorage, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
+import { TabStorage, type AssistantDraft, type WorkDraft, type WorkDraftLinkedAsset } from "@/shell/tabs/schema"
 import { useSettingsServers } from "@/settings/servers/inventory"
 import { useSearchParams } from "@solidjs/router"
 import { createEffect, createMemo, createResource, createSignal, on, untrack } from "solid-js"
@@ -137,7 +137,18 @@ export default function NewSessionPage(props: { draftId: string }) {
           mode={{
             current: mode,
             select: (value) => {
-              if (search.draftId) tabs.updateDraft(search.draftId, { mode: value })
+              if (search.draftId) {
+                tabs.updateDraft(search.draftId, {
+                  mode: value,
+                  ...(value === "assistant" ? {} : { assistant: undefined }),
+                })
+              }
+            },
+          }}
+          assistant={{
+            draft: () => draftTab()?.assistant,
+            select: (next: AssistantDraft | undefined) => {
+              if (search.draftId) tabs.updateDraft(search.draftId, { assistant: next })
             },
           }}
           work={{

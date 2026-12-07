@@ -137,6 +137,7 @@ export function createNewSessionComposerAdapter(props: {
       const draftLocation = draft.location
       const savedLocation = draftLocation ? { ...draftLocation } : undefined
       const workDraft = mode === "work" ? draft.work : undefined
+      const assistantDraft = mode === "assistant" ? draft.assistant : undefined
       const workflowLocked = mode === "work" && isWorkDraftWorkflowBound(workDraft)
       const currentDirectory = location().directory
 
@@ -172,7 +173,10 @@ export function createNewSessionComposerAdapter(props: {
         return
       }
 
-      const effectiveAgent = adopted?.input.root.id ?? (workflowLocked ? "meta" : selection.agent)
+      const explicitDraftAgent = local.agent.explicitDraft?.()
+      const effectiveAgent =
+        adopted?.input.root.id ??
+        (workflowLocked ? "meta" : mode === "assistant" ? explicitDraftAgent : selection.agent)
       const mcp = props.mcp.capture()
       const id = Session.ID.create()
 
@@ -237,7 +241,16 @@ export function createNewSessionComposerAdapter(props: {
         id,
         mode,
         ...workPayload,
-        agent: effectiveAgent,
+        ...(effectiveAgent === undefined ? {} : { agent: effectiveAgent }),
+        ...(assistantDraft === undefined
+          ? {}
+          : {
+              assistantAdoption: {
+                source: "preset" as const,
+                presetID: assistantDraft.presetID,
+                presetRevision: assistantDraft.presetRevision,
+              },
+            }),
         executorPreference: selection.executorPreference,
         model: selectionModel,
         ...(adopted === undefined ? {} : { agentAdoption: adopted.input }),
@@ -294,7 +307,7 @@ export function createNewSessionComposerAdapter(props: {
 
         if (!pending) tabs.updateDraft(draftID, { worktree: undefined, branch: undefined })
         local.session.promote(sessionDirectory, created.id, {
-          agent: effectiveAgent,
+          agent: data.session.get(created.id)?.agent ?? effectiveAgent ?? selection.agent,
           model: selection.model,
           variant: selection.variant ?? null,
           choices: model.remembered(),
