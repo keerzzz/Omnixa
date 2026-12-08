@@ -270,4 +270,34 @@ describe("parseLatex", () => {
     expect(() => parseLatex(source, { maxDepth: 64 })).toThrow(/64-level limit/)
     expect(() => parseLatex(String.raw`\frac`.repeat(80) + "x", { maxDepth: 64 })).toThrow(/64-level limit/)
   })
+
+  test("ignores inherited Object.prototype keys during command, delimiter, and macro lookup", () => {
+    expect(() => parseLatex(String.raw`\toString`, { strict: true })).toThrow(/Unsupported command \\toString/)
+    expect(() => parseLatex(String.raw`\constructor`, { strict: true })).toThrow(/Unsupported command \\constructor/)
+    expect(() => parseLatex(String.raw`\valueOf`, { strict: true })).toThrow(/Unsupported command \\valueOf/)
+    expect(() => parseLatex(String.raw`\left\toString x\right.`, { strict: true })).toThrow(
+      /Unsupported delimiter \\toString/,
+    )
+    expect(parseLatex(String.raw`\toString`)).toEqual({ type: "text", value: String.raw`\toString` })
+    expect(parseLatex(String.raw`\text{before \constructor after}`)).toEqual({
+      type: "text",
+      value: String.raw`before \constructor after`,
+    })
+    expect(parseLatex(String.raw`\text{before \toString after}`)).toEqual({
+      type: "text",
+      value: String.raw`before \toString after`,
+    })
+    expect(parseLatex(String.raw`\text{a\,b}`)).toEqual({ type: "text", value: "a b" })
+    expect(parseLatex(String.raw`\text{a\thinspace}`)).toEqual({ type: "text", value: "a " })
+    expect(parseLatex(String.raw`\text{a\quad}`)).toEqual({ type: "text", value: "a  " })
+    expect(parseLatex(String.raw`\text{a\!b}`)).toEqual({ type: "text", value: "ab" })
+    expect(parseLatex(String.raw`\toString + \R`, { macros: { R: String.raw`\mathbb{R}` } })).toMatchObject({
+      type: "row",
+      body: [
+        { type: "text", value: String.raw`\toString` },
+        { type: "symbol", value: "+" },
+        { type: "variant", variant: "double-struck" },
+      ],
+    })
+  })
 })

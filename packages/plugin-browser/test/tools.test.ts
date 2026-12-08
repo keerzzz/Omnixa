@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
-import { rm } from "node:fs/promises"
-import { basename, dirname } from "node:path"
+import { mkdtemp, open, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { basename, dirname, join } from "node:path"
 import { Effect } from "effect"
 import { Browser } from "../src/rpc.js"
 import { BrowserFiles } from "../src/files.js"
@@ -50,5 +51,48 @@ test("saved capture names never escape their directory or name a Windows device"
     expect(await Bun.file(saved[0]!.path).text()).toBe("..")
   } finally {
     await rm(dirname(dirname(saved[0]!.path)), { recursive: true, force: true })
+  }
+})
+
+test("readBounded stops reading immediately after exceeding maxBytes on a real file handle", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "browser-files-bounded-"))
+  const filePath = join(dir, "large.bin")
+  await Bun.write(filePath, new Uint8Array(256 * 1024).fill(0x61))
+  const handle = await open(filePath, "r")
+  try {
+    expect(await BrowserFiles.readBounded(handle, 16)).toBeUndefined()
+    // Next byte read proves the file descriptor stopped at byte 17 instead of reading the full 256 KiB.
+    const probe = new Uint8Array(1)
+    const { bytesRead } = await handle.read(probe, 0, 1, null)
+    expect(bytesRead).toBe(1)
+    expect(probe[0]).toBe(0x61)
+  } finally {
+    await handle.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("BrowserFiles.read enforces exact 5 MiB total limit while preserving server-local paths outside workspace", async () => {
+  const workspaceDir = await mkdtemp(join(tmpdir(), "browser-files-ws-"))
+  const externalDir = await mkdtemp(join(tmpdir(), "browser-files-ext-"))
+  try {
+    const half = Browser.MAX_FILE_BYTES / 2
+    const fileA = join(workspaceDir, "a.bin")
+    const fileB = join(externalDir, "b.bin")
+    const fileExtra = join(workspaceDir, "extra.bin")
+    await Bun.write(fileA, new Uint8Array(half).fill(1))
+    await Bun.write(fileB, new Uint8Array(half).fill(2))
+    await Bun.write(fileExtra, new Uint8Array(1).fill(3))
+
+    const exact = await Effect.runPromise(BrowserFiles.read(["a.bin", fileB], workspaceDir))
+    expect(exact.map((entry) => entry.data.byteLength)).toEqual([half, half])
+    expect(exact[1].name).toBe("b.bin")
+
+    await expect(Effect.runPromise(BrowserFiles.read(["a.bin", fileB, "extra.bin"], workspaceDir))).rejects.toThrow(
+      "exceed 5 MiB in total",
+    )
+  } finally {
+    await rm(workspaceDir, { recursive: true, force: true })
+    await rm(externalDir, { recursive: true, force: true })
   }
 })
