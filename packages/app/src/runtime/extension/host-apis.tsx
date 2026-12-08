@@ -960,9 +960,12 @@ export function createExtensionAttachment(apis: HostApis) {
         routedView()?.() === view
       const profile =
         asset.kind === "profile"
-          ? Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Info))(
-              await client["custom-profile"].content({ directory, workspace, path: asset.relativePath }, options),
-            )
+          ? await client["custom-profile"]
+              .content({ directory, workspace, path: asset.relativePath }, options)
+              .then(Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Info)))
+              .catch((cause: unknown) => {
+                throw new Error(language.t("session.composition.profileUnreadable"), { cause })
+              })
           : undefined
       const info =
         profile ??

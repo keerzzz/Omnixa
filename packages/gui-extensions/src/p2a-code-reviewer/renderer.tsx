@@ -34,18 +34,17 @@ const setup: Setup<typeof definition> = (ctx) => {
               if (opening() || !location) return
 
               setOpening(true)
-              // The host reports a failed read; this only restores the button so the user can try again.
               void ctx.sessions
                 .compose({
                   source: input.session,
                   location: { ...location },
                   asset: { kind: "profile", relativePath: pilotProfilePath },
                 })
-                .catch((error) =>
+                .catch((error: unknown) =>
                   showToast({
                     variant: "error",
-                    title: ctx.t("common.requestFailed"),
-                    description: errorMessage(error, ctx.t("common.requestFailed")),
+                    title: errorMessage(error, ctx.t("common.requestFailed")),
+                    description: error instanceof Error && error.cause ? errorMessage(error.cause, "") : undefined,
                   }),
                 )
                 .finally(() => setOpening(false))
