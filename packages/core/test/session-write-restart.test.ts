@@ -84,6 +84,8 @@ test("F3 actual process restart preserves passed and failed command acceptance, 
       {
         env: {
           ...process.env,
+          // The receipt must retain code 7. PowerShell -Command maps a native nonzero code to 1.
+          SHELL: process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh",
           OMNIXA_CUSTOM_MODE: "true",
           XDG_DATA_HOME: path.join(dir.path, "data"),
           XDG_STATE_HOME: path.join(dir.path, "state"),

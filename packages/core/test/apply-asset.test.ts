@@ -171,10 +171,8 @@ describe("apply_asset registered tool", () => {
         expect(result.status).toBe("completed")
         expect(result.output).toMatchObject({ target: { scope: "global", root: path.join(global.config, "prompts") } })
         expect(assertions.map((entry) => entry.action)).toEqual(["external_directory", "edit"])
-        expect(assertions[1]).toMatchObject({
-          resources: [path.join(global.config, "prompts/review.md")],
-          save: [path.join(global.config, "prompts/review.md")],
-        })
+        const resource = path.join(global.config, "prompts/review.md").replaceAll("\\", "/")
+        expect(assertions[1]).toMatchObject({ resources: [resource], save: [resource] })
         expect(yield* fs.readFileString(path.join(global.config, "prompts/review.md"))).toContain(
           "Inspect the current evidence.",
         )

@@ -315,7 +315,7 @@ describe("apply_asset real permission and owner boundaries", () => {
         yield* fs.makeDirectory(global.config, { recursive: true })
         const pending = yield* park(call(input("global"), "call-external-reject"))
         expect(pending.request.action).toBe("external_directory")
-        expect(pending.request.resources[0]).toBe(path.join(global.config, "*"))
+        expect(pending.request.resources).toEqual([path.join(global.config, "*").replaceAll("\\", "/")])
         yield* permissions.reply({ requestID: pending.request.id, reply: "reject" })
         expect(Exit.isFailure(yield* Fiber.join(pending.fiber))).toBe(true)
         expect(yield* fs.exists(path.join(global.config, "prompts/review.md"))).toBe(false)
@@ -358,8 +358,8 @@ describe("apply_asset real permission and owner boundaries", () => {
         )
         expect(resources).toEqual([
           ".omnixa/prompts/review.md",
-          path.join(current.project.directory, ".omnixa/prompts/review.md"),
-          path.join(global.config, "prompts/review.md"),
+          path.join(current.project.directory, ".omnixa/prompts/review.md").replaceAll("\\", "/"),
+          path.join(global.config, "prompts/review.md").replaceAll("\\", "/"),
         ])
         expect(new Set(resources).size).toBe(3)
         expect((yield* saved.list()).filter((entry) => entry.action === "edit").map((entry) => entry.resource)).toEqual(
