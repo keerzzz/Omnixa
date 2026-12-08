@@ -13,41 +13,41 @@ afterEach(() => {
   jest.restoreAllMocks()
 })
 
-function createFakeRequest() {
-  const emitter = new EventEmitter()
-  let aborts = 0
-  let ended = 0
-  const request: IconRequest = {
-    on(event: string, listener: (...args: never[]) => void) {
-      emitter.on(event, listener)
-      return request
-    },
-    abort() {
-      aborts += 1
-    },
-    end() {
-      ended += 1
-    },
+class FakeRequest extends EventEmitter implements IconRequest {
+  aborts = 0
+  ended = 0
+
+  abort() {
+    this.aborts += 1
   }
+
+  end() {
+    this.ended += 1
+  }
+}
+
+class FakeResponse extends EventEmitter implements IconResponse {
+  constructor(
+    readonly statusCode: number,
+    readonly headers: Record<string, string | string[] | undefined>,
+  ) {
+    super()
+  }
+}
+
+function createFakeRequest() {
+  const request = new FakeRequest()
   return {
     request,
-    emitter,
-    aborts: () => aborts,
-    ended: () => ended,
+    emitter: request,
+    aborts: () => request.aborts,
+    ended: () => request.ended,
   }
 }
 
 function createFakeResponse(statusCode: number, headers: Record<string, string | string[] | undefined>) {
-  const emitter = new EventEmitter()
-  const response: IconResponse = {
-    statusCode,
-    headers,
-    on(event: string, listener: (...args: never[]) => void) {
-      emitter.on(event, listener)
-      return response
-    },
-  }
-  return { response, emitter }
+  const response = new FakeResponse(statusCode, headers)
+  return { response, emitter: response }
 }
 
 test("accepts streamed image chunks up to the exact 256 KiB limit", async () => {
