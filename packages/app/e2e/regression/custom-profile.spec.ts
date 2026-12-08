@@ -188,10 +188,23 @@ test("F6 a second dependency CAS failure preserves the first dependency lost-rep
     .getByRole("button", { name: "Review dependency candidate", exact: true })
     .click()
   await skills.getByRole("button", { name: "Review save", exact: true }).click()
+  const conflictRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/skill-asset/content" &&
+      url.searchParams.get("path") === conflict.relativePath &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("scope") === target.scope
+    )
+  })
   await skills.getByRole("button", { name: "Save skill", exact: true }).click()
   await expect(skills.getByRole("group", { name: "Confirm skill replacement", exact: true })).toContainText(
     conflict.content,
   )
+  const conflictResponse = await conflictRead
+  expect(conflictResponse.status()).toBe(200)
+  expect(await conflictResponse.json()).toEqual(conflict)
   expect(api.calls).toHaveLength(2)
   const storageKey = sessionKey(directory, sessionID, "extension.skill-proposals.responses")
   const decode = Schema.decodeUnknownSync(
@@ -205,25 +218,25 @@ test("F6 a second dependency CAS failure preserves the first dependency lost-rep
   const intents = decode(await page.evaluate((key) => localStorage.getItem(key), storageKey))
   expect(
     Object.entries(intents.writes).map(([key, intent]) => ({ source: key.slice(key.lastIndexOf("\n") + 1), intent })),
-  ).toEqual(
-    ["Stable", "Conflicting"].map((name) => ({
-      source: "msg_skill_profile_" + name + "_assistant:call_skill_profile_" + name,
+  ).toEqual([
+    {
+      source: "msg_skill_profile_Stable_assistant:call_skill_profile_Stable",
       intent: {
         proposal: {
           kind: "ready",
           assetKind: "skill",
-          candidate: { ...SkillAssets.body(name), triggers: [], tags: [], relativePath: name + ".md" },
-          facts: SkillAssets.facts(name + ".md"),
+          candidate: { ...SkillAssets.body("Stable"), triggers: [], tags: [], relativePath: stable.relativePath },
+          facts: SkillAssets.facts(stable.relativePath),
           target,
         },
         directory,
         serverID: SERVER,
         sessionID,
         overwrite: false,
-        ...(name === "Stable" ? { revision: stable.revision } : {}),
+        revision: stable.revision,
       },
-    })),
-  )
+    },
+  ])
   expect(intents.profiles).toEqual({})
   await page.reload()
   await openSidePanel(page, "Skill proposals")
@@ -232,24 +245,14 @@ test("F6 a second dependency CAS failure preserves the first dependency lost-rep
     .getByRole("button", { name: "Stable", exact: true })
     .click()
   await expect(skills.locator('[data-component="skill-save-result"]')).toBeVisible()
-  const conflictRead = page.waitForResponse((response) => {
-    const url = new URL(response.url())
-    return (
-      response.request().method() === "GET" &&
-      url.pathname === "/skill-asset/content" &&
-      url.searchParams.get("path") === conflict.relativePath &&
-      url.searchParams.get("directory") === directory &&
-      url.searchParams.get("scope") === target.scope
-    )
-  })
   await skills
     .getByRole("navigation", { name: "Proposed skills", exact: true })
     .getByRole("button", { name: "Conflicting", exact: true })
     .click()
-  await expect(skills.getByRole("button", { name: "Retry reading saved asset", exact: true })).toBeEnabled()
-  const conflictResponse = await conflictRead
-  expect(conflictResponse.status()).toBe(200)
-  expect(await conflictResponse.json()).toEqual(conflict)
+  await expect(skills.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
+  await expect(skills.getByRole("button", { name: "Retry reading saved asset", exact: true })).toHaveCount(0)
+  await expect(skills.locator('[data-component="skill-save-result"]')).toHaveCount(0)
+  expect(api.reads.filter((url) => url.searchParams.get("path") === conflict.relativePath)).toHaveLength(1)
   const restored = decode(await page.evaluate((key) => localStorage.getItem(key), storageKey))
   expect(restored.writes).toEqual(intents.writes)
   expect(restored.profiles).toEqual({})
