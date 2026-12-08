@@ -615,7 +615,7 @@ export default Extension.define({
       selected: "",
     }),
   },
-  i18n: { en },
+  i18n: { en, zh: () => import("./i18n/zh"), zht: () => import("./i18n/zht") },
 })
 ```
 

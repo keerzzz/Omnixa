@@ -1055,7 +1055,7 @@ test("task dock follows durable snapshots without writes and coexists with reque
   await page.locator("[data-titlebar-tab-slot]", { hasText: title }).click()
   await expectSessionTitle(page, title)
   await expect(page.getByRole("region", { name: "任务清单", exact: true })).toBeVisible()
-  await expect(dock.getByText("已完成2/3项任务", { exact: true })).toBeVisible()
+  await expect(dock.getByText("已完成 2/3 项任务", { exact: true })).toBeVisible()
   await dock.getByRole("button", { name: "展开任务清单", exact: true }).click()
   await expect(dock.getByRole("button", { name: "收起任务清单", exact: true })).toHaveAttribute("aria-expanded", "true")
   await expect(

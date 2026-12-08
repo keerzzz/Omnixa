@@ -132,7 +132,7 @@ test("web browser module uses the shared launcher without native IPC or extra co
 
   for (const [language, description] of [
     ["简体中文", "内置浏览器可在桌面端使用。"],
-    ["繁體中文", "內建瀏覽器可在桌面端使用。"],
+    ["繁體中文", "內建瀏覽器可在桌面版使用。"],
   ]) {
     await page.locator('[data-component="composer-editor"]').click()
     await page.keyboard.press("Control+,")
@@ -200,7 +200,7 @@ test("Chinese sidebar labels follow live language changes", async ({ page }, tes
   await side.getByRole("button", { name: "添加标签页", exact: true }).click()
   const launcher = side.locator('[data-component="session-panel-launcher"]')
 
-  await expect(side.getByRole("tab", { name: "新标签", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(side.getByRole("tab", { name: "新标签页", exact: true })).toHaveAttribute("aria-selected", "true")
 
   for (const name of [
     "上下文",
@@ -210,7 +210,7 @@ test("Chinese sidebar labels follow live language changes", async ({ page }, tes
     "命令提案",
     "提示词提案",
     "智能体提案",
-    "MCP提案",
+    "MCP 提案",
     "插件提案",
     "工作流提案",
   ]) {
@@ -228,13 +228,13 @@ test("Chinese sidebar labels follow live language changes", async ({ page }, tes
     ["命令提案", "此会话尚无已完成的命令提案。"],
     ["提示词提案", "此会话尚无已完成的提示词提案。"],
     ["智能体提案", "此会话尚无已完成的智能体提案。"],
-    ["MCP提案", "此会话尚无已完成的MCP提案。"],
+    ["MCP 提案", "此会话尚无已完成的 MCP 提案。"],
     ["插件提案", "此会话尚无已完成的插件提案。"],
     ["工作流提案", "此会话尚无已完成的工作流提案。"],
   ]) {
     await side.getByRole("button", { name: "添加标签页", exact: true }).click()
     await launcher.getByRole("button", { name, exact: true }).click()
-    await expect(side.getByRole("tab", { name: "新标签", exact: true })).toHaveCount(0)
+    await expect(side.getByRole("tab", { name: "新标签页", exact: true })).toHaveCount(0)
     await expect(side.getByText(expected, { exact: true })).toBeVisible()
   }
 
@@ -257,14 +257,14 @@ test("Chinese sidebar labels follow live language changes", async ({ page }, tes
     "显示命令提案",
     "显示提示词提案",
     "显示智能体提案",
-    "显示MCP提案",
+    "显示 MCP 提案",
     "显示插件提案",
     "显示工作流提案",
   ]) {
     await expect(settings.getByRole("switch", { name, exact: true })).toBeChecked()
   }
 
-  await expect(settings.getByRole("switch", { name: "使用临时文件标签", exact: true })).not.toBeChecked()
+  await expect(settings.getByRole("switch", { name: "使用临时文件标签页", exact: true })).not.toBeChecked()
   await settings.locator('[data-action="settings-language"]').click()
   await page.getByRole("option", { name: "English", exact: true }).click()
   await expect(page.locator("html")).toHaveAttribute("lang", "en")
@@ -308,24 +308,24 @@ test("Chinese sidebar labels follow live language changes", async ({ page }, tes
 
   for (const name of [
     "任務委派",
-    "子智慧體工作階段",
+    "子代理程式工作階段",
     "技能提案",
     "命令提案",
     "提示詞提案",
-    "智慧體提案",
-    "MCP提案",
+    "代理程式提案",
+    "MCP 提案",
     "外掛提案",
-    "工作流提案",
+    "工作流程提案",
   ])
     await expect(launcher.getByRole("button", { name, exact: true })).toBeVisible()
 
   await page.screenshot({ path: testInfo.outputPath("sidebar-traditional-chinese-launcher.png") })
-  await launcher.getByRole("button", { name: "子智慧體工作階段", exact: true }).click()
-  await expect(side.getByRole("tab", { name: "子智慧體工作階段", exact: true })).toHaveAttribute(
+  await launcher.getByRole("button", { name: "子代理程式工作階段", exact: true }).click()
+  await expect(side.getByRole("tab", { name: "子代理程式工作階段", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   )
-  await expect(side.getByRole("region", { name: "子智慧體工作階段", exact: true })).toBeVisible()
+  await expect(side.getByRole("region", { name: "子代理程式工作階段", exact: true })).toBeVisible()
   await expect(side.getByText("暫無子工作階段。", { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("sidebar-traditional-chinese-subagents.png") })
 })

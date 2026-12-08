@@ -247,8 +247,8 @@ test("Use Home displays real team cards, filters roles, and reuses visible detai
   await expect(sidebar.getByText("verifier.md", { exact: true })).toBeVisible()
   await expect(sidebar.getByText("checks.md", { exact: true })).toBeVisible()
   await expect(sidebar.getByText("Office 文档服务", { exact: true })).toBeVisible()
-  await sidebar.getByRole("button", { name: "检查定义新鲜度", exact: true }).click()
-  await expect(financeCard.getByText("需更新", { exact: true })).toBeVisible()
+  await sidebar.getByRole("button", { name: "检查引用时效", exact: true }).click()
+  await expect(financeCard.getByText("有可用更新", { exact: true })).toBeVisible()
   expect(reads.filter((path) => path === "finance.yaml")).toHaveLength(1)
   const layout = await page.locator('[data-component="custom-use-layout"]').evaluate((element) => {
     const main = element.children[0].getBoundingClientRect()
@@ -257,7 +257,7 @@ test("Use Home displays real team cards, filters roles, and reuses visible detai
   })
   expect(layout.sidebarLeft).toBeGreaterThan(layout.mainRight)
   await page.screenshot({ path: testInfo.outputPath("custom-home-populated-zh.png") })
-  await catalog.getByRole("button", { name: "单人助手", exact: true }).click()
+  await catalog.getByRole("button", { name: "单智能体助手", exact: true }).click()
   await expect(financeCard).toBeHidden()
   await expect(
     page.locator('[data-component="custom-team-card"]').filter({ hasText: "跨境多语种文案助手" }),

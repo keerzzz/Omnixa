@@ -1453,9 +1453,7 @@ test("provider definitions discover and import models, resume saves, and preserv
     localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),
   ).toBeEnabled()
   await expect(localizedForm.getByRole("textbox", { name: "自定义模型列表 URL（可选）", exact: true })).toBeEditable()
-  await expect(localizedForm.getByRole("radiogroup", { name: "身份验证", exact: true }).getByRole("radio")).toHaveCount(
-    3,
-  )
+  await expect(localizedForm.getByRole("radiogroup", { name: "认证", exact: true }).getByRole("radio")).toHaveCount(3)
   await localizedForm.locator("summary").filter({ hasText: "请求头（可选）" }).click()
   const titlePreset = localizedForm.getByRole("group", { name: "常用预设", exact: true }).getByRole("button", {
     name: /X-Title/,

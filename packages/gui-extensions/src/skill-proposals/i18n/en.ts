@@ -46,7 +46,7 @@ export default {
   "proposal.inputMissing": "This proposal lacks its saved input. Ask the assistant for a new proposal.",
   "proposal.inputInvalid": "This proposal has invalid saved input. Ask the assistant for a new proposal.",
   "proposal.basicOnly":
-    "This editor supports basic skills without slash commands, triggers, or tags. Ask for a basic skill proposal.",
+    "This editor only supports basic skills without slash commands, triggers, or tags. Ask for a basic skill proposal.",
   "proposal.factsMissing":
     "This older proposal lacks target and revision facts. Ask the assistant for a new proposal before saving.",
   "proposal.factsInvalid":

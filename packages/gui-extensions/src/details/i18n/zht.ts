@@ -3,7 +3,7 @@ export default {
   tooltip: "摘要",
   "command.toggle": "切換摘要",
   noBranch: "沒有分支",
-  "move.title": "移至工作區",
+  "move.title": "移至工作樹",
   "move.menu": "將工作階段移至",
   "move.failed": "移動工作階段失敗",
   server: "擴充功能",
@@ -31,6 +31,6 @@ export default {
   basedOn: "以 {{branch}} 為基礎",
   "workspace.local": "本機儲存庫",
   "workspace.existing": "工作樹",
-  "workspace.new": "新增工作區",
+  "workspace.new": "新增工作樹",
   "mcp.interactiveAuth": "MCP 伺服器 {{name}} 需要互動式認證表單",
 }
