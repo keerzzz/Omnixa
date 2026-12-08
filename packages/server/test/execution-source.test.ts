@@ -10,6 +10,11 @@ import { AssetHttpFixture } from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 
+const ResponseEnvelope = Schema.Struct({ data: Schema.Unknown })
+
+const jsonData = (res: Response) =>
+  Effect.promise(() => res.json()).pipe(Effect.map((raw) => Schema.decodeUnknownSync(ResponseEnvelope)(raw).data))
+
 describe("Server HTTP ExecutionSource catalog, production enable/disable, and Session binding routes", () => {
   it.live(
     "lists catalog, toggles production enable/disable, manages instances, previews/switches Session source, and freezes prompt executionSource",
@@ -27,8 +32,7 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         // 1) GET /api/execution-source returns builtin + claude-code + codex with verified producers
         const listRes = yield* fixture.request(`/api/execution-source?${locQuery}`)
         expect(listRes.status).toBe(200)
-        const listBody = (yield* Effect.promise(() => listRes.json())) as { data: unknown }
-        const catalog = Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))(listBody.data)
+        const catalog = Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))(yield* jsonData(listRes))
         expect(catalog.map((c) => c.id)).toContain("builtin")
         expect(catalog.map((c) => c.id)).toContain("claude-code")
         expect(catalog.map((c) => c.id)).toContain("codex")
@@ -45,7 +49,7 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         })
         expect(disableCodex.status).toBe(200)
         const afterDisable = Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))(
-          ((yield* Effect.promise(() => disableCodex.json())) as { data: unknown }).data,
+          yield* jsonData(disableCodex),
         )
         expect(afterDisable.find((c) => c.id === "codex")?.enabled).toBe(false)
         expect(afterDisable.find((c) => c.id === "codex")?.availability.status).toBe("disabled")
@@ -66,7 +70,7 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         })
         expect(upsertRes.status).toBe(200)
         const withInstance = Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))(
-          ((yield* Effect.promise(() => upsertRes.json())) as { data: unknown }).data,
+          yield* jsonData(upsertRes),
         )
         expect(withInstance.find((c) => c.id === "claude-code")?.instances.some((i) => i.id === "work-profile")).toBe(
           true,
@@ -83,17 +87,13 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
           body: { location: { directory: fixture.directory }, title: "Multi-agent HTTP test" },
         })
         expect(createRes.status).toBe(200)
-        const created = Schema.decodeUnknownSync(Session.Info)(
-          ((yield* Effect.promise(() => createRes.json())) as { data: unknown }).data,
-        )
+        const created = Schema.decodeUnknownSync(Session.Info)(yield* jsonData(createRes))
 
         const previewRes = yield* fixture.request(`/api/session/${created.id}/execution-source/preview`, {
           body: { executionSource: { source: "codex", model: "gpt-5.3-codex" } },
         })
         expect(previewRes.status).toBe(200)
-        const preview = Schema.decodeUnknownSync(ExecutionSource.SourceAdoptionPreview)(
-          ((yield* Effect.promise(() => previewRes.json())) as { data: unknown }).data,
-        )
+        const preview = Schema.decodeUnknownSync(ExecutionSource.SourceAdoptionPreview)(yield* jsonData(previewRes))
         expect(preview.sourceID).toBe("codex")
         expect(preview.requiresConfirmation).toBe(false)
 
@@ -101,9 +101,7 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
           body: { executionSource: { source: "codex", model: "gpt-5.3-codex" } },
         })
         expect(switchRes.status).toBe(200)
-        const switched = Schema.decodeUnknownSync(Session.Info)(
-          ((yield* Effect.promise(() => switchRes.json())) as { data: unknown }).data,
-        )
+        const switched = Schema.decodeUnknownSync(Session.Info)(yield* jsonData(switchRes))
         expect(switched.executionSource?.source).toBe("codex")
 
         // Admit prompt with explicit executionSource (resume: false so no real external CLI runs)
@@ -115,18 +113,14 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
           },
         })
         expect(promptRes.status).toBe(200)
-        const admitted = Schema.decodeUnknownSync(SessionInbox.User)(
-          ((yield* Effect.promise(() => promptRes.json())) as { data: unknown }).data,
-        )
+        const admitted = Schema.decodeUnknownSync(SessionInbox.User)(yield* jsonData(promptRes))
         expect(admitted.payload.executionSource?.source).toBe("claude-code")
         expect(admitted.payload.executionSource?.model).toBe("claude-sonnet-4-6")
 
         // Read bindings snapshot
         const bindingsRes = yield* fixture.request(`/api/session/${created.id}/bindings`)
         expect(bindingsRes.status).toBe(200)
-        const snapshot = Schema.decodeUnknownSync(ExecutionSource.SessionBindingsSnapshot)(
-          ((yield* Effect.promise(() => bindingsRes.json())) as { data: unknown }).data,
-        )
+        const snapshot = Schema.decodeUnknownSync(ExecutionSource.SessionBindingsSnapshot)(yield* jsonData(bindingsRes))
         expect(snapshot.sessionID).toBe(created.id)
         expect(snapshot.defaultSelection?.source).toBe("codex")
       }),

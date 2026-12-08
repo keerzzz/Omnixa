@@ -720,6 +720,34 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("reference", "/api/reference", { success: Json }))
   .add(HttpApiEndpoint.get("config", "/api/config", { success: Json }))
   .add(HttpApiEndpoint.get("agent", "/api/agent", { success: Json }))
+  .add(HttpApiEndpoint.get("executionSource", "/api/execution-source", { success: Json }))
+  .add(
+    HttpApiEndpoint.put("executionSourceSetEnabled", "/api/execution-source/:sourceID/enabled", {
+      params: { sourceID: Schema.String },
+      payload: Json,
+      success: Json,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("sessionBindings", "/api/session/:sessionID/bindings", {
+      params: { sessionID: Schema.String },
+      success: Json,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("sessionPreviewExecutionSource", "/api/session/:sessionID/execution-source/preview", {
+      params: { sessionID: Schema.String },
+      payload: Json,
+      success: Json,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("sessionSwitchExecutionSource", "/api/session/:sessionID/execution-source", {
+      params: { sessionID: Schema.String },
+      payload: Json,
+      success: Json,
+    }),
+  )
   .add(HttpApiEndpoint.get("provider", "/api/provider", { success: Json }))
   .add(HttpApiEndpoint.get("providerDefinition", "/api/provider/definition", { success: Json }))
   .add(

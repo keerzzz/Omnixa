@@ -9,6 +9,10 @@ import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { ExecutionSourceStore } from "@omnixa/core/execution-source/store"
 import type { ExecutionSourceContribution } from "@omnixa/core/execution-source/types"
 import { Plugin } from "@omnixa/core/plugin/service"
+import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Global } from "@omnixa/util/global"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Database } from "@omnixa/core/database/database"
 import { Bus } from "@omnixa/core/bus"
 import { KV } from "@omnixa/core/kv"
 import { Location as LocationService } from "@omnixa/core/location"
@@ -18,7 +22,11 @@ import type { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
 import type { ClaudeSdk } from "@omnixa/core/tool/claude-code-sdk"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
-const it = testEffect(Layer.empty)
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Global.node, Database.node, Bus.node]), [
+    Bus.node.replace(Bus.configured({ persist: false })),
+  ]),
+)
 
 function makeIsolatedRegistryLayer(directory: string) {
   const store = new Map<string, Schema.Json>()
@@ -31,21 +39,16 @@ function makeIsolatedRegistryLayer(directory: string) {
       scan: () => Effect.succeed({ entries: [] }),
     }),
   )
-  const busLayer = Layer.succeed(Bus.Service, {
-    publish: () => Effect.void,
-    publishAll: () => Effect.void,
-    subscribe: () => Effect.void,
-    project: () => Effect.void,
-  } as unknown as Bus.Interface)
+  const dir = AbsolutePath.make(directory)
   const locationLayer = Layer.succeed(
     LocationService.Service,
     LocationService.Service.of({
-      directory: AbsolutePath.make(directory),
+      directory: dir,
       workspaceID: undefined,
-      project: Project.ID.make("proj_test"),
-    } as unknown as LocationService.Interface),
+      project: { id: Project.ID.make("proj_test"), directory: dir, canonical: dir },
+    }),
   )
-  return Layer.provide(ExecutionSourceRegistry.layer, Layer.mergeAll(kvLayer, busLayer, locationLayer))
+  return Layer.provide(ExecutionSourceRegistry.layer, Layer.mergeAll(kvLayer, locationLayer))
 }
 
 function makeFakeContribution(overrides?: Partial<ExecutionSourceContribution>): ExecutionSourceContribution {

@@ -34,7 +34,7 @@ import { Model } from "@omnixa/schema/model"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { Provider } from "@omnixa/schema/provider"
 import { KV } from "@omnixa/core/kv"
-import type { Session } from "@omnixa/schema/session"
+import { Session } from "@omnixa/schema/session"
 import type { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
 import type { ClaudeSdk } from "@omnixa/core/tool/claude-code-sdk"
 import { testEffect } from "./lib/effect"
@@ -57,19 +57,33 @@ const it = testEffect(
   ),
 )
 
+const InjectItemsParams = Schema.Struct({ items: Schema.Array(Schema.Unknown) })
+const ResumeThreadParams = Schema.Struct({ threadId: Schema.String })
+
 function makeLocationRuntime(directory: string) {
+  const dir = AbsolutePath.make(directory)
   const locationLayer = Layer.succeed(
     LocationService.Service,
     LocationService.Service.of({
-      directory: AbsolutePath.make(directory),
+      directory: dir,
       workspaceID: undefined,
-      project: Project.ID.make("proj_main"),
-    } as unknown as LocationService.Interface),
+      project: { id: Project.ID.make("proj_main"), directory: dir, canonical: dir },
+    }),
   )
-  const permissionLayer = Layer.succeed(Permission.Service, {
-    ask: (req: Permission.AssertInput) =>
-      Effect.succeed({ id: req.id ?? Permission.ID.create(), effect: "allow" as const }),
-  } as unknown as Permission.Interface)
+  const permissionLayer = Layer.succeed(
+    Permission.Service,
+    Permission.Service.of({
+      close: Effect.void,
+      ask: (req: Permission.AssertInput) =>
+        Effect.succeed({ id: req.id ?? Permission.ID.create(), effect: "allow" as const }),
+      effectiveRules: () => Effect.succeed([]),
+      assert: () => Effect.void,
+      reply: () => Effect.void,
+      get: () => Effect.succeed(undefined),
+      forSession: () => Effect.succeed([]),
+      list: () => Effect.succeed([]),
+    }),
+  )
   return Layer.mergeAll(locationLayer, permissionLayer, Layer.provide(ExecutionSourceRegistry.layer, locationLayer))
 }
 
@@ -102,7 +116,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             .run()
             .pipe(Effect.orDie)
 
-          const sessionID = SessionMessage.ID.create().replace(/^msg_/, "ses_") as Session.ID
+          const sessionID = Session.ID.make(SessionMessage.ID.create().replace(/^msg_/, "ses_"))
           yield* bus.publish(SessionEvent.Created, {
             sessionID,
             projectID: Project.ID.make("proj_main"),
@@ -122,11 +136,11 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
               request: <T>(method: string, params?: unknown, schema?: Schema.Decoder<T>) =>
                 Effect.gen(function* () {
                   if (method === "thread/inject_items") {
-                    const p = params as { items: unknown[] }
-                    codexInjectedBatches.push(p.items)
+                    const p = Schema.decodeUnknownSync(InjectItemsParams)(params)
+                    codexInjectedBatches.push([...p.items])
                   }
                   if (method === "thread/resume") {
-                    currentThread = (params as { threadId: string }).threadId
+                    currentThread = Schema.decodeUnknownSync(ResumeThreadParams)(params).threadId
                   }
                   if (method === "thread/start" || method === "thread/resume") {
                     codexThreadsUsed.push(`${method}:${currentThread}`)
@@ -281,7 +295,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             credentials,
             compositions,
             session: (yield* store.get(sessionID))!,
-            pending: (yield* SessionInbox.list(db, sessionID))[0]!,
+            pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out1).toMatchObject({ handled: true, outcome: "completed" })
@@ -319,7 +333,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             credentials,
             compositions,
             session: (yield* store.get(sessionID))!,
-            pending: (yield* SessionInbox.list(db, sessionID))[0]!,
+            pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out2).toMatchObject({ handled: true, outcome: "completed" })
@@ -353,7 +367,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             credentials,
             compositions,
             session: (yield* store.get(sessionID))!,
-            pending: (yield* SessionInbox.list(db, sessionID))[0]!,
+            pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(parked).toMatchObject({ handled: true, outcome: "parked_unavailable" })
@@ -372,7 +386,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             credentials,
             compositions,
             session: (yield* store.get(sessionID))!,
-            pending: (yield* SessionInbox.list(db, sessionID))[0]!,
+            pending: (yield* SessionInbox.list(db, sessionID))[0],
             promotable: "input",
           })
           expect(out3).toMatchObject({ handled: true, outcome: "completed" })
@@ -392,7 +406,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
           expect(assistants[2]?.executionMeta?.handoffStrategy).toBe("native_inject")
 
           // A15a/c: Hard unique index prevents a second active Session from sharing the same writable native ID
-          const sessionID2 = SessionMessage.ID.create().replace(/^msg_/, "ses_") as Session.ID
+          const sessionID2 = Session.ID.make(SessionMessage.ID.create().replace(/^msg_/, "ses_"))
           yield* bus.publish(SessionEvent.Created, {
             sessionID: sessionID2,
             projectID: Project.ID.make("proj_main"),
@@ -468,7 +482,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             .run()
             .pipe(Effect.orDie)
 
-          const sessionID = SessionMessage.ID.create().replace(/^msg_/, "ses_") as Session.ID
+          const sessionID = Session.ID.make(SessionMessage.ID.create().replace(/^msg_/, "ses_"))
           yield* bus.publish(SessionEvent.Created, {
             sessionID,
             projectID: Project.ID.make("proj_main"),

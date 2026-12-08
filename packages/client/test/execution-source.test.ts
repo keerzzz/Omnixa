@@ -1,47 +1,49 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createData } from "../src/solid/data"
-import type { ExecutionSourceCatalogEntry, OmnixaClient } from "../src/promise"
+import { Omnixa, type ExecutionSourceCatalogEntry } from "../src/promise"
+
+const builtinEntry: ExecutionSourceCatalogEntry = {
+  id: "builtin",
+  contributionID: "builtin:builtin",
+  pluginID: "builtin",
+  localID: "builtin",
+  name: "Omnixa Built-in",
+  description: "Built-in runner",
+  kind: "builtin",
+  enabled: true,
+  verifiedProducer: true,
+  activationRevision: "rev-1",
+  availability: { status: "ready" },
+  capabilities: {
+    persistentSession: "supported",
+    resume: "supported",
+    nativeInject: "supported",
+    inlineHandoff: "supported",
+    historyRead: "supported",
+    historyPagination: "supported",
+    attachments: { inlineBytes: "supported", serverPath: "supported", remoteUpload: "supported" },
+    permissions: {
+      command: "omnixa_intercept",
+      fileWrite: "omnixa_intercept",
+      permissionsApproval: "omnixa_intercept",
+      userInput: "native",
+      mcpElicitation: "native",
+      dynamicTool: "native",
+    },
+    cancel: "supported",
+    steer: "supported",
+    readResult: "supported",
+    nativeFork: "supported",
+    nativeDelete: "supported",
+    usage: "supported",
+  },
+  instances: [{ id: "builtin", label: "Built-in", connection: { mode: "native_default" }, available: true }],
+  models: [],
+}
 
 const sampleCatalog: ExecutionSourceCatalogEntry[] = [
-  {
-    id: "builtin",
-    contributionID: "builtin:builtin",
-    pluginID: "builtin",
-    localID: "builtin",
-    name: "Omnixa Built-in",
-    description: "Built-in runner",
-    kind: "builtin",
-    enabled: true,
-    verifiedProducer: true,
-    activationRevision: "rev-1",
-    availability: { status: "ready" },
-    capabilities: {
-      persistentSession: "supported",
-      resume: "supported",
-      nativeInject: "supported",
-      inlineHandoff: "supported",
-      historyRead: "supported",
-      historyPagination: "supported",
-      attachments: { inlineBytes: "supported", serverPath: "supported", remoteUpload: "supported" },
-      permissions: {
-        command: "omnixa_intercept",
-        fileWrite: "omnixa_intercept",
-        permissionsApproval: "omnixa_intercept",
-        userInput: "native",
-        mcpElicitation: "native",
-        dynamicTool: "native",
-      },
-      cancel: "supported",
-      steer: "supported",
-      readResult: "supported",
-      nativeFork: "supported",
-      nativeDelete: "supported",
-      usage: "supported",
-    },
-    instances: [{ id: "builtin", label: "Built-in", connection: { mode: "native_default" }, available: true }],
-    models: [],
-  },
+  builtinEntry,
   {
     id: "codex",
     contributionID: "builtin:codex",
@@ -86,25 +88,31 @@ const sampleCatalog: ExecutionSourceCatalogEntry[] = [
 describe("Client solid data execution-source catalog & stale response isolation (A16, A27)", () => {
   test("syncs executionSource catalog, toggles enabled state, and discards stale responses after client swap", async () => {
     let resolveSlowToggle:
-      | ((value: { location: { directory: string }; data: ExecutionSourceCatalogEntry[] }) => void)
+      | ((value: {
+          location: { directory: string; project: { id: string; directory: string } }
+          data: ExecutionSourceCatalogEntry[]
+        }) => void)
       | undefined
-    const clientA = {
-      "server.executionSource": {
-        list: async () => ({ location: { directory: "/repo/a" }, data: sampleCatalog }),
-        setEnabled: async ({ sourceID, enabled }: { sourceID: string; enabled: boolean }) =>
-          new Promise<{ location: { directory: string }; data: ExecutionSourceCatalogEntry[] }>((resolve) => {
-            resolveSlowToggle = resolve
-            void sourceID
-            void enabled
-          }),
-      },
-    } as unknown as OmnixaClient
+    const locationA = { directory: "/repo/a", project: { id: "proj_a", directory: "/repo/a" } }
+    const locationB = { directory: "/repo/b", project: { id: "proj_b", directory: "/repo/b" } }
 
-    const clientB = {
-      "server.executionSource": {
-        list: async () => ({ location: { directory: "/repo/b" }, data: [sampleCatalog[0]!] }),
-      },
-    } as unknown as OmnixaClient
+    const clientA = Omnixa.make({ baseUrl: "http://omnixa-a.local" })
+    spyOn(clientA["server.executionSource"], "list").mockImplementation(async () => ({
+      location: locationA,
+      data: sampleCatalog,
+    }))
+    spyOn(clientA["server.executionSource"], "setEnabled").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSlowToggle = resolve
+        }),
+    )
+
+    const clientB = Omnixa.make({ baseUrl: "http://omnixa-b.local" })
+    spyOn(clientB["server.executionSource"], "list").mockImplementation(async () => ({
+      location: locationB,
+      data: [builtinEntry],
+    }))
 
     let activeClient = clientA
 
@@ -130,7 +138,7 @@ describe("Client solid data execution-source catalog & stale response isolation 
         activeClient = clientB
 
         resolveSlowToggle?.({
-          location: { directory: "/repo/a" },
+          location: locationA,
           data: sampleCatalog.map((entry) =>
             entry.id === "codex"
               ? { ...entry, enabled: false, availability: { status: "disabled" as const, reason: "Disabled" } }

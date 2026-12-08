@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Commands } from "../src/commands/commands"
 import { runNonInteractivePrompt } from "../src/run/noninteractive"
-import type { OmnixaClient } from "@omnixa/client/promise"
+import { Omnixa, type EventSubscribeOutput, type SessionPromptInput } from "@omnixa/client/promise"
 
 describe("CLI execution-source command contract & run flags", () => {
   test("exposes execution-source list/enable/disable commands and run --source/--external-model/--instance flags", () => {
@@ -13,78 +13,79 @@ describe("CLI execution-source command contract & run flags", () => {
   })
 
   test("runNonInteractivePrompt forwards executionSource atomically in session.prompt", async () => {
-    const promptPayloads: unknown[] = []
+    const promptPayloads: SessionPromptInput[] = []
     let deliveredID: string | undefined
-    const queue: unknown[] = [{ id: "evt_0", type: "server.connected", time: Date.now(), data: {} }]
-    let waiter: ((value: IteratorResult<unknown>) => void) | undefined
-    const pushEvent = (evt: unknown) => {
-      if (waiter) {
-        const resolve = waiter
-        waiter = undefined
-        resolve({ done: false, value: evt })
-        return
-      }
+    const queue: EventSubscribeOutput[] = [{ id: "evt_0", type: "server.connected", data: {} }]
+    let wake: (() => void) | undefined
+    const pushEvent = (evt: EventSubscribeOutput) => {
       queue.push(evt)
+      const resolve = wake
+      wake = undefined
+      resolve?.()
     }
 
-    const client = {
-      event: {
-        subscribe() {
-          return {
-            [Symbol.asyncIterator]() {
-              return {
-                next() {
-                  if (queue.length > 0) {
-                    return Promise.resolve({ done: false, value: queue.shift() })
-                  }
-                  return new Promise<IteratorResult<unknown>>((resolve) => {
-                    waiter = resolve
-                  })
-                },
-              }
-            },
-          }
-        },
-      },
-      session: {
-        prompt: async (input: { id?: string }) => {
-          promptPayloads.push(input)
-          deliveredID = input.id
-          return { id: input.id ?? "msg_1" }
-        },
-        wait: async () => {
-          pushEvent({
-            id: "evt_1",
-            type: "session.inbox.delivered",
-            time: Date.now(),
-            data: { sessionID: "ses_cli_1", inboxID: deliveredID ?? "msg_1" },
+    const client = Omnixa.make({ baseUrl: "https://omnixa.test" })
+    const stream = (async function* (): AsyncGenerator<EventSubscribeOutput, void, unknown> {
+      while (true) {
+        const next = queue.shift()
+        if (!next) {
+          await new Promise<void>((resolve) => {
+            wake = resolve
           })
-          pushEvent({
-            id: "evt_2",
-            type: "session.execution.succeeded",
-            time: Date.now(),
-            data: { sessionID: "ses_cli_1" },
-          })
-          return undefined
+          continue
+        }
+        yield next
+      }
+    })()
+
+    const rawSubscribe = client.event.subscribe.raw
+    spyOn(client.event, "subscribe").mockImplementation(Object.assign(() => stream, { raw: rawSubscribe }))
+    spyOn(client.session, "prompt").mockImplementation(async (input) => {
+      promptPayloads.push(input)
+      deliveredID = input.id ?? undefined
+      return {
+        id: input.id ?? "msg_1",
+        sessionID: input.sessionID,
+        time: { created: Date.now() },
+        type: "user",
+        delivery: input.delivery ?? "steer",
+        payload: {
+          text: input.text,
+          ...(input.executionSource ? { executionSource: input.executionSource } : {}),
         },
-        interrupt: async () => undefined,
-        form: { list: async () => [] },
-      },
-      permission: {
-        list: async () => [],
-      },
-      form: {
-        list: async () => ({ location: { directory: "/repo" }, data: [] }),
-      },
-      message: {
-        list: async () => ({
-          data: deliveredID
-            ? [{ id: deliveredID, type: "user", text: "Run with Claude Code", time: { created: Date.now() } }]
-            : [],
-          cursor: { next: null },
-        }),
-      },
-    } as unknown as OmnixaClient
+      }
+    })
+    spyOn(client.session, "wait").mockImplementation(async () => {
+      pushEvent({
+        id: "evt_1",
+        created: Date.now(),
+        type: "session.inbox.delivered",
+        durable: { aggregateID: "ses_cli_1", seq: 0, version: 1 },
+        data: { sessionID: "ses_cli_1", inboxID: deliveredID ?? "msg_1" },
+      })
+      pushEvent({
+        id: "evt_2",
+        created: Date.now(),
+        type: "session.execution.succeeded",
+        durable: { aggregateID: "ses_cli_1", seq: 1, version: 1 },
+        data: { sessionID: "ses_cli_1" },
+      })
+    })
+    spyOn(client.session, "interrupt").mockImplementation(async () => {
+      throw new Error("unused interrupt")
+    })
+    spyOn(client.session.form, "list").mockImplementation(async () => [])
+    spyOn(client.permission, "list").mockImplementation(async () => [])
+    spyOn(client.form, "list").mockImplementation(async () => ({
+      location: { directory: "/repo", project: { id: "proj_1", directory: "/repo" } },
+      data: [],
+    }))
+    spyOn(client.message, "list").mockImplementation(async () => ({
+      data: deliveredID
+        ? [{ id: deliveredID, type: "user", text: "Run with Claude Code", time: { created: Date.now() } }]
+        : [],
+      cursor: { next: null },
+    }))
 
     await runNonInteractivePrompt({
       client,
@@ -106,7 +107,7 @@ describe("CLI execution-source command contract & run flags", () => {
     })
 
     expect(promptPayloads).toHaveLength(1)
-    expect((promptPayloads[0] as { executionSource?: unknown }).executionSource).toEqual({
+    expect(promptPayloads[0]?.executionSource).toEqual({
       source: "claude-code",
       model: "claude-sonnet-4-6",
       connection: { mode: "native_default", instanceID: "work-profile" },

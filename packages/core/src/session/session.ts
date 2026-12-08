@@ -208,7 +208,7 @@ export const make = Effect.fn("Session.make")(function* () {
         message: "Delegated child binding is immutable",
       })
     }
-    yield* bus.publish(SessionEvent.ExecutionSourceSelected, {
+    return yield* bus.publish(SessionEvent.ExecutionSourceSelected, {
       sessionID,
       executionSource: input.executionSource,
       previous: session.executionSource,

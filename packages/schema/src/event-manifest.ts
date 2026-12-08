@@ -46,8 +46,9 @@ import { ExecutionSourceEvent } from "./execution-source.js"
 import { WebSearch } from "./websearch.js"
 
 const coreDefinitions = Event.inventory(...SessionEvent.Definitions)
+export type CoreDefinitions = typeof coreDefinitions
 
-const foundationDefinitions = Event.inventory(
+const foundationDefinitions: FoundationDefinitions = Event.inventory(
   ...LocationEvent.Definitions,
   ...ModelsDev.Event.Definitions,
   ...Credential.Event.Definitions,
@@ -58,8 +59,19 @@ const foundationDefinitions = Event.inventory(
   ...Agent.Event.Definitions,
   ...coreDefinitions,
 )
+export type FoundationDefinitions = readonly [
+  ...typeof LocationEvent.Definitions,
+  ...typeof ModelsDev.Event.Definitions,
+  ...typeof Credential.Event.Definitions,
+  ...typeof Integration.Event.Definitions,
+  ...typeof Provider.Event.Definitions,
+  ...typeof ProviderDiscovery.Event.Definitions,
+  ...typeof Model.Event.Definitions,
+  ...typeof Agent.Event.Definitions,
+  ...CoreDefinitions,
+]
 
-const featureDefinitions = Event.inventory(
+const featureDefinitions: FeatureDefinitions = Event.inventory(
   ...SessionGoal.Events.Definitions,
   ...Schedule.Definitions,
   ...FileSystem.Event.Definitions,
@@ -81,8 +93,41 @@ const featureDefinitions = Event.inventory(
   ...ExecutionSourceEvent.Definitions,
   ...WebSearch.Event.Definitions,
 )
+export type FeatureDefinitions = readonly [
+  ...typeof SessionGoal.Events.Definitions,
+  ...typeof Schedule.Definitions,
+  ...typeof FileSystem.Event.Definitions,
+  ...typeof Reference.Event.Definitions,
+  ...typeof Permission.Event.Definitions,
+  ...typeof Plugin.Event.Definitions,
+  ...typeof Project.Event.Definitions,
+  ...typeof Worktree.Event.Definitions,
+  ...typeof Command.Event.Definitions,
+  ...typeof Config.Event.Definitions,
+  ...typeof Skill.Event.Definitions,
+  ...typeof Pty.Event.Definitions,
+  ...typeof PersistentPty.Event.Definitions,
+  ...typeof Shell.Event.Definitions,
+  ...typeof Form.Event.Definitions,
+  ...typeof WorkflowEvent.Definitions,
+  ...typeof DelegationEvent.Definitions,
+  ...typeof SessionTaskEvent.Definitions,
+  ...typeof ExecutionSourceEvent.Definitions,
+  ...typeof WebSearch.Event.Definitions,
+]
 
-export const ServerDefinitions = Event.inventory(
+export type ServerDefinitionsType = readonly [
+  ...FoundationDefinitions,
+  ...FeatureDefinitions,
+  ...typeof SessionStatusEvent.Definitions,
+  ...typeof TuiEvent.Definitions,
+  ...typeof InstallationEvent.Definitions,
+  ...typeof VcsEvent.Definitions,
+  typeof McpEvent.StatusChanged,
+  typeof McpEvent.ResourcesChanged,
+]
+
+export const ServerDefinitions: ServerDefinitionsType = Event.inventory(
   ...foundationDefinitions,
   ...featureDefinitions,
   // Current events the TUI consumes from the public stream.
@@ -97,7 +142,24 @@ export const Server = Event.latest(ServerDefinitions)
 export type ServerEvent = Schema.Schema.Type<(typeof ServerDefinitions)[number]>
 export const isServer = (event: { readonly type: string }): event is ServerEvent => Server.has(event.type)
 
-export const Definitions = Event.inventory(
+export type DefinitionsType = readonly [
+  ...FoundationDefinitions,
+  ...typeof InstallationEvent.Definitions,
+  ...FeatureDefinitions,
+  ...typeof LspEvent.Definitions,
+  ...typeof TuiEvent.Definitions,
+  ...typeof McpEvent.Definitions,
+  ...typeof LegacyEventV1.Definitions,
+  ...typeof FileSystemV1.Event.Definitions,
+  ...typeof SessionStatusEvent.Definitions,
+  ...typeof SessionCompactionEvent.Definitions,
+  ...typeof VcsEvent.Definitions,
+  ...typeof WorkspaceEvent.Definitions,
+  ...typeof WorktreeEvent.Definitions,
+  ...typeof ServerEvent.Definitions,
+]
+
+export const Definitions: DefinitionsType = Event.inventory(
   ...foundationDefinitions,
   ...InstallationEvent.Definitions,
   ...featureDefinitions,

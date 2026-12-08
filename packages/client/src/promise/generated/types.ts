@@ -143,6 +143,8 @@ export type WorkReviewState = "open" | "fix_requested" | "responded" | "resolved
 
 export type SessionWorkDeliveryState = "none" | "review_pending" | "applied"
 
+export type ExecutionSourceOptionValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+
 export type WorkspaceID = string
 
 export type CredentialID = string
@@ -366,6 +368,8 @@ export type InstructionEntryKey = string
 export type SessionGenerateResponse = { data: { text: string } }
 
 export type WorkPresetArtifactSpec1 = { title: string; filename: string; relativeDir?: string | undefined }
+
+export type ExecutionSourceOptionValue1 = string | number | boolean | null
 
 export type SessionMessageProviderState1 = { [x: string]: any }
 
@@ -4649,7 +4653,7 @@ export type ExecutionSourceFrozenCompositionSource = {
   connection?: ExecutionSourceConnection
   model?: string
   modelProvider?: string
-  options?: { [x: string]: any }
+  options?: { [x: string]: ExecutionSourceOptionValue }
   requiredCapabilities: Array<string>
 }
 
@@ -6475,7 +6479,7 @@ export type ExecutionSourceSelection = {
   connection?: ExecutionSourceConnection
   model?: string
   modelProvider?: string
-  options?: { [x: string]: any }
+  options?: { [x: string]: ExecutionSourceOptionValue }
   adoption?: ExecutionSourceSourceAdoptionConfirmation
 }
 
@@ -6494,6 +6498,16 @@ export type ExecutionSourceSourceAdoptionPreview = {
   compatible: boolean
   diagnostics: Array<string>
   confirmation?: ExecutionSourceSourceAdoptionConfirmation
+}
+
+export type ExecutionSourceSelection2 = {
+  source: ExecutionSourceID
+  contributionID?: string
+  connection?: ExecutionSourceConnection
+  model?: string
+  modelProvider?: string
+  options?: { [x: string]: ExecutionSourceOptionValue1 }
+  adoption?: ExecutionSourceSourceAdoptionConfirmation
 }
 
 export type SessionNativeBindingRecorded = {
@@ -7891,12 +7905,34 @@ export type SessionMessageUser = {
   type: "user"
 }
 
+export type ExecutionSourceExternalExecutionRecord = {
+  executionID: string
+  sessionID: SessionID
+  bindingID?: string
+  generation?: number
+  inputID: SessionMessageID
+  sourceID: ExecutionSourceID
+  contributionID: string
+  producer?: ExecutionSourceProducer
+  requestedSelection: ExecutionSourceSelection
+  resolvedRuntime?: ExecutionSourceResolvedRuntime
+  phase: ExecutionSourceExecutionPhase
+  nativeID?: string
+  nativeTurnID?: string
+  assistantMessageID?: SessionMessageID
+  errorCode?: string
+  errorMessage?: string
+  recoveryReason?: string
+  createdAt: number
+  updatedAt: number
+}
+
 export type SessionInboxUserPayload1 = {
   text: string
   files?: Array<PromptFileAttachment>
   agents?: Array<PromptAgentAttachment>
   skills?: Array<PromptSkillAttachment>
-  executionSource?: ExecutionSourceSelection
+  executionSource?: ExecutionSourceSelection2
   metadata?: { [x: string]: any }
 }
 
@@ -7912,7 +7948,7 @@ export type SessionTaskOperationTarget =
         | {
             source: "temporary"
             model?: ModelSelection2
-            executionSource?: ExecutionSourceSelection
+            executionSource?: ExecutionSourceSelection2
             profilePath?: string | undefined
             profileRevision?: string | undefined
             root?:
@@ -7943,7 +7979,7 @@ export type SessionTaskOperationTarget =
         | {
             source: "profile"
             model?: ModelSelection2
-            executionSource?: ExecutionSourceSelection
+            executionSource?: ExecutionSourceSelection2
             profilePath: string
             profileRevision: string
           }
@@ -7967,7 +8003,7 @@ export type ScheduleTarget =
           | {
               source: "temporary"
               model?: ModelSelection2
-              executionSource?: ExecutionSourceSelection
+              executionSource?: ExecutionSourceSelection2
               profilePath?: string | undefined
               profileRevision?: string | undefined
               root?:
@@ -8010,7 +8046,7 @@ export type ScheduleTarget =
           | {
               source: "profile"
               model?: ModelSelection2
-              executionSource?: ExecutionSourceSelection
+              executionSource?: ExecutionSourceSelection2
               profilePath: string
               profileRevision: string
             }
@@ -8031,7 +8067,7 @@ export type ScheduleTarget =
           | {
               source: "temporary"
               model?: ModelSelection2
-              executionSource?: ExecutionSourceSelection
+              executionSource?: ExecutionSourceSelection2
               profilePath?: string | undefined
               profileRevision?: string | undefined
               root?:
@@ -8074,7 +8110,7 @@ export type ScheduleTarget =
           | {
               source: "profile"
               model?: ModelSelection2
-              executionSource?: ExecutionSourceSelection
+              executionSource?: ExecutionSourceSelection2
               profilePath: string
               profileRevision: string
             }
@@ -8085,7 +8121,17 @@ export type ScheduleTarget =
   | { policy: "goal"; goalID: string; resumeAuthorization?: { goalRevision: number; pauseVersion: number } }
   | { policy: "legacy_child"; agentID?: AgentID }
 
-export type ExecutionSourceExternalExecutionRecord = {
+export type SessionExecutionSourceSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution_source.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
+}
+
+export type ExecutionSourceExternalExecutionRecord1 = {
   executionID: string
   sessionID: SessionID
   bindingID?: string
@@ -8094,7 +8140,7 @@ export type ExecutionSourceExternalExecutionRecord = {
   sourceID: ExecutionSourceID
   contributionID: string
   producer?: ExecutionSourceProducer
-  requestedSelection: ExecutionSourceSelection
+  requestedSelection: ExecutionSourceSelection2
   resolvedRuntime?: ExecutionSourceResolvedRuntime
   phase: ExecutionSourceExecutionPhase
   nativeID?: string
@@ -8107,16 +8153,6 @@ export type ExecutionSourceExternalExecutionRecord = {
   updatedAt: number
 }
 
-export type SessionExecutionSourceSelected = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.execution_source.selected"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection; previous?: ExecutionSourceSelection }
-}
-
 export type V2EventSessionExecutionSourceSelected = {
   id: EventID
   created: number
@@ -8124,7 +8160,7 @@ export type V2EventSessionExecutionSourceSelected = {
   type: "session.execution_source.selected"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
-  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection; previous?: ExecutionSourceSelection }
+  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
 }
 
 export type SessionExecutorBinding = {
@@ -8503,6 +8539,26 @@ export type SessionTaskOperationPrepared = {
   delivery: SessionInboxDelivery
   digest: SessionTaskOperationDigest
   reference?: SessionConsultationReference
+}
+
+export type SessionTaskOperationNewRootTarget = {
+  type: "new_root"
+  mode: ProductMode
+  location?: LocationRef
+  agent?: AgentID
+  model?: ModelSelection
+  executorPreference?: SessionExecutorPreference
+  composition?: CompositionTemporaryInput | CompositionProfileInput
+  expectedPlanDigest?: CompositionDigest
+  title?: string
+}
+
+export type ExecutionSourceSessionBindingsSnapshot = {
+  sessionID: SessionID
+  defaultSelection?: ExecutionSourceSelection
+  bindings: Array<ExecutionSourceNativeBinding>
+  receipts: Array<ExecutionSourceHandoffReceipt>
+  executions: Array<ExecutionSourceExternalExecutionRecord>
 }
 
 export type SessionInboxItem =
@@ -8939,26 +8995,6 @@ export type V2EventScheduleRuleChanged = {
   }
 }
 
-export type SessionTaskOperationNewRootTarget = {
-  type: "new_root"
-  mode: ProductMode
-  location?: LocationRef
-  agent?: AgentID
-  model?: ModelSelection
-  executorPreference?: SessionExecutorPreference
-  composition?: CompositionTemporaryInput | CompositionProfileInput
-  expectedPlanDigest?: CompositionDigest
-  title?: string
-}
-
-export type ExecutionSourceSessionBindingsSnapshot = {
-  sessionID: SessionID
-  defaultSelection?: ExecutionSourceSelection
-  bindings: Array<ExecutionSourceNativeBinding>
-  receipts: Array<ExecutionSourceHandoffReceipt>
-  executions: Array<ExecutionSourceExternalExecutionRecord>
-}
-
 export type SessionExternalExecutionUpdated = {
   id: EventID
   created: number
@@ -8966,7 +9002,7 @@ export type SessionExternalExecutionUpdated = {
   type: "session.external_execution.updated"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord }
+  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
 }
 
 export type V2EventSessionExternalExecutionUpdated = {
@@ -8976,7 +9012,7 @@ export type V2EventSessionExternalExecutionUpdated = {
   type: "session.external_execution.updated"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
-  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord }
+  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
 }
 
 export type SessionControllerChild = {
@@ -9217,6 +9253,12 @@ export type SessionConsultationAdmission =
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
+export type ScheduleNewOnceTarget = { policy: "new_once"; template: SessionTaskOperationNewRootTarget }
+
+export type ScheduleNewTarget = { policy: "new"; template: SessionTaskOperationNewRootTarget }
+
+export type SessionTaskOperationTarget1 = SessionTaskOperationNewRootTarget | SessionTaskOperationExistingRootTarget
+
 export type SessionInboxEnqueued = {
   id: EventID
   created: number
@@ -9283,12 +9325,6 @@ export type V2EventSessionInboxEnqueued = {
   }
 }
 
-export type ScheduleNewOnceTarget = { policy: "new_once"; template: SessionTaskOperationNewRootTarget }
-
-export type ScheduleNewTarget = { policy: "new"; template: SessionTaskOperationNewRootTarget }
-
-export type SessionTaskOperationTarget1 = SessionTaskOperationNewRootTarget | SessionTaskOperationExistingRootTarget
-
 export type SessionController = SessionControllerRoot | SessionControllerChild
 
 export type CompositionSnapshotV2 = {
@@ -9334,7 +9370,7 @@ export type SessionCreated = {
     title?: string
     agent?: AgentID
     model?: ModelSelection2
-    executionSource?: ExecutionSourceSelection
+    executionSource?: ExecutionSourceSelection2
     groupBehavior?: {
       groupID: ModelGroupID
       members: Array<ModelGroupMember>
@@ -9403,7 +9439,7 @@ export type V2EventSessionCreated = {
     title?: string
     agent?: AgentID
     model?: ModelSelection2
-    executionSource?: ExecutionSourceSelection
+    executionSource?: ExecutionSourceSelection2
     groupBehavior?: {
       groupID: ModelGroupID
       members: Array<ModelGroupMember>
@@ -18793,7 +18829,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -18872,7 +18908,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -18951,7 +18987,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19030,7 +19066,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19109,7 +19145,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19188,7 +19224,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19267,7 +19303,7 @@ export type SessionCreateConsultationInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19512,7 +19548,7 @@ export type SessionImportInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -19728,7 +19764,9 @@ export type SessionImportInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -20531,7 +20569,7 @@ export type SessionImportInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -20747,7 +20785,9 @@ export type SessionImportInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -21550,7 +21590,7 @@ export type SessionImportInput = {
             }
         readonly model?: string
         readonly modelProvider?: string
-        readonly options?: { readonly [x: string]: any }
+        readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
         readonly adoption?: {
           readonly planDigest: string
           readonly executionDigest: string
@@ -21766,7 +21806,9 @@ export type SessionImportInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -22901,7 +22943,7 @@ export type SessionPreviewExecutionSourceInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -22937,7 +22979,7 @@ export type SessionSwitchExecutionSourceInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23047,7 +23089,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23115,7 +23157,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23183,7 +23225,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23251,7 +23293,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23319,7 +23361,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23387,7 +23429,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23455,7 +23497,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23523,7 +23565,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23591,7 +23633,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23659,7 +23701,7 @@ export type SessionPromptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23733,7 +23775,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23799,7 +23841,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23865,7 +23907,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23931,7 +23973,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -23997,7 +24039,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -24063,7 +24105,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -24129,7 +24171,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -24195,7 +24237,7 @@ export type SessionCommandInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -31886,7 +31928,9 @@ export type CustomCompositionPlanInput = {
               }
           readonly model?: string
           readonly modelProvider?: string
-          readonly options?: { readonly [x: string]: any }
+          readonly options?: {
+            readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+          }
           readonly adoption?: {
             readonly planDigest: string
             readonly executionDigest: string
@@ -31968,7 +32012,9 @@ export type CustomCompositionPlanInput = {
               }
           readonly model?: string
           readonly modelProvider?: string
-          readonly options?: { readonly [x: string]: any }
+          readonly options?: {
+            readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+          }
           readonly adoption?: {
             readonly planDigest: string
             readonly executionDigest: string
@@ -32014,7 +32060,9 @@ export type CustomCompositionStartInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32096,7 +32144,9 @@ export type CustomCompositionStartInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32132,7 +32182,7 @@ export type CustomCompositionStartInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -32182,7 +32232,9 @@ export type CustomCompositionAdoptInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32264,7 +32316,9 @@ export type CustomCompositionAdoptInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32300,7 +32354,7 @@ export type CustomCompositionAdoptInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -32351,7 +32405,9 @@ export type CustomCompositionUpgradeInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32433,7 +32489,9 @@ export type CustomCompositionUpgradeInput = {
                 }
             readonly model?: string
             readonly modelProvider?: string
-            readonly options?: { readonly [x: string]: any }
+            readonly options?: {
+              readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+            }
             readonly adoption?: {
               readonly planDigest: string
               readonly executionDigest: string
@@ -32469,7 +32527,7 @@ export type CustomCompositionUpgradeInput = {
           }
       readonly model?: string
       readonly modelProvider?: string
-      readonly options?: { readonly [x: string]: any }
+      readonly options?: { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
       readonly adoption?: {
         readonly planDigest: string
         readonly executionDigest: string
@@ -33131,7 +33189,9 @@ export type ScheduleCreateInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33217,7 +33277,9 @@ export type ScheduleCreateInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33278,7 +33340,9 @@ export type ScheduleCreateInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33364,7 +33428,9 @@ export type ScheduleCreateInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33465,7 +33531,9 @@ export type ScheduleEditInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33551,7 +33619,9 @@ export type ScheduleEditInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33612,7 +33682,9 @@ export type ScheduleEditInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -33698,7 +33770,9 @@ export type ScheduleEditInput = {
                         }
                     readonly model?: string
                     readonly modelProvider?: string
-                    readonly options?: { readonly [x: string]: any }
+                    readonly options?: {
+                      readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                    }
                     readonly adoption?: {
                       readonly planDigest: string
                       readonly executionDigest: string
@@ -60800,7 +60874,9 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
                       }
                   readonly model?: string
                   readonly modelProvider?: string
-                  readonly options?: { readonly [x: string]: any }
+                  readonly options?: {
+                    readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                  }
                   readonly adoption?: {
                     readonly planDigest: string
                     readonly executionDigest: string
@@ -60882,7 +60958,9 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
                       }
                   readonly model?: string
                   readonly modelProvider?: string
-                  readonly options?: { readonly [x: string]: any }
+                  readonly options?: {
+                    readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
+                  }
                   readonly adoption?: {
                     readonly planDigest: string
                     readonly executionDigest: string

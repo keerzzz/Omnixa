@@ -11,6 +11,15 @@ import { CodexAppServer } from "../tool/codex-app-server.js"
 import { which } from "../util/which.js"
 import type { ExecutionRunInput, ExecutionSourceContribution } from "./types.js"
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function parseClaudeEffort(value: unknown): "low" | "medium" | "high" | "xhigh" | undefined {
+  if (value === "low" || value === "medium" || value === "high" || value === "xhigh") return value
+  return undefined
+}
+
 export const BUILTIN_PRODUCERS = {
   omnixa: { id: "builtin:omnixa", revision: "v2-core" },
   claudeCode: { id: "builtin:claude-code", revision: `sdk-${ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION}` },
@@ -187,10 +196,7 @@ export const claudeCodeContribution = (options?: {
         }
 
         const runEffect = Effect.runPromiseWith(yield* Effect.context())
-        const effortOption =
-          typeof input.selection.options?.effort === "string"
-            ? (input.selection.options.effort as "low" | "medium" | "high" | "xhigh")
-            : undefined
+        const effortOption = parseClaudeEffort(input.selection.options?.effort)
         const requestedModel =
           input.selection.model && input.selection.model !== "default" ? input.selection.model : undefined
 
@@ -210,7 +216,7 @@ export const claudeCodeContribution = (options?: {
           disallowedTools: input.disallowedTools,
           settingSources: [],
           strictMcpConfig: true,
-          mcpServers: (input.mcpServers ?? {}) as Record<string, never>,
+          mcpServers: {},
           managedRoute: input.managedCredential
             ? {
                 baseURL: input.managedCredential.baseURL,
@@ -263,10 +269,7 @@ export const claudeCodeContribution = (options?: {
           onActiveHandle: input.onActiveHandle,
         })
 
-        const usageObj =
-          typeof result.usage === "object" && result.usage !== null
-            ? (result.usage as Record<string, unknown>)
-            : undefined
+        const usageObj = isRecord(result.usage) ? result.usage : undefined
         const tokens = usageObj
           ? {
               input: Number(usageObj.input_tokens ?? 0),
@@ -545,10 +548,7 @@ export const codexContribution = (options?: {
             }),
         })
 
-        const usageObj =
-          typeof result.tokenUsage === "object" && result.tokenUsage !== null
-            ? (result.tokenUsage as Record<string, unknown>)
-            : undefined
+        const usageObj = isRecord(result.tokenUsage) ? result.tokenUsage : undefined
         const tokens = usageObj
           ? {
               input: Number(usageObj.inputTokens ?? usageObj.input_tokens ?? 0),
@@ -601,12 +601,7 @@ export const codexContribution = (options?: {
         if (target.status === "completed") {
           const text = target.items
             .flatMap((item) =>
-              typeof item === "object" &&
-              item !== null &&
-              (item as Record<string, unknown>).type === "agentMessage" &&
-              typeof (item as Record<string, unknown>).text === "string"
-                ? [String((item as Record<string, unknown>).text)]
-                : [],
+              isRecord(item) && item.type === "agentMessage" && typeof item.text === "string" ? [item.text] : [],
             )
             .at(-1)
           return { status: "completed" as const, text }

@@ -3528,7 +3528,7 @@
                 "type": "object",
                 "properties": {
                   "executionSource": {
-                    "$ref": "#/components/schemas/ExecutionSource.Selection"
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_6"
                   }
                 },
                 "required": ["executionSource"],
@@ -3627,7 +3627,7 @@
                 "type": "object",
                 "properties": {
                   "executionSource": {
-                    "$ref": "#/components/schemas/ExecutionSource.Selection"
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_6"
                   }
                 },
                 "required": ["executionSource"],
@@ -3933,7 +3933,7 @@
                     "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
                   },
                   "executionSource": {
-                    "$ref": "#/components/schemas/ExecutionSource.Selection"
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_5"
                   },
                   "metadata": {
                     "type": "object"
@@ -4081,7 +4081,7 @@
                     "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
                   },
                   "executionSource": {
-                    "$ref": "#/components/schemas/ExecutionSource.Selection"
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_5"
                   },
                   "delivery": {
                     "anyOf": [
@@ -46857,7 +46857,7 @@
             "$ref": "#/components/schemas/Model.Selection"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_8"
           },
           "executorPreference": {
             "anyOf": [
@@ -47687,7 +47687,7 @@
             "$ref": "#/components/schemas/Model.Selection"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_2"
           },
           "profilePath": {
             "type": "string"
@@ -48027,7 +48027,7 @@
             }
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.FrozenCompositionSource"
+            "$ref": "#/components/schemas/ExecutionSource.FrozenCompositionSource_1"
           },
           "mcp": {
             "$ref": "#/components/schemas/Composition.SnapshotMcpInfoEncoded"
@@ -48445,7 +48445,7 @@
             "$ref": "#/components/schemas/Model.Selection"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_8"
           },
           "executorPreference": {
             "anyOf": [
@@ -48492,7 +48492,7 @@
             "$ref": "#/components/schemas/Model.Selection"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_1"
           },
           "profilePath": {
             "anyOf": [
@@ -48602,7 +48602,7 @@
             "$ref": "#/components/schemas/Model.Selection"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_9"
           },
           "executorPreference": {
             "anyOf": [
@@ -57903,7 +57903,7 @@
             "$ref": "#/components/schemas/ExecutionSource.Producer"
           },
           "requestedSelection": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_6"
           },
           "resolvedRuntime": {
             "$ref": "#/components/schemas/ExecutionSource.ResolvedRuntime"
@@ -57971,7 +57971,47 @@
             "type": "string"
           },
           "options": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["sourceID", "contributionID", "producer", "requiredCapabilities"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.FrozenCompositionSource_1": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
           },
           "requiredCapabilities": {
             "type": "array",
@@ -58293,6 +58333,30 @@
         "required": ["mode"],
         "additionalProperties": false
       },
+      "ExecutionSource.OptionValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "ExecutionSource.PermissionHandling": {
         "type": "string",
         "enum": ["native", "omnixa_intercept", "unsupported"]
@@ -58372,7 +58436,289 @@
             "type": "string"
           },
           "options": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_1": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_2": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_3": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_4": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_5": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_6": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_7": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_8": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_9": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
           },
           "adoption": {
             "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
@@ -58388,7 +58734,7 @@
             "$ref": "#/components/schemas/Session.ID"
           },
           "defaultSelection": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_7"
           },
           "bindings": {
             "type": "array",
@@ -70386,7 +70732,7 @@
             }
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_3"
           },
           "metadata": {
             "type": "object"
@@ -71659,7 +72005,7 @@
             }
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_4"
           },
           "type": {
             "type": "string",
@@ -72780,7 +73126,7 @@
             "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
           },
           "executionSource": {
-            "$ref": "#/components/schemas/ExecutionSource.Selection"
+            "$ref": "#/components/schemas/ExecutionSource.Selection_5"
           },
           "metadata": {
             "type": "object"

@@ -31,7 +31,7 @@ import type {
   ExecutionRunInput,
   ExecutionRunResult,
 } from "@omnixa/core/execution-source/types"
-import type { Session } from "@omnixa/schema/session"
+import { Session } from "@omnixa/schema/session"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -51,22 +51,34 @@ const it = testEffect(
   ),
 )
 
+function makePermissionStub(handler: (req: Permission.AssertInput) => "allow" | "deny"): Permission.Interface {
+  return Permission.Service.of({
+    close: Effect.void,
+    ask: (req: Permission.AssertInput) =>
+      Effect.succeed({ id: req.id ?? Permission.ID.create(), effect: handler(req) }),
+    effectiveRules: () => Effect.succeed([]),
+    assert: () => Effect.void,
+    reply: () => Effect.void,
+    get: () => Effect.succeed(undefined),
+    forSession: () => Effect.succeed([]),
+    list: () => Effect.succeed([]),
+  })
+}
+
 function makeRuntime(
   directory: string,
   permissionHandler: (req: Permission.AssertInput) => "allow" | "deny" = () => "allow",
 ) {
+  const dir = AbsolutePath.make(directory)
   const locationLayer = Layer.succeed(
     LocationService.Service,
     LocationService.Service.of({
-      directory: AbsolutePath.make(directory),
+      directory: dir,
       workspaceID: undefined,
-      project: Project.ID.make("proj_scenarios"),
-    } as unknown as LocationService.Interface),
+      project: { id: Project.ID.make("proj_scenarios"), directory: dir, canonical: dir },
+    }),
   )
-  const permissionLayer = Layer.succeed(Permission.Service, {
-    ask: (req: Permission.AssertInput) =>
-      Effect.succeed({ id: req.id ?? Permission.ID.create(), effect: permissionHandler(req) }),
-  } as unknown as Permission.Interface)
+  const permissionLayer = Layer.succeed(Permission.Service, makePermissionStub(permissionHandler))
   return Layer.mergeAll(locationLayer, permissionLayer, Layer.provide(ExecutionSourceRegistry.layer, locationLayer))
 }
 
@@ -120,7 +132,7 @@ const createProjectAndSession = Effect.fn("test.createProjectAndSession")(functi
     .run()
     .pipe(Effect.orDie)
 
-  const sessionID = id as Session.ID
+  const sessionID = Session.ID.make(id)
   yield* bus.publish(SessionEvent.Created, {
     sessionID,
     slug: id,
@@ -184,7 +196,7 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
               },
             },
           })
-          const pending = (yield* SessionInbox.list(db, session.id))[0]!
+          const pending = (yield* SessionInbox.list(db, session.id))[0]
           yield* bus.publish(SessionEvent.InboxDelivered, {
             sessionID: session.id,
             inboxID: pending.id,
@@ -230,12 +242,10 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
 
           let permissionMode: "allow" | "deny" = "allow"
           let askCalls = 0
-          const mockPermission = {
-            ask: (req: Permission.AssertInput) => {
-              askCalls += 1
-              return Effect.succeed({ id: req.id ?? Permission.ID.create(), effect: permissionMode })
-            },
-          } as unknown as Permission.Interface
+          const mockPermission = makePermissionStub(() => {
+            askCalls += 1
+            return permissionMode
+          })
 
           const permissionResults: Array<{ readOnly: boolean; decision: string }> = []
 
@@ -303,7 +313,7 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
             credentials,
             compositions,
             session: (yield* store.get(buildSession.id))!,
-            pending: (yield* SessionInbox.list(db, buildSession.id))[0]!,
+            pending: (yield* SessionInbox.list(db, buildSession.id))[0],
             promotable: "input",
           })
           expect(out1.handled).toBe(true)
@@ -336,7 +346,7 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
             credentials,
             compositions,
             session: (yield* store.get(buildSession.id))!,
-            pending: (yield* SessionInbox.list(db, buildSession.id))[0]!,
+            pending: (yield* SessionInbox.list(db, buildSession.id))[0],
             promotable: "input",
           })
           expect(out2.handled).toBe(true)
@@ -370,7 +380,7 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
             credentials,
             compositions,
             session: (yield* store.get(planSession.id))!,
-            pending: (yield* SessionInbox.list(db, planSession.id))[0]!,
+            pending: (yield* SessionInbox.list(db, planSession.id))[0],
             promotable: "input",
           })
           expect(out3.handled).toBe(true)
@@ -454,7 +464,7 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
             credentials,
             compositions,
             session: (yield* store.get(session.id))!,
-            pending: (yield* SessionInbox.list(db, session.id))[0]!,
+            pending: (yield* SessionInbox.list(db, session.id))[0],
             promotable: "input",
           })
 

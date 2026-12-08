@@ -31,8 +31,8 @@ const emptyModelSelection = {
   },
 } satisfies ModelSelection
 
-function makeExternalControl(selection: ExecutionSourceSelection | undefined): ExecutionSourceControl {
-  const entry: ExecutionSourceCatalogEntry = {
+function makeCatalogEntry(overrides: Partial<ExecutionSourceCatalogEntry> = {}): ExecutionSourceCatalogEntry {
+  return {
     id: "claude-code",
     contributionID: "builtin:claude-code",
     pluginID: "builtin",
@@ -69,7 +69,12 @@ function makeExternalControl(selection: ExecutionSourceSelection | undefined): E
     },
     instances: [{ id: "native-default", label: "Native CLI", connection: { mode: "native_default" }, available: true }],
     models: [{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isDefault: true }],
+    ...overrides,
   }
+}
+
+function makeExternalControl(selection: ExecutionSourceSelection | undefined): ExecutionSourceControl {
+  const entry = makeCatalogEntry()
 
   return {
     catalog: () => [entry],
@@ -90,7 +95,7 @@ describe("Composer execution source submission and availability", () => {
     const state = createMemoryComposerState()
     state.set([{ type: "text", content: "Inspect repository with Claude Code", start: 0, end: 35 }], 35)
 
-    const prompted: unknown[] = []
+    const prompted: Array<Parameters<ComposerSession["data"]["session"]["prompt"]>[0]> = []
     let switchModelCalls = 0
     const selectedSource: ExecutionSourceSelection = {
       source: "claude-code",
@@ -103,21 +108,41 @@ describe("Composer execution source submission and availability", () => {
       id: "ses_ext_1",
       directory: "/repo",
       api: {
-        command: async () => undefined as never,
-        shell: async () => undefined as never,
-        switchAgent: async () => undefined as never,
+        command: async () => {
+          throw new Error("unused command")
+        },
+        shell: async () => {
+          throw new Error("unused shell")
+        },
+        switchAgent: async () => {
+          throw new Error("unused switchAgent")
+        },
         switchModel: async () => {
           switchModelCalls += 1
-          return undefined as never
+          throw new Error("unused switchModel")
         },
-        revert: { commit: async () => undefined as never },
+        revert: {
+          commit: async () => {
+            throw new Error("unused revert.commit")
+          },
+        },
       },
       data: {
         location: { command: { list: () => [] } },
         session: {
           prompt: async (input) => {
             prompted.push(input)
-            return undefined as never
+            return {
+              id: input.id ?? "msg_ext_1",
+              sessionID: input.sessionID,
+              time: { created: Date.now() },
+              type: "user",
+              delivery: input.delivery ?? "steer",
+              payload: {
+                text: input.text,
+                ...(input.executionSource ? { executionSource: input.executionSource } : {}),
+              },
+            }
           },
           setStatus() {},
         },
@@ -178,27 +203,27 @@ describe("Composer execution source submission and availability", () => {
 
     expect(switchModelCalls).toBe(0)
     expect(prompted).toHaveLength(1)
-    expect((prompted[0] as { executionSource?: ExecutionSourceSelection }).executionSource).toEqual(selectedSource)
+    expect(prompted[0]?.executionSource).toEqual(selectedSource)
   })
 
   test("reports exact unavailable reasons for missing, disabled, and protocol-incompatible sources", () => {
     const selection: ExecutionSourceSelection = { source: "codex", model: "gpt-5" }
     expect(describeExecutionSourceUnavailable(selection, undefined)).toContain("not installed")
 
-    const disabledEntry = {
+    const disabledEntry = makeCatalogEntry({
       id: "codex",
       name: "Codex",
       enabled: false,
       availability: { status: "disabled", reason: "Disabled in settings" },
-    } as unknown as ExecutionSourceCatalogEntry
+    })
     expect(describeExecutionSourceUnavailable(selection, disabledEntry)).toContain("disabled")
 
-    const incompatibleEntry = {
+    const incompatibleEntry = makeCatalogEntry({
       id: "codex",
       name: "Codex",
       enabled: true,
       availability: { status: "protocol_incompatible", reason: "Requires Codex 0.162.1" },
-    } as unknown as ExecutionSourceCatalogEntry
+    })
     expect(describeExecutionSourceUnavailable(selection, incompatibleEntry)).toBe("Requires Codex 0.162.1")
 
     expect(sameExecutionSource({ source: "codex", model: "gpt-5" }, { source: "codex", model: "gpt-5" })).toBe(true)

@@ -58,13 +58,18 @@ export const SourceAdoptionConfirmation = Schema.Struct({
 }).annotate({ identifier: "ExecutionSource.SourceAdoptionConfirmation" })
 export type SourceAdoptionConfirmation = typeof SourceAdoptionConfirmation.Type
 
+export const OptionValue = Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]).annotate({
+  identifier: "ExecutionSource.OptionValue",
+})
+export type OptionValue = typeof OptionValue.Type
+
 export const Selection = Schema.Struct({
   source: ID,
   contributionID: Schema.String.pipe(optional),
   connection: Connection.pipe(optional),
   model: Schema.String.pipe(optional),
   modelProvider: Schema.String.pipe(optional),
-  options: Schema.Record(Schema.String, Schema.Any).pipe(optional),
+  options: Schema.Record(Schema.String, OptionValue).pipe(optional),
   adoption: SourceAdoptionConfirmation.pipe(optional),
 }).annotate({ identifier: "ExecutionSource.Selection" })
 export type Selection = typeof Selection.Type
@@ -324,7 +329,7 @@ export const FrozenCompositionSource = Schema.Struct({
   connection: Connection.pipe(optional),
   model: Schema.String.pipe(optional),
   modelProvider: Schema.String.pipe(optional),
-  options: Schema.Record(Schema.String, Schema.Any).pipe(optional),
+  options: Schema.Record(Schema.String, OptionValue).pipe(optional),
   requiredCapabilities: Schema.Array(Schema.String),
 }).annotate({ identifier: "ExecutionSource.FrozenCompositionSource" })
 export type FrozenCompositionSource = typeof FrozenCompositionSource.Type

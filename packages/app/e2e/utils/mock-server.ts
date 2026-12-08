@@ -2940,6 +2940,87 @@ function mockHandlers(
           }),
         provider: () =>
           Effect.succeed({ location: location(config), data: currentProviders(resolve(config.provider)) }),
+        executionSource: () =>
+          Effect.succeed({
+            location: location(config),
+            data: [
+              {
+                id: "builtin",
+                contributionID: "builtin:omnixa",
+                pluginID: "builtin",
+                localID: "omnixa",
+                name: "Omnixa Built-in",
+                description: "Omnixa native SessionRunner and provider-routed LLM execution",
+                kind: "builtin",
+                enabled: true,
+                producer: { id: "builtin:omnixa", revision: "v2-core" },
+                verifiedProducer: true,
+                activationRevision: "builtin-v2",
+                availability: { status: "ready" },
+                capabilities: {
+                  persistentSession: "supported",
+                  resume: "supported",
+                  nativeInject: "unsupported",
+                  inlineHandoff: "supported",
+                  historyRead: "supported",
+                  historyPagination: "supported",
+                  attachments: { inlineBytes: "supported", serverPath: "supported", remoteUpload: "unsupported" },
+                  permissions: {
+                    command: "native",
+                    fileWrite: "native",
+                    permissionsApproval: "native",
+                    userInput: "native",
+                    mcpElicitation: "native",
+                    dynamicTool: "native",
+                  },
+                  readOnlyEnforcement: "supported",
+                  usageReporting: "supported",
+                  interrupt: "supported",
+                  revert: "supported",
+                },
+                instances: [
+                  { id: "builtin", label: "Omnixa Built-in", connection: { mode: "native_default" }, available: true },
+                ],
+                models: [],
+              },
+            ],
+          }),
+        executionSourceSetEnabled: () =>
+          Effect.succeed({
+            location: location(config),
+            data: [],
+          }),
+        sessionBindings: (ctx) =>
+          Effect.succeed({
+            data: {
+              sessionID: ctx.params.sessionID,
+              bindings: [],
+              receipts: [],
+              executions: [],
+            },
+          }),
+        sessionPreviewExecutionSource: (ctx) =>
+          Effect.succeed({
+            data: {
+              sessionID: ctx.params.sessionID,
+              requiresConfirmation: false,
+              executionDigest: "none",
+              location: location(config),
+              selectionKey: "builtin",
+              sourceID: "builtin",
+              contributionID: "builtin:omnixa",
+              connectionKey: "native:default:default",
+              requiredCapabilities: [],
+              compatible: true,
+              diagnostics: [],
+            },
+          }),
+        sessionSwitchExecutionSource: (ctx) => {
+          const found = resolve(config.sessions ?? []).find((item) => item.id === ctx.params.sessionID)
+          return Effect.succeed({
+            data: found ? currentSession(found, config.directory) : { id: ctx.params.sessionID },
+          })
+        },
         providerDefinition: () =>
           Effect.succeed({
             location: location(config),

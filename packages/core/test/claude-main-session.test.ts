@@ -97,7 +97,9 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     expect(capturedOptions?.settingSources).toEqual([])
     expect(capturedOptions?.env?.CLAUDE_CONFIG_DIR).toBe("/tmp/omnixa-claude-profile-a")
     expect(capturedMessages).toHaveLength(1)
-    const content = capturedMessages[0]?.message.content as unknown as Array<Record<string, unknown>>
+    const content = capturedMessages[0]?.message.content
+    expect(Array.isArray(content)).toBe(true)
+    if (!Array.isArray(content)) throw new Error("Expected structured content blocks")
     expect(content.map((b) => b.type)).toEqual(["text", "image", "text"])
   })
 
@@ -122,8 +124,17 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
             "tu-write",
             { signal: new AbortController().signal },
           )
-          preToolDecision = (hookOut as { hookSpecificOutput?: { permissionDecision?: string } })?.hookSpecificOutput
-            ?.permissionDecision
+          if (typeof hookOut === "object" && hookOut !== null && "hookSpecificOutput" in hookOut) {
+            const specific = hookOut.hookSpecificOutput
+            if (
+              typeof specific === "object" &&
+              specific !== null &&
+              "permissionDecision" in specific &&
+              typeof specific.permissionDecision === "string"
+            ) {
+              preToolDecision = specific.permissionDecision
+            }
+          }
           yield { type: "result", is_error: false, session_id: "claude-plan-1", uuid: "u1", result: "Plan only" }
         })(),
     }

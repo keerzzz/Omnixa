@@ -484,19 +484,28 @@ const buildMainSessionEnv = (input: ClaudeMainSessionInput): Record<string, stri
   return base
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function toImageMediaType(mime: string): "image/jpeg" | "image/png" | "image/gif" | "image/webp" {
+  if (mime === "image/jpeg" || mime === "image/png" || mime === "image/gif" || mime === "image/webp") return mime
+  return "image/png"
+}
+
 const buildMainSessionPrompt = (
   prompt: string,
   attachments?: readonly ClaudeMainSessionAttachment[],
 ): string | AsyncIterable<SDKUserMessage> => {
   if (!attachments || attachments.length === 0) return prompt
-  const blocks: Record<string, unknown>[] = [{ type: "text", text: prompt }]
+  const blocks: Exclude<SDKUserMessage["message"]["content"], string> = [{ type: "text", text: prompt }]
   for (const attachment of attachments) {
     if (attachment.kind === "image_base64") {
       blocks.push({
         type: "image",
         source: {
           type: "base64",
-          media_type: attachment.mime,
+          media_type: toImageMediaType(attachment.mime),
           data: attachment.data,
         },
       })
@@ -512,7 +521,7 @@ const buildMainSessionPrompt = (
     parent_tool_use_id: null,
     message: {
       role: "user",
-      content: blocks as unknown as string,
+      content: blocks,
     },
   }
   return (async function* () {
@@ -699,24 +708,16 @@ export const executeMainSession = (
                 if (frame.message.usage) usage = frame.message.usage
                 if (Array.isArray(frame.message.content)) {
                   for (const block of frame.message.content) {
-                    if (typeof block !== "object" || block === null) continue
-                    const record = block as Record<string, unknown>
-                    if (record.type === "text" && typeof record.text === "string") {
-                      const clean = redactSecret(record.text, secret)
+                    if (!isRecord(block)) continue
+                    if (block.type === "text" && typeof block.text === "string") {
+                      const clean = redactSecret(block.text, secret)
                       streamedText += clean
                       if (input.onText) await runEffect(input.onText(clean), { signal: abortController.signal })
                     }
-                    if (
-                      record.type === "tool_use" &&
-                      typeof record.id === "string" &&
-                      typeof record.name === "string"
-                    ) {
-                      const toolInput =
-                        typeof record.input === "object" && record.input !== null
-                          ? (record.input as Record<string, unknown>)
-                          : {}
+                    if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+                      const toolInput = isRecord(block.input) ? block.input : {}
                       if (input.onToolUse) {
-                        await runEffect(input.onToolUse({ id: record.id, name: record.name, input: toolInput }), {
+                        await runEffect(input.onToolUse({ id: block.id, name: block.name, input: toolInput }), {
                           signal: abortController.signal,
                         })
                       }
@@ -732,17 +733,16 @@ export const executeMainSession = (
                 Array.isArray(frame.message.content)
               ) {
                 for (const block of frame.message.content) {
-                  if (typeof block !== "object" || block === null) continue
-                  const record = block as Record<string, unknown>
-                  if (record.type === "tool_result" && typeof record.tool_use_id === "string") {
+                  if (!isRecord(block)) continue
+                  if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
                     const contentText =
-                      typeof record.content === "string" ? record.content : JSON.stringify(record.content ?? "")
+                      typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "")
                     if (input.onToolResult) {
                       await runEffect(
                         input.onToolResult({
-                          toolUseID: record.tool_use_id,
+                          toolUseID: block.tool_use_id,
                           content: redactSecret(contentText, secret),
-                          isError: record.is_error === true,
+                          isError: block.is_error === true,
                         }),
                         { signal: abortController.signal },
                       )
