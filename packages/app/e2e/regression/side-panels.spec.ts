@@ -7385,7 +7385,7 @@ test.describe("Prompt proposal panel", () => {
               ? catalog.promise
               : PromptAssets.catalog(current),
         content: (url) => {
-          if (url.searchParams.get("scope") !== "project") return
+          if (url.searchParams.get("scope") !== "project") return undefined
           if (scenario === "insert") return inserting ? late.promise : undefined
           return scenario === "content" ? late.promise : { status: 200, json: current }
         },
