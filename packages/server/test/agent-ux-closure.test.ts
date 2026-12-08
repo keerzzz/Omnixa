@@ -1241,6 +1241,11 @@ it.live(
     withEnv(enabled, () =>
       Effect.gen(function* () {
         const test = yield* setup([
+          // This fixture checks the native exit code 2; PowerShell -Command maps it to 1.
+          {
+            relativePath: "omnixa.json",
+            content: JSON.stringify({ shell: process.platform === "win32" ? "cmd.exe" : "/bin/sh" }),
+          },
           {
             relativePath: "requirements.md",
             content:
