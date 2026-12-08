@@ -484,6 +484,7 @@ describe("LocationServiceMap", () => {
           expect(blockedState.providers.some((provider) => provider.id === allowedID)).toBe(false)
           const blockedTools = blockedState.tools.map((tool) => tool.name)
           expect(blockedTools.filter((name) => name !== "execute").sort()).toEqual([
+            "apply_asset",
             "edit",
             "generate_delegation_protocol",
             "glob",
@@ -504,6 +505,7 @@ describe("LocationServiceMap", () => {
             "patch",
             "propose_agent_asset",
             "propose_command_asset",
+            "propose_custom_profile",
             "propose_mcp_asset",
             "propose_note",
             "propose_plugin_asset",

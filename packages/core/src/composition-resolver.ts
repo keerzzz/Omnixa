@@ -132,6 +132,7 @@ export const layer = Layer.effect(
       // captured once per selected scope below; owners do not share a transaction.
       const catalogs = {
         agents: yield* agentAssets.list(),
+        invalidAgents: yield* agentAssets.listInvalid(),
         workflows: yield* workflowAssets.list(),
         mcp: yield* mcpAssets.list(),
       }
@@ -175,12 +176,23 @@ export const layer = Layer.effect(
           (candidate) => CompositionReference.key(ref.kind, candidate.relativePath, target) === assetKey,
         )
         if (!asset) {
-          const code = ref.kind === "mcp" ? "mcp_asset_not_found" : `${ref.kind}_not_found`
+          const invalidAgent =
+            ref.kind === "agent" &&
+            catalogs.invalidAgents.some(
+              (entry) => entry.relativePath === normalized.success && entry.errorTag === "bad_frontmatter",
+            )
+          const code = invalidAgent
+            ? "invalid_agent_config"
+            : ref.kind === "mcp"
+              ? "mcp_asset_not_found"
+              : `${ref.kind}_not_found`
           report(
             new Composition.Diagnostic({
               severity: ref.kind === "agent" || ref.kind === "workflow" ? "blocking" : "error",
               code,
-              message: `${ref.kind} asset not found: ${normalized.success}`,
+              message: invalidAgent
+                ? `Invalid agent frontmatter: ${normalized.success}`
+                : `${ref.kind} asset not found: ${normalized.success}`,
               path: ref.relativePath,
               asset: ref,
             }),

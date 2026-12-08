@@ -1470,8 +1470,9 @@ describe("CompositionResolver freeze", () => {
           (config) =>
             Effect.gen(function* () {
               yield* write(config)
-              yield* assets.reload()
-              const current = yield* assets.getByPath(root.relativePath)
+              const current = yield* assets.readSource(root.relativePath)
+              if (config === "Invalid config")
+                expect(current).toMatchObject({ status: "invalid", errorTag: "bad_frontmatter" })
               const invalidInput = new Composition.TemporaryInput({
                 ...input,
                 root: new Composition.AssetRoot({ ...root, revision: Composition.Revision.make(current.revision) }),
@@ -2108,6 +2109,11 @@ describe("CompositionResolver freeze", () => {
         )
         expect(Schema.encodeSync(Composition.SnapshotV2)(frozen)).toEqual(encoded)
         const current = yield* currentInput
+        yield* fs.remove(path.join(directory.path, ".omnixa/prompts/system.md"))
+        yield* prompts.reload()
+        const missing = yield* resolver.freeze(new Composition.FreezeInput({ input: current })).pipe(Effect.flip)
+        expect(missing.code).toBe("invalid_composition_plan")
+        expect(missing.diagnostics?.map((diagnostic) => diagnostic.code)).toContain("prompt_not_found")
         yield* fs.writeWithDirs(
           path.join(directory.path, ".omnixa/agents/coder.md"),
           markdown(
@@ -2116,16 +2122,10 @@ describe("CompositionResolver freeze", () => {
           ),
         )
         yield* agents.reload()
-        const invalid = yield* resolver
-          .freeze(new Composition.FreezeInput({ input: yield* currentInput }))
-          .pipe(Effect.flip)
+        expect(yield* agents.getInvalid("coder.md")).toMatchObject({ errorTag: "bad_frontmatter" })
+        const invalid = yield* resolver.freeze(new Composition.FreezeInput({ input: current })).pipe(Effect.flip)
         expect(invalid.code).toBe("invalid_composition_plan")
         expect(invalid.diagnostics?.map((diagnostic) => diagnostic.code)).toContain("invalid_agent_config")
-        yield* fs.remove(path.join(directory.path, ".omnixa/prompts/system.md"))
-        yield* prompts.reload()
-        const missing = yield* resolver.freeze(new Composition.FreezeInput({ input: current })).pipe(Effect.flip)
-        expect(missing.code).toBe("invalid_composition_plan")
-        expect(missing.diagnostics?.map((diagnostic) => diagnostic.code)).toContain("prompt_not_found")
         yield* fs.remove(path.join(directory.path, CustomProfile.CUSTOM_PROFILES_DIR, profile.relativePath))
         yield* profiles.reload()
         const missingProfile = yield* resolver
