@@ -57,6 +57,8 @@ test.each(["latex", "math", "tex", "LATEX title=example"])("renders a %s fence",
 test.each([
   String.raw`\frac{1}{`,
   String.raw`\unsupported{x}`,
+  String.raw`\toString{x}`,
+  String.raw`\constructor`,
   String.raw`\cfrac[x]{1}{2}`,
   String.raw`\left\unknown x\right)`,
   String.raw`\begin{array}{p{2cm}}x\end{array}`,
