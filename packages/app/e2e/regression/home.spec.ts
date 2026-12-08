@@ -83,7 +83,7 @@ for (const copy of [
     modes: "模式",
     assistant: "助手",
     work: "工作",
-    memory: "个人记忆审核",
+    memory: "个人记忆",
     memoryRow: "记忆",
     confirm: "确认",
     confirmed: "已确认",
@@ -427,12 +427,12 @@ test("assistant Home uses the approved Simplified Chinese view labels", async ({
   await assistantJourney(page)
   await page.goto("/mode/assistant")
   await page.setViewportSize({ width: 390, height: 844 })
-  const views = page.getByRole("group", { name: "Assistant home view" })
+  const views = page.getByRole("group", { name: "助手主页视图" })
   await expect(views.getByRole("button", { name: "会话", exact: true })).toHaveAttribute("aria-pressed", "true")
   await expect(views.getByRole("button", { name: "我的助手", exact: true })).toBeVisible()
   await expect(views.getByRole("button", { name: "研究笔记本", exact: true })).toBeVisible()
   await expect(views.getByRole("button", { name: "个人知识库", exact: true })).toBeVisible()
-  await expect(views.getByRole("button", { name: "个人记忆审核", exact: true })).toBeVisible()
+  await expect(views.getByRole("button", { name: "个人记忆", exact: true })).toBeVisible()
   const schedule = views.getByRole("button", { name: "提醒与日程", exact: true })
   await schedule.press("Enter")
   await expect(schedule).toHaveAttribute("aria-pressed", "true")

@@ -532,7 +532,7 @@ test.describe("timeline history", () => {
     await localizedError.getByRole("button", { name: "2 次模型尝试", exact: true }).click()
     const localized = page.getByRole("dialog", { name: "2 次模型尝试", exact: true })
     await expect(localized).toContainText("价格出处")
-    await expect(localized).toContainText("身份验证失败")
+    await expect(localized).toContainText("认证失败")
     await expect(localized).toContainText("request-failed-b")
     await expect(page.locator('[data-timeline-row="AssistantAttempts"]')).toHaveCount(0)
     await expect
