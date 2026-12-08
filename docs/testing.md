@@ -4,9 +4,9 @@
 
 ## 1. 执行规则
 
-- 个人助手在开发期只验收同一源码版本的 App、CLI、Desktop、Server 和生成 Client。协议变更一次更新现用调用方，不要求新旧程序互通；已存个人资料的读取、迁移完整性和恢复另行验证。
+- 开发期只验收同一源码版本的 App、CLI、Desktop、Server 和生成 Client。协议变更一次更新现用调用方，不要求新旧程序互通；已存资料的读取、迁移完整性和恢复另行验证。
 - 根 `test` 是 guard，禁止从根跑产品测试。使用 [script/bun](../script/bun) 对齐根 packageManager，包脚本决定条件、preload、wrapper 和测试 tsconfig。
-- 主线任务按轻/重两类共享本机验证槽（`omnixa-agent-verify.scope` 重槽与 `omnixa-agent-verify-light.scope` 轻槽），各工作树共用，同一槽内不重叠执行；只读研究可并行。本机 E2E 使用 `--workers=1 --retries=0`。
+- 主线重验证任务（测试、lint、类型检查、构建与大型索引）避免跨工作树重叠争抢资源；只读研究可并行。本机 E2E 使用 `--workers=1 --retries=0`。
 - 活跃测试由 owning package 检查；先得到可信且可满足的行为红证，再最小修复并复验。已有等价 keeper 就扩展，不复制生产实现进测试。
 - 一个可观察合同一个最强适用 owner。UI 行为沿 App keeper；宿主生命周期沿现有 host/graph component tests；纯领域/安全/编码由 owning module 证明，不重复覆盖。
 - 不加 test-only production seams、flags、globals 或 data attributes，不用固定 sleep/timeout 等待并发完成。复用 Deferred、真实事件/状态与 Playwright readiness。
@@ -17,29 +17,8 @@
 
 日常迭代先选能验证当前改动的最小范围：一个用例、一个测试文件或受影响包的类型检查。沿用包脚本的隔离和参数；不要把根 `check`、全仓构建或整套 E2E 当作每轮的本机步骤。
 
-- **先定预算。** 本机验证用系统级限额约束命令及其子进程：限制 CPU、内存和总时长，禁止该任务使用 swap。启动前确认可用内存能覆盖任务上限和桌面预留。`--concurrency=1` 只减少任务并发，不能限制单个进程的内存。
-- **按轻重分双槽。** 在支持 cgroup v2 的 Linux systemd 用户会话下，同一用户的各工作树共用两个固定槽位：
-  - **重槽（`omnixa-agent-verify.scope`）**：用于 Playwright E2E、`typecheck`、构建、lint 及 `packages/core` 等重测试（典型预算 `MemoryMax=1.5G~2G`）。同一时刻只允许运行一个重任务。
-  - **轻槽（`omnixa-agent-verify-light.scope`）**：专用于定向单文件纯单元测试（如 `i18n`、`ui`、`util`、`script` 等，硬限 `MemoryMax=512M`、`CPUQuota=100%`、`RuntimeMaxSec=30s`），可在重槽运行 E2E 时并行执行，但仍须通过启动前可用内存门禁（覆盖任务上限 + `2 GiB` 桌面预留）。
-  - 任一目标槽被占用时不在该槽启动第二个任务；超时后终止该 scope 内的进程。只读文档检查可以直接运行。
-- **到限即停。** 目标槽被占用、可用内存不足、超时或确认触及内存上限时，记录原因及已完成范围。未完成的范围不记为通过或用例失败。缩小到仍能验证改动的范围，或交由现有 CI 验证。没有可用的同等限额机制时，不降级为无限额的重验证。
-
-下面用现有的 PR 工作流回归文件示范**轻槽**定向单测（重槽任务如 `typecheck` / E2E / `core` 测试则改用 `--unit=omnixa-agent-verify.scope` 并按实测调整 `MemoryMax` 与 `RuntimeMaxSec`）。先确认固定版本的 Bun 和依赖已就绪。CPU 上限（约 1 核）、384 MiB 内存上限、2 GiB 桌面预留和 30 秒总时长仅适用于这个示例；其他任务按实测和机器余量定预算。
-
-```bash
-(
-  repo=$(git rev-parse --show-toplevel) || exit
-  if ! awk '$1 == "MemAvailable:" { available = $2 } END { exit !(available >= (2048 + 384) * 1024) }' /proc/meminfo; then
-    printf '%s\n' '验证未启动：可用内存不足以覆盖 384 MiB 测试预算和 2 GiB 桌面预留。' >&2
-    exit 1
-  fi
-  systemd-run --user --scope --collect --unit=omnixa-agent-verify-light.scope \
-    -p CPUQuota=100% -p MemoryMax=384M -p MemorySwapMax=0 -p OOMPolicy=kill \
-    -p RuntimeMaxSec=30s -p TimeoutStopSec=2s \
-    -- "$repo/script/bun" run --cwd="$repo/packages/script" test \
-    "$repo/packages/script/src/pr-ci.test.ts" --max-concurrency=1
-)
-```
+- **按范围执行。** 测试、lint、类型检查、构建等重任务避免跨工作树重叠争抢资源；单包定向用例优先于全仓重跑。只读文档检查可以直接运行。
+- **如实记录。** 出现失败、超时或环境阻塞时，记录原因、完整命令及已完成范围；未完成的范围不记为通过，交由现有 CI 完整验证。
 
 ## 2. 已核对命令入口
 
@@ -95,9 +74,9 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 ./script/bun run --cwd=packages/protocol check:generated
 ```
 
-根 `check` 是全量 lint/typecheck 入口；`--concurrency=1` 只限制根 `typecheck` 调度的包任务数。全量 lint、类型检查、跨平台测试和 E2E 沿用 [CI 汇总检查](../.github/workflows/ci.yml) `Lint, Test, and Typecheck`。任务确需在本机跑全量时，先按[本机验证预算](#本机智能体验证)安排资源。禁止直接运行 `tsc`。
+根 `check` 是全量 lint/typecheck 入口；`--concurrency=1` 只限制根 `typecheck` 调度的包任务数。全量 lint、类型检查、跨平台测试和 E2E 沿用 [CI 汇总检查](../.github/workflows/ci.yml) `Lint, Test, and Typecheck`。禁止直接运行 `tsc`。
 
-[pre-push](../.husky/pre-push) 默认在本机执行根 `typecheck`，推送前把它计入资源安排。资源不足时暂缓推送，不用参数或环境变量绕过检查。若要将这段全量检查移交 CI，先由维护者确认 `main` 必须经 PR 合并，且 CI 汇总检查已设为必需项；工作流定义本身不能证明分支保护已生效。
+[pre-push](../.husky/pre-push) 默认在本机执行根 `typecheck`，不用参数或环境变量绕过检查。若要将这段全量检查移交 CI，先由维护者确认 `main` 必须经 PR 合并，且 CI 汇总检查已设为必需项；工作流定义本身不能证明分支保护已生效。
 
 ## 3. 每个小节的证据
 
@@ -114,19 +93,6 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 | 数据/存储         | 新库和旧库副本升级、实体/关系/快照/输入结果、重复启动和失败保留；不重编号 migration |
 | 服务/发布         | 同源 bundled CLI、认证/IPC/PTY、冷启动/复用/接管和产物可重建                        |
 
-个人助手研究笔记本按成果分别验证：
-
-- 文本问答：在 `packages/server/test/notebook.test.ts` 中让受控 HTTP 接收端先收到普通对照请求，再核对笔记请求的目的地、确切段落和发送次数。
-- 简报：让同一接收端等到问答与简报两条请求都抵达才回复；核对各自的 Session/输入、相同选段、不同任务指令、保存前的空列表，以及保存重试的同一 ID。
-- 问答卡：`packages/server/test/notebook-flashcards.test.ts` 按与选段相反的顺序返回两张卡，核对每卡段 ID。段号越界、答案空白、空组、非结构化或传输截断时，不得保存任何卡。
-- 音频概览脚本：`packages/server/test/notebook-audio-script.test.ts` 核对每句的讲述人、正文和原段 ID；一行无有效出处或响应不完整时整份不可保存。生产 Web 从两份来源生成、保存，然后删掉其中一份并刷新，核对逐行引用及无媒体请求。
-
-选段、翻面、切卡、脚本阅读、重试、显式保存与原文跳转走 App 首页回归。历史数据保留用 Core 迁移副本验证，不对个人实际资料库运行测试。
-
-普通助手的混合引用分别由 [Server 回包测试](../packages/server/test/session-answer-source.test.ts) 和 [App 引用组件测试](../packages/app/component-tests/assistant-citations.spec.ts) 验证。先从个人知识库读取一行，再从回答分别定位知识行和笔记原段。删源、改名复用、同文歧义和迟到响应不得改指其他资料。
-
-[首页回归](../packages/app/e2e/regression/home.spec.ts)从已保存的成果预览并确认转存，核对同名取消、丢回执后重试和刷新打开同一条目。预览版本改变时，首次确认须重新核对；已完成的同意图只返回原回执。[转存 HTTP 用例](../packages/server/test/notebook-promotion.test.ts)另核并发确认、实际库存与 Markdown 镜像。提醒通过[会话插件操作](../packages/app/component-tests/assistant-actions.spec.ts)区分新确认与重试，通过[服务重开](../packages/server/test/schedule-restart.test.ts)验证取消、离线补送和已读回读。
-
 窄屏外壳由首页和[会话标题栏回归](../packages/app/e2e/regression/session-header.spec.ts)分别验证：不占位的左导航、图标与统计数值、键盘查看详情，以及切回宽屏后恢复原偏好。
 
 排查「模型把工具调用写成正文」时，按同一次 Physical Attempt 对齐四项证据：请求实际发布的 `tools`、脱敏响应中 `content` 或 `tool_calls` 及结束原因、Runner 收到的事件、持久 `Tool.Called`。Core 的 [Chat SSE 对照测试](../packages/core/test/session-runner-recorded.test.ts)用同一个本地工具验证两种响应。缺少原始请求或响应时，不能从历史正文判定是哪一层生成了它。
@@ -140,14 +106,6 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 产品小节在源码/依赖/产物冻结且复审通过后，在隔离环境中验证真实 Electron 桌面与受控模型链；包级检查和受控模型不替代端到端桌面验证，真实模型也不替代可重复的 CAS/故障/取消测试。
 
 先确认隔离 user-data、Home/config、数据库副本、端口、服务注册和当前 PID/产物身份。禁止默认通过 installed client 的 ensure 接管用户服务，不操作现用库或秘密。开启/重启/关闭隔离进程及真实 provider 的预算必须在具体任务授权内。
-
-Linux x64 的个人助手混合引文从 [Desktop 隔离入口](../packages/desktop/scripts/test-assistant-sources-linux.sh)复验。先准备同源 dev 渠道的 `linux-unpacked` 包；从 `packages/desktop` 执行下列单包命令，结果目录必须尚不存在：
-
-```bash
-bash scripts/test-assistant-sources-linux.sh "$LINUX_UNPACKED" "$NEW_RESULTS_DIRECTORY"
-```
-
-[原生验收脚本](../packages/desktop/scripts/assistant-sources-linux.cjs)通过真实打包服务准备合成材料，从首页进入目标会话。分别在原笔记存在、删除并导入同名资料后，完全退出桌面和内置服务，再用同一临时资料目录重开。不写入预设路由，不拦截应用 API。对照 UI、出处响应、进程身份和未发送草稿；普通 Chat 首页另核零个人资料请求。每次只运行一个 Electron 实例，使用私有网络/PID 和临时 HOME，不使用已安装服务。回执与截图写入本次指定的隔离结果目录。
 
 ## 5. 性能与停止条件
 
