@@ -107,6 +107,14 @@ const pendingChineseTranslationKeys = new Set([
   "provider.model.override.saved",
   "provider.model.override.conflict",
   "provider.model.override.conflict.reload",
+  "settings.providers.category.label",
+  "settings.providers.category.featured",
+  "settings.providers.category.direct",
+  "settings.providers.category.cloud",
+  "settings.providers.category.gateway",
+  "settings.providers.category.local",
+  "settings.providers.category.other",
+  "settings.providers.category.all",
 ])
 
 async function loadCatalog(locale: "zh" | "zht"): Promise<Record<string, string>> {

@@ -9,6 +9,7 @@ import type {
 import type { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import type { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import { Schema } from "effect"
+import { ServiceUnavailableError } from "@omnixa/protocol/errors"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { ModelSource } from "@omnixa/schema/model-source"
 import { NO_PROVIDER, REMOTE_SERVER, SERVER, holdRoute, project, seed, session, sessionHref } from "../utils/app"
@@ -2344,7 +2345,9 @@ for (const row of [
       "Local omnixa-go gateway",
     ])
     await expect(connected.locator(".settings-provider-main").getByText(row.tag, { exact: true })).toHaveCount(2)
-    await expect(settings.getByText("Anthropic", { exact: true })).toBeVisible()
+    const popularSection = settings.getByRole("region", { name: "Popular providers", exact: true })
+    await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Anthropic"])
+    await expect(popularSection.getByRole("tablist", { name: "Provider categories", exact: true })).toHaveCount(0)
   })
 }
 
@@ -2757,6 +2760,413 @@ test("providers: terminal manual-code failure cannot connect through a repeated 
   await expect(
     settings.locator('[data-component="connected-providers-section"]').getByText("Anthropic", { exact: true }),
   ).toBeVisible()
+})
+
+test("providers: official catalog groups into 6 featured cards with category pills and widens custom dialog", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 860 })
+  const integrations: Array<{
+    id: string
+    name: string
+    methods: Array<{ type: "key" }>
+    connections: Array<{ type: "credential"; id: string; label: string; method: "key" }>
+  }> = [
+    { id: "archived-relay", name: "Archived relay", methods: [{ type: "key" }], connections: [] },
+    { id: "pending-relay", name: "Pending relay", methods: [{ type: "key" }], connections: [] },
+    { id: "acme-official", name: "Acme Official", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama-cloud", name: "Ollama Cloud", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] },
+    { id: "groq", name: "Groq", methods: [{ type: "key" }], connections: [] },
+    { id: "amazon-bedrock", name: "Amazon Bedrock", methods: [{ type: "key" }], connections: [] },
+    { id: "deepseek", name: "DeepSeek", methods: [{ type: "key" }], connections: [] },
+    { id: "vercel", name: "Vercel", methods: [{ type: "key" }], connections: [] },
+    { id: "openrouter", name: "OpenRouter", methods: [{ type: "key" }], connections: [] },
+    { id: "google", name: "Google", methods: [{ type: "key" }], connections: [] },
+    { id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] },
+    { id: "github-copilot", name: "GitHub Copilot", methods: [{ type: "key" }], connections: [] },
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" }], connections: [] },
+  ]
+  const { settings, push } = await open(page, {
+    provider: {
+      all: [],
+      connected: [],
+      default: {},
+    },
+    providerDefinitions: {
+      targets: [],
+      definitions: [
+        {
+          providerID: "archived-relay",
+          source: { scope: "global", path: "/home/test/omnixa.jsonc" },
+          definition: { name: "Archived relay", disabled: true },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+        {
+          providerID: "pending-relay",
+          source: { scope: "global", path: "/home/test/omnixa.jsonc" },
+          definition: {
+            name: "Pending relay",
+            adoption: {
+              phase: "draft",
+              submissionID: "sub_pending_1",
+              targetDefinitionDigest: "digest_1",
+              stage: "credential",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+      ],
+    },
+    integrations,
+  })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  const popularSection = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = popularSection.getByRole("tablist", { name: "Provider categories", exact: true })
+  await expect(tablist).toBeVisible()
+
+  // Defaults to the 6 featured cards in canonical order.
+  const featuredTab = tablist.getByRole("tab", { name: /Featured/ })
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "Anthropic",
+    "GitHub Copilot",
+    "OpenAI",
+    "Google",
+    "OpenRouter",
+    "Vercel",
+  ])
+
+  // Keyboard navigation switches to Direct models in unified tiered order.
+  await featuredTab.focus()
+  await featuredTab.press("ArrowRight")
+  const directTab = tablist.getByRole("tab", { name: /Direct models/ })
+  await expect(directTab).toHaveAttribute("aria-selected", "true")
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "Anthropic",
+    "OpenAI",
+    "Google",
+    "DeepSeek",
+  ])
+
+  // Cloud includes hosted Ollama Cloud; Local keeps only local Ollama.
+  await tablist.getByRole("tab", { name: /Cloud/ }).click()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "GitHub Copilot",
+    "Amazon Bedrock",
+    "Ollama Cloud",
+  ])
+
+  // Disabled and pending-adoption custom definitions stay out of official cards while unknown official integrations remain in More.
+  await tablist.getByRole("tab", { name: /More/ }).click()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Acme Official"])
+  await tablist.getByRole("tab", { name: /All/ }).click()
+  await expect(popularSection.getByText("Archived relay", { exact: true })).toHaveCount(0)
+  await expect(popularSection.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  // Live catalog refresh preserves focus on an unchanged tab and restores focus to the fallback tab on removal.
+  const localTab = tablist.getByRole("tab", { name: /Local/ })
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Ollama"])
+  integrations.push({ id: "xai", name: "xAI", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_catalog_add", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(directTab).toContainText("5")
+  await expect(localTab).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(tablist.getByRole("tab", { name: /All/ })).toHaveAttribute("aria-selected", "true")
+
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  await popularSection.locator(".settings-provider-row").filter({ hasText: "Ollama" }).getByRole("button").click()
+  await expect(page.getByRole("dialog", { name: "Connect Ollama", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  integrations.splice(
+    integrations.findIndex((item) => item.id === "ollama"),
+    1,
+  )
+  await push([
+    { id: "evt_catalog_remove", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(localTab).toHaveCount(0)
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(featuredTab).toBeFocused()
+
+  // Re-adding the removed category must keep the fallback tab selected and focused instead of snapping back.
+  integrations.push({ id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_catalog_readd", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(localTab).toBeVisible()
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(featuredTab).toBeFocused()
+
+  // A popular integration with a stored credential must stay excluded rather than re-entering via fallbackPopular.
+  const openaiEntry = integrations.find((item) => item.id === "openai")
+  if (openaiEntry) {
+    openaiEntry.connections = [{ type: "credential", id: "cred_openai", label: "OpenAI key", method: "key" }]
+  }
+  await push([
+    { id: "evt_openai_cred", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(popularSection.getByText("OpenAI", { exact: true })).toHaveCount(0)
+  await tablist.getByRole("tab", { name: /All/ }).click()
+  await expect(popularSection.getByText("OpenAI", { exact: true })).toHaveCount(0)
+
+  // Show more providers uses the same unified catalog ordering and widens the _custom container.
+  await popularSection.getByRole("button", { name: "Show more providers", exact: true }).click()
+  const picker = page.getByRole("dialog", { name: "Connect provider", exact: true })
+  await expect(picker).toBeVisible()
+  const pickerButtons = picker.locator("[data-provider-id]")
+  await expect(pickerButtons).toHaveCount(15)
+  const orderedIDs = await pickerButtons.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-provider-id")),
+  )
+  expect(orderedIDs).toEqual([
+    "anthropic",
+    "github-copilot",
+    "google",
+    "openrouter",
+    "vercel",
+    "_custom",
+    "deepseek",
+    "xai",
+    "amazon-bedrock",
+    "ollama-cloud",
+    "groq",
+    "ollama",
+    "acme-official",
+    "archived-relay",
+    "pending-relay",
+  ])
+
+  const pickerBox = await picker.boundingBox()
+  expect(pickerBox?.width ?? 0).toBeLessThanOrEqual(650)
+
+  await picker.locator('[data-provider-id="_custom"]').click()
+  const customDialog = page.getByRole("dialog", { name: "Custom provider", exact: true })
+  await expect(customDialog).toBeVisible()
+  await expect(customDialog.getByRole("tab", { name: "1. Connection", exact: true })).toBeVisible()
+  const customBox = await customDialog.boundingBox()
+  expect(customBox?.width ?? 0).toBeGreaterThan(700)
+  expect(customBox?.height ?? 0).toBeGreaterThan(560)
+})
+
+test("providers: collapsing the entire category bar commits Featured fallback and cold definition reads withhold unclassified drafts", async ({
+  page,
+}) => {
+  const path = "/home/test/.config/omnixa/omnixa.jsonc"
+  const target = { scope: "global" as const, path, digest: "fixture", preferred: true, writable: true }
+  const integrations = [
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" as const }], connections: [] },
+    { id: "openai", name: "Work relay", methods: [{ type: "key" as const }], connections: [] },
+    { id: "pending-relay", name: "Pending relay", methods: [{ type: "key" as const }], connections: [] },
+    { id: "fixture-official", name: "Unknown official", methods: [{ type: "key" as const }], connections: [] },
+  ]
+  const { settings, push } = await open(page, {
+    provider: { all: [], connected: [], default: {} },
+    integrations,
+    providerDefinitions: () => ({
+      targets: [target],
+      definitions: [
+        {
+          providerID: "openai",
+          source: { scope: "global", path },
+          target,
+          definition: {
+            name: "Work relay",
+            adoption: {
+              phase: "draft",
+              stage: "credential",
+              submissionID: "draft-openai-1",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+              targetDefinitionDigest: "fixture",
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+        {
+          providerID: "pending-relay",
+          source: { scope: "global", path },
+          target,
+          definition: {
+            name: "Pending relay",
+            adoption: {
+              phase: "draft",
+              stage: "credential",
+              submissionID: "draft-cold-1",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+              targetDefinitionDigest: "fixture",
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+      ],
+    }),
+  })
+  let failDefinitions = true
+  const definitionStatuses: number[] = []
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/provider/definition" && response.request().method() === "GET") {
+      definitionStatuses.push(response.status())
+    }
+  })
+  await page.route("**/api/provider/definition*", async (route) => {
+    if (!failDefinitions || route.request().method() !== "GET") return route.fallback()
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify(
+        Schema.encodeSync(ServiceUnavailableError)(
+          new ServiceUnavailableError({ message: "Temporary read failure", service: "provider.definition" }),
+        ),
+      ),
+    })
+  })
+  const hold = await holdRoute(page, (url) => url.pathname === "/api/provider/definition", { method: "GET" })
+  const region = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = region.getByRole("tablist", { name: "Provider categories", exact: true })
+  const cards = region.locator(".settings-provider-name")
+  const workRelayConnect = region
+    .locator(".settings-provider-row")
+    .filter({ hasText: "Work relay" })
+    .getByRole("button")
+  const anthropicConnect = region.locator(".settings-provider-row").filter({ hasText: "Anthropic" }).getByRole("button")
+  try {
+    await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+    await hold.arrived
+    // Known built-in cards render while Connect stays disabled until definitions determine suspended drafts.
+    await expect(cards).toHaveText(["Anthropic", "Work relay"])
+    await expect(workRelayConnect).toBeDisabled()
+    await expect(anthropicConnect).toBeDisabled()
+    await expect(tablist).toHaveCount(0)
+    await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+  } finally {
+    hold.release()
+  }
+
+  // A 503 failure must keep ordinary Connect disabled and preserve Refresh definitions until a usable list loads.
+  await expect(settings.getByRole("alert")).toBeVisible()
+  await expect(workRelayConnect).toBeDisabled()
+  await expect(anthropicConnect).toBeDisabled()
+  await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  failDefinitions = false
+  await settings.getByRole("button", { name: "Refresh definitions", exact: true }).click()
+
+  // Once definitions resolve, both drafts stay in Saved provider definitions and normal Connect buttons enable.
+  await expect(settings.getByRole("button", { name: "Edit Work relay", exact: true })).toBeVisible()
+  await expect(settings.getByRole("button", { name: "Edit Pending relay", exact: true })).toBeVisible()
+  await expect(settings.getByRole("alert")).toHaveCount(0)
+  expect(definitionStatuses).toEqual([503, 200])
+  await page.unroute("**/api/provider/definition*")
+  await expect(region.getByText("Work relay", { exact: true })).toHaveCount(0)
+  await expect(anthropicConnect).toBeEnabled()
+  const moreTab = tablist.getByRole("tab", { name: /^More/ })
+  await moreTab.click()
+  await expect(cards).toHaveText(["Unknown official"])
+  await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  // Removing the last non-featured provider hides the entire tablist and commits Featured so its return does not snap away.
+  const showMore = region.getByRole("button", { name: "Show more providers", exact: true })
+  await showMore.focus()
+  await expect(showMore).toBeFocused()
+  integrations.splice(
+    integrations.findIndex((item) => item.id === "fixture-official"),
+    1,
+  )
+  await push([
+    {
+      id: "evt_collapse_all_tabs",
+      created: Date.now(),
+      type: "integration.updated",
+      location: { directory },
+      data: {},
+    },
+  ])
+  await expect(tablist).toHaveCount(0)
+  await expect(cards).toHaveText(["Anthropic"])
+
+  integrations.push({ id: "fixture-official", name: "Unknown official", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_restore_tabs", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(moreTab).toBeVisible()
+  await expect(showMore).toBeFocused()
+  await expect(tablist.getByRole("tab", { name: /^Featured/ })).toHaveAttribute("aria-selected", "true")
+  await expect(cards).toHaveText(["Anthropic"])
+})
+
+test("providers: an initially empty connectable catalog lands on Featured 6 when official providers arrive", async ({
+  page,
+}) => {
+  const integrations: Array<{
+    id: string
+    name: string
+    methods: Array<{ type: "key" }>
+    connections: Array<{ type: "credential"; id: string; label: string; method: "key" }>
+  }> = [
+    {
+      id: "existing-only",
+      name: "Existing",
+      methods: [{ type: "key" }],
+      connections: [{ type: "credential", id: "cred_existing", label: "Key", method: "key" }],
+    },
+  ]
+  const { settings, push } = await open(page, {
+    provider: {
+      all: [{ id: "existing-only", name: "Existing", models: { m: { id: "m", name: "Model" } } }],
+      connected: ["existing-only"],
+      default: {},
+    },
+    integrations,
+  })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  // Wait for the initial integration snapshot to finish loading before checking the empty connectable catalog.
+  await expect(settings.getByRole("button", { name: "Manage Existing accounts", exact: true })).toBeVisible()
+  const region = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = region.getByRole("tablist", { name: "Provider categories", exact: true })
+  const cards = region.locator(".settings-provider-name")
+  await expect(cards).toHaveCount(0)
+  await expect(tablist).toHaveCount(0)
+
+  integrations.push(
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" }], connections: [] },
+    { id: "github-copilot", name: "GitHub Copilot", methods: [{ type: "key" }], connections: [] },
+    { id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] },
+    { id: "google", name: "Google", methods: [{ type: "key" }], connections: [] },
+    { id: "openrouter", name: "OpenRouter", methods: [{ type: "key" }], connections: [] },
+    { id: "vercel", name: "Vercel", methods: [{ type: "key" }], connections: [] },
+    { id: "deepseek", name: "DeepSeek", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] },
+  )
+  await push([
+    { id: "evt_first_catalog", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(tablist.getByRole("tab", { name: /^Featured/ })).toHaveAttribute("aria-selected", "true")
+  await expect(cards).toHaveText(["Anthropic", "GitHub Copilot", "OpenAI", "Google", "OpenRouter", "Vercel"])
 })
 
 test("the add server dialog keeps focus above fullscreen settings", async ({ page }) => {

@@ -15,7 +15,7 @@ import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
 import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import { ModelTooltip } from "@/providers/models/tooltip"
-import { popularProviders } from "@/providers/catalog/providers"
+import { sortProviderGroups } from "@/providers/catalog/order"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -104,23 +104,7 @@ export const SettingsModels: Component<{
     filterKeys: ["provider.name", "name", "id"],
     sortBy: (a, b) => a.name.localeCompare(b.name),
     groupBy: (x) => x.provider.id,
-    sortGroupsBy: (a, b) => {
-      const aIndex = popularProviders.indexOf(a.category)
-      const bIndex = popularProviders.indexOf(b.category)
-      const aPopular = aIndex >= 0
-      const bPopular = bIndex >= 0
-
-      if (aPopular && !bPopular) return -1
-
-      if (!aPopular && bPopular) return 1
-
-      if (aPopular && bPopular) return aIndex - bIndex
-
-      const aName = a.items[0].provider.name
-      const bName = b.items[0].provider.name
-
-      return aName.localeCompare(bName)
-    },
+    sortGroupsBy: sortProviderGroups,
   })
 
   const searching = () => list.filter().length > 0
