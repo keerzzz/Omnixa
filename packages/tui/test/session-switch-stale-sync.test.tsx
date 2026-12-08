@@ -43,8 +43,14 @@ async function runStaleSwitch(mode: "valid-directory" | "missing-session") {
 
   const editorA = startEditorServer()
   const editorB = startEditorServer()
-  await Bun.write(path.join(ideDir, `${editorA.port}.lock`), JSON.stringify({ workspaceFolders: [dirA], transport: "ws" }))
-  await Bun.write(path.join(ideDir, `${editorB.port}.lock`), JSON.stringify({ workspaceFolders: [dirB], transport: "ws" }))
+  await Bun.write(
+    path.join(ideDir, `${editorA.port}.lock`),
+    JSON.stringify({ workspaceFolders: [dirA], transport: "ws" }),
+  )
+  await Bun.write(
+    path.join(ideDir, `${editorB.port}.lock`),
+    JSON.stringify({ workspaceFolders: [dirB], transport: "ws" }),
+  )
 
   const barrier = Bun.serve({
     hostname: "127.0.0.1",
@@ -220,9 +226,7 @@ async function runStaleSwitch(mode: "valid-directory" | "missing-session") {
     const exitCode = await child.exited
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" })
 
-    const marker = stdout
-      .split("\n")
-      .find((line) => line.startsWith("STALE_SYNC_RESULT:"))
+    const marker = stdout.split("\n").find((line) => line.startsWith("STALE_SYNC_RESULT:"))
     if (!marker) throw new Error(`Missing STALE_SYNC_RESULT in stdout:\n${stdout}`)
     const payload = JSON.parse(marker.slice("STALE_SYNC_RESULT:".length)) as {
       frame: string
