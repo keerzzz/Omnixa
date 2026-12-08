@@ -4411,7 +4411,7 @@ test.describe("basic Skill proposal panel", () => {
     await expect(
       panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
     ).toHaveText(body.content)
-    await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeVisible()
+    await expect(saved).toBeVisible()
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
     expect(api.calls).toHaveLength(1)
   })
@@ -4437,8 +4437,10 @@ test.describe("basic Skill proposal panel", () => {
           nameConflict: attempt >= 7,
         },
       }),
-      catalog: () => ({ assets: [current], invalid: [], target: moved }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [], target: moved }),
+        content: () => ({ status: 200, json: current }),
+      },
       apply: (_call, attempt) =>
         attempt === 1
           ? {
@@ -4503,10 +4505,10 @@ test.describe("basic Skill proposal panel", () => {
       "Saved. This version is not yet visible in the current session.",
     )
     await panel.getByRole("button", { name: "Recheck target", exact: true }).click()
-    await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
-    expect(api.inspections).toHaveLength(6)
+    await expect.poll(() => api.inspections.length).toBe(6)
+    await expect(panel.locator('[data-component="skill-save-result"]')).toBeVisible()
     expect(api.calls).toHaveLength(2)
-    await panel.getByRole("button", { name: "Review save", exact: true }).click()
+    await panel.getByRole("button", { name: "Recheck target", exact: true }).click()
     await expect(panel).toContainText("Another file uses this skill name. Ask for a new proposal with another name.")
     await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
     await expect(confirmation).toHaveCount(0)
@@ -4535,7 +4537,14 @@ test.describe("basic Skill proposal panel", () => {
           url.searchParams.get("scope") === "global",
       ),
     ).toBe(true)
-    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/skill-asset", "/skill-asset/content"])
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual([
+      "/skill-asset",
+      "/skill-asset",
+      "/skill-asset",
+      "/skill-asset/content",
+      "/skill-asset/content",
+      "/skill-asset/content",
+    ])
     expect(api.reads.find((url) => url.pathname === "/skill-asset/content")?.searchParams.get("path")).toBe("Review.md")
   })
 
@@ -4667,8 +4676,11 @@ test.describe("basic Skill proposal panel", () => {
           status: 200,
           json: { ...SkillAssets.facts(), target: attempt <= 2 ? project : shared },
         }),
-        catalog: () => (scenario === "catalog" ? catalog.promise : { assets: [current], invalid: [], target: project }),
-        content: () => (scenario === "content" ? reply.promise : { status: 200, json: current }),
+        initial: {
+          catalog: () =>
+            scenario === "catalog" ? catalog.promise : { assets: [current], invalid: [], target: project },
+          content: () => (scenario === "content" ? reply.promise : { status: 200, json: current }),
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: SkillAssets.info("c", undefined, shared) }
 
@@ -4742,12 +4754,12 @@ test.describe("basic Skill proposal panel", () => {
             !call.url.searchParams.has("workspace"),
         ),
       ).toBe(true)
-      expect(
-        api.reads.every(
-          (url) =>
-            url.searchParams.get("directory") === "/skill/late/nested" && url.searchParams.get("scope") === "project",
-        ),
-      ).toBe(true)
+      expect(api.reads.every((url) => url.searchParams.get("directory") === "/skill/late/nested")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...(scenario === "apply" ? [] : ["project", "project"]),
+        "global",
+        "global",
+      ])
     })
   }
 
@@ -5028,7 +5040,7 @@ test.describe("basic Skill proposal panel", () => {
         overwrite: false,
       })),
     )
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/skill-asset", "/skill-asset/content"])
     expect(
       [...api.inspections, ...api.calls].every(
         (call) =>
@@ -5055,8 +5067,10 @@ test.describe("basic Skill proposal panel", () => {
         status: 200,
         json: { ...SkillAssets.facts(), exists: true, revision: "a".repeat(64), target },
       }),
-      catalog: () => ({ assets: [current.value], invalid: [], target }),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => ({ assets: [current.value], invalid: [], target }),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = SkillAssets.info("c", "Peer content C", target)
 
@@ -5451,8 +5465,10 @@ test.describe("Command proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: CommandAssets.info("c", undefined, target) },
-      catalog: () => CommandAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -5478,7 +5494,7 @@ test.describe("Command proposal panel", () => {
       baseRevision: current.revision,
       overwrite: true,
     })
-    expect(api.reads).toHaveLength(2)
+    expect(api.reads).toHaveLength(4)
     expect(api.reads.every((url) => url.searchParams.get("scope") === "location")).toBe(true)
   })
 
@@ -5550,8 +5566,10 @@ test.describe("Command proposal panel", () => {
           nameConflict: attempt >= 7,
         },
       }),
-      catalog: () => CommandAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
       apply: (_call, attempt) =>
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: "Review.md", message: "Global target changed" }) }
@@ -5658,7 +5676,12 @@ test.describe("Command proposal panel", () => {
           call.url.searchParams.get("workspace") === location.workspaceID,
       ),
     ).toBe(true)
-    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/command-asset", "/command-asset/content"])
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual([
+      "/command-asset",
+      "/command-asset",
+      "/command-asset/content",
+      "/command-asset/content",
+    ])
     expect(
       api.reads.every(
         (url) =>
@@ -5799,8 +5822,10 @@ test.describe("Command proposal panel", () => {
 
       const api = await CommandAssets.mock(page, {
         inspect: (call, attempt) => CommandAssets.inspection(call, attempt <= 2 ? project : shared),
-        catalog: () => (scenario === "catalog" ? catalog.promise : CommandAssets.catalog(current)),
-        content: () => (scenario === "content" ? late.promise : { status: 200, json: current }),
+        initial: {
+          catalog: () => (scenario === "catalog" ? catalog.promise : CommandAssets.catalog(current)),
+          content: () => (scenario === "content" ? late.promise : { status: 200, json: current }),
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: CommandAssets.info("c", undefined, shared) }
 
@@ -5888,7 +5913,7 @@ test.describe("Command proposal panel", () => {
       }
 
       await expect.poll(() => api.replies.length).toBe(1)
-      await expect.poll(() => api.readReplies.length).toBe(scenario === "catalog" || scenario === "content" ? 2 : 0)
+      await expect.poll(() => api.readReplies.length).toBe(scenario === "apply" ? 0 : 2)
       await expect.poll(() => api.deleteReplies.length).toBe(scenario === "delete" ? 1 : 0)
 
       if (refreshed) expect((await refreshed).status()).toBe(200)
@@ -5919,7 +5944,11 @@ test.describe("Command proposal panel", () => {
             call.url.searchParams.get("workspace") === location.workspaceID,
         ),
       ).toBe(true)
-      expect(api.reads.every((url) => url.searchParams.get("scope") === "project")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...(scenario === "apply" ? [] : ["project", "project"]),
+        "global",
+        "global",
+      ])
 
       if (scenario === "delete")
         expect(api.deletes[0]?.body).toEqual({
@@ -6215,7 +6244,7 @@ test.describe("Command proposal panel", () => {
         overwrite: false,
       })),
     )
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/command-asset", "/command-asset/content"])
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === "/command/mismatch/nested")).toBe(
       true,
     )
@@ -6235,8 +6264,10 @@ test.describe("Command proposal panel", () => {
 
         return { status: 200, json: { ...CommandAssets.facts(), exists: true, revision: "a".repeat(64), target } }
       },
-      catalog: () => CommandAssets.catalog(current.value),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current.value),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = CommandAssets.info("c", "Peer source C\r\n$ARGUMENTS", target)
 
@@ -6290,7 +6321,7 @@ test.describe("Command proposal panel", () => {
       { candidate, target, baseRevision: "c".repeat(64), overwrite: true },
       { candidate, target, baseRevision: "d".repeat(64), overwrite: true },
     ])
-    expect(api.reads).toHaveLength(6)
+    expect(api.reads).toHaveLength(8)
     expect(
       api.reads.every(
         (url) =>
@@ -6519,12 +6550,13 @@ test.describe("Prompt proposal panel", () => {
     const used: { sessionID: string; body: unknown }[] = []
     const commands: unknown[] = []
     const writes: { path: string; directory: string; body: string }[] = []
+    let holdInsertion = false
     const content = Promise.withResolvers<SkillAssets.Reply>()
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: result }),
-      content: () => content.promise,
+      content: () => (holdInsertion ? content.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -6601,6 +6633,8 @@ test.describe("Prompt proposal panel", () => {
     )
     await expect.poll(() => workspace.editor.innerText()).toBe("@src/keep.ts Before  After")
     expect(used).toHaveLength(0)
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
@@ -6617,10 +6651,10 @@ test.describe("Prompt proposal panel", () => {
     await workspace.editor.pressSequentially("!")
     const text = "@src/keep.ts Before During " + body.template + "! After"
     await expect.poll(() => workspace.editor.innerText()).toBe(text)
-    expect(api.reads).toHaveLength(1)
-    expect(api.reads[0]?.searchParams.get("directory")).toBe(workspace.directory)
-    expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
-    expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
+    expect(api.reads).toHaveLength(3)
+    expect(api.reads.at(-1)?.searchParams.get("directory")).toBe(workspace.directory)
+    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
+    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === workspace.directory)).toBe(true)
     expect([...api.inspections, ...api.calls].every((call) => !call.url.searchParams.has("workspace"))).toBe(true)
     await expect(panel.getByRole("button", { name: /delete/i })).toHaveCount(0)
@@ -6653,12 +6687,13 @@ test.describe("Prompt proposal panel", () => {
     const target = PromptAssets.target("project", "/prompt/inactive/.omnixa/prompts")
     const result = PromptAssets.info("a", undefined, target)
     const used: unknown[] = []
+    let holdInsertion = false
     const content = Promise.withResolvers<SkillAssets.Reply>()
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: result }),
-      content: () => content.promise,
+      content: () => (holdInsertion ? content.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -6681,6 +6716,8 @@ test.describe("Prompt proposal panel", () => {
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
     await expect(panel).toContainText("Saved. Insert the template into your message when you are ready.")
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
@@ -6694,7 +6731,7 @@ test.describe("Prompt proposal panel", () => {
     await expect.poll(() => workspace.editor.innerText()).toBe("Before " + body.template + " After")
     await expect(workspace.editor).not.toBeFocused()
     expect(api.calls).toHaveLength(1)
-    expect(api.reads).toHaveLength(1)
+    expect(api.reads).toHaveLength(3)
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
     await workspace.editor.focus()
@@ -6717,8 +6754,10 @@ test.describe("Prompt proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: PromptAssets.info("c", undefined, target) },
-      catalog: () => PromptAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => PromptAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     const workspace = await openSession(page, {
@@ -6763,7 +6802,7 @@ test.describe("Prompt proposal panel", () => {
       target,
     })
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === workspace.directory)).toBe(true)
-    expect(api.reads).toHaveLength(2)
+    expect(api.reads).toHaveLength(4)
     expect(api.reads.every((url) => url.searchParams.get("scope") === "location")).toBe(true)
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
@@ -6787,8 +6826,10 @@ test.describe("Prompt proposal panel", () => {
           attempt <= 2 ? project : target,
           attempt <= 2 ? undefined : PromptAssets.info("a", undefined, target),
         ),
-      catalog: () => PromptAssets.catalog(current.value),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => PromptAssets.catalog(current.value),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = PromptAssets.info("c", "Peer template C\r\n$ARGUMENTS", target)
 
@@ -6866,10 +6907,10 @@ test.describe("Prompt proposal panel", () => {
     expect(used).toHaveLength(0)
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
     await expect.poll(() => workspace.editor.innerText()).toBe("Keep global draft: " + saved.template)
-    expect(api.reads).toHaveLength(7)
+    expect(api.reads).toHaveLength(9)
     expect(
       api.reads.filter((url) => url.pathname === "/prompt-asset/content").map((url) => url.searchParams.get("path")),
-    ).toEqual(Array.from({ length: 4 }, () => "Review.md"))
+    ).toEqual(Array.from({ length: 5 }, () => "Review.md"))
     expect(
       api.reads.every(
         (url) =>
@@ -6969,7 +7010,7 @@ test.describe("Prompt proposal panel", () => {
       })),
     )
     await expect(workspace.editor).toHaveText("Keep mismatch draft")
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/prompt-asset", "/prompt-asset/content"])
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })
@@ -7045,31 +7086,34 @@ test.describe("Prompt proposal panel", () => {
       const target = PromptAssets.target("project", "/prompt/readback/.omnixa/prompts")
       const used: unknown[] = []
 
+      let changed = false
       const api = await PromptAssets.mock(page, {
         inspect: (call) => PromptAssets.inspection(call, target),
         apply: () => ({ status: 200, json: PromptAssets.info("a", undefined, target) }),
         content: () =>
-          Match.value(scenario).pipe(
-            Match.when("unavailable", () => ({
-              status: 404,
-              json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "Gone" } }),
-            })),
-            Match.when("changed", () => ({ status: 200, json: PromptAssets.info("b", undefined, target) })),
-            Match.when("same-sha-wrong-root", () => ({
-              status: 200,
-              json: PromptAssets.info("a", undefined, PromptAssets.target("project", "/other/.omnixa/prompts")),
-            })),
-            Match.when("same-sha-wrong-scope", () => ({
-              status: 200,
-              json: PromptAssets.info("a", undefined, PromptAssets.target("global", target.root)),
-            })),
-            Match.when("missing-target", () => ({ status: 200, json: PromptAssets.info("a") })),
-            Match.when("wrong-template", () => ({
-              status: 200,
-              json: PromptAssets.info("a", "Unreviewed template", target),
-            })),
-            Match.exhaustive,
-          ),
+          !changed
+            ? undefined
+            : Match.value(scenario).pipe(
+                Match.when("unavailable", () => ({
+                  status: 404,
+                  json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "Gone" } }),
+                })),
+                Match.when("changed", () => ({ status: 200, json: PromptAssets.info("b", undefined, target) })),
+                Match.when("same-sha-wrong-root", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", undefined, PromptAssets.target("project", "/other/.omnixa/prompts")),
+                })),
+                Match.when("same-sha-wrong-scope", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", undefined, PromptAssets.target("global", target.root)),
+                })),
+                Match.when("missing-target", () => ({ status: 200, json: PromptAssets.info("a") })),
+                Match.when("wrong-template", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", "Unreviewed template", target),
+                })),
+                Match.exhaustive,
+              ),
       })
 
       const workspace = await openSession(page, {
@@ -7087,6 +7131,8 @@ test.describe("Prompt proposal panel", () => {
       const panel = page.locator('[data-component="prompt-proposals-panel"]')
       await panel.getByRole("button", { name: "Review save", exact: true }).click()
       await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
+      await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+      changed = true
       await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
       await expect(panel).toContainText(
         scenario === "unavailable"
@@ -7094,10 +7140,10 @@ test.describe("Prompt proposal panel", () => {
           : "The saved template changed. Review the current file before replacing or inserting it.",
       )
       await expect(workspace.editor).toHaveText("Keep this draft")
-      expect(api.reads).toHaveLength(1)
-      expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
-      expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
-      expect(api.reads[0]?.searchParams.get("directory")).toBe(workspace.directory)
+      expect(api.reads).toHaveLength(3)
+      expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
+      expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
+      expect(api.reads.at(-1)?.searchParams.get("directory")).toBe(workspace.directory)
       expect(api.deletes).toHaveLength(0)
       expect(used).toHaveLength(0)
     })
@@ -7328,12 +7374,21 @@ test.describe("Prompt proposal panel", () => {
       const late = Promise.withResolvers<SkillAssets.Reply>()
       const catalog = Promise.withResolvers<PromptAssetListOutput>()
       const used: unknown[] = []
+      let inserting = false
 
       const api = await PromptAssets.mock(page, {
         inspect: (call, attempt) => PromptAssets.inspection(call, attempt <= 2 ? project : shared),
-        catalog: () => (scenario === "catalog" ? catalog.promise : PromptAssets.catalog(current)),
-        content: () =>
-          scenario === "content" || scenario === "insert" ? late.promise : { status: 200, json: current },
+        catalog: (url) =>
+          url.searchParams.get("scope") !== "project" || scenario === "insert"
+            ? undefined
+            : scenario === "catalog"
+              ? catalog.promise
+              : PromptAssets.catalog(current),
+        content: (url) => {
+          if (url.searchParams.get("scope") !== "project") return
+          if (scenario === "insert") return inserting ? late.promise : undefined
+          return scenario === "content" ? late.promise : { status: 200, json: current }
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: PromptAssets.info("c", undefined, shared) }
 
@@ -7374,8 +7429,11 @@ test.describe("Prompt proposal panel", () => {
         }
 
         if (scenario === "insert") {
-          await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
-          await expect.poll(() => api.reads.length).toBe(1)
+          const insert = panel.getByRole("button", { name: "Insert into message", exact: true })
+          await expect(insert).toBeEnabled()
+          inserting = true
+          await insert.click()
+          await expect.poll(() => api.reads.length).toBe(3)
           await expect(panel.getByRole("button", { name: "Reading saved template…", exact: true })).toBeDisabled()
         }
 
@@ -7395,7 +7453,7 @@ test.describe("Prompt proposal panel", () => {
       await expect.poll(() => api.replies.length).toBe(1)
       await expect
         .poll(() => api.readReplies.length)
-        .toBe(scenario === "catalog" || scenario === "content" ? 2 : scenario === "insert" ? 1 : 0)
+        .toBe(scenario === "catalog" || scenario === "content" ? 2 : scenario === "insert" ? 3 : 0)
       await expect(panel.getByText(shared.root, { exact: true })).toBeVisible()
       await expect(panel.getByText(project.root, { exact: true })).toHaveCount(0)
       await expect(panel.locator('[data-component="skill-save-result"]')).toHaveCount(0)
@@ -7420,7 +7478,11 @@ test.describe("Prompt proposal panel", () => {
             call.url.searchParams.get("workspace") === location.workspaceID,
         ),
       ).toBe(true)
-      expect(api.reads.every((url) => url.searchParams.get("scope") === "project")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...Array.from({ length: scenario === "apply" ? 0 : scenario === "insert" ? 3 : 2 }, () => "project"),
+        "global",
+        "global",
+      ])
       expect(api.deletes).toHaveLength(0)
       expect(used).toHaveLength(0)
     })
@@ -7632,13 +7694,14 @@ test.describe("Prompt proposal panel", () => {
     const a = "ses_prompt_pending_a"
     const b = "ses_prompt_pending_b"
     const target = PromptAssets.target("project", "/prompt/pending/.omnixa/prompts")
+    let holdInsertion = false
     const reply = Promise.withResolvers<SkillAssets.Reply>()
     const used: unknown[] = []
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: PromptAssets.info("a", undefined, target) }),
-      content: () => reply.promise,
+      content: () => (holdInsertion ? reply.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -7659,10 +7722,12 @@ test.describe("Prompt proposal panel", () => {
     const panel = page.locator('[data-component="prompt-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
-      await expect.poll(() => api.reads.length).toBe(1)
+      await expect.poll(() => api.reads.length).toBe(3)
       await expect(panel.getByRole("button", { name: "Reading saved template…", exact: true })).toBeDisabled()
       await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Beta" }).click()
       await expectSessionTitle(page, "Prompt Beta")
@@ -7671,13 +7736,13 @@ test.describe("Prompt proposal panel", () => {
       reply.resolve({ status: 200, json: PromptAssets.info("a", undefined, target) })
     }
 
-    await expect.poll(() => api.readReplies.length).toBe(1)
+    await expect.poll(() => api.readReplies.length).toBe(3)
     await expect(workspace.editor).toHaveText("Beta draft")
     await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Alpha" }).click()
     await expectSessionTitle(page, "Prompt Alpha")
     await expect(workspace.editor).toHaveText("Alpha draft")
-    expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
-    expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
+    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
+    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })
@@ -8095,8 +8160,10 @@ test.describe("Agent proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: { asset: AgentAssets.info("c"), warnings: AgentAssets.warnings() } },
-      catalog: () => ({ assets: [current], invalid: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await page
@@ -8300,8 +8367,10 @@ test.describe("MCP proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: McpAssets.info("c") },
-      catalog: () => ({ assets: [current], invalid: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -8439,8 +8508,10 @@ test.describe("Plugin proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: PluginAssets.info("c") },
-      catalog: () => ({ assets: [{ ...current, source: "mcp", toolCount: 0 }], invalid: [], bridged: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [{ ...current, source: "mcp", toolCount: 0 }], invalid: [], bridged: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -8658,8 +8729,10 @@ test.describe("Workflow proposal panel", () => {
           }),
         }
       },
-      catalog: () => ({ assets: [current.value], invalid: [] }),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => ({ assets: [current.value], invalid: [] }),
+        content: () => ({ status: 200, json: current.value }),
+      },
     })
 
     await page
@@ -8705,7 +8778,7 @@ test.describe("Workflow proposal panel", () => {
       baseRevision: "c".repeat(64),
       overwrite: true,
     })
-    expect(api.reads.filter((url) => url.pathname === "/workflow-asset/content")).toHaveLength(2)
+    expect(api.reads.filter((url) => url.pathname === "/workflow-asset/content")).toHaveLength(3)
   })
 
   for (const failure of ["changed original YAML", "wrong asset kind"]) {

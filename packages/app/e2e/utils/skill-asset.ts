@@ -110,33 +110,29 @@ export type Reply = { status: number; json: unknown; disconnect?: boolean }
 
 export type Call = { sessionID: string; url: URL; body: unknown }
 
+type Catalog =
+  | SkillAssetListOutput
+  | CommandAssetListOutput
+  | PromptAssetListOutput
+  | AgentAssetListOutput
+  | McpAssetListOutput
+  | PluginAssetListOutput
+  | WorkflowAssetListOutput
+
+type Reads = {
+  catalog?: (url: URL) => Catalog | undefined | Promise<Catalog | undefined>
+  content?: (url: URL) => Reply | undefined | Promise<Reply | undefined>
+}
+
 export async function mock(
   page: Page,
-  input: {
+  input: Reads & {
+    /** Pre-existing assets; after an apply, reads at that placement return the committed version. */
+    initial?: Reads
     apply: (call: Call, attempt: number) => Reply | Promise<Reply>
     kind?: "skill" | "command" | "prompt" | "agent" | "mcp" | "plugin" | "workflow"
     agentMode?: AgentAssetListOutput["assets"][number]["mode"]
     inspect?: (call: Call, attempt: number) => Reply | Promise<Reply>
-    catalog?: (
-      url: URL,
-    ) =>
-      | SkillAssetListOutput
-      | CommandAssetListOutput
-      | PromptAssetListOutput
-      | AgentAssetListOutput
-      | McpAssetListOutput
-      | PluginAssetListOutput
-      | WorkflowAssetListOutput
-      | Promise<
-          | SkillAssetListOutput
-          | CommandAssetListOutput
-          | PromptAssetListOutput
-          | AgentAssetListOutput
-          | McpAssetListOutput
-          | PluginAssetListOutput
-          | WorkflowAssetListOutput
-        >
-    content?: (url: URL) => Reply | Promise<Reply>
     source?: (url: URL) => Reply | Promise<Reply>
     remove?: (call: Call, attempt: number) => Reply | Promise<Reply>
   },
@@ -185,11 +181,13 @@ export async function mock(
         const target = assets.flatMap((asset) => ("target" in asset && asset.target ? [asset.target] : []))[0]
         const content = saved.get(placementKey(url))?.get(url.searchParams.get("path") ?? "")
 
+        const list = input.catalog ?? (assets.length === 0 ? input.initial?.catalog : undefined)
+        const read = input.content ?? (content ? undefined : input.initial?.content)
         const reply =
           url.pathname === "/" + kind + "-asset"
             ? {
                 status: 200,
-                json: (await input.catalog?.(url)) ?? {
+                json: (await list?.(url)) ?? {
                   assets: assets.map((asset) =>
                     asset.kind === "plugin"
                       ? { ...asset, source: asset.source?.type, toolCount: 0 }
@@ -207,7 +205,7 @@ export async function mock(
                   status: 404,
                   json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted source" } }),
                 })
-              : ((await input.content?.(url)) ??
+              : ((await read?.(url)) ??
                 (content
                   ? { status: 200, json: content.wire }
                   : {

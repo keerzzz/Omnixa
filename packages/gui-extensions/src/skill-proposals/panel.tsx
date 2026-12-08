@@ -68,7 +68,7 @@ type State =
   | { type: "confirm" }
   | { type: "saving" }
   | { type: "reading" }
-  | { type: "unconfirmed"; persistence?: boolean }
+  | { type: "unconfirmed"; reason?: "storage" | "readback" }
   | { type: "loading-conflict" }
   | { type: "overwrite"; current: CurrentAsset }
   | { type: "overwrite-invalid"; current: CurrentInvalidAsset }
@@ -448,7 +448,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     contentTarget(props).server.compatible &&
     !!contentTarget(props).location
 
-  async function reconcile(intent: SkillProposalContract.WriteIntent) {
+  async function reconcile(intent: SkillProposalContract.WriteIntent, mismatch?: "readback") {
     const location = contentTarget(props).location
     const intended = "target" in intent.proposal ? intent.proposal.target : undefined
     const inspected = "target" in props.proposal ? props.proposal.target : undefined
@@ -494,7 +494,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       const info = SkillProposal.readback(proposal, content, catalog, intent.skillReplacement)
 
       if (!info || (intent.revision !== undefined && info.revision !== intent.revision)) {
-        setState({ type: "unconfirmed" })
+        setState({ type: "unconfirmed", reason: "readback" })
 
         return
       }
@@ -520,7 +520,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         coding: summary?.kind === "agent" && summary.mode !== "subagent" && !summary.disabled && !summary.hidden,
       })
     } catch {
-      if (live()) setState({ type: "unconfirmed" })
+      if (live()) setState({ type: "unconfirmed", reason: mismatch })
     }
   }
 
@@ -529,7 +529,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     () => {
       const intent = stored.value?.writes[writeKey()]
 
-      if (intent) void reconcile(intent)
+      if (intent && !props.proposal.facts.nameConflict) void reconcile(intent)
     },
   )
 
@@ -635,6 +635,21 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     return skill ? ctx.t("save.nativeReady", { id: skill.id }) : undefined
   })
 
+  // A server rejection is a known non-write. Leaving its intent in storage would make a new
+  // review try to recover the rejected request instead of showing the user's fresh confirmation.
+  async function forgetRejectedWrite() {
+    stored.update((draft) => {
+      delete draft.writes[writeKey()]
+    })
+    try {
+      await stored.flush()
+      return live()
+    } catch {
+      if (live()) setState({ type: "unconfirmed", reason: "storage" })
+      return false
+    }
+  }
+
   async function apply() {
     const before = state()
     const location = contentTarget(props).location
@@ -686,7 +701,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     try {
       await stored.flush()
     } catch {
-      if (live()) setState({ type: "unconfirmed", persistence: true })
+      if (live()) setState({ type: "unconfirmed", reason: "storage" })
 
       return
     }
@@ -754,7 +769,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       const info = SkillProposal.applied(proposal, answer, skillReplacement)
 
       if (!info) {
-        await reconcile(intent)
+        await reconcile(intent, "readback")
 
         return
       }
@@ -777,6 +792,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         "kind" in cause &&
         cause.kind === "disabled"
       ) {
+        if (!(await forgetRejectedWrite())) return
         setState({ type: "failed", issue: "error.disabled" })
 
         return
@@ -789,6 +805,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         "kind" in cause &&
         cause.kind === "target_mismatch"
       ) {
+        if (!(await forgetRejectedWrite())) return
         setState({ type: "failed", issue: "error.target" })
 
         return
@@ -800,6 +817,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         "resource" in cause &&
         cause.resource === contentTarget(props).id
       ) {
+        if (!(await forgetRejectedWrite())) return
         // Session IDs and flat asset paths may coincide; ambiguous conflicts cannot authorize replacement.
         setState({
           type: "failed",
@@ -815,6 +833,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         "resource" in cause &&
         cause.resource === proposal.candidate.relativePath
       ) {
+        if (!(await forgetRejectedWrite())) return
         setState({ type: "loading-conflict" })
 
         const assets = EffectMatch.value(proposal.assetKind).pipe(
@@ -1140,7 +1159,11 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         </Match>
         <Match when={unconfirmed()}>
           <div role="status" data-component="asset-save-unconfirmed">
-            <p>{ctx.t(unconfirmed()?.persistence ? "save.intentFailed" : "save.unconfirmed")}</p>
+            <p>
+              {unconfirmed()?.reason === "readback"
+                ? text("error.readback")
+                : ctx.t(unconfirmed()?.reason === "storage" ? "save.intentFailed" : "save.unconfirmed")}
+            </p>
             <div data-slot="skill-actions">
               <Button
                 size="small"
@@ -1149,7 +1172,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
                 onClick={() => {
                   const intent = stored.value?.writes[writeKey()]
 
-                  if (intent) void reconcile(intent)
+                  if (intent && !props.proposal.facts.nameConflict) void reconcile(intent)
                 }}
               >
                 {ctx.t("save.readAgain")}
