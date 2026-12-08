@@ -671,6 +671,11 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
       "session.revert.staged": () => Effect.void,
       "session.revert.cleared": () => Effect.void,
       "session.revert.committed": () => Effect.void,
+      "session.execution_source.selected": () => Effect.void,
+      "session.native_binding.recorded": () => Effect.void,
+      "session.handoff_receipt.recorded": () => Effect.void,
+      "session.external_execution.updated": () => Effect.void,
+      "session.external_message.recorded": () => Effect.void,
     }),
   )
   return project(event)

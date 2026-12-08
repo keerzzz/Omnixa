@@ -2,6 +2,7 @@ export * as SessionPrompt from "./prompt.js"
 
 import { Base64, FileAttachment, Prompt } from "@omnixa/schema/prompt"
 import { Composition } from "@omnixa/schema/composition"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { PromptInput } from "@omnixa/schema/prompt-input"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import type { Session } from "@omnixa/schema/session"
@@ -34,6 +35,7 @@ export type Input = {
   agents?: PromptInput.Prompt["agents"]
   skills?: PromptInput.Prompt["skills"]
   workWorkflow?: PromptInput.Prompt["workWorkflow"]
+  executionSource?: PromptInput.Prompt["executionSource"]
   metadata?: Record<string, unknown>
   delivery?: SessionInbox.Delivery
 }
@@ -101,6 +103,13 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
         }),
       )
     })
+    // Freeze executionSource on first successful admission: explicit selection wins,
+    // otherwise freeze an external session default so later default switches never reroute queued work.
+    const frozenExecutionSource =
+      request.input.executionSource ??
+      (request.session.executionSource && request.session.executionSource.source !== ExecutionSource.BuiltinID
+        ? request.session.executionSource
+        : undefined)
     return {
       type: "user",
       payload: SessionInbox.UserPayload.make({
@@ -110,6 +119,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
           files,
           skills: selected?.length ? selected : undefined,
         }),
+        ...(frozenExecutionSource !== undefined ? { executionSource: frozenExecutionSource } : {}),
         metadata: persistedMetadata,
       }),
       delivery: SessionInbox.Delivery.make(event.delivery),

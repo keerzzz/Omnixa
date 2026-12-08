@@ -24,7 +24,7 @@ export type SettingsProjectTab = "general" | "workspaces" | "extensions"
 
 type SettingsViewState = {
   target?: string
-  subtab?: "mcps" | "plugins" | "skills" | "lsps"
+  subtab?: "mcps" | "plugins" | "skills" | "lsps" | "execution-sources"
   searchActivation?: number
 }
 
@@ -82,6 +82,7 @@ const subtabs: Record<NonNullable<SettingsView["subtab"]>, true> = {
   plugins: true,
   skills: true,
   lsps: true,
+  "execution-sources": true,
 }
 
 export function parseSettingsView(

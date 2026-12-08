@@ -49,6 +49,11 @@ import { MAX_STEPS_PROMPT } from "./max-steps.js"
 import { CorrectionStore } from "../correction-store.js"
 import { SessionRunnerModel } from "./model.js"
 import type { SessionAttempt } from "@omnixa/schema/session-attempt"
+import { Credential } from "../../credential.js"
+import { Permission } from "../../permission.js"
+import { SessionComposition } from "../composition.js"
+import { ExecutionSourceRegistry } from "../../execution-source/registry.js"
+import { SessionExternalRunner } from "../../execution-source/external-runner.js"
 
 const CONTINUE_AFTER_INCOMPLETE_STREAM =
   "The previous response was interrupted. Continue from where you left off without repeating completed content."
@@ -67,6 +72,11 @@ const layer = Layer.effect(
     const compaction = yield* SessionCompaction.Service
     const plugins = yield* Plugin.Service
     const title = yield* SessionTitle.Service
+    const location = yield* Location.Service
+    const executionSources = yield* ExecutionSourceRegistry.Service
+    const permission = yield* Permission.Service
+    const credentials = yield* Credential.Service
+    const compositions = yield* SessionComposition.Service
     const steps = yield* SessionStep.make
     const modelServices = yield* Effect.context<
       Model.Service | Provider.Service | ModelResolver.Service | Location.Service
@@ -229,6 +239,39 @@ const layer = Layer.effect(
               }
               if (!force && !continuing && (!pending || (pending.delivery === "queue" && promotable === "steer")))
                 return DrainResult.Complete()
+              // Dispatch external execution sources through SessionExternalRunner without collapsing into a built-in llm.stream Step.
+              const latestSession = yield* store.get(sessionID)
+              if (
+                latestSession &&
+                pending &&
+                SessionExternalRunner.effectiveSelectionForInput(latestSession, pending) !== undefined
+              ) {
+                const externalOutcome = yield* restore(
+                  SessionExternalRunner.tryDrainExternal({
+                    db,
+                    bus,
+                    store,
+                    location,
+                    registry: executionSources,
+                    permission,
+                    credentials,
+                    compositions,
+                    session: latestSession,
+                    pending,
+                    promotable: entering && !continuing ? promotable : "steer",
+                  }),
+                )
+                if (externalOutcome.handled) {
+                  force = false
+                  continuing = false
+                  anchorInputID = undefined
+                  turn.binding = undefined
+                  if (externalOutcome.outcome === "parked_unavailable") {
+                    return DrainResult.Complete()
+                  }
+                  continue
+                }
+              }
               const ready = yield* restore(
                 Effect.gen(function* () {
                   const selected = yield* prepareContext(sessionID)
@@ -616,5 +659,9 @@ export const node = makeLocationNode({
     ToolOutput.node,
     Database.node,
     FSUtil.node,
+    ExecutionSourceRegistry.node,
+    Permission.node,
+    Credential.node,
+    SessionComposition.node,
   ],
 })

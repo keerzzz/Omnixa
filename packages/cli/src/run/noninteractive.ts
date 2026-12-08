@@ -1,5 +1,6 @@
 import type {
   EventSubscribeOutput,
+  ExecutionSourceSelection,
   JsonValue,
   LocationRef,
   OmnixaClient,
@@ -31,6 +32,7 @@ type Input = {
   selection?: Pick<SessionInfo, "controller" | "model" | "executorPreference">
   model?: ModelPreferenceModel
   variant?: string
+  executionSource?: ExecutionSourceSelection
   thinking: boolean
   format: "default" | "json"
   auto: boolean
@@ -727,6 +729,7 @@ export async function runNonInteractivePrompt(input: Input) {
           text: [input.message, ...prepared.flatMap((file) => (file.text ? [file.text] : []))].join("\n\n"),
           files: prepared.flatMap((file) => (file.attachment ? [file.attachment] : [])),
           delivery: "steer",
+          ...(input.executionSource ? { executionSource: input.executionSource } : {}),
         },
         { signal: admission.signal },
       )

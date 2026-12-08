@@ -13,7 +13,8 @@ import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
-import { ComposerToolbarSlot, useComposerHost } from "./toolbar-slot"
+import { ComposerExecutionSourceControl, ComposerSourceStatusFallback } from "./execution-source-control"
+import { ComposerToolbarSlot, useComposerHost, useComposerSlotActive } from "./toolbar-slot"
 
 export function Composer(props: {
   class?: string
@@ -28,7 +29,19 @@ export function Composer(props: {
   const command = useCommand()
   const language = useLanguage()
   const hosted = useComposerHost()
+  const modelSlotActive = useComposerSlotActive("session.composer.model")
   const selectedModel = () => props.model.model.selection.identity?.() ?? props.model.model.selection.current()
+  const activeExecutionSource = () => props.model.executionSource?.selection()
+  const externalExecutionSelected = () =>
+    Boolean(activeExecutionSource() && activeExecutionSource()?.source !== "builtin")
+  const fallbackSourceLabel = () => {
+    const entry = props.model.executionSource?.entry()
+    const selection = activeExecutionSource()
+    if (entry) return selection?.model ? `${entry.name} · ${selection.model}` : entry.name
+    if (selection && selection.source !== "builtin")
+      return selection.model ? `${selection.source} · ${selection.model}` : selection.source
+    return selectedModel()?.name ?? "Omnixa"
+  }
 
   // The host's own model control for this Composer, created once. A contribution renders this same element through
   // `modelControl`, so the popover, the unpaid dialog, the drawer, the group label, and focus restoration all stay
@@ -108,9 +121,21 @@ export function Composer(props: {
           />
         }
         modelControl={
-          <Show when={hosted()} fallback={hostModelControl}>
-            <ComposerToolbarSlot at="session.composer.model" active={() => !props.readOnly} composer={toolbar} />
-          </Show>
+          <div class="flex min-w-0 items-center gap-1">
+            <Show when={props.model.executionSource}>
+              {(control) => <ComposerExecutionSourceControl control={control()} onClose={props.model.restoreFocus} />}
+            </Show>
+            <Show when={!externalExecutionSelected()}>
+              <Show when={hosted()} fallback={hostModelControl}>
+                <ComposerToolbarSlot at="session.composer.model" active={() => !props.readOnly} composer={toolbar} />
+              </Show>
+            </Show>
+            <ComposerSourceStatusFallback
+              sourceName={fallbackSourceLabel()}
+              unavailableReason={props.model.executionSource?.unavailableReason()}
+              selectorWithdrawn={hosted() && !modelSlotActive() && !externalExecutionSelected()}
+            />
+          </div>
         }
       />
     </div>

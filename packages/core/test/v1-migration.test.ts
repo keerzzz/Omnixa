@@ -71,6 +71,7 @@ const session = (
   controller: null,
   executor_preference: null,
   model: null,
+  execution_source: null,
   time_created: 1,
   time_updated: 2,
   time_idle: null,

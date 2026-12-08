@@ -1,5 +1,5 @@
 import { Service, type Endpoint } from "@omnixa/client/effect/service"
-import { Omnixa, type SessionMessageAssistantTool } from "@omnixa/client/promise"
+import { Omnixa, type ExecutionSourceSelection, type SessionMessageAssistantTool } from "@omnixa/client/promise"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { open } from "node:fs/promises"
 import path from "node:path"
@@ -20,6 +20,9 @@ export type RunCommandInput = {
   session?: string
   fork?: boolean
   model?: string
+  source?: string
+  externalModel?: string
+  instance?: string
   agent?: string
   format: "default" | "json"
   file: string[]
@@ -133,6 +136,14 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     })
   }
 
+  const executionSource: ExecutionSourceSelection | undefined = input.source
+    ? {
+        source: input.source,
+        ...(input.externalModel ? { model: input.externalModel } : {}),
+        ...(input.instance ? { connection: { mode: "native_default", instanceID: input.instance } } : {}),
+      }
+    : undefined
+
   await runNonInteractivePrompt({
     client,
     sessionID: target.session.id,
@@ -143,6 +154,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     selection: target.session.controller ? target.session : undefined,
     model,
     variant,
+    executionSource,
     thinking: input.thinking ?? false,
     format: input.format,
     auto: input.auto ?? false,

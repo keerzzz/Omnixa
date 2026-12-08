@@ -36,6 +36,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
+import { ExecutionSourceRegistry } from "../execution-source/registry.js"
 import { PluginHooks } from "./hooks.js"
 import type { Producer } from "./service.js"
 import type { Interface } from "../plugin.js"
@@ -71,6 +72,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
   const websearch = yield* WebSearch.Service
   const generate = yield* Generate.Service
   const permission = yield* Permission.Service
+  const executionSources = yield* ExecutionSourceRegistry.Service
   const hooks = yield* PluginHooks.Service
   const sessions = yield* Session.Service
   const compositions = yield* SessionComposition.Service
@@ -122,6 +124,15 @@ export const make = Effect.fn("PluginHost.make")(function* (
     location: locationInfo(),
     options: {},
     rpc: Object.assign(rpc.client, { register: rpc.register }),
+    executionSource: {
+      list: () => executionSources.list(),
+      get: (id) => executionSources.get(id),
+      register: (contribution) =>
+        executionSources.register({
+          pluginID,
+          contribution,
+        }),
+    },
     agent: {
       get: (input) =>
         Effect.gen(function* () {
@@ -664,6 +675,16 @@ export const make = Effect.fn("PluginHost.make")(function* (
     forPlugin: (pluginID: string, producer?: Producer): Plugin.Context => ({
       ...context,
       storage: storage(kv, pluginID),
+      executionSource: {
+        list: () => executionSources.list(),
+        get: (id) => executionSources.get(id),
+        register: (contribution) =>
+          executionSources.register({
+            pluginID,
+            contribution,
+            producer,
+          }),
+      },
       aisdk: {
         hook: (name, callback, options) => hooks.register("aisdk", name, callback, options, producer),
       },
@@ -711,6 +732,7 @@ export const requirements = LayerNode.group([
   WorktreeStrategies.node,
   Generate.node,
   Permission.node,
+  ExecutionSourceRegistry.node,
   PluginHooks.node,
   Session.node,
   SessionComposition.node,

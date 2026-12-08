@@ -1,5 +1,5 @@
 import { testRender } from "@opentui/solid"
-import type { AgentInfo, ModelInfo, SessionInfo, ModelGroupRead } from "@omnixa/client"
+import type { AgentInfo, ExecutionSourceCatalogEntry, ModelInfo, SessionInfo, ModelGroupRead } from "@omnixa/client"
 import path from "node:path"
 import { ConfigProvider } from "../../src/config"
 import { ArgsProvider, type Args } from "../../src/context/args"
@@ -24,6 +24,7 @@ export async function renderLocal(
     models?: ModelInfo[]
     groups?: ModelGroupRead
     agents?: AgentInfo[]
+    executionSources?: ExecutionSourceCatalogEntry[]
     sessions?: SessionInfo[]
     preferences?: Partial<ModelPreference>
     args?: Args
@@ -38,6 +39,7 @@ export async function renderLocal(
     if (response) return response
     const location = { directory: url.searchParams.get("location[directory]") ?? directory }
     if (url.pathname === "/api/agent") return json({ location, data: input.agents ?? [agent("build")] })
+    if (url.pathname === "/api/execution-source") return json({ location, data: input.executionSources ?? [] })
     if (url.pathname === "/api/model") return json({ location, data: input.models ?? [model("first")] })
     if (url.pathname === "/api/model/group")
       return json({ location, data: input.groups ?? { targets: [], definitions: [], effective: [] } })

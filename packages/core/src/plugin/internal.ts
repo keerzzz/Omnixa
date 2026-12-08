@@ -44,6 +44,8 @@ import { ConfigWebSearchPlugin } from "../config/plugin/websearch.js"
 import { ConfigWorktreePlugin } from "../config/plugin/worktree.js"
 import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
+import { ExecutionSourceRegistry } from "../execution-source/registry.js"
+import { ExecutionSourcePlugin } from "./execution-source.js"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
 import { FileAccess } from "../file-access.js"
@@ -203,6 +205,7 @@ const services = [
   Mcp.Service,
   Npm.Service,
   Permission.Service,
+  ExecutionSourceRegistry.Service,
   Form.Service,
   ReadToolFileSystem.Service,
   Reference.Service,
@@ -285,6 +288,7 @@ export const requirements = LayerNode.group([
   Mcp.node,
   Npm.node,
   Permission.node,
+  ExecutionSourceRegistry.node,
   Form.node,
   ReadToolFileSystem.node,
   Reference.node,
@@ -337,6 +341,7 @@ const pre = [
   WellKnownPlugin.Plugin,
   VcsGitPlugin.Plugin,
   AgentPlugin.Plugin,
+  ExecutionSourcePlugin.Plugin,
   PlanPlugin.Plugin,
   CommandPlugin.Plugin,
   CommandPlugin.MetaCommands,

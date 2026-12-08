@@ -1,4 +1,5 @@
-import { Component, For, createEffect, createMemo, createResource } from "solid-js"
+import { Component, For, Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { ExecutionSourceCatalogEntry } from "@omnixa/client/promise"
 import { Icon } from "@omnixa/ui/icon"
 import { Switch } from "@omnixa/ui/switch"
 import { Tabs } from "@omnixa/ui/tabs"
@@ -57,11 +58,30 @@ export const SettingsExtensions: Component<{
 
   const plugins = createMemo<PluginRowItem[]>(() => pluginLabels(pluginList.latest ?? []).map((name) => ({ name })))
 
+  const [togglingSource, setTogglingSource] = createSignal<string | undefined>(undefined)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
   createEffect(() => {
     if (serverSdk.connection.status() !== "connected") return
     void data.location.skill.sync().catch(() => undefined)
+    void data.location.executionSource.sync().catch(() => undefined)
   })
   const skills = () => data.location.skill.list() ?? []
+  const executionSources = () => data.location.executionSource.list() ?? []
+
+  const handleExecutionSourceToggle = async (entry: ExecutionSourceCatalogEntry, checked: boolean) => {
+    if (entry.id === "builtin" || entry.enabled === checked || togglingSource() === entry.id) return
+    const owner = serverSdk.api
+    setTogglingSource(entry.id)
+    try {
+      await data.location.executionSource.setEnabled(entry.id, checked)
+    } finally {
+      if (!disposed && serverSdk.api === owner) setTogglingSource(undefined)
+    }
+  }
 
   return (
     <>
@@ -79,7 +99,8 @@ export const SettingsExtensions: Component<{
           variant="pill"
           value={props.subtab ?? "mcps"}
           onChange={(value) => {
-            if (value === "mcps" || value === "plugins" || value === "skills") props.onSubtab(value)
+            if (value === "mcps" || value === "plugins" || value === "skills" || value === "execution-sources")
+              props.onSubtab(value)
           }}
           class="settings-extensions-tabs settings-subtabs"
         >
@@ -87,6 +108,7 @@ export const SettingsExtensions: Component<{
             <Tabs.Trigger value="mcps">{language.t("settings.extensions.tab.mcps")}</Tabs.Trigger>
             <Tabs.Trigger value="plugins">{language.t("settings.extensions.tab.plugins")}</Tabs.Trigger>
             <Tabs.Trigger value="skills">{language.t("settings.extensions.tab.skills")}</Tabs.Trigger>
+            <Tabs.Trigger value="execution-sources">Execution Sources</Tabs.Trigger>
           </Tabs.List>
 
           <Tabs.Content value="mcps">
@@ -165,6 +187,51 @@ export const SettingsExtensions: Component<{
                       </div>
                     </div>
                   )}
+                </For>
+              </SettingsList>
+            </div>
+          </Tabs.Content>
+          <Tabs.Content value="execution-sources">
+            <div class="settings-section">
+              <div class="flex items-center justify-between">
+                <span class="settings-extension-heading text-13-medium">Execution Sources</span>
+                <span class="text-13-regular text-v2-text-text-muted">Shared across Desktop, Web, CLI, and TUI</span>
+              </div>
+              <SettingsList variant="catalog">
+                <For each={executionSources()}>
+                  {(entry) => {
+                    const summary = () => {
+                      const status = entry.availability.status === "ready" ? "Ready" : entry.availability.reason
+                      const version = entry.cliVersion ?? entry.sdkVersion
+                      const producer = entry.verifiedProducer ? "verified" : "unverified"
+                      return [status, version, producer].filter(Boolean).join(" · ")
+                    }
+
+                    return (
+                      <div class="settings-extension-row" data-execution-source-setting={entry.id}>
+                        <div class="settings-extension-lead min-w-0 flex-1">
+                          <Icon name="cube" class="text-v2-icon-icon-muted shrink-0" />
+                          <div class="flex min-w-0 flex-col">
+                            <span class="settings-extension-name truncate">{entry.name}</span>
+                            <span class="truncate text-11-regular text-v2-text-text-muted">{summary()}</span>
+                          </div>
+                        </div>
+                        <Show
+                          when={entry.id !== "builtin"}
+                          fallback={<span class="text-11-regular text-v2-text-text-muted">Built-in</span>}
+                        >
+                          <Switch
+                            checked={entry.enabled}
+                            disabled={togglingSource() === entry.id}
+                            onChange={(checked) => void handleExecutionSourceToggle(entry, checked)}
+                            hideLabel
+                          >
+                            {entry.name}
+                          </Switch>
+                        </Show>
+                      </div>
+                    )
+                  }}
                 </For>
               </SettingsList>
             </div>

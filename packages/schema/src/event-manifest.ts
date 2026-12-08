@@ -42,6 +42,7 @@ import { WorkspaceEvent } from "./workspace-event.js"
 import { WorktreeEvent } from "./worktree-event.js"
 import { WorkflowEvent } from "./workflow-event.js"
 import { DelegationEvent } from "./delegation-event.js"
+import { ExecutionSourceEvent } from "./execution-source.js"
 import { WebSearch } from "./websearch.js"
 
 const coreDefinitions = Event.inventory(...SessionEvent.Definitions)
@@ -77,6 +78,7 @@ const featureDefinitions = Event.inventory(
   ...WorkflowEvent.Definitions,
   ...DelegationEvent.Definitions,
   ...SessionTaskEvent.Definitions,
+  ...ExecutionSourceEvent.Definitions,
   ...WebSearch.Event.Definitions,
 )
 

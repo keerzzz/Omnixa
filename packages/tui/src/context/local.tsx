@@ -1,8 +1,13 @@
-import { createStore } from "solid-js/store"
+import { createStore, reconcile } from "solid-js/store"
 import { dedupeWith } from "effect/Array"
 import { createSimpleContext } from "./helper"
-import { batch, createMemo, onCleanup, type ParentProps } from "solid-js"
-import type { ModelSelection, SessionExecutorPreference } from "@omnixa/client/promise"
+import { batch, createEffect, createMemo, onCleanup, type ParentProps } from "solid-js"
+import type {
+  ExecutionSourceCatalogEntry,
+  ExecutionSourceSelection,
+  ModelSelection,
+  SessionExecutorPreference,
+} from "@omnixa/client/promise"
 import { useEvent } from "./event"
 import path from "path"
 import { useTuiPaths } from "./runtime"
@@ -1018,6 +1023,82 @@ const context = createSimpleContext({
 
     const session = createSession()
 
+    function createExecutionSource() {
+      const [sourceStore, setSourceStore] = createStore<{
+        current?: ExecutionSourceSelection
+        draftBySession: Record<string, ExecutionSourceSelection | undefined>
+      }>({
+        current: undefined,
+        draftBySession: {},
+      })
+
+      let disposed = false
+      onCleanup(() => {
+        disposed = true
+      })
+
+      onCleanup(event.on("session.deleted", (evt) => setSourceStore("draftBySession", evt.data.sessionID, undefined)))
+
+      createEffect(() => {
+        void data.location.executionSource?.sync(location.ref).catch(() => undefined)
+      })
+
+      const list = createMemo<readonly ExecutionSourceCatalogEntry[]>(
+        () => data.location.executionSource?.list(location.ref) ?? [],
+      )
+
+      const current = createMemo<ExecutionSourceSelection | undefined>(() => {
+        if (route.data.type === "session") {
+          const draft = sourceStore.draftBySession[route.data.sessionID]
+          if (draft) return draft
+          return data.session.get(route.data.sessionID)?.executionSource
+        }
+        return sourceStore.current
+      })
+
+      const entry = createMemo<ExecutionSourceCatalogEntry | undefined>(() => {
+        const selected = current()
+        const id = selected?.source ?? "builtin"
+        const items = list()
+        if (selected?.contributionID) {
+          const exact = items.find((item) => item.contributionID === selected.contributionID)
+          if (exact) return exact
+        }
+        return items.find((item) => item.id === id)
+      })
+
+      const unavailableReason = createMemo(() => {
+        const selected = current()
+        if (!selected || selected.source === "builtin") return undefined
+        const matched = entry()
+        if (!matched) return `Execution source "${selected.source}" is not loaded`
+        if (!matched.enabled) return `Execution source "${matched.name}" is disabled`
+        if (matched.availability.status !== "ready") return matched.availability.reason
+        return undefined
+      })
+
+      return {
+        list,
+        current,
+        entry,
+        unavailableReason,
+        select(next: ExecutionSourceSelection | undefined) {
+          const normalized = next && next.source !== "builtin" ? next : { source: "builtin" }
+          batch(() => {
+            setSourceStore("current", reconcile(normalized))
+            if (route.data.type === "session")
+              setSourceStore("draftBySession", route.data.sessionID, reconcile(normalized))
+          })
+        },
+        async setEnabled(sourceID: string, enabled: boolean) {
+          if (disposed) return
+          await data.location.executionSource.setEnabled(sourceID, enabled, location.ref)
+        },
+      }
+    }
+
+    const executionSource = createExecutionSource()
+
     const result = {
       get model() {
         return model.canonical.enabled() ? model.canonical.model : model
@@ -1025,6 +1106,7 @@ const context = createSimpleContext({
       agent,
       selection: model.canonical,
       executor: model.canonical.executor,
+      executionSource,
       meta: model.canonical.meta,
       locked: model.canonical.locked,
       session,

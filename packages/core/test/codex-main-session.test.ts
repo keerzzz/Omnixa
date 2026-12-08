@@ -1,0 +1,514 @@
+import { describe, expect } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node"
+import { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
+import { which } from "@omnixa/core/util/which"
+import { awaitWithTimeout, testEffect } from "./lib/effect"
+
+const it = testEffect(Layer.empty)
+
+function makePeer(options?: {
+  readonly ephemeral?: boolean
+  readonly sandbox?:
+    | { readonly type: "readOnly"; readonly networkAccess: boolean }
+    | { readonly type: "workspaceWrite"; readonly networkAccess: boolean }
+  readonly model?: string
+  readonly modelProvider?: string
+  readonly pages?: ReadonlyArray<{ readonly turns: readonly unknown[]; readonly nextCursor?: string | null }>
+  readonly modelPages?: ReadonlyArray<{ readonly data: readonly unknown[]; readonly nextCursor?: string | null }>
+  readonly failTurnStart?: Error
+  readonly onTurnStart?: (emit: {
+    readonly notify: (notification: CodexAppServer.CodexAppServerServerNotification) => void
+    readonly request: (req: CodexAppServer.ServerRequest) => void
+    readonly close: (err: Error) => void
+  }) => void
+}) {
+  const listeners = new Set<(notification: CodexAppServer.CodexAppServerServerNotification) => void>()
+  const requestListeners = new Set<(req: CodexAppServer.ServerRequest) => void>()
+  const closeListeners = new Set<(err: Error) => void>()
+  const requests: { readonly method: string; readonly params: unknown }[] = []
+  const replies: { readonly id: string | number; readonly result: CodexAppServer.CodexServerRequestReply }[] = []
+  let closed = 0
+  let pageIndex = 0
+  let modelPageIndex = 0
+
+  const threadBase = {
+    id: "thread-main-1",
+    cliVersion: "0.162.1",
+    createdAt: 1,
+    cwd: "/project",
+    ephemeral: options?.ephemeral ?? false,
+    modelProvider: options?.modelProvider ?? "openai",
+    preview: "",
+    projectId: null,
+    sessionId: "thread-main-1",
+    source: "app-server",
+    status: { type: "idle" },
+    turns: [],
+    updatedAt: 1,
+  }
+
+  const connection: CodexAppServer.CodexAppServerConnection = {
+    request: <T>(method: string, params?: unknown, responseSchema?: Schema.Decoder<T>) =>
+      Effect.gen(function* () {
+        requests.push({ method, params })
+        if (!responseSchema) return yield* Effect.die(new Error(`Missing response schema for ${method}`))
+        if (method === "turn/start" && options?.failTurnStart) {
+          return yield* Effect.fail(options.failTurnStart)
+        }
+        const response =
+          method === "initialize"
+            ? { userAgent: "codex/0.162.1 (linux)" }
+            : method === "model/list"
+              ? (options?.modelPages?.[modelPageIndex++] ?? {
+                  data: [
+                    {
+                      id: "gpt-5.3-codex",
+                      displayName: "GPT-5.3 Codex",
+                      isDefault: true,
+                      defaultReasoningEffort: "high",
+                      supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+                    },
+                  ],
+                  nextCursor: null,
+                })
+              : method === "thread/inject_items"
+                ? {}
+                : method === "thread/turns/list"
+                  ? (options?.pages?.[pageIndex++] ?? { turns: [], nextCursor: null })
+                  : method === "thread/read"
+                    ? { thread: threadBase }
+                    : method === "thread/revert"
+                      ? { thread: threadBase, nextCursor: null }
+                      : method === "turn/start"
+                        ? { turn: { id: "turn-main-1", items: [], status: "inProgress", error: null } }
+                        : method === "turn/interrupt"
+                          ? {}
+                          : {
+                              approvalPolicy: "on-request",
+                              approvalsReviewer: "user",
+                              cwd: "/project",
+                              model: options?.model ?? "gpt-5.3-codex",
+                              modelProvider: options?.modelProvider ?? "openai",
+                              sandbox: options?.sandbox ?? { type: "workspaceWrite", networkAccess: false },
+                              thread: threadBase,
+                            }
+
+        const decoded = yield* Schema.decodeUnknownEffect(responseSchema)(response).pipe(
+          Effect.mapError((error) => new Error(String(error))),
+        )
+        if (method === "turn/start" && options?.onTurnStart) {
+          options.onTurnStart({
+            notify: (n) => listeners.forEach((l) => l(n)),
+            request: (r) => requestListeners.forEach((l) => l(r)),
+            close: (e) => closeListeners.forEach((l) => l(e)),
+          })
+        }
+        return decoded
+      }),
+    onNotification: (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    onRequest: (cb) => {
+      requestListeners.add(cb)
+      return () => requestListeners.delete(cb)
+    },
+    onClose: (cb) => {
+      closeListeners.add(cb)
+      return () => closeListeners.delete(cb)
+    },
+    notify: () => Effect.void,
+    respond: (id, result) =>
+      Effect.sync(() => {
+        replies.push({ id, result })
+      }),
+    close: () =>
+      Effect.sync(() => {
+        closed += 1
+      }),
+  }
+
+  return {
+    factory: () => Effect.succeed(connection),
+    requests,
+    replies,
+    get closed() {
+      return closed
+    },
+  }
+}
+
+describe("Codex 0.162.1 main-session protocol contract (fixture)", () => {
+  it.effect("lists paginated models and reasoning efforts via model/list", () =>
+    Effect.gen(function* () {
+      const peer = makePeer({
+        modelPages: [
+          {
+            data: [{ id: "gpt-5.3-codex", isDefault: true, defaultReasoningEffort: "high" }],
+            nextCursor: "cursor-2",
+          },
+          {
+            data: [{ id: "gpt-5.3-codex-mini", isDefault: false, defaultReasoningEffort: "medium" }],
+            nextCursor: null,
+          },
+        ],
+      })
+      const result = yield* CodexAppServer.listModels(peer.factory, { cwd: "/project", modelProvider: "openai" })
+      expect(result.models.map((m) => m.id)).toEqual(["gpt-5.3-codex", "gpt-5.3-codex-mini"])
+      expect(result.cliVersion).toBe("0.162.1")
+      expect(peer.requests.filter((r) => r.method === "model/list")).toHaveLength(2)
+      expect(peer.closed).toBe(1)
+    }),
+  )
+
+  it.effect("enforces non-ephemeral persistence and rejects ephemeral threads", () =>
+    Effect.gen(function* () {
+      const peer = makePeer({ ephemeral: true })
+      const exit = yield* CodexAppServer.executeMainSession(peer.factory, {
+        cwd: "/project",
+        input: [{ type: "text", text: "Hello" }],
+        sandbox: "workspace-write",
+        approvalPolicy: "on-request",
+      }).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        expect(String(Cause.squash(exit.cause))).toContain("non-ephemeral")
+      }
+      expect(peer.requests.find((r) => r.method === "thread/start")?.params).toMatchObject({ ephemeral: false })
+    }),
+  )
+
+  it.effect("supports writable workspace, modelProvider, inject_items, rerouted model, and usage notifications", () =>
+    Effect.gen(function* () {
+      const observed: string[] = []
+      const peer = makePeer({
+        model: "gpt-5.3-codex",
+        modelProvider: "custom-openai",
+        sandbox: { type: "workspaceWrite", networkAccess: false },
+        onTurnStart: ({ notify }) => {
+          notify({
+            method: "model/rerouted",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              fromModel: "gpt-5.3-codex",
+              toModel: "gpt-5.3-codex-actual",
+              reason: "capacity",
+            },
+          })
+          notify({
+            method: "item/commandExecution/outputDelta",
+            params: { threadId: "thread-main-1", turnId: "turn-main-1", itemId: "cmd-1", delta: "ok\n" },
+          })
+          notify({
+            method: "thread/tokenUsage/updated",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              tokenUsage: { inputTokens: 120, outputTokens: 45 },
+            },
+          })
+          notify({
+            method: "item/agentMessage/delta",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              itemId: "msg-1",
+              delta: "Done with injected context",
+            },
+          })
+          notify({
+            method: "turn/completed",
+            params: {
+              threadId: "thread-main-1",
+              turn: {
+                id: "turn-main-1",
+                status: "completed",
+                error: null,
+                itemsView: "full",
+                items: [{ type: "agentMessage", id: "msg-1", text: "Done with injected context" }],
+              },
+            },
+          })
+        },
+      })
+
+      const result = yield* CodexAppServer.executeMainSession(peer.factory, {
+        cwd: "/project",
+        resumeId: "thread-main-1",
+        model: "gpt-5.3-codex",
+        modelProvider: "custom-openai",
+        effort: "high",
+        sandbox: "workspace-write",
+        approvalPolicy: "on-request",
+        injectItems: [
+          { type: "message", role: "user", content: [{ type: "input_text", text: "Claude added fact X" }] },
+        ],
+        input: [{ type: "text", text: "Continue using fact X" }],
+        onCommandOutput: (e) => Effect.sync(() => void observed.push(`cmd:${e.delta.trim()}`)),
+        onModelRerouted: (e) => Effect.sync(() => void observed.push(`reroute:${e.fromModel}->${e.toModel}`)),
+      })
+
+      expect(result.status).toBe("completed")
+      expect(result.text).toBe("Done with injected context")
+      expect(result.resolvedModel).toBe("gpt-5.3-codex-actual")
+      expect(result.reroutedFromModel).toBe("gpt-5.3-codex")
+      expect(result.resolvedModelProvider).toBe("custom-openai")
+      expect(result.injectedCount).toBe(1)
+      expect(result.tokenUsage).toEqual({ inputTokens: 120, outputTokens: 45 })
+      expect(observed).toEqual(["reroute:gpt-5.3-codex->gpt-5.3-codex-actual", "cmd:ok"])
+      expect(peer.requests.map((r) => r.method)).toEqual([
+        "initialize",
+        "thread/resume",
+        "thread/inject_items",
+        "turn/start",
+      ])
+    }),
+  )
+
+  it.effect("routes all 0.162.1 server request kinds and honors serverRequest/resolved cancellation", () =>
+    Effect.gen(function* () {
+      const seenKinds: string[] = []
+      const pendingGate = yield* Deferred.make<void>()
+      let emitRef:
+        | {
+            readonly notify: (notification: CodexAppServer.CodexAppServerServerNotification) => void
+            readonly request: (req: CodexAppServer.ServerRequest) => void
+          }
+        | undefined
+
+      const peer = makePeer({
+        onTurnStart: ({ notify, request }) => {
+          emitRef = { notify, request }
+          // Command approval with omitted optional kind/environmentId/command/cwd
+          request({
+            id: 1,
+            method: "item/commandExecution/requestApproval",
+            params: { threadId: "thread-main-1", turnId: "turn-main-1", itemId: "cmd-1" },
+          })
+          // Permissions approval with profile
+          request({
+            id: 2,
+            method: "item/permissions/requestApproval",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              itemId: "perm-1",
+              permissions: { network: true },
+            },
+          })
+          // User input request
+          request({
+            id: 3,
+            method: "item/tool/requestUserInput",
+            params: { threadId: "thread-main-1", turnId: "turn-main-1", itemId: "ui-1", questions: [{ id: "q1" }] },
+          })
+          // MCP elicitation
+          request({
+            id: 4,
+            method: "mcpServer/elicitation/request",
+            params: { threadId: "thread-main-1", turnId: "turn-main-1", serverName: "docs", message: "confirm" },
+          })
+          // Dynamic tool call
+          request({
+            id: 5,
+            method: "item/tool/call",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              callId: "c1",
+              tool: "omnixa_history",
+              arguments: {},
+            },
+          })
+          // Request that gets resolved server-side before handler responds
+          request({
+            id: 6,
+            method: "item/commandExecution/requestApproval",
+            params: {
+              threadId: "thread-main-1",
+              turnId: "turn-main-1",
+              itemId: "cmd-6",
+              command: "echo hi",
+              cwd: "/project",
+            },
+          })
+        },
+      })
+
+      const fiber = yield* CodexAppServer.executeMainSession(peer.factory, {
+        cwd: "/project",
+        sandbox: "workspace-write",
+        approvalPolicy: "on-request",
+        input: [{ type: "text", text: "Run checks" }],
+        onServerRequest: (req) =>
+          Effect.gen(function* () {
+            seenKinds.push(req.kind)
+            if (req.requestID === 6) {
+              yield* Deferred.succeed(pendingGate, undefined)
+              return yield* Effect.never
+            }
+            if (req.kind === "command") return { decision: "accept" as const }
+            if (req.kind === "permissions") return { permissions: { network: true }, scope: "turn" as const }
+            if (req.kind === "user_input") return { answers: { q1: { answers: ["yes"] } } }
+            if (req.kind === "mcp_elicitation") return { action: "decline" as const }
+            if (req.kind === "dynamic_tool_call") return { contentItems: [{ type: "text", text: "ok" }], success: true }
+            return { decision: "decline" as const }
+          }),
+      }).pipe(Effect.forkChild)
+
+      yield* awaitWithTimeout(Deferred.await(pendingGate), "Did not reach request 6")
+      emitRef?.notify({
+        method: "serverRequest/resolved",
+        params: { threadId: "thread-main-1", requestId: 6 },
+      })
+      emitRef?.notify({
+        method: "turn/completed",
+        params: {
+          threadId: "thread-main-1",
+          turn: {
+            id: "turn-main-1",
+            status: "completed",
+            error: null,
+            itemsView: "full",
+            items: [{ type: "agentMessage", id: "m1", text: "All approvals handled" }],
+          },
+        },
+      })
+
+      const result = yield* Fiber.join(fiber)
+      expect(result.status).toBe("completed")
+      expect(seenKinds).toEqual([
+        "command",
+        "permissions",
+        "user_input",
+        "mcp_elicitation",
+        "dynamic_tool_call",
+        "command",
+      ])
+      // Request 6 was resolved externally and must not receive a duplicate late reply
+      expect(peer.replies.map((r) => r.id)).toEqual([1, 2, 3, 4, 5])
+      expect(peer.replies[1]?.result).toEqual({ permissions: { network: true }, scope: "turn" })
+    }),
+  )
+
+  it.effect("reads paginated history via thread/turns/list with itemsView=full and reverts via thread/revert", () =>
+    Effect.gen(function* () {
+      const peer = makePeer({
+        pages: [
+          {
+            turns: [
+              {
+                id: "t1",
+                status: "completed",
+                error: null,
+                itemsView: "full",
+                items: [{ type: "agentMessage", id: "a1", text: "p1" }],
+              },
+            ],
+            nextCursor: "next-1",
+          },
+          {
+            turns: [
+              {
+                id: "t2",
+                status: "completed",
+                error: null,
+                itemsView: "full",
+                items: [{ type: "agentMessage", id: "a2", text: "p2" }],
+              },
+            ],
+            nextCursor: null,
+          },
+        ],
+      })
+      const history = yield* CodexAppServer.listTurnsPaginated(peer.factory, {
+        cwd: "/project",
+        threadID: "thread-main-1",
+        itemsView: "full",
+        pageSize: 1,
+      })
+      expect(history.turns.map((t) => t.id)).toEqual(["t1", "t2"])
+      expect(history.nextCursor).toBeNull()
+
+      const reverted = yield* CodexAppServer.revertThread(peer.factory, {
+        cwd: "/project",
+        threadID: "thread-main-1",
+        beforeTurnId: "t2",
+      })
+      expect(reverted.workspaceFilesReverted).toBe(false)
+      expect(peer.requests.some((r) => r.method === "thread/revert")).toBe(true)
+      expect(peer.requests.some((r) => r.method === "thread/rollback")).toBe(false)
+    }),
+  )
+
+  it.effect("classifies turn/start RPC rejection as not_sent and transport drop as sent_no_ack/unknown", () =>
+    Effect.gen(function* () {
+      const rejectedPeer = makePeer({
+        sandbox: { type: "readOnly", networkAccess: false },
+        failTurnStart: new CodexAppServer.RpcResponseError({
+          method: "turn/start",
+          requestID: 4,
+          reason: "invalid model",
+          code: -32602,
+        }),
+      })
+      const rejected = yield* CodexAppServer.executeMainSession(rejectedPeer.factory, {
+        cwd: "/project",
+        sandbox: "read-only",
+        approvalPolicy: "never",
+        input: [{ type: "text", text: "hi" }],
+      })
+      expect(rejected.status).toBe("failed")
+      expect(rejected.phase).toBe("not_sent")
+
+      const droppedPeer = makePeer({
+        sandbox: { type: "readOnly", networkAccess: false },
+        failTurnStart: new Error("Broken pipe while writing turn/start"),
+      })
+      const dropped = yield* CodexAppServer.executeMainSession(droppedPeer.factory, {
+        cwd: "/project",
+        sandbox: "read-only",
+        approvalPolicy: "never",
+        input: [{ type: "text", text: "hi" }],
+      })
+      expect(dropped.status).toBe("unknown")
+      expect(dropped.phase).toBe("sent_no_ack")
+    }),
+  )
+})
+
+describe("Codex 0.162.1 real isolated CLI handshake (no paid model call)", () => {
+  const realIt = testEffect(
+    Layer.provide(NodeChildProcessSpawner.layer, Layer.merge(NodeFileSystem.layer, NodePath.layer)),
+  )
+
+  realIt.effect("handshakes with local codex app-server 0.162.1 using isolated CODEX_HOME", () =>
+    Effect.gen(function* () {
+      const codexPath = which("codex")
+      if (!codexPath) return
+      const isolatedHome = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(path.join(tmpdir(), "omnixa-codex-handshake-"))),
+        (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+      )
+      const result = yield* CodexAppServer.listModels(CodexAppServer.makeCodexAppServerProcessConnection, {
+        cwd: isolatedHome,
+        command: codexPath,
+        env: {
+          CODEX_HOME: isolatedHome,
+          HOME: isolatedHome,
+          XDG_CONFIG_HOME: path.join(isolatedHome, "config"),
+          XDG_DATA_HOME: path.join(isolatedHome, "data"),
+          XDG_CACHE_HOME: path.join(isolatedHome, "cache"),
+        },
+      }).pipe(Effect.provideService(ChildProcessSpawner, yield* ChildProcessSpawner))
+      expect(result.cliVersion).toBe("0.162.1")
+      expect(result.userAgent).toContain("0.162.1")
+    }).pipe(Effect.scoped),
+  )
+})

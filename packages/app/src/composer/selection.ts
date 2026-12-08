@@ -1,13 +1,15 @@
 import { createMemo } from "solid-js"
 import type { ComposerControls } from "./adapter"
+import { createExecutionSourceSelection } from "@/providers/models/execution-source"
 import { useLocal, type ModelSelection } from "@/providers/models/selection"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { useProviders } from "@/providers/catalog/providers"
 
-export function createComposerControls(input: { model?: ModelSelection } = {}) {
+export function createComposerControls(input: { model?: ModelSelection; draftID?: string } = {}) {
   const local = useLocal()
   const sdk = useWorkspaceLocation()
   const providers = useProviders(() => sdk().directory)
+  const executionSource = createExecutionSourceSelection({ draftID: input.draftID })
   const loading = () => !local.agent.ready() || !local.session.ready() || !providers.ready()
 
   return createMemo<ComposerControls>(() => ({
@@ -24,6 +26,7 @@ export function createComposerControls(input: { model?: ModelSelection } = {}) {
       paid: providers.paid().length > 0,
       loading: !(input.model ?? local.model).ready() || loading(),
     },
+    executionSource,
     executor: local.metaSelected()
       ? {
           selection: local.executor.model,

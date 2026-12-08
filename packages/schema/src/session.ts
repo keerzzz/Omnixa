@@ -2,6 +2,7 @@ export * as Session from "./session.js"
 
 import { Effect, Schema } from "effect"
 import { Agent } from "./agent.js"
+import { ExecutionSource } from "./execution-source.js"
 import { Location } from "./location.js"
 import { Model } from "./model.js"
 import { PermissionTier } from "./permission-tier.js"
@@ -100,6 +101,7 @@ export const Info = Schema.Struct({
   workSummary: WorkSummary.pipe(optional),
   agent: Agent.ID.pipe(optional),
   model: Model.Selection.pipe(optional),
+  executionSource: ExecutionSource.Selection.pipe(optional),
   controller: MetaAgent.Controller.pipe(optional),
   executorPreference: MetaAgent.ExecutorPreference.pipe(optional),
   cost: Money.USD,

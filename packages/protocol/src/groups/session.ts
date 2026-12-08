@@ -1,4 +1,5 @@
 import { SessionAnswerSource } from "@omnixa/schema/session-answer-source"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import { PromptInput } from "@omnixa/schema/prompt-input"
@@ -470,6 +471,56 @@ export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
             identifier: "session.switchModel",
             summary: "Switch session model",
             description: "Switch the model used by subsequent provider turns.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.previewExecutionSource", "/api/session/:sessionID/execution-source/preview", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({ executionSource: ExecutionSource.Selection }),
+        success: Schema.Struct({ data: ExecutionSource.SourceAdoptionPreview }),
+        error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.previewExecutionSource",
+            summary: "Preview execution source selection",
+            description:
+              "Preview compatibility and adoption confirmation for switching a Session execution source without starting a native process.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.switchExecutionSource", "/api/session/:sessionID/execution-source", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({ executionSource: ExecutionSource.Selection }),
+        success: Schema.Struct({ data: Session.Info }),
+        error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.switchExecutionSource",
+            summary: "Switch session execution source",
+            description:
+              "Switch the default main-session execution source, enforcing adoption checks on managed roots.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.get("session.bindings", "/api/session/:sessionID/bindings", {
+        params: { sessionID: Session.ID },
+        success: Schema.Struct({ data: ExecutionSource.SessionBindingsSnapshot }),
+        error: SessionNotFoundError,
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.bindings",
+            summary: "Get session native bindings",
+            description:
+              "Retrieve durable native bindings, handoff receipts, and external execution records for a Session.",
           }),
         ),
     )

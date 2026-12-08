@@ -560,12 +560,19 @@ function ProjectSettings(props: { server: ServerConnection.Any; project: LocalPr
             <SettingsWorkspaces projectID={props.project.id} activeDirectory={activeDirectory()} />
           </Tabs.Content>
           <Tabs.Content value="extensions" class="settings-panel">
-            <ProjectSettingsExtensions subtab={surface.view().subtab} onSubtab={(value) => surface.subtab(value)} />
+            <ProjectSettingsExtensions
+              subtab={projectExtensionSubtab(surface.view().subtab)}
+              onSubtab={(value) => surface.subtab(value)}
+            />
           </Tabs.Content>
         </SettingsNavigation>
       </LocationProvider>
     </SettingsServerDataScope>
   )
+}
+
+function projectExtensionSubtab(subtab: "mcps" | "plugins" | "skills" | "lsps" | "execution-sources" | undefined) {
+  return subtab === "execution-sources" ? undefined : subtab
 }
 
 function connectionFor(list: readonly ServerConnection.Any[], key: string | undefined) {

@@ -1,8 +1,7 @@
 import { Tool } from "@omnixa/schema/tool"
 import type { Rpc } from "@omnixa/schema/rpc"
 import type { RpcCallOptions, RpcEventPayload } from "@omnixa/client/promise/api"
-import { Effect, Schema, SchemaAST, Stream } from "effect"
-import type { Scope } from "effect"
+import { Effect, Exit, Schema, SchemaAST, Scope, Stream } from "effect"
 import { HttpApiEndpoint, HttpApiSchema } from "effect/http-api"
 import { define } from "../effect/plugin.js"
 import type { Plugin } from "./plugin.js"
@@ -493,6 +492,102 @@ export function fromPromise(plugin: Plugin) {
             set: (key, value) => run(host.storage.set(key, value)),
             remove: (key) => run(host.storage.remove(key)),
             scan: (options) => run(host.storage.scan(options)),
+          },
+          executionSource: {
+            list: () => run(host.executionSource.list()),
+            get: (id) => run(host.executionSource.get(id)),
+            register: (contribution) =>
+              Effect.runPromiseWith(runtime)(
+                Effect.gen(function* () {
+                  const parentScope = yield* Scope.Scope
+                  const childScope = yield* Scope.fork(parentScope)
+                  yield* host.executionSource
+                    .register({
+                      localID: contribution.localID,
+                      id: contribution.id,
+                      replaces: contribution.replaces,
+                      name: contribution.name,
+                      description: contribution.description,
+                      kind: contribution.kind,
+                      capabilities: contribution.capabilities,
+                      sdkVersion: contribution.sdkVersion,
+                      protocolVersion: contribution.protocolVersion,
+                      inspect: () => Effect.promise(() => Promise.resolve(contribution.inspect())),
+                      startRun: contribution.startRun
+                        ? (input) =>
+                            Effect.gen(function* () {
+                              const controller = yield* Effect.acquireRelease(
+                                Effect.sync(() => new AbortController()),
+                                (abort) => Effect.sync(() => abort.abort()),
+                              )
+                              const runEffect = Effect.runPromiseWith(yield* Effect.context())
+                              if (input.onActiveHandle) {
+                                yield* input.onActiveHandle({
+                                  interrupt: () => Effect.sync(() => controller.abort()),
+                                })
+                              }
+                              return yield* Effect.tryPromise({
+                                try: () =>
+                                  contribution.startRun!({
+                                    sessionID: input.sessionID,
+                                    executionID: input.executionID,
+                                    bindingID: input.bindingID,
+                                    generation: input.generation,
+                                    inputID: input.inputID,
+                                    cwd: input.cwd,
+                                    location: input.location,
+                                    selection: input.selection,
+                                    connectionKey: input.connectionKey,
+                                    configDir: input.configDir,
+                                    resumeNativeID: input.resumeNativeID,
+                                    prompt: input.prompt,
+                                    handoffPrompt: input.handoffPrompt,
+                                    injectItems: input.injectItems,
+                                    attachments: input.attachments,
+                                    instructionsText: input.instructionsText,
+                                    readOnly: input.readOnly,
+                                    writableRoots: input.writableRoots,
+                                    allowedTools: input.allowedTools,
+                                    disallowedTools: input.disallowedTools,
+                                    mcpServers: input.mcpServers,
+                                    timeoutMs: input.timeoutMs,
+                                    signal: controller.signal,
+                                    onPermission: input.onPermission
+                                      ? (req) => runEffect(input.onPermission!(req))
+                                      : undefined,
+                                    onHandshake: input.onHandshake
+                                      ? (info) => runEffect(input.onHandshake!(info))
+                                      : undefined,
+                                    onNativeBinding: input.onNativeBinding
+                                      ? (info) => runEffect(input.onNativeBinding!(info))
+                                      : undefined,
+                                    onText: input.onText ? (delta) => runEffect(input.onText!(delta)) : undefined,
+                                    onToolUse: input.onToolUse ? (ev) => runEffect(input.onToolUse!(ev)) : undefined,
+                                    onToolResult: input.onToolResult
+                                      ? (ev) => runEffect(input.onToolResult!(ev))
+                                      : undefined,
+                                  }),
+                                catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+                              })
+                            })
+                        : undefined,
+                      reconcile: contribution.reconcile
+                        ? (input) =>
+                            Effect.tryPromise({
+                              try: () => contribution.reconcile!(input),
+                              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+                            })
+                        : undefined,
+                    })
+                    .pipe(
+                      Effect.provideService(Scope.Scope, childScope),
+                      Effect.onError((cause) => Scope.close(childScope, Exit.failCause(cause))),
+                    )
+                  return {
+                    dispose: () => Effect.runPromiseWith(runtime)(Scope.close(childScope, Exit.void)),
+                  }
+                }),
+              ),
           },
           tool: {
             reload: () => run(host.tool.reload()),

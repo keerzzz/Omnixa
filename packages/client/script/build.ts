@@ -7,6 +7,7 @@ import { Config } from "@omnixa/schema/config"
 import { Credential } from "@omnixa/schema/credential"
 import { Event } from "@omnixa/schema/event"
 import { EventLog } from "@omnixa/schema/event-log"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { FileDiff } from "@omnixa/schema/file-diff"
 import { FileSystem } from "@omnixa/schema/filesystem"
 import { Form } from "@omnixa/schema/form"
@@ -90,6 +91,7 @@ const effectTypeReferences = [
   ...namespaceTypes("Credential", "@omnixa/schema/credential", Credential),
   ...namespaceTypes("Event", "@omnixa/schema/event", Event),
   ...namespaceTypes("EventLog", "@omnixa/schema/event-log", EventLog),
+  ...namespaceTypes("ExecutionSource", "@omnixa/schema/execution-source", ExecutionSource),
   ...namespaceTypes("FileDiff", "@omnixa/schema/file-diff", FileDiff),
   ...namespaceTypes("FileSystem", "@omnixa/schema/filesystem", FileSystem),
   ...namespaceTypes("Form", "@omnixa/schema/form", Form),

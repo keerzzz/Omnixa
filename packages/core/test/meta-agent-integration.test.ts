@@ -6979,8 +6979,9 @@ const externalSetup = (
           },
           respond: (id, result) =>
             Effect.sync(() => {
-              decisions.push({ id, decision: result.decision })
-              if (result.decision !== "accept" && !governance) return
+              const decision = "decision" in result ? result.decision : undefined
+              if (decision !== undefined) decisions.push({ id, decision })
+              if (decision !== "accept" && !governance) return
               if (state.holdResult) return
               finish()
             }),

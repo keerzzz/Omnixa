@@ -142,7 +142,11 @@ const ThreadStartParams = Schema.Struct({
   approvalPolicy: Schema.optional(Schema.String),
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
   model: Schema.optional(Schema.String),
-  sandbox: Schema.optional(Schema.Literal("read-only")),
+  modelProvider: Schema.optional(Schema.String),
+  ephemeral: Schema.optional(Schema.Boolean),
+  sandbox: Schema.optional(Schema.Literals(["read-only", "workspace-write", "danger-full-access"])),
+  developerInstructions: Schema.optional(Schema.String),
+  baseInstructions: Schema.optional(Schema.String),
 })
 const ThreadStartResponse = ThreadResponse
 
@@ -150,9 +154,12 @@ const ThreadResumeParams = Schema.Struct({
   threadId: Schema.String,
   cwd: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  modelProvider: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.String),
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
-  sandbox: Schema.optional(Schema.Literal("read-only")),
+  sandbox: Schema.optional(Schema.Literals(["read-only", "workspace-write", "danger-full-access"])),
+  developerInstructions: Schema.optional(Schema.String),
+  baseInstructions: Schema.optional(Schema.String),
 })
 const ThreadResumeResponse = ThreadResponse
 
@@ -162,11 +169,72 @@ const ThreadReadParams = Schema.Struct({
 })
 const ThreadReadResponse = Schema.Struct({ thread: Thread })
 
+const ThreadTurnsListParams = Schema.Struct({
+  threadId: Schema.String,
+  cursor: Schema.optional(Schema.NullOr(Schema.String)),
+  limit: Schema.optional(Schema.Int),
+  itemsView: Schema.optional(Schema.Literals(["notLoaded", "summary", "full"])),
+})
+const ThreadTurnsListResponse = Schema.Struct({
+  turns: Schema.Array(Turn),
+  nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
+})
+
+const ThreadItemsListParams = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  cursor: Schema.optional(Schema.NullOr(Schema.String)),
+  limit: Schema.optional(Schema.Int),
+})
+
+const ThreadInjectItemsParams = Schema.Struct({
+  threadId: Schema.String,
+  items: Schema.Array(Schema.Unknown),
+})
+const ThreadInjectItemsResponse = Schema.Struct({})
+
+const ThreadRevertParams = Schema.Struct({
+  threadId: Schema.String,
+  beforeTurnId: Schema.String,
+})
+const ThreadRevertResponse = Schema.Struct({
+  thread: Thread,
+  nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
+})
+
+const ModelListParams = Schema.Struct({
+  modelProvider: Schema.optional(Schema.String),
+  cursor: Schema.optional(Schema.NullOr(Schema.String)),
+  limit: Schema.optional(Schema.Int),
+})
+const ModelDescriptor = Schema.Struct({
+  id: Schema.String,
+  model: Schema.optional(Schema.String),
+  displayName: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  isDefault: Schema.optional(Schema.Boolean),
+  supportedReasoningEfforts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        reasoningEffort: Schema.String,
+        description: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  defaultReasoningEffort: Schema.optional(Schema.String),
+})
+const ModelListResponse = Schema.Struct({
+  data: Schema.Array(ModelDescriptor),
+  nextCursor: Schema.optional(Schema.NullOr(Schema.String)),
+})
+
 const ThreadForkParams = Schema.Struct({
   threadId: Schema.String,
   lastTurnId: Schema.optional(Schema.NullOr(Schema.String)),
   cwd: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
+  modelProvider: Schema.optional(Schema.String),
+  ephemeral: Schema.optional(Schema.Boolean),
 })
 const ThreadForkResponse = ThreadResponse
 
@@ -182,6 +250,8 @@ const TurnStartParams = Schema.Struct({
   cwd: Schema.optional(Schema.String),
   approvalPolicy: Schema.optional(Schema.String),
   approvalsReviewer: Schema.optional(Schema.Literal("user")),
+  model: Schema.optional(Schema.String),
+  effort: Schema.optional(Schema.String),
 })
 const TurnStartResponse = Schema.Struct({ turn: Turn })
 
@@ -225,10 +295,38 @@ const ErrorNotification = Schema.Struct({
   willRetry: Schema.Boolean,
 })
 
+const OutputDeltaNotification = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  itemId: Schema.String,
+  delta: Schema.String,
+})
+const TokenUsageUpdatedNotification = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.optional(Schema.String),
+  tokenUsage: Schema.Unknown,
+})
+const ModelReroutedNotification = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.optional(Schema.String),
+  fromModel: Schema.optional(Schema.String),
+  toModel: Schema.String,
+  reason: Schema.optional(Schema.String),
+})
+const ServerRequestResolvedNotification = Schema.Struct({
+  threadId: Schema.String,
+  requestId: Schema.Union([Schema.String, Schema.Number]),
+})
+
 export type CodexAppServerServerNotification =
   | { readonly method: "turn/started"; readonly params: typeof TurnStartedNotification.Type }
   | { readonly method: "turn/completed"; readonly params: typeof TurnCompletedNotification.Type }
   | { readonly method: "item/agentMessage/delta"; readonly params: typeof AgentMessageDeltaNotification.Type }
+  | { readonly method: "item/commandExecution/outputDelta"; readonly params: typeof OutputDeltaNotification.Type }
+  | { readonly method: "item/fileChange/outputDelta"; readonly params: typeof OutputDeltaNotification.Type }
+  | { readonly method: "thread/tokenUsage/updated"; readonly params: typeof TokenUsageUpdatedNotification.Type }
+  | { readonly method: "model/rerouted"; readonly params: typeof ModelReroutedNotification.Type }
+  | { readonly method: "serverRequest/resolved"; readonly params: typeof ServerRequestResolvedNotification.Type }
   | { readonly method: "item/completed"; readonly params: typeof ItemCompletedNotification.Type }
   | { readonly method: "item/started"; readonly params: typeof ItemCompletedNotification.Type }
   | { readonly method: "error"; readonly params: typeof ErrorNotification.Type }
@@ -285,6 +383,11 @@ const decodeNotification = (raw: {
       ),
     )
   if (raw.method === "item/agentMessage/delta") return decode(raw.method, AgentMessageDeltaNotification)
+  if (raw.method === "item/commandExecution/outputDelta") return decode(raw.method, OutputDeltaNotification)
+  if (raw.method === "item/fileChange/outputDelta") return decode(raw.method, OutputDeltaNotification)
+  if (raw.method === "thread/tokenUsage/updated") return decode(raw.method, TokenUsageUpdatedNotification)
+  if (raw.method === "model/rerouted") return decode(raw.method, ModelReroutedNotification)
+  if (raw.method === "serverRequest/resolved") return decode(raw.method, ServerRequestResolvedNotification)
   if (raw.method === "item/started") return decode(raw.method, ItemCompletedNotification)
   if (raw.method === "turn/completed") return decode(raw.method, TurnCompletedNotification)
   if (raw.method === "turn/started") return decode(raw.method, TurnStartedNotification)
@@ -296,9 +399,14 @@ const decodeNotification = (raw: {
 type CodexAppServerClientRequest =
   | { readonly method: "initialize"; readonly params: typeof InitializeParams.Type }
   | { readonly method: "modelProvider/capabilities/read"; readonly params: Record<string, never> }
+  | { readonly method: "model/list"; readonly params: typeof ModelListParams.Type }
   | { readonly method: "thread/start"; readonly params: typeof ThreadStartParams.Type }
   | { readonly method: "thread/resume"; readonly params: typeof ThreadResumeParams.Type }
   | { readonly method: "thread/read"; readonly params: typeof ThreadReadParams.Type }
+  | { readonly method: "thread/turns/list"; readonly params: typeof ThreadTurnsListParams.Type }
+  | { readonly method: "thread/items/list"; readonly params: typeof ThreadItemsListParams.Type }
+  | { readonly method: "thread/inject_items"; readonly params: typeof ThreadInjectItemsParams.Type }
+  | { readonly method: "thread/revert"; readonly params: typeof ThreadRevertParams.Type }
   | { readonly method: "thread/fork"; readonly params: typeof ThreadForkParams.Type }
   | { readonly method: "thread/archive"; readonly params: typeof ThreadArchiveParams.Type }
   | { readonly method: "thread/delete"; readonly params: typeof ThreadDeleteParams.Type }
@@ -306,35 +414,66 @@ type CodexAppServerClientRequest =
   | { readonly method: "turn/steer"; readonly params: typeof TurnSteerParams.Type }
   | { readonly method: "turn/interrupt"; readonly params: typeof TurnInterruptParams.Type }
 
+export type CodexServerRequestReply =
+  | { readonly decision: "accept" | "decline" | "cancel" }
+  | { readonly permissions: Record<string, unknown>; readonly scope?: "turn" | "session" }
+  | { readonly answers: Record<string, { readonly answers: readonly string[] }> }
+  | { readonly action: "accept" | "decline" | "cancel"; readonly content?: unknown }
+  | { readonly contentItems: readonly unknown[]; readonly success: boolean }
+
 export interface CodexAppServerConnection {
   readonly request: <T>(method: string, params?: unknown, responseSchema?: Schema.Decoder<T>) => Effect.Effect<T, Error>
   readonly onNotification: (callback: (notification: CodexAppServerServerNotification) => void) => () => void
   readonly close: () => Effect.Effect<void>
   readonly notify?: (method: "initialized") => Effect.Effect<void, Error>
   readonly onRequest?: (callback: (request: ServerRequest) => void) => () => void
-  readonly respond?: (
-    id: string | number,
-    result: { decision: "accept" | "decline" | "cancel" },
-  ) => Effect.Effect<void, Error>
+  readonly respond?: (id: string | number, result: CodexServerRequestReply) => Effect.Effect<void, Error>
   readonly onClose?: (callback: (error: Error) => void) => () => void
 }
 
 export type ServerRequest = { id: string | number; method: string; params: unknown }
 
 const CommandApproval = Schema.Struct({
-  kind: Schema.String,
-  environmentId: Schema.NullOr(Schema.String),
+  kind: Schema.optional(Schema.String),
+  environmentId: Schema.optional(Schema.NullOr(Schema.String)),
   threadId: Schema.String,
   turnId: Schema.String,
   itemId: Schema.String,
-  command: Schema.NullOr(Schema.String),
-  cwd: Schema.NullOr(Schema.String),
+  command: Schema.optional(Schema.NullOr(Schema.String)),
+  cwd: Schema.optional(Schema.NullOr(Schema.String)),
 })
 const FileApproval = Schema.Struct({
   threadId: Schema.String,
   turnId: Schema.String,
   itemId: Schema.String,
   grantRoot: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+const PermissionsApproval = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  itemId: Schema.String,
+  reason: Schema.optional(Schema.NullOr(Schema.String)),
+  permissions: Schema.Record(Schema.String, Schema.Unknown),
+})
+const UserInputApproval = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  itemId: Schema.String,
+  questions: Schema.Array(Schema.Unknown),
+})
+const McpElicitationApproval = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.optional(Schema.NullOr(Schema.String)),
+  serverName: Schema.String,
+  message: Schema.optional(Schema.String),
+  mode: Schema.optional(Schema.String),
+})
+const DynamicToolCallApproval = Schema.Struct({
+  threadId: Schema.String,
+  turnId: Schema.String,
+  callId: Schema.String,
+  tool: Schema.String,
+  arguments: Schema.Unknown,
 })
 const FileItem = Schema.Struct({
   type: Schema.Literal("fileChange"),
@@ -349,10 +488,11 @@ const request = <T>(
   responseSchema: Schema.Decoder<T>,
 ) => connection.request(input.method, input.params, responseSchema)
 
-type CodexAppServerConnectionFactory = (input: {
+export type CodexAppServerConnectionFactory = (input: {
   cwd: string
   resumeId?: string
   command?: string
+  env?: Readonly<Record<string, string | undefined>>
 }) => Effect.Effect<CodexAppServerConnection, Error, Scope.Scope>
 
 interface CodexAppServerNegotiation {
@@ -864,8 +1004,10 @@ export function makeCodexAppServerAdapter(
                     : Option.none()
                 const approval: CliAdapter.PermissionRequest | undefined =
                   Option.isSome(command) &&
-                  command.value.kind === "command" &&
-                  (command.value.environmentId === null || command.value.environmentId === "local") &&
+                  (command.value.kind === undefined || command.value.kind === "command") &&
+                  (command.value.environmentId === undefined ||
+                    command.value.environmentId === null ||
+                    command.value.environmentId === "local") &&
                   command.value.command &&
                   command.value.cwd
                     ? {
@@ -946,7 +1088,7 @@ export function makeCodexAppServerAdapter(
                   }
                 return { status: "success" as const, summary: final, sessionId: threadID, turnId: turnID }
               }
-              if (event.params.turnId !== turnID) continue
+              if (!("turnId" in event.params) || event.params.turnId !== turnID) continue
               if (event.method === "error")
                 return {
                   status: "failed" as const,
@@ -961,6 +1103,7 @@ export function makeCodexAppServerAdapter(
                 if (input.onText) yield* input.onText(event.params.delta)
                 continue
               }
+              if (!("item" in event.params)) continue
               const file = Schema.decodeUnknownOption(FileItem)(event.params.item)
               if (Option.isSome(file))
                 files.set(
@@ -1008,6 +1151,7 @@ export const makeCodexAppServerProcessConnection: CodexAppServerConnectionFactor
     const handle = yield* spawner.spawn(
       ChildProcess.make(input.command ?? resolveCodexAppServerCommand(), ["app-server", "--stdio"], {
         cwd: input.cwd,
+        env: input.env,
         extendEnv: true,
         // JSON-RPC is multi-request; closing stdin after initialize makes the
         // capability probe fail and incorrectly selects the SDK fallback.
@@ -1170,3 +1314,919 @@ export const adapter: CliAdapterValue<Error> = makeCodexAppServerAdapter(
   makeCodexAppServerProcessConnection,
   "codex-app-server",
 )
+
+export type MainSessionSandboxMode = "read-only" | "workspace-write" | "danger-full-access"
+
+export type MainSessionServerRequest =
+  | {
+      readonly kind: "command"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID: string
+      readonly itemID: string
+      readonly commandKind: string
+      readonly environmentId: string | null
+      readonly command: string | null
+      readonly cwd: string | null
+    }
+  | {
+      readonly kind: "file"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID: string
+      readonly itemID: string
+      readonly grantRoot?: string | null
+      readonly paths: readonly string[]
+    }
+  | {
+      readonly kind: "permissions"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID: string
+      readonly itemID: string
+      readonly reason?: string | null
+      readonly permissions: Readonly<Record<string, unknown>>
+    }
+  | {
+      readonly kind: "user_input"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID: string
+      readonly itemID: string
+      readonly questions: readonly unknown[]
+    }
+  | {
+      readonly kind: "mcp_elicitation"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID?: string | null
+      readonly serverName: string
+      readonly message?: string
+      readonly mode?: string
+    }
+  | {
+      readonly kind: "dynamic_tool_call"
+      readonly requestID: string | number
+      readonly threadID: string
+      readonly turnID: string
+      readonly callId: string
+      readonly tool: string
+      readonly arguments: unknown
+    }
+
+export interface MainSessionExecutionInput {
+  readonly cwd: string
+  readonly command?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly resumeId?: string
+  readonly input: readonly UserInput[]
+  readonly model?: string
+  readonly modelProvider?: string
+  readonly effort?: string
+  readonly sandbox: MainSessionSandboxMode
+  readonly writableRoots?: readonly string[]
+  readonly networkAccess?: boolean
+  readonly approvalPolicy: "untrusted" | "on-request" | "never"
+  readonly developerInstructions?: string
+  readonly baseInstructions?: string
+  readonly injectItems?: readonly unknown[]
+  readonly timeoutMs?: number
+  readonly onHandshake?: (info: {
+    readonly userAgent: string
+    readonly cliVersion: string
+  }) => Effect.Effect<void, Error>
+  readonly onThread?: (binding: {
+    readonly threadID: string
+    readonly cwd: string
+    readonly model: string
+    readonly modelProvider: string
+    readonly cliVersion: string
+    readonly ephemeral: boolean
+  }) => Effect.Effect<void, Error>
+  readonly onInjected?: (count: number) => Effect.Effect<void, Error>
+  readonly onTurn?: (turnID: string) => Effect.Effect<void, Error>
+  readonly onText?: (delta: string) => Effect.Effect<void, Error>
+  readonly onCommandOutput?: (event: { readonly itemId: string; readonly delta: string }) => Effect.Effect<void, Error>
+  readonly onFileChangeOutput?: (event: {
+    readonly itemId: string
+    readonly delta: string
+  }) => Effect.Effect<void, Error>
+  readonly onItem?: (phase: "started" | "completed", item: unknown) => Effect.Effect<void, Error>
+  readonly onTokenUsage?: (tokenUsage: unknown) => Effect.Effect<void, Error>
+  readonly onModelRerouted?: (event: {
+    readonly fromModel?: string
+    readonly toModel: string
+    readonly reason?: string
+  }) => Effect.Effect<void, Error>
+  readonly onServerRequestResolved?: (requestId: string | number) => Effect.Effect<void, Error>
+  readonly onServerRequest?: (request: MainSessionServerRequest) => Effect.Effect<CodexServerRequestReply, Error>
+  readonly onActiveHandle?: (handle: {
+    readonly interrupt: () => Effect.Effect<void>
+    readonly steer: (input: readonly UserInput[]) => Effect.Effect<{ readonly turnId: string }, SteerError>
+  }) => Effect.Effect<void, Error>
+}
+
+export interface MainSessionExecutionResult {
+  readonly status: "completed" | "failed" | "interrupted" | "unknown"
+  readonly text: string
+  readonly threadID?: string
+  readonly turnID?: string
+  readonly cliVersion?: string
+  readonly handshakeVersion?: string
+  readonly resolvedModel?: string
+  readonly resolvedModelProvider?: string
+  readonly reroutedFromModel?: string
+  readonly tokenUsage?: unknown
+  readonly injectedCount?: number
+  readonly errorCode?: string
+  readonly errorMessage?: string
+  readonly phase: "not_sent" | "sent_no_ack" | "running" | "settled" | "unknown"
+}
+
+const PINNED_CODEX_VERSION = "0.162.1"
+const PINNED_CODEX_RE = /\/0\.162\.1(?:$|[ (])/
+
+const toSandboxPolicy = (input: {
+  readonly sandbox: MainSessionSandboxMode
+  readonly writableRoots?: readonly string[]
+  readonly networkAccess?: boolean
+}): typeof SandboxPolicy.Type => {
+  if (input.sandbox === "read-only") return { type: "readOnly", networkAccess: input.networkAccess ?? false }
+  if (input.sandbox === "workspace-write") {
+    return {
+      type: "workspaceWrite",
+      networkAccess: input.networkAccess ?? false,
+      ...(input.writableRoots ? { writableRoots: [...input.writableRoots] } : {}),
+    }
+  }
+  return { type: "dangerFullAccess" }
+}
+
+const sandboxApplied = (
+  requested: MainSessionSandboxMode,
+  applied: typeof SandboxPolicy.Type,
+  requestedNetworkAccess?: boolean,
+): boolean => {
+  if (requested === "read-only")
+    return (
+      applied.type === "readOnly" &&
+      (requestedNetworkAccess === undefined || applied.networkAccess === requestedNetworkAccess)
+    )
+  if (requested === "workspace-write") return applied.type === "workspaceWrite"
+  return applied.type === "dangerFullAccess"
+}
+
+const connectAndHandshake = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: {
+    readonly cwd: string
+    readonly resumeId?: string
+    readonly command?: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+  },
+) =>
+  Effect.gen(function* () {
+    const conn = yield* connectionFactory(input)
+    yield* Effect.addFinalizer(() => conn.close())
+    const initialized = yield* initializeConnection(conn)
+    if (!PINNED_CODEX_RE.test(initialized.userAgent)) {
+      return yield* new CliAdapter.UnavailableError({
+        target: "codex",
+        reason: `requires Codex app-server ${PINNED_CODEX_VERSION}, got ${initialized.userAgent}`,
+      })
+    }
+    if (!conn.notify) {
+      return yield* new CliAdapter.UnavailableError({
+        target: "codex",
+        reason: "initialized notification is unavailable",
+      })
+    }
+    yield* conn.notify("initialized")
+    return { conn, userAgent: initialized.userAgent, cliVersion: PINNED_CODEX_VERSION }
+  })
+
+export const listModels = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: {
+    readonly cwd: string
+    readonly command?: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+    readonly modelProvider?: string
+    readonly limit?: number
+  },
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, input)
+      const models: (typeof ModelDescriptor.Type)[] = []
+      let cursor: string | null | undefined = undefined
+      while (true) {
+        const page: typeof ModelListResponse.Type = yield* request(
+          conn,
+          {
+            method: "model/list",
+            params: {
+              ...(input.modelProvider ? { modelProvider: input.modelProvider } : {}),
+              ...(cursor ? { cursor } : {}),
+              ...(input.limit ? { limit: input.limit } : {}),
+            },
+          },
+          ModelListResponse,
+        )
+        models.push(...page.data)
+        if (!page.nextCursor) break
+        cursor = page.nextCursor
+      }
+      return { models, userAgent, cliVersion }
+    }),
+  )
+
+export const listTurnsPaginated = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: {
+    readonly cwd: string
+    readonly command?: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+    readonly threadID: string
+    readonly itemsView?: "notLoaded" | "summary" | "full"
+    readonly pageSize?: number
+    readonly maxPages?: number
+  },
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
+        ...input,
+        resumeId: input.threadID,
+      })
+      const meta = yield* request(
+        conn,
+        { method: "thread/read", params: { threadId: input.threadID, includeTurns: false } },
+        ThreadReadResponse,
+      )
+      const turns: (typeof Turn.Type)[] = []
+      let cursor: string | null | undefined = undefined
+      let pages = 0
+      const maxPages = input.maxPages ?? 50
+      while (pages < maxPages) {
+        pages += 1
+        const page: typeof ThreadTurnsListResponse.Type = yield* request(
+          conn,
+          {
+            method: "thread/turns/list",
+            params: {
+              threadId: input.threadID,
+              ...(cursor ? { cursor } : {}),
+              ...(input.pageSize ? { limit: input.pageSize } : {}),
+              itemsView: input.itemsView ?? "full",
+            },
+          },
+          ThreadTurnsListResponse,
+        )
+        turns.push(...page.turns)
+        if (!page.nextCursor) {
+          cursor = null
+          break
+        }
+        cursor = page.nextCursor
+      }
+      return {
+        thread: meta.thread,
+        turns,
+        nextCursor: cursor ?? null,
+        userAgent,
+        cliVersion,
+      }
+    }),
+  )
+
+export const injectItems = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: {
+    readonly cwd: string
+    readonly command?: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+    readonly threadID: string
+    readonly items: readonly unknown[]
+  },
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
+        ...input,
+        resumeId: input.threadID,
+      })
+      yield* request(
+        conn,
+        { method: "thread/inject_items", params: { threadId: input.threadID, items: [...input.items] } },
+        ThreadInjectItemsResponse,
+      )
+      return { injectedCount: input.items.length, userAgent, cliVersion }
+    }),
+  )
+
+/**
+ * 0.162.1 removes thread/rollback in favor of thread/revert (persisted history only; does not revert workspace files).
+ */
+export const revertThread = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: {
+    readonly cwd: string
+    readonly command?: string
+    readonly env?: Readonly<Record<string, string | undefined>>
+    readonly threadID: string
+    readonly beforeTurnId: string
+  },
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
+        ...input,
+        resumeId: input.threadID,
+      })
+      const response = yield* request(
+        conn,
+        { method: "thread/revert", params: { threadId: input.threadID, beforeTurnId: input.beforeTurnId } },
+        ThreadRevertResponse,
+      )
+      return {
+        thread: response.thread,
+        nextCursor: response.nextCursor ?? null,
+        workspaceFilesReverted: false as const,
+        userAgent,
+        cliVersion,
+      }
+    }),
+  )
+
+export const executeMainSession = (
+  connectionFactory: CodexAppServerConnectionFactory,
+  input: MainSessionExecutionInput,
+): Effect.Effect<MainSessionExecutionResult, Error> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
+        cwd: input.cwd,
+        resumeId: input.resumeId,
+        command: input.command,
+        env: input.env,
+      })
+      if (input.onHandshake) yield* input.onHandshake({ userAgent, cliVersion })
+      if (input.onServerRequest && (!conn.onRequest || !conn.respond)) {
+        return yield* new CliAdapter.UnavailableError({
+          target: "codex",
+          reason: "server request/reply transport is unavailable",
+        })
+      }
+
+      const threadParams = {
+        cwd: input.cwd,
+        approvalPolicy: input.approvalPolicy,
+        approvalsReviewer: "user" as const,
+        sandbox: input.sandbox,
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.modelProvider ? { modelProvider: input.modelProvider } : {}),
+        ...(input.developerInstructions ? { developerInstructions: input.developerInstructions } : {}),
+        ...(input.baseInstructions ? { baseInstructions: input.baseInstructions } : {}),
+      }
+      const thread = input.resumeId
+        ? yield* request(
+            conn,
+            { method: "thread/resume", params: { ...threadParams, threadId: input.resumeId } },
+            ThreadResumeResponse,
+          )
+        : yield* request(
+            conn,
+            { method: "thread/start", params: { ...threadParams, ephemeral: false } },
+            ThreadStartResponse,
+          )
+
+      if (input.resumeId && thread.thread.id !== input.resumeId) {
+        return yield* new ProtocolError({ method: "thread/resume", reason: "returned a different thread" })
+      }
+      if (thread.thread.ephemeral) {
+        return yield* new ProtocolError({
+          method: input.resumeId ? "thread/resume" : "thread/start",
+          reason: "main session requires a persistent (non-ephemeral) Codex thread",
+        })
+      }
+      if (
+        thread.cwd !== input.cwd ||
+        thread.approvalsReviewer !== "user" ||
+        !sandboxApplied(input.sandbox, thread.sandbox, input.networkAccess)
+      ) {
+        return yield* new ProtocolError({
+          method: input.resumeId ? "thread/resume" : "thread/start",
+          reason: "requested location, reviewer, or sandbox policy was not applied",
+        })
+      }
+
+      const threadID = thread.thread.id
+      let resolvedModel = thread.model
+      let resolvedModelProvider = thread.modelProvider
+      let reroutedFromModel: string | undefined
+      let latestTokenUsage: unknown = undefined
+
+      if (input.onThread) {
+        yield* input.onThread({
+          threadID,
+          cwd: thread.cwd,
+          model: thread.model,
+          modelProvider: thread.modelProvider,
+          cliVersion: thread.thread.cliVersion || cliVersion,
+          ephemeral: thread.thread.ephemeral,
+        })
+      }
+
+      let injectedCount: number | undefined
+      if (input.injectItems && input.injectItems.length > 0) {
+        yield* request(
+          conn,
+          { method: "thread/inject_items", params: { threadId: threadID, items: [...input.injectItems] } },
+          ThreadInjectItemsResponse,
+        )
+        injectedCount = input.injectItems.length
+        if (input.onInjected) yield* input.onInjected(injectedCount)
+      }
+
+      const queue = yield* Queue.unbounded<CodexAppServerServerNotification | ServerRequest, Error>()
+      const unavailable = yield* Deferred.make<never, Error>()
+      const endedTurns = new Map<string, ProtocolError>()
+      const resolvedRequests = new Map<string | number, Deferred.Deferred<void>>()
+      let activeTurnID: string | undefined
+      let connected = true
+      let completed = false
+
+      const markRequestResolved = (requestId: string | number) => {
+        const existing = resolvedRequests.get(requestId)
+        if (existing) {
+          Deferred.doneUnsafe(existing, Exit.void)
+          return
+        }
+        const created = Deferred.makeUnsafe<void>()
+        Deferred.doneUnsafe(created, Exit.void)
+        resolvedRequests.set(requestId, created)
+      }
+
+      const getRequestResolved = (requestId: string | number) => {
+        const existing = resolvedRequests.get(requestId)
+        if (existing) return existing
+        const created = Deferred.makeUnsafe<void>()
+        resolvedRequests.set(requestId, created)
+        return created
+      }
+
+      const unsubNotify = conn.onNotification((event) => {
+        Queue.offerUnsafe(queue, event)
+        if (event.params.threadId !== threadID) return
+        if (event.method === "serverRequest/resolved") {
+          markRequestResolved(event.params.requestId)
+          return
+        }
+        const endedTurnID =
+          event.method === "turn/completed"
+            ? event.params.turn.id
+            : event.method === "error" && !event.params.willRetry
+              ? event.params.turnId
+              : undefined
+        if (!endedTurnID) return
+        const error = new ProtocolError({
+          method: event.method,
+          reason: `Turn ${endedTurnID} ended before pending server request resolved`,
+        })
+        endedTurns.set(endedTurnID, error)
+        if (endedTurnID === activeTurnID) Deferred.doneUnsafe(unavailable, Exit.fail(error))
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(unsubNotify))
+
+      if (conn.onRequest) {
+        const unsubReq = conn.onRequest((event) => {
+          Queue.offerUnsafe(queue, event)
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(unsubReq))
+      }
+      if (conn.onClose) {
+        const unsubClose = conn.onClose((error) => {
+          connected = false
+          Queue.failCauseUnsafe(queue, Cause.fail(error))
+          Deferred.doneUnsafe(unavailable, Exit.fail(error))
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(unsubClose))
+      }
+
+      const started = yield* request(
+        conn,
+        {
+          method: "turn/start",
+          params: {
+            threadId: threadID,
+            input: [...input.input],
+            cwd: input.cwd,
+            approvalPolicy: input.approvalPolicy,
+            approvalsReviewer: "user",
+            sandboxPolicy: toSandboxPolicy(input),
+            ...(input.model ? { model: input.model } : {}),
+            ...(input.effort ? { effort: input.effort } : {}),
+          },
+        },
+        TurnStartResponse,
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.succeed({
+            _startError: error,
+          } as const),
+        ),
+      )
+
+      if ("_startError" in started) {
+        const isRpcRejected = started._startError instanceof RpcResponseError
+        return {
+          status: isRpcRejected ? ("failed" as const) : ("unknown" as const),
+          text: "",
+          threadID,
+          cliVersion,
+          handshakeVersion: userAgent,
+          resolvedModel,
+          resolvedModelProvider,
+          injectedCount,
+          errorCode: isRpcRejected ? "turn_start_rejected" : "turn_start_unknown",
+          errorMessage: started._startError.message,
+          phase: isRpcRejected ? ("not_sent" as const) : ("sent_no_ack" as const),
+        }
+      }
+
+      const turnID = started.turn.id
+      activeTurnID = turnID
+      const earlyEnd = endedTurns.get(turnID)
+      if (earlyEnd) Deferred.doneUnsafe(unavailable, Exit.fail(earlyEnd))
+
+      const interrupt = () =>
+        completed || !connected
+          ? Effect.void
+          : request(
+              conn,
+              { method: "turn/interrupt", params: { threadId: threadID, turnId: turnID } },
+              TurnInterruptResponse,
+            ).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore)
+
+      const steer = (steerInput: readonly UserInput[]) =>
+        Effect.gen(function* () {
+          if (completed || !connected) {
+            return yield* new SteerError({
+              threadID,
+              turnID,
+              phase: "not_sent",
+              reason: "Turn is no longer active",
+            })
+          }
+          const res = yield* request(
+            conn,
+            {
+              method: "turn/steer",
+              params: { threadId: threadID, expectedTurnId: turnID, input: [...steerInput] },
+            },
+            TurnSteerResponse,
+          ).pipe(
+            Effect.mapError(
+              (error) =>
+                new SteerError({
+                  threadID,
+                  turnID,
+                  phase: error instanceof RpcResponseError ? "rejected" : "unknown",
+                  reason: error.message,
+                }),
+            ),
+          )
+          if (res.turnId !== turnID) {
+            return yield* new SteerError({
+              threadID,
+              turnID,
+              phase: "unknown",
+              reason: "The server returned a different turn",
+            })
+          }
+          return { turnId: res.turnId }
+        })
+
+      yield* Effect.addFinalizer(() => interrupt())
+      if (input.onActiveHandle) yield* input.onActiveHandle({ interrupt, steer })
+      if (input.onTurn) yield* input.onTurn(turnID)
+
+      const texts = new Map<string, string>()
+      const files = new Map<string, readonly string[]>()
+
+      const decodeServerRequest = (event: ServerRequest): MainSessionServerRequest | undefined => {
+        if (event.method === "item/commandExecution/requestApproval") {
+          const parsed = Schema.decodeUnknownOption(CommandApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "command",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            itemID: parsed.value.itemId,
+            commandKind: parsed.value.kind ?? "command",
+            environmentId: parsed.value.environmentId ?? null,
+            command: parsed.value.command ?? null,
+            cwd: parsed.value.cwd ?? null,
+          }
+        }
+        if (event.method === "item/fileChange/requestApproval") {
+          const parsed = Schema.decodeUnknownOption(FileApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "file",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            itemID: parsed.value.itemId,
+            grantRoot: parsed.value.grantRoot,
+            paths: files.get(parsed.value.itemId) ?? [],
+          }
+        }
+        if (event.method === "item/permissions/requestApproval") {
+          const parsed = Schema.decodeUnknownOption(PermissionsApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "permissions",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            itemID: parsed.value.itemId,
+            reason: parsed.value.reason,
+            permissions: parsed.value.permissions,
+          }
+        }
+        if (event.method === "item/tool/requestUserInput") {
+          const parsed = Schema.decodeUnknownOption(UserInputApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "user_input",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            itemID: parsed.value.itemId,
+            questions: parsed.value.questions,
+          }
+        }
+        if (event.method === "mcpServer/elicitation/request") {
+          const parsed = Schema.decodeUnknownOption(McpElicitationApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "mcp_elicitation",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            serverName: parsed.value.serverName,
+            message: parsed.value.message,
+            mode: parsed.value.mode,
+          }
+        }
+        if (event.method === "item/tool/call") {
+          const parsed = Schema.decodeUnknownOption(DynamicToolCallApproval)(event.params)
+          if (Option.isNone(parsed)) return undefined
+          return {
+            kind: "dynamic_tool_call",
+            requestID: event.id,
+            threadID: parsed.value.threadId,
+            turnID: parsed.value.turnId,
+            callId: parsed.value.callId,
+            tool: parsed.value.tool,
+            arguments: parsed.value.arguments,
+          }
+        }
+        return undefined
+      }
+
+      const defaultDeclineReply = (request: MainSessionServerRequest): CodexServerRequestReply => {
+        if (request.kind === "permissions") return { permissions: {} }
+        if (request.kind === "user_input") return { answers: {} }
+        if (request.kind === "mcp_elicitation") return { action: "decline" }
+        if (request.kind === "dynamic_tool_call") return { contentItems: [], success: false }
+        return { decision: "decline" }
+      }
+
+      const loop = Effect.gen(function* () {
+        while (true) {
+          const event = yield* Queue.take(queue)
+          if ("id" in event) {
+            const decoded = decodeServerRequest(event)
+            if (!decoded) {
+              return yield* new ProtocolError({
+                method: event.method,
+                reason: "Unsupported or malformed server request",
+              })
+            }
+            if (decoded.threadID !== threadID || (decoded.turnID && decoded.turnID !== turnID)) {
+              if (conn.respond && connected)
+                yield* conn.respond(event.id, defaultDeclineReply(decoded)).pipe(Effect.ignore)
+              continue
+            }
+            const resolvedSignal = getRequestResolved(event.id)
+            if (yield* Deferred.isDone(resolvedSignal)) continue
+            if (endedTurns.has(turnID)) continue
+
+            const reply = input.onServerRequest
+              ? yield* input.onServerRequest(decoded).pipe(
+                  Effect.raceFirst(Deferred.await(resolvedSignal).pipe(Effect.as("resolved" as const))),
+                  Effect.raceFirst(Deferred.await(unavailable)),
+                  Effect.onError(() =>
+                    conn.respond && connected && !endedTurns.has(turnID)
+                      ? conn
+                          .respond(
+                            event.id,
+                            decoded.kind === "command" || decoded.kind === "file"
+                              ? { decision: "cancel" }
+                              : defaultDeclineReply(decoded),
+                          )
+                          .pipe(Effect.ignore)
+                      : Effect.void,
+                  ),
+                )
+              : defaultDeclineReply(decoded)
+
+            if (reply === "resolved") continue
+            if (conn.respond && connected && !endedTurns.has(turnID) && !(yield* Deferred.isDone(resolvedSignal))) {
+              yield* conn.respond(event.id, reply)
+            }
+            continue
+          }
+
+          if (event.params.threadId !== threadID) continue
+          if (event.method === "serverRequest/resolved") {
+            if (input.onServerRequestResolved) yield* input.onServerRequestResolved(event.params.requestId)
+            continue
+          }
+          if (event.method === "model/rerouted") {
+            reroutedFromModel = event.params.fromModel ?? resolvedModel
+            resolvedModel = event.params.toModel
+            if (input.onModelRerouted) {
+              yield* input.onModelRerouted({
+                fromModel: reroutedFromModel,
+                toModel: event.params.toModel,
+                reason: event.params.reason,
+              })
+            }
+            continue
+          }
+          if (event.method === "thread/tokenUsage/updated") {
+            latestTokenUsage = event.params.tokenUsage
+            if (input.onTokenUsage) yield* input.onTokenUsage(event.params.tokenUsage)
+            continue
+          }
+          if (event.method === "turn/started") continue
+          if (event.method === "turn/completed") {
+            if (event.params.turn.id !== turnID) continue
+            completed = true
+            const finalText =
+              event.params.turn.items
+                .flatMap((item) => {
+                  const decoded = Schema.decodeUnknownOption(AgentItem)(item)
+                  return Option.isSome(decoded) ? [decoded.value.text] : []
+                })
+                .at(-1) ??
+              [...texts.values()].at(-1) ??
+              ""
+            if (event.params.turn.status === "interrupted") {
+              return {
+                status: "interrupted" as const,
+                text: finalText,
+                threadID,
+                turnID,
+                cliVersion,
+                handshakeVersion: userAgent,
+                resolvedModel,
+                resolvedModelProvider,
+                reroutedFromModel,
+                tokenUsage: latestTokenUsage,
+                injectedCount,
+                errorCode: "interrupted",
+                errorMessage: event.params.turn.error?.message ?? "Turn interrupted",
+                phase: "settled" as const,
+              }
+            }
+            if (event.params.turn.status !== "completed") {
+              return {
+                status: "failed" as const,
+                text: finalText,
+                threadID,
+                turnID,
+                cliVersion,
+                handshakeVersion: userAgent,
+                resolvedModel,
+                resolvedModelProvider,
+                reroutedFromModel,
+                tokenUsage: latestTokenUsage,
+                injectedCount,
+                errorCode: event.params.turn.status,
+                errorMessage: event.params.turn.error?.message ?? `Turn ${event.params.turn.status}`,
+                phase: "settled" as const,
+              }
+            }
+            return {
+              status: "completed" as const,
+              text: finalText,
+              threadID,
+              turnID,
+              cliVersion,
+              handshakeVersion: userAgent,
+              resolvedModel,
+              resolvedModelProvider,
+              reroutedFromModel,
+              tokenUsage: latestTokenUsage,
+              injectedCount,
+              phase: "settled" as const,
+            }
+          }
+          if (event.params.turnId !== turnID) continue
+          if (event.method === "error") {
+            if (event.params.willRetry) continue
+            completed = true
+            return {
+              status: "failed" as const,
+              text: [...texts.values()].at(-1) ?? "",
+              threadID,
+              turnID,
+              cliVersion,
+              handshakeVersion: userAgent,
+              resolvedModel,
+              resolvedModelProvider,
+              reroutedFromModel,
+              tokenUsage: latestTokenUsage,
+              injectedCount,
+              errorCode: "app_server_turn_error",
+              errorMessage: event.params.error.message,
+              phase: "settled" as const,
+            }
+          }
+          if (event.method === "item/agentMessage/delta") {
+            texts.set(event.params.itemId, (texts.get(event.params.itemId) ?? "") + event.params.delta)
+            if (input.onText) yield* input.onText(event.params.delta)
+            continue
+          }
+          if (event.method === "item/commandExecution/outputDelta") {
+            if (input.onCommandOutput)
+              yield* input.onCommandOutput({ itemId: event.params.itemId, delta: event.params.delta })
+            continue
+          }
+          if (event.method === "item/fileChange/outputDelta") {
+            if (input.onFileChangeOutput)
+              yield* input.onFileChangeOutput({ itemId: event.params.itemId, delta: event.params.delta })
+            continue
+          }
+          const phase = event.method === "item/started" ? "started" : "completed"
+          const file = Schema.decodeUnknownOption(FileItem)(event.params.item)
+          if (Option.isSome(file)) {
+            files.set(
+              file.value.id,
+              file.value.changes.map((change) => change.path),
+            )
+          }
+          const text = Schema.decodeUnknownOption(AgentItem)(event.params.item)
+          if (Option.isSome(text)) texts.set(text.value.id, text.value.text)
+          if (input.onItem) yield* input.onItem(phase, event.params.item)
+        }
+      })
+
+      return yield* loop.pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.millis(input.timeoutMs ?? 300_000),
+          orElse: () =>
+            Effect.succeed<MainSessionExecutionResult>({
+              status: "unknown",
+              text: [...texts.values()].at(-1) ?? "",
+              threadID,
+              turnID,
+              cliVersion,
+              handshakeVersion: userAgent,
+              resolvedModel,
+              resolvedModelProvider,
+              reroutedFromModel,
+              tokenUsage: latestTokenUsage,
+              injectedCount,
+              errorCode: "timeout",
+              errorMessage: "Codex app-server main-session execution timed out; reconcile before retry",
+              phase: "unknown",
+            }),
+        }),
+        Effect.catch((error) =>
+          Effect.succeed<MainSessionExecutionResult>({
+            status: "unknown",
+            text: [...texts.values()].at(-1) ?? "",
+            threadID,
+            turnID,
+            cliVersion,
+            handshakeVersion: userAgent,
+            resolvedModel,
+            resolvedModelProvider,
+            reroutedFromModel,
+            tokenUsage: latestTokenUsage,
+            injectedCount,
+            errorCode: error instanceof ProtocolError ? "protocol_error" : "transport_closed",
+            errorMessage: error.message,
+            phase: "unknown",
+          }),
+        ),
+      )
+    }),
+  )

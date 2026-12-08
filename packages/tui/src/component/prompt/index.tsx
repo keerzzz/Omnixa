@@ -50,6 +50,7 @@ import { useConnected } from "../use-connected"
 import { useToast } from "../../ui/toast"
 import { createFadeIn } from "../../util/signal"
 import { DialogSkill } from "../dialog-skill"
+import { DialogExecutionSource } from "../dialog-execution-source"
 import { useConfig } from "../../config"
 import { usePromptMove } from "./move"
 import { resolvePastedAttachments } from "./local-attachment"
@@ -576,6 +577,15 @@ export function Prompt(props: PromptProps) {
           })
           restoreExtmarksFromPrompt(store.prompt)
           input.cursorOffset = stringWidth(normalized)
+        },
+      },
+      {
+        title: "Select execution source",
+        name: "execution_source.select",
+        category: "Session",
+        slash: { name: "source" },
+        run: () => {
+          dialog.replace(() => <DialogExecutionSource />)
         },
       },
       {
@@ -1466,6 +1476,8 @@ export function Prompt(props: PromptProps) {
       // and rolls back if the server rejects it, so submission does not wait
       // on the network. On rejection the row is already rolled back; restore
       // the composer unless the user has started typing something new.
+      const executionSource = local.executionSource.current()
+      const externalSource = Boolean(executionSource && executionSource.source !== "builtin")
       data.session
         .prompt({
           sessionID: target,
@@ -1473,12 +1485,13 @@ export function Prompt(props: PromptProps) {
           files: entry.files,
           agents: entry.agents,
           skills: entry.skills?.length ? entry.skills : undefined,
+          ...(executionSource ? { executionSource } : {}),
           delivery,
           gate: newSession?.gate,
           // Commit the captured selection after earlier admissions, including
           // compaction setup. Cached state may still precede their SSE echoes;
           // the server makes an unchanged selection a no-op.
-          prepare: () => commitModel(true),
+          prepare: () => (externalSource ? Promise.resolve() : commitModel(true)),
         })
         .catch((error) => (newSession ? newSession.recover(error) : fail("Failed to send prompt", error)))
       if (pendingEditorSelection) editor.markSelectionSent()
