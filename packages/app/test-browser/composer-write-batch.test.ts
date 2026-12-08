@@ -37,12 +37,12 @@ test("composer-write-batch: a burst of edits persists once with prompt, cursor a
     await value.state.ready.promise
     value.state.context.add({ type: "file", path: "src/queue.ts", preview: "await queue.flush()" })
     value.state.retry.set({ id: SessionMessage.ID.create(), agent: "build", providerID: "test", modelID: "test" })
-    flushPersisted()
+    await flushPersisted()
     value.writes.length = 0
     value.editor.setPrompt([{ type: "text", content: "keep ordering", start: 0, end: 13 }], 13)
     value.editor.setCursor(12)
     expect(value.writes).toHaveLength(0)
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(1)
     expect(value.writes[0]).toMatchObject({
       prompt: [{ type: "text", content: "keep ordering", start: 0, end: 13 }],
@@ -62,14 +62,14 @@ test("composer-write-batch: a save with no serialized change writes nothing", as
     await value.state.ready.promise
     value.state.set([{ type: "text", content: "previous", start: 0, end: 8 }], 5)
     value.state.mode.set("shell")
-    flushPersisted()
+    await flushPersisted()
     value.writes.length = 0
     value.editor.setCursor(5)
     value.state.mode.set("shell")
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(0)
     value.state.reset()
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(1)
     expect(value.writes[0]).toMatchObject({ prompt: [{ content: "" }], cursor: 0, mode: "shell" })
   } finally {
@@ -83,13 +83,13 @@ test("composer-write-batch: state replacement snapshots the value at save time",
   try {
     await value.state.ready.promise
     value.state.set([{ type: "text", content: "previous", start: 0, end: 8 }], 5)
-    flushPersisted()
+    await flushPersisted()
     value.writes.length = 0
     const prompt = [{ type: "text" as const, content: "next", start: 0, end: 4 }]
     value.state.set(prompt)
     prompt[0].content = "changed outside the store"
     expect(value.state.current()[0]).toMatchObject({ content: "next" })
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(1)
     expect(value.writes[0].prompt).toEqual([{ type: "text", content: "next", start: 0, end: 4 }])
     expect(value.writes[0].cursor).toBe(5)
@@ -116,11 +116,11 @@ test("composer-write-batch: the last edit in a window wins and attachments are r
       ],
       3,
     )
-    flushPersisted()
+    await flushPersisted()
     value.writes.length = 0
     value.editor.setText("new")
     value.editor.addText(" notes")
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(1)
     expect(value.writes[0].cursor).toBe(9)
     expect(value.writes[0].prompt).toEqual([
@@ -154,7 +154,7 @@ test("composer-write-batch: an edit still wins over a pending persisted read", a
     await value.state.ready.promise
     expect(value.state.current()).toEqual([{ type: "text", content: "new", start: 0, end: 3 }])
     expect(value.state.cursor()).toBe(3)
-    flushPersisted()
+    await flushPersisted()
     expect(value.writes).toHaveLength(1)
     expect(value.writes[0].prompt).toEqual([{ type: "text", content: "new", start: 0, end: 3 }])
   } finally {
@@ -179,10 +179,10 @@ test("composer-write-batch: observers see every edit before anything is persiste
       value.state.set([{ type: "text", content: "restore", start: 0, end: 7 }], 7)
       value.state.reset()
       expect(observed).toEqual([0, 0, 0, 0, 0, 0])
-      flushPersisted()
-      expect(value.writes).toHaveLength(1)
       dispose()
     })
+    await flushPersisted()
+    expect(value.writes).toHaveLength(1)
   } finally {
     value.dispose()
   }
