@@ -86,8 +86,12 @@ const adc = (project?: string) => {
   let client: Promise<AnyAuthClient> | undefined
   const loadClient = () => {
     if (client) return client
-    client = loadADCClient(project)
-    return client
+    const pending = loadADCClient(project).catch((error) => {
+      if (client === pending) client = undefined
+      throw error
+    })
+    client = pending
+    return pending
   }
   return Auth.effect(
     Effect.tryPromise({
