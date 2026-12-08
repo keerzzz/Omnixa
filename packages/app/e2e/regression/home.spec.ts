@@ -1698,6 +1698,16 @@ for (const entry of [
     const draft = page.locator('[data-component="new-session"]')
     await expect(draft.locator('[data-component="composer-editor"]')).toBeEditable()
     await expect(draft.getByRole("button", { name: /^Session mode(?: |$)/ })).toHaveText(entry.label)
+    await expect(
+      draft.getByText(
+        {
+          chat: "Discuss ideas, research questions, and create reusable assets.",
+          work: "Create documents, reports, and other deliverables from a work preset.",
+          assistant: "Handle personal requests and coordinate ongoing tasks.",
+        }[entry.mode],
+        { exact: true },
+      ),
+    ).toBeVisible()
     expect(creates).toEqual([])
     await page.locator('[data-component="composer"]').getByRole("button", { name: "Choose agent", exact: true }).click()
     await page.getByRole("menuitemradio", { name: "build", exact: true }).click()
@@ -1716,7 +1726,8 @@ for (const entry of [
   })
 }
 
-test("Home Coding adopts a saved Agent only after preview confirmation", async ({ page }) => {
+test("Home Coding adopts a saved Agent only after preview confirmation", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
   const creates: Schema.JsonObject[] = []
   const plans: Schema.JsonObject[] = []
   const asset: AgentAssetSummary & AgentAssetInfo = {
@@ -1777,6 +1788,12 @@ test("Home Coding adopts a saved Agent only after preview confirmation", async (
   const draft = page.locator('[data-component="new-session"]')
   await expect(draft.locator('[data-component="composer-editor"]')).toBeEditable({ timeout: 30_000 })
   const adoption = draft.getByRole("region", { name: "Saved Coding agents", exact: true })
+  await expect(
+    adoption.getByText("Adopt a saved Agent for this Coding session (Optional)", { exact: true }),
+  ).toBeVisible()
+  await expect(
+    draft.getByText("Build or change software and verify the resulting files.", { exact: true }),
+  ).toBeVisible()
   const agentSelect = adoption.getByRole("button", { name: /^Saved Agent(?: |$)/ })
   await expect(agentSelect).toHaveText("Choose a saved Agent")
   await agentSelect.click()
@@ -1788,6 +1805,87 @@ test("Home Coding adopts a saved Agent only after preview confirmation", async (
 
   await adoption.getByRole("button", { name: "Preview Agent", exact: true }).click()
   await expect(adoption.getByText(asset.relativePath)).toBeVisible()
+  const versions = adoption.getByRole("button", { name: "Version details", exact: true })
+  await expect(versions).toHaveAttribute("aria-expanded", "false")
+  await expect(adoption.getByText(`Revision ${asset.revision}`, { exact: true })).toBeHidden()
+  await testInfo.attach("closure-visual-coding-agent-folded.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-coding-agent-folded.json", {
+    body: JSON.stringify(
+      await adoption.evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  await versions.click()
+  await expect(adoption.getByText(`Revision ${asset.revision}`, { exact: true })).toBeVisible()
+  await expect(adoption.getByText(`Plan digest ${WK_REV_B}`, { exact: true })).toBeVisible()
+  await expect(adoption.getByText(`Frozen execution digest ${WK_REV_A}`, { exact: true })).toBeVisible()
+  await testInfo.attach("closure-visual-coding-agent-expanded.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-coding-agent-expanded.json", {
+    body: JSON.stringify(
+      await adoption.evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
   expect(plans).toHaveLength(1)
   expect(plans[0]).toMatchObject({
     location: { directory: fixture.directory },
@@ -1800,7 +1898,60 @@ test("Home Coding adopts a saved Agent only after preview confirmation", async (
   })
   expect(creates).toEqual([])
 
-  await adoption.getByRole("button", { name: "Confirm and use this Agent", exact: true }).click()
+  const confirm = adoption.getByRole("button", { name: "Confirm and use this Agent", exact: true })
+  await confirm.scrollIntoViewIfNeeded()
+  await expect(confirm).toBeInViewport()
+  const tip = draft.locator('[data-component="new-session-tip"]')
+  await expect(tip).toBeVisible()
+  const agentBox = await adoption.boundingBox()
+  const tipBox = await tip.boundingBox()
+  if (!agentBox || !tipBox) throw new Error("Agent adoption and tip must have layout bounds")
+  expect(tipBox.y).toBeGreaterThanOrEqual(agentBox.y + agentBox.height)
+  await testInfo.attach("closure-visual-coding-agent-confirm-visible.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-coding-agent-layout.json", {
+    body: JSON.stringify({ agent: agentBox, tip: tipBox, confirm: await confirm.boundingBox() }),
+    contentType: "application/json",
+  })
+  await tip.scrollIntoViewIfNeeded()
+  await expect(tip).toBeInViewport({ ratio: 1 })
+  await testInfo.attach("closure-visual-coding-agent-tip-scrolled.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-coding-agent-tip-scrolled.json", {
+    body: JSON.stringify(
+      await tip.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        const scrollers = []
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+          const style = getComputedStyle(parent)
+          if (!/(auto|scroll)/.test(style.overflowY) || parent.scrollHeight <= parent.clientHeight) continue
+          scrollers.push({
+            element: parent.tagName,
+            component: parent.getAttribute("data-component"),
+            slot: parent.getAttribute("data-slot"),
+            overflowY: style.overflowY,
+            scrollTop: parent.scrollTop,
+            scrollHeight: parent.scrollHeight,
+            clientHeight: parent.clientHeight,
+          })
+        }
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          text: element.textContent?.trim(),
+          tip: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+          scrollers,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  await confirm.scrollIntoViewIfNeeded()
+  await expect(confirm).toBeInViewport()
+  await confirm.click()
   await draft.locator('[data-component="composer-editor"]').fill("Review this release diff.")
   await page.locator('[data-action="composer-submit"]').click()
   await expect.poll(() => creates.length).toBe(1)
@@ -1918,10 +2069,10 @@ test("global mode navigation drives Home and New without changing an existing dr
   const geometry = new Map<string, Awaited<ReturnType<typeof navigation.boundingBox>>>()
 
   const modes = [
-    { id: "chat", label: "Chat" },
-    { id: "coding", label: "Coding" },
-    { id: "work", label: "Work" },
-    { id: "assistant", label: "Assistant" },
+    { id: "chat", label: "Chat", hint: "Discuss ideas, research questions, and create reusable assets." },
+    { id: "coding", label: "Coding", hint: "Build or change software and verify the resulting files." },
+    { id: "work", label: "Work", hint: "Create documents, reports, and other deliverables from a work preset." },
+    { id: "assistant", label: "Assistant", hint: "Handle personal requests and coordinate ongoing tasks." },
     { id: "custom", label: "Custom" },
   ] as const
 
@@ -1954,6 +2105,10 @@ test("global mode navigation drives Home and New without changing an existing dr
     await expectPath(page, `/mode/${mode.id}`)
     await expect(homeSessionMode(page)).toHaveText(mode.label)
     await expect(
+      page.getByRole("region", { name: "Recent sessions", exact: true }).getByText(mode.hint, { exact: true }),
+    ).toBeVisible()
+    expect(creates).toEqual([])
+    await expect(
       page.getByRole("navigation", { name: "Modes" }).getByRole("button", { name: mode.label, exact: true }),
     ).toHaveAttribute("aria-current", "page")
     const button = navigation.getByRole("button", { name: mode.label, exact: true })
@@ -1968,6 +2123,8 @@ test("global mode navigation drives Home and New without changing an existing dr
     await expect(
       page.locator('[data-component="new-session"]').getByRole("button", { name: /^Session mode(?: |$)/ }),
     ).toHaveText(mode.label)
+    await expect(page.locator('[data-component="new-session"]').getByText(mode.hint, { exact: true })).toBeVisible()
+    expect(creates).toEqual([])
     await editor.fill(`Keep ${mode.id} draft`)
     drafts.push({ href: new URL(page.url()).pathname + new URL(page.url()).search, label: mode.label })
   }
@@ -3750,4 +3907,209 @@ test("Chat home revokes in-flight Use in Chat sync when switching back to Sessio
   } finally {
     holdSwitchProject.release()
   }
+})
+
+test("Home searches server history within the selected project before the fifty-result limit", async ({ page }) => {
+  const stream = await installSseTransport(page, { server: SERVER })
+  const projectID = "proj_home_history"
+  const directory = "C:/Omnixa/HomeHistory"
+  const sessions = [
+    { id: "ses_history_target", title: "Archived handbook", mode: "coding", time: { created: 1, updated: 1 } },
+    ...Array.from({ length: 320 }, (_, index) => ({
+      id: "ses_history_recent_" + index,
+      title: "Recent work " + index,
+      mode: "coding",
+      time: { created: index + 100, updated: index + 100 },
+    })),
+    ...Array.from({ length: 60 }, (_, index) => ({
+      id: "ses_history_other_" + index,
+      title: "Archived handbook from another project " + index,
+      projectID: "proj_history_other",
+      directory: "C:/Omnixa/OtherHistory",
+      mode: "coding",
+      time: { created: index + 1000, updated: index + 1000 },
+    })),
+  ]
+  await mockWorkspace(page, {
+    name: "HomeHistory",
+    directory,
+    project: { id: projectID },
+    sessions,
+    seed: { tabs: [] },
+  })
+  await page.goto("/")
+  await selectHomeSessionMode(page, "Coding")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "HomeHistory" }).click()
+  const search = page.getByRole("textbox", { name: /Search sessions/ })
+  await expect(search).toHaveAttribute("placeholder", "Search sessions in HomeHistory")
+  const results = page.locator("#home-session-search-results")
+  await search.fill("handbook")
+  await expect(results.getByRole("option")).toHaveCount(0)
+  const listed = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+
+    return (
+      request.method() === "GET" && url.pathname === "/api/session" && url.searchParams.get("search") === "handbook"
+    )
+  })
+  await page.getByRole("button", { name: "Search server history", exact: true }).click()
+  const query = new URL((await listed).url()).searchParams
+  expect(Object.fromEntries(query)).toMatchObject({
+    project: projectID,
+    parentID: "null",
+    search: "handbook",
+    limit: "50",
+    mode: "coding",
+  })
+  await expect(results.getByRole("option")).toHaveCount(1)
+  await expect(results.getByRole("option")).toContainText("Archived handbook")
+  await expect(page.getByText(/HomeHistory.*50/)).toBeVisible()
+
+  const connection = await stream.waitForConnection()
+  const late = await holdRoute(
+    page,
+    (url) => url.origin === SERVER && url.pathname === "/api/session" && url.searchParams.get("search") === "handbook",
+    { method: "GET" },
+  )
+  const lateReply = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.origin === SERVER &&
+      url.pathname === "/api/session" &&
+      url.searchParams.get("search") === "handbook"
+    )
+  })
+  await search.fill("")
+  await search.fill("handbook")
+  try {
+    await page.getByRole("button", { name: "Search server history", exact: true }).click()
+    expect(Object.fromEntries(new URL((await late.arrived).url()).searchParams)).toMatchObject({
+      project: projectID,
+      parentID: "null",
+      search: "handbook",
+      limit: "50",
+      mode: "coding",
+    })
+    await stream.disconnect("History response belongs to the previous connection")
+    await stream.waitForConnection({ after: connection.id })
+    await expect(search).toHaveValue("")
+  } finally {
+    late.release()
+  }
+  const response = await lateReply
+  expect(response.status()).toBe(200)
+  await response.body()
+  expect(await response.finished()).toBeNull()
+  await expect(search).toHaveValue("")
+  await expect(results.getByRole("option")).toHaveCount(0)
+  await search.fill("handbook")
+  await page.getByRole("button", { name: "Search server history", exact: true }).click()
+  await expect(results.getByRole("option")).toHaveCount(1)
+  await expect(results.getByRole("option")).toContainText("Archived handbook")
+})
+
+test("Home distinguishes a failed session load from an empty list and retries without losing cached rows", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install()
+  const state = { failed: true }
+  await mockWorkspace(page, {
+    name: "HomeLoadFailure",
+    sessions: [{ id: "ses_home_load_recovered", title: "Recovered session", mode: "coding" }],
+    onSessionList: () => (state.failed ? { status: 400, body: "Session inventory unavailable" } : undefined),
+    seed: { tabs: [] },
+  })
+  await page.goto("/")
+  const recent = page.getByRole("region", { name: "Recent sessions", exact: true })
+  await expect(recent.getByRole("alert")).toContainText("Session inventory unavailable")
+  await expect(recent.getByText("Nothing here yet", { exact: true })).toHaveCount(0)
+  await testInfo.attach("closure-visual-home-first-error.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-home-first-error.json", {
+    body: JSON.stringify(
+      await recent.getByRole("alert").evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  state.failed = false
+  await recent.getByRole("button", { name: "Try again", exact: true }).click()
+  await expect(recent.getByText("Recovered session", { exact: true })).toBeVisible()
+  await expect(recent.getByRole("alert")).toHaveCount(0)
+  await recent.getByText("Recovered session", { exact: true }).click()
+  await expectPath(page, sessionHref("ses_home_load_recovered"))
+  state.failed = true
+  await page.clock.fastForward(31_000)
+  await page.getByRole("button", { name: "Home", exact: true }).click()
+  await expect(recent.getByRole("alert")).toContainText("Session inventory unavailable")
+  await expect(recent.getByText("Recovered session", { exact: true })).toBeVisible()
+  await testInfo.attach("closure-visual-home-refresh-error.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-home-refresh-error.json", {
+    body: JSON.stringify(
+      await recent.getByRole("alert").evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  state.failed = false
+  await recent.getByRole("button", { name: "Try again", exact: true }).click()
+  await expect(recent.getByRole("alert")).toHaveCount(0)
 })

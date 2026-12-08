@@ -130,6 +130,7 @@ export class StepRunInfo extends Schema.Class<StepRunInfo>("WorkflowAsset.StepRu
     id: StepRunID,
     runId: WorkflowRunID,
     stepId: Schema.String,
+    stepName: optional(Schema.String),
     agentId: Schema.String,
     status: StepRunStatus,
     attempt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

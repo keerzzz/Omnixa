@@ -4,7 +4,7 @@ import { SessionReview } from "@omnixa/session-ui/session-review"
 import { createKeyed, useExtension, type MountedSession } from "../sdk"
 import type Review from "./index"
 import type { ReviewModel } from "./model"
-import { ReviewEmpty, ReviewTitle } from "./parts"
+import { ReviewEmpty, ReviewFailure, ReviewTitle } from "./parts"
 
 type ScrollState = {
   scroll?: HTMLDivElement
@@ -135,45 +135,52 @@ function SessionReviewTab(props: {
   })
 
   return (
-    <SessionReview
-      title={<ReviewTitle review={review} />}
-      empty={<ReviewEmpty review={review} loadingClass="px-2 py-2 text-text-weak" />}
-      scrollRef={(el) => {
-        state.scroll = el
-        makeEventListener(el, "wheel", handleInteraction, { passive: true, capture: true })
-        makeEventListener(el, "mousewheel", handleInteraction, { passive: true, capture: true })
-        makeEventListener(el, "pointerdown", handleInteraction, { passive: true, capture: true })
-        makeEventListener(el, "touchstart", handleInteraction, { passive: true, capture: true })
-        makeEventListener(el, "keydown", handleInteraction, { capture: true })
-        review.setScroll(el)
-        queueRestore()
-      }}
-      onScroll={handleScroll}
-      onDiffRendered={queueRestore}
-      open={review.open()}
-      onOpenChange={review.setOpen}
-      classes={{
-        root: "[&_[data-slot=session-review-list]]:pb-0 [&_[data-slot=accordion-trigger]]:!rounded-none [&_[data-slot=accordion-trigger]]:!border-x-0 [&_[data-slot=accordion-item]:first-child_[data-slot=accordion-trigger]]:!border-t-0 [&_[data-slot=accordion-item]:last-child:not([data-expanded])_[data-slot=accordion-trigger]]:!border-b-0 [&_[data-slot=accordion-item]:last-child_[data-slot=accordion-content]]:!border-b-0 [&_[data-slot=accordion-item]:last-child_[data-slot=session-review-diff-placeholder]]:!border-b-0 [&_[data-slot=accordion-content]]:!rounded-none [&_[data-slot=accordion-content]]:!border-x-0 [&_[data-slot=session-review-diff-placeholder]]:!rounded-none [&_[data-slot=session-review-diff-placeholder]]:!border-x-0",
-        header:
-          "!px-2 !h-10 !pb-0 relative before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-v2-border-border-base before:content-['']",
-        container: "!px-0",
-      }}
-      diffs={review.diffs()}
-      diffStyle="unified"
-      changeSummary
-      overflow={props.overflow}
-      disableLineNumbers={false}
-      onViewFile={props.onViewFile}
-      focusedFile={review.activeFile()}
-      readFile={readFile}
-      onLineComment={review.comments.add}
-      onLineCommentUpdate={review.comments.update}
-      onLineCommentDelete={review.comments.remove}
-      lineCommentActions={review.comments.actions()}
-      lineCommentMention={{ items: review.comments.mentions }}
-      comments={review.comments.all()}
-      focusedComment={review.comments.focus()}
-      onFocusedCommentChange={review.comments.setFocus}
-    />
+    <div class="flex h-full min-h-0 flex-col">
+      <Show when={review.diffs().length > 0}>
+        <ReviewFailure review={review} />
+      </Show>
+      <div class="min-h-0 flex-1">
+        <SessionReview
+          title={<ReviewTitle review={review} />}
+          empty={<ReviewEmpty review={review} loadingClass="px-2 py-2 text-text-weak" />}
+          scrollRef={(el) => {
+            state.scroll = el
+            makeEventListener(el, "wheel", handleInteraction, { passive: true, capture: true })
+            makeEventListener(el, "mousewheel", handleInteraction, { passive: true, capture: true })
+            makeEventListener(el, "pointerdown", handleInteraction, { passive: true, capture: true })
+            makeEventListener(el, "touchstart", handleInteraction, { passive: true, capture: true })
+            makeEventListener(el, "keydown", handleInteraction, { capture: true })
+            review.setScroll(el)
+            queueRestore()
+          }}
+          onScroll={handleScroll}
+          onDiffRendered={queueRestore}
+          open={review.open()}
+          onOpenChange={review.setOpen}
+          classes={{
+            root: "[&_[data-slot=session-review-list]]:pb-0 [&_[data-slot=accordion-trigger]]:!rounded-none [&_[data-slot=accordion-trigger]]:!border-x-0 [&_[data-slot=accordion-item]:first-child_[data-slot=accordion-trigger]]:!border-t-0 [&_[data-slot=accordion-item]:last-child:not([data-expanded])_[data-slot=accordion-trigger]]:!border-b-0 [&_[data-slot=accordion-item]:last-child_[data-slot=accordion-content]]:!border-b-0 [&_[data-slot=accordion-item]:last-child_[data-slot=session-review-diff-placeholder]]:!border-b-0 [&_[data-slot=accordion-content]]:!rounded-none [&_[data-slot=accordion-content]]:!border-x-0 [&_[data-slot=session-review-diff-placeholder]]:!rounded-none [&_[data-slot=session-review-diff-placeholder]]:!border-x-0",
+            header:
+              "!px-2 !h-10 !pb-0 relative before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-v2-border-border-base before:content-['']",
+            container: "!px-0",
+          }}
+          diffs={review.diffs()}
+          diffStyle="unified"
+          changeSummary
+          overflow={props.overflow}
+          disableLineNumbers={false}
+          onViewFile={props.onViewFile}
+          focusedFile={review.activeFile()}
+          readFile={readFile}
+          onLineComment={review.comments.add}
+          onLineCommentUpdate={review.comments.update}
+          onLineCommentDelete={review.comments.remove}
+          lineCommentActions={review.comments.actions()}
+          lineCommentMention={{ items: review.comments.mentions }}
+          comments={review.comments.all()}
+          focusedComment={review.comments.focus()}
+          onFocusedCommentChange={review.comments.setFocus}
+        />
+      </div>
+    </div>
   )
 }

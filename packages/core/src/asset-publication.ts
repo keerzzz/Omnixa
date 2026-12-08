@@ -2,12 +2,15 @@ import path from "node:path"
 import { Effect, Schema, Struct } from "effect"
 import { Asset } from "@omnixa/schema/asset"
 import { AssetPublication } from "@omnixa/schema/asset-publication"
+import type { Profile } from "@omnixa/schema/custom-profile"
 import { AbsolutePath } from "@omnixa/schema/schema"
 import type { FSUtil } from "@omnixa/util/fs-util"
 import type { Global } from "@omnixa/util/global"
 import { AssetPlacement } from "./asset-placement.js"
 import { AgentAsset } from "./agent-asset.js"
 import { CommandAsset } from "./command-asset.js"
+import { CustomProfile } from "./custom-profile.js"
+import { AgentAssetBridge } from "./agent/asset-bridge.js"
 import { MCPAsset } from "./mcp-asset.js"
 import { PluginAsset } from "./plugin-asset.js"
 import { PromptAsset } from "./prompt-asset.js"
@@ -16,7 +19,7 @@ import { WorkflowAsset } from "./workflow-asset.js"
 import type { Location } from "./location.js"
 import type { LocationMutation } from "./location-mutation.js"
 import type { Skill } from "./skill.js"
-import { AGENTS_DIR, MCPS_DIR, WORKFLOWS_DIR, PLUGINS_DIR } from "./constants.js"
+import { AGENTS_DIR, MCPS_DIR, WORKFLOWS_DIR, PLUGINS_DIR, CUSTOM_PROFILES_DIR } from "./constants.js"
 
 export { Publication, Json } from "@omnixa/schema/asset-publication"
 
@@ -32,7 +35,10 @@ export const read = Effect.fn("AssetPublication.read")(function* (sources: Sourc
     ...(["prompt", "skill", "command"] as const).flatMap((kind) =>
       (["global", "project", "location"] as const).map((scope) => ({ kind, scope })),
     ),
-    ...(["agent", "mcp", "workflow", "plugin"] as const).map((kind) => ({ kind, scope: "location" as const })),
+    ...(["agent", "mcp", "workflow", "plugin", "custom-profile"] as const).map((kind) => ({
+      kind,
+      scope: "location" as const,
+    })),
   ]
   const observed = yield* Effect.forEach(planned, ({ kind, scope }) => readSource(sources, kind, scope))
   return new AssetPublication.Publication({
@@ -118,7 +124,15 @@ const resolveTarget = Effect.fn("AssetPublication.resolveTarget")(function* (
     return yield* AssetPlacement.resolve(scope, sources, undefined, kind)
   const owner = yield* AssetPlacement.resolveWithin(
     AbsolutePath.make(yield* sources.fs.realPath(sources.location.directory)),
-    kind === "agent" ? AGENTS_DIR : kind === "mcp" ? MCPS_DIR : kind === "workflow" ? WORKFLOWS_DIR : PLUGINS_DIR,
+    kind === "agent"
+      ? AGENTS_DIR
+      : kind === "mcp"
+        ? MCPS_DIR
+        : kind === "workflow"
+          ? WORKFLOWS_DIR
+          : kind === "custom-profile"
+            ? CUSTOM_PROFILES_DIR
+            : PLUGINS_DIR,
     sources,
     "directory",
   )
@@ -146,7 +160,7 @@ const readDefinition = Effect.fn("AssetPublication.readDefinition")(function* (
   })
   const load: Effect.Effect<
     {
-      assets: ReadonlyMap<string, Asset.AssetSummary>
+      assets: ReadonlyMap<string, Asset.AssetSummary & { readonly config?: string; readonly profile?: Profile }>
       invalid: ReadonlyMap<string, { relativePath: string; errorTag: string }>
     },
     AssetPlacement.Error
@@ -163,14 +177,27 @@ const readDefinition = Effect.fn("AssetPublication.readDefinition")(function* (
               ? MCPAsset.loadDir(sources.fs, target.root, validate)
               : kind === "workflow"
                 ? WorkflowAsset.loadDir(sources.fs, target.root, validate)
-                : PluginAsset.loadDir(sources.fs, target.root, validate)
+                : kind === "custom-profile"
+                  ? CustomProfile.loadDir(sources.fs, target.root, validate)
+                  : PluginAsset.loadDir(sources.fs, target.root, validate)
   const result = yield* load
   return Schema.decodeUnknownSync(AssetPublication.Definition)({
     kind,
     target,
-    assets: Array.from(result.assets.values()).map((asset) =>
-      Struct.pick(asset, ["kind", "name", "description", "relativePath", "revision"]),
-    ),
+    assets: Array.from(result.assets.values()).map((asset) => {
+      const summary = Struct.pick(asset, ["kind", "name", "description", "relativePath", "revision"])
+      if (asset.kind === "agent") {
+        const config = AgentAssetBridge.parseAgentAssetConfig(asset.config)
+        return { ...summary, mode: config?.mode ?? "all", disabled: config?.disabled ?? false }
+      }
+      if (asset.kind === "custom-profile")
+        return {
+          ...summary,
+          rootType: asset.profile?.root?.source ?? "legacy",
+          memberCount: asset.profile?.agents.length ?? 0,
+        }
+      return summary
+    }),
     invalid: Array.from(result.invalid.values()),
   })
 })

@@ -305,6 +305,24 @@ const setup = Effect.fnUntraced(function* (
       models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
     },
   ]).pipe(Effect.provide(Context.get(context, LocationServiceMap.Service).get(location)))
+  const composition = new Composition.TemporaryInput({
+    source: "temporary",
+    agents: [
+      new Composition.AgentRef({
+        kind: "agent",
+        relativePath: "coder.md",
+        revision: Composition.Revision.make(Hash.sha256(Buffer.from(agent))),
+      }),
+    ],
+    workflow: new Composition.WorkflowRef({
+      kind: "workflow",
+      relativePath: "core.yaml",
+      revision: Composition.Revision.make(Hash.sha256(Buffer.from(workflow))),
+    }),
+    bindings: {},
+    presentation: "native",
+    requestedCapabilities: [],
+  })
   const created = options.sessionID
     ? {
         session: yield* sessions.get(options.sessionID),
@@ -314,24 +332,7 @@ const setup = Effect.fnUntraced(function* (
         location,
         model,
         title: "Workflow test",
-        composition: new Composition.TemporaryInput({
-          source: "temporary",
-          agents: [
-            new Composition.AgentRef({
-              kind: "agent",
-              relativePath: "coder.md",
-              revision: Composition.Revision.make(Hash.sha256(Buffer.from(agent))),
-            }),
-          ],
-          workflow: new Composition.WorkflowRef({
-            kind: "workflow",
-            relativePath: "core.yaml",
-            revision: Composition.Revision.make(Hash.sha256(Buffer.from(workflow))),
-          }),
-          bindings: {},
-          presentation: "native",
-          requestedCapabilities: [],
-        }),
+        composition,
       })
   const snapshot = created.snapshot
   if (snapshot.version !== 2 || !snapshot.data.workflow)
@@ -363,6 +364,7 @@ const setup = Effect.fnUntraced(function* (
     runs,
     tasks,
     jobs,
+    composition,
     created: { session: created.session, snapshot },
     start,
     current,
@@ -375,6 +377,45 @@ const runInfo = (status: WorkflowAsset.WorkflowStatusResponse) => {
   if (!status.run) throw new Error("Missing run response")
   return status.run
 }
+
+it.live("executes a Custom Meta Task from its adopted Workflow after the source is deleted", () =>
+  withCustomMode(
+    "true",
+    Effect.gen(function* () {
+      const f = yield* setup([step("A", { name: "Adopted step", next: "END" })])
+      yield* Effect.promise(() => Bun.file(path.join(f.directory, ".omnixa/workflows/core.yaml")).delete())
+      yield* f.llm.push(TestLLM.text("Frozen worker complete", "worker"))
+      const result = yield* f.execution.task({
+        sessionID: f.created.session.id,
+        agent: "meta",
+        source: { type: "tool", messageID: "msg_custom_workflow_task", id: "frozen-workflow" },
+        composition: f.composition,
+        expectedPlanDigest: f.created.snapshot.digest,
+        description: "Execute the adopted Workflow",
+      })
+      expect(result.run.status).toBe("completed")
+      expect((yield* f.runs.admission(f.created.session.id, result.run.id)).snapshot).toEqual(f.created.snapshot)
+      expect((yield* f.runs.getSteps(result.run.id))[0]).toMatchObject({ stepId: "A", stepName: "Adopted step" })
+      expect(yield* f.llm.requests()).toHaveLength(1)
+      const repeated = yield* f.execution.task({
+        sessionID: f.created.session.id,
+        agent: "meta",
+        source: { type: "tool", messageID: "msg_custom_workflow_task", id: "frozen-workflow" },
+        composition: f.composition,
+        expectedPlanDigest: f.created.snapshot.digest,
+        description: "Execute the adopted Workflow",
+      })
+      expect(repeated.run.id).toBe(result.run.id)
+      expect(yield* f.llm.requests()).toHaveLength(1)
+      yield* f.llm.push(TestLLM.text("Direct frozen worker complete", "direct-worker"))
+      const direct = runInfo(yield* f.start("direct-frozen-run"))
+      yield* f.wait(direct.id)
+      expect((yield* f.runs.admission(f.created.session.id, direct.id)).snapshot).toEqual(f.created.snapshot)
+      expect((yield* f.runs.getSteps(direct.id))[0]).toMatchObject({ stepId: "A", stepName: "Adopted step" })
+      expect(yield* f.llm.requests()).toHaveLength(2)
+    }),
+  ),
+)
 
 it.live("filters a frozen Workflow child by the current parent permission ceiling", () =>
   withCustomMode(

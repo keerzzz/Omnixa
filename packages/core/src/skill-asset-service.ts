@@ -16,6 +16,29 @@ import { AssetPlacement } from "./asset-placement"
 
 const decodeStringList = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
+export function render(candidate: Candidate, previous?: string) {
+  const parsed = previous === undefined ? undefined : ConfigMarkdown.parseOption(previous)
+  const triggers =
+    candidate.triggers.length > 0 || parsed === undefined
+      ? candidate.triggers
+      : Option.getOrElse(decodeStringList(parsed.data.triggers), () => [])
+  const tags =
+    candidate.tags.length > 0 || parsed === undefined
+      ? candidate.tags
+      : Option.getOrElse(decodeStringList(parsed.data.tags), () => [])
+  const frontmatter = [
+    "---",
+    `name: ${yamlEscape(candidate.name)}`,
+    `description: ${yamlEscape(candidate.description)}`,
+    ...(candidate.slash ? ["slash: true"] : []),
+    ...(triggers.length ? ["triggers:", ...triggers.map((value) => `- ${yamlEscape(value)}`)] : []),
+    ...(tags.length ? ["tags:", ...tags.map((value) => `- ${yamlEscape(value)}`)] : []),
+    "---",
+    "",
+  ].join("\n")
+  return { content: frontmatter + candidate.content, triggers, tags }
+}
+
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -294,32 +317,9 @@ const locationLayer = Layer.effect(
             if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
             if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
 
-            // Basic Chat proposals carry empty triggers/tags; preserve valid metadata from the overwritten file unless explicitly replaced.
-            const previousMarkdown =
-              previous === null ? undefined : ConfigMarkdown.parseOption(new TextDecoder().decode(previous))
-            const effectiveTriggers =
-              input.candidate.triggers.length > 0 || previousMarkdown === undefined
-                ? input.candidate.triggers
-                : Option.getOrElse(decodeStringList(previousMarkdown.data.triggers), () => [])
-            const effectiveTags =
-              input.candidate.tags.length > 0 || previousMarkdown === undefined
-                ? input.candidate.tags
-                : Option.getOrElse(decodeStringList(previousMarkdown.data.tags), () => [])
-
-            const frontmatter = [
-              "---",
-              `name: ${yamlEscape(input.candidate.name)}`,
-              `description: ${yamlEscape(input.candidate.description)}`,
-              ...(input.candidate.slash ? ["slash: true"] : []),
-              ...(effectiveTriggers.length
-                ? ["triggers:", ...effectiveTriggers.map((value) => `- ${yamlEscape(value)}`)]
-                : []),
-              ...(effectiveTags.length ? ["tags:", ...effectiveTags.map((value) => `- ${yamlEscape(value)}`)] : []),
-              "---",
-              "",
-            ].join("\n")
-            // Intended bytes are known before the first readback, including a readback that fails.
-            const expected = new TextEncoder().encode(frontmatter + input.candidate.content)
+            // Basic Chat proposals preserve metadata not exposed by their input.
+            const rendered = render(input.candidate, previous === null ? undefined : new TextDecoder().decode(previous))
+            const expected = new TextEncoder().encode(rendered.content)
             const writtenRevision = Hash.sha256(Buffer.from(expected))
             yield* files
               .writeAtomic({ target: prepared.target, content: expected })
@@ -347,10 +347,10 @@ const locationLayer = Layer.effect(
                 info.name !== input.candidate.name ||
                 info.description !== input.candidate.description ||
                 info.slash !== input.candidate.slash ||
-                info.triggers.length !== effectiveTriggers.length ||
-                info.triggers.some((value, index) => value !== effectiveTriggers[index]) ||
-                info.tags.length !== effectiveTags.length ||
-                info.tags.some((value, index) => value !== effectiveTags[index])
+                info.triggers.length !== rendered.triggers.length ||
+                info.triggers.some((value, index) => value !== rendered.triggers[index]) ||
+                info.tags.length !== rendered.tags.length ||
+                info.tags.some((value, index) => value !== rendered.tags[index])
               )
                 return yield* new ReadbackMismatchError({ relativePath })
               return info

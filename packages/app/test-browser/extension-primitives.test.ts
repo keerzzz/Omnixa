@@ -281,7 +281,7 @@ describe("extension primitives", () => {
       const store = createSessionStore({
         open: () => {
           const pair = persisted(Persist.global(key), Items, { items: [] }, platform)
-          const handle = persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise })
+          const handle = persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise, flush: pair[4] })
 
           opened.push(handle)
 
@@ -356,7 +356,10 @@ describe("extension primitives", () => {
     const root = createRoot((dispose) => {
       const pair = persisted(Persist.global(key), Noted, { items: [] }, web)
 
-      return { dispose, handle: persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise }) }
+      return {
+        dispose,
+        handle: persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise, flush: pair[4] }),
+      }
     })
 
     row.write(root.handle)
@@ -431,7 +434,12 @@ describe("extension primitives", () => {
           const directory = target.location?.directory ?? ""
           opened.push(directory)
 
-          return persistedHandle({ store: { directory }, set: () => undefined, init: undefined })
+          return persistedHandle({
+            store: { directory },
+            set: () => undefined,
+            init: undefined,
+            flush: async () => undefined,
+          })
         },
         owner: null,
         sessions: { list: () => [listed], current: () => first },
@@ -476,7 +484,12 @@ describe("extension primitives", () => {
           const directory = target.location?.directory ?? ""
           opened.push(directory)
 
-          return persistedHandle({ store: { directory }, set: () => undefined, init: undefined })
+          return persistedHandle({
+            store: { directory },
+            set: () => undefined,
+            init: undefined,
+            flush: async () => undefined,
+          })
         },
         owner: null,
         sessions: { list: () => [], current: view },
@@ -526,7 +539,12 @@ describe("extension primitives", () => {
         open: (target) => {
           onCleanup(() => void ended.push(target.key))
 
-          return persistedHandle({ store: { key: target.key }, set: () => undefined, init: undefined })
+          return persistedHandle({
+            store: { key: target.key },
+            set: () => undefined,
+            init: undefined,
+            flush: async () => undefined,
+          })
         },
         owner: null,
         sessions: { list: listed, current },

@@ -673,18 +673,6 @@ export interface SlotMap {
     readonly active: boolean
     /** The Composer's unsubmitted Agent selection; it does not grant backend capabilities. */
     readonly draftAgent?: string
-    /**
-     * Opens one saved Custom Profile in the Compose workspace for this Composer's own server and Location, where the
-     * user still previews and confirms it. Absent outside the pilot: a window without this action offers no such
-     * entry, so a contribution must not assume it exists.
-     *
-     * The contribution names a Profile only. It cannot choose the target, start a Session, or call a tool; the
-     * target comes from this Composer, and a missing or disconnected target fails instead of falling back elsewhere.
-     *
-     * @param profilePath - The saved Profile's path relative to this Location's `.omnixa/custom-profiles`.
-     * @returns True once the handoff was staged and the workspace opened; false when the target is unavailable.
-     */
-    openProfileInCompose?(profilePath: string): Promise<boolean>
   }
   /**
    * The attachment item in the Composer's add menu, for a new-session draft and an existing Session alike.

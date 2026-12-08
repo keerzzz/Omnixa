@@ -52,6 +52,7 @@ type HomeSearchScope = {
   directory: string | undefined
   directories: string | undefined
   mode: ProductMode.ID | undefined
+  attempt: number | undefined
 }
 
 export function createHomeSessionsController(home: HomeController, surface: "home" | "sidebar" = "home") {
@@ -87,6 +88,7 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
       directory: home.selection.value().directory,
       directories: selected ? [...new Set(selected.map(pathKey))].toSorted().join("\0") : undefined,
       mode: home.mode.current(),
+      attempt: ctx?.sdk.connection.attempt(),
     }
   }
 
@@ -101,7 +103,8 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
       scope.project === current.project &&
       scope.directory === current.directory &&
       scope.directories === current.directories &&
-      scope.mode === current.mode
+      scope.mode === current.mode &&
+      scope.attempt === current.attempt
     )
   }
 
@@ -484,6 +487,11 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
       loading: () => (surface === "sidebar" && home.mode.current() === undefined) || sessionLoad.isPending,
       error: () =>
         sessionLoad.isError ? errorMessage(sessionLoad.error, language.t("common.requestFailed")) : undefined,
+      retry: async () => {
+        const scope = searchScope()
+        if (!scope.ctx || scope.ctx.sdk.connection.status() !== "connected") return
+        await sessionLoad.refetch()
+      },
       searchRecords: allRecords,
     },
     platform: {
@@ -509,6 +517,23 @@ export function createHomeSessionsController(home: HomeController, surface: "hom
           projects: home.project.list,
           resolveProject: scope.ctx.projects.forSession,
         })[0]
+      },
+      history: async (search: string, scope = searchScope()) => {
+        if (!scope.ctx || !scope.api) return []
+        const result = await scope.api.session.list({
+          ...(scope.project ? { project: scope.project } : scope.directory ? { directory: scope.directory } : {}),
+          parentID: "null",
+          search,
+          limit: 50,
+          ...(scope.mode ? { mode: scope.mode } : {}),
+        })
+        if (!matchesSearchScope(scope)) return []
+        return buildHomeSessionRecords({
+          sessions: () => result.data,
+          projectDirectories,
+          projects: home.project.list,
+          resolveProject: scope.ctx.projects.forSession,
+        })
       },
       create: home.project.openNewSession,
       open: (session: SessionInfo, options?: OpenSessionOptions, scope = searchScope()) => {

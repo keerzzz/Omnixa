@@ -7,6 +7,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 
 export function SessionPermissionDock(props: {
   request: PermissionRequest
+  projectName?: string
   responding: boolean
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
@@ -39,14 +40,18 @@ export function SessionPermissionDock(props: {
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
               {language.t("ui.permission.deny")}
             </Button>
-            <Button
-              variant="neutral"
-              size="normal"
-              onClick={() => props.onDecide("always")}
-              disabled={props.responding}
-            >
-              {language.t("ui.permission.allowAlways")}
-            </Button>
+            <Show when={props.request.save?.length}>
+              <Button
+                variant="neutral"
+                size="normal"
+                onClick={() => props.onDecide("always")}
+                disabled={props.responding || !props.projectName}
+              >
+                {language.t("session.permission.allowAlwaysProject", {
+                  project: props.projectName ?? language.t("session.permission.requestProject"),
+                })}
+              </Button>
+            </Show>
             <Button variant="submit" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
               {language.t("ui.permission.allowOnce")}
             </Button>
@@ -68,6 +73,24 @@ export function SessionPermissionDock(props: {
             <For each={props.request.resources}>
               {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
             </For>
+          </div>
+        </div>
+      </Show>
+      <Show when={props.request.save?.length}>
+        <div data-slot="permission-row">
+          <span data-slot="permission-spacer" aria-hidden="true" />
+          <div data-slot="permission-patterns">
+            <p class="text-12-regular text-text-weak">
+              {language.t("session.permission.savedRules", {
+                project: props.projectName ?? language.t("session.permission.requestProject"),
+              })}
+            </p>
+            <For each={props.request.save}>
+              {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
+            </For>
+            <Show when={props.request.save?.some((pattern) => !props.request.resources.includes(pattern))}>
+              <p class="text-12-regular text-text-weak">{language.t("session.permission.broaderRules")}</p>
+            </Show>
           </div>
         </div>
       </Show>

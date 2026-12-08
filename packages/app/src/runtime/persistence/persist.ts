@@ -4,20 +4,23 @@ import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 
 export const persistSaveDelay = 100
 
-const pending = new Set<() => void>()
+const pending = new Set<() => Promise<void>>()
 
 /** Serialize and write every store with unsaved changes now. */
 export function flushPersisted() {
-  for (const save of [...pending]) save()
+  return Promise.all([...pending].map((save) => save())).then(() => undefined)
 }
+
+const flushInBackground = () =>
+  void flushPersisted().catch((error) => console.error("[persistence] flush failed", error))
 
 // Covers synchronous web storage. Desktop registers its own pagehide handling earlier than this
 // module loads, so its shutdown path calls flushPersisted() itself before flushing namespaces.
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushPersisted()
+    if (document.visibilityState === "hidden") flushInBackground()
   })
-  window.addEventListener("pagehide", flushPersisted)
+  window.addEventListener("pagehide", flushInBackground)
 }
 
 // A store whose serialized form is written to storage on a schedule instead of on every setter
@@ -33,7 +36,7 @@ export function persistStore<T extends object>(input: {
   sync?: PersistenceSyncAPI
   delay?: number
   /** Replaces `storage.setItem` for stores whose storage can take the value itself. */
-  write?: (value: T, serialized: string) => void
+  write?: (value: T, serialized: string) => void | Promise<void>
 }) {
   const delay = input.delay ?? persistSaveDelay
   let dirty = false
@@ -43,13 +46,19 @@ export function persistStore<T extends object>(input: {
   // local setter calls turned out not to change anything.
   let remote: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let writing: Promise<void> | undefined
+  let disposed = false
 
-  const save = () => {
+  const save = async (): Promise<void> => {
     clearTimeout(timer)
     timer = undefined
-    pending.delete(save)
+    if (writing) return writing.then(save)
 
-    if (!dirty) return
+    if (!dirty) {
+      pending.delete(save)
+
+      return
+    }
     dirty = false
     const held = remote
     remote = undefined
@@ -57,16 +66,33 @@ export function persistStore<T extends object>(input: {
 
     if (next === last) {
       if (held !== undefined && held !== last) hydrate(held)
+      pending.delete(save)
 
       return
     }
 
-    last = next
-    input.sync?.[1](input.name, next)
+    const accepted = () => {
+      last = next
+      input.sync?.[1](input.name, next)
 
-    if (input.write) return input.write(input.store, next)
-    void input.storage.setItem(input.name, next)
+      if (!dirty) pending.delete(save)
+    }
+
+    try {
+      const result = input.write ? input.write(input.store, next) : input.storage.setItem(input.name, next)
+
+      if (!(result instanceof Promise)) return accepted()
+      writing = result.then(accepted).finally(() => {
+        writing = undefined
+      })
+      await writing
+    } catch (error) {
+      dirty = true
+      if (!disposed) pending.add(save)
+      throw error
+    }
   }
+  const saveInBackground = () => void save().catch((error) => console.error("[persistence] write failed", error))
 
   // Solid's setter overloads are too deep to spread generically; the wrapper only forwards.
   const apply = input.setStore as unknown as (...values: unknown[]) => void
@@ -76,7 +102,7 @@ export function persistStore<T extends object>(input: {
     dirty = true
     touched = true
     pending.add(save)
-    timer ??= setTimeout(save, delay)
+    timer ??= setTimeout(saveInBackground, delay)
   }) as unknown as SetStoreFunction<T>
 
   const hydrate = (raw: string) => {
@@ -99,7 +125,7 @@ export function persistStore<T extends object>(input: {
     // service; whether the change is real is only known when the store is serialized. Every
     // remote value replaces the held one, including a revert to `last`, so the save sees the
     // other window's final state rather than an intermediate one.
-    if (dirty) {
+    if (dirty || writing) {
       remote = data.newValue
 
       return
@@ -109,7 +135,12 @@ export function persistStore<T extends object>(input: {
     hydrate(data.newValue)
   })
 
-  if (getOwner()) onCleanup(save)
+  if (getOwner())
+    onCleanup(() => {
+      disposed = true
+      saveInBackground()
+      pending.delete(save)
+    })
 
   return { setStore, init, flush: save }
 }

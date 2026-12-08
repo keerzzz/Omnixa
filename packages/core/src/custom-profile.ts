@@ -65,10 +65,11 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/v2/CustomProfile") {}
 
-function loadDir(
+export function loadDir<E = never>(
   fs: FSUtil.Interface,
   ownerRoot: string,
-): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error> {
+  validate?: (relativePath: string, file: string) => Effect.Effect<unknown, E>,
+): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error | E> {
   return Effect.gen(function* () {
     const assets = new Map<string, Info>()
     const invalid = new Map<string, InvalidEntry>()
@@ -78,6 +79,7 @@ function loadDir(
 
     for (const file of files) {
       const relativePath = path.relative(ownerRoot, file).replaceAll("\\", "/")
+      if (validate) yield* validate(relativePath, file)
       const raw = yield* fs
         .readFile(file)
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))

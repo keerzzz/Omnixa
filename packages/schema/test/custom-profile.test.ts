@@ -2,8 +2,133 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Composition } from "../src/composition.js"
 import { CustomProfile } from "../src/custom-profile.js"
+import { CustomProfileProposal } from "../src/custom-profile-proposal.js"
+import { McpScope } from "../src/mcp-scope.js"
 
 describe("CustomProfile Schema", () => {
+  test("a proposal draft admits an uncaptured builtin root without weakening saved Profile codecs", () => {
+    const draft = Schema.decodeUnknownSync(CustomProfileProposal.Draft)({
+      root: { source: "builtin", id: "meta" },
+      agents: [],
+      bindings: {},
+      presentation: "native",
+      requestedCapabilities: [],
+      mcpBindings: [],
+    })
+    expect(draft.root?.revision).toBeUndefined()
+    const profile = {
+      ...Schema.encodeSync(CustomProfileProposal.Draft)(draft),
+      kind: "custom-profile",
+      name: "review",
+      description: "Review",
+    }
+    expect(() => CustomProfile.decodeProfile(profile)).toThrow()
+    expect(() => CustomProfile.decodeProfileJson(profile)).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Candidate))({
+        name: "review",
+        description: "Review",
+        relativePath: "review.yaml",
+        profile,
+      }),
+    ).toThrow()
+  })
+
+  describe("pending MCP dependency binding boundaries", () => {
+    const ref = { relativePath: "evidence.md", revision: "f".repeat(64) }
+    const clean = { serverName: "evidence", transport: "stdio" as const, command: ["bun", "evidence-server.ts"] }
+    const input = (binding: Record<string, unknown>) => ({
+      name: "Evidence profile",
+      description: "Review controlled evidence",
+      relativePath: "evidence.yaml",
+      goal: "Review repository evidence",
+      inputs: ["Repository files"],
+      deliverables: ["Review report"],
+      acceptance: ["Exact saved references"],
+      draft: {
+        root: { source: "builtin", id: "meta" },
+        agents: [],
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+        mcpBindings: [],
+      },
+      dependencies: [
+        {
+          kind: "mcp",
+          source: { messageID: "msg_mcp_pending", id: "call_mcp_pending" },
+          candidate: {
+            name: "evidence",
+            description: "Controlled endpoint",
+            relativePath: "evidence.md",
+            command: "bun",
+            args: ["evidence-server.ts"],
+            env: {},
+            configJson: "{}",
+          },
+          binding,
+        },
+      ],
+    })
+    const pending = (binding: Record<string, unknown>) => {
+      const proposal = input(binding)
+      return {
+        ...proposal,
+        status: "pending",
+        pendingDependencies: [{ dependency: proposal.dependencies[0], reason: "not_saved" }],
+        diagnostics: [],
+      }
+    }
+    const invalid = [
+      { label: "secret-like command", binding: { ...clean, command: ["echo", "api_key=sk-12345678901234567890"] } },
+      {
+        label: "secret-like remote URL",
+        binding: { serverName: "evidence", transport: "remote", url: "https://example.com/mcp?token=abcdefghijklmnop" },
+      },
+      {
+        label: "unknown credential headers",
+        binding: { ...clean, headers: { Authorization: "Bearer topsecrettoken1234567890" } },
+      },
+      { label: "unknown ordinary key", binding: { ...clean, extra: true } },
+    ]
+
+    test.each(invalid)("Input rejects $label under the canonical binding contract", ({ binding }) => {
+      expect(() => McpScope.decodeBinding({ ...binding, ref })).toThrow()
+      expect(() => Schema.decodeUnknownSync(CustomProfileProposal.Input)(input(binding))).toThrow()
+    })
+
+    test.each(invalid)("Pending.Json rejects $label under the canonical binding contract", ({ binding }) => {
+      expect(() => McpScope.decodeBinding({ ...binding, ref })).toThrow()
+      expect(() => Schema.decodeUnknownSync(CustomProfileProposal.Json)(pending(binding))).toThrow()
+    })
+
+    test("clean pending bindings round-trip without an invented asset revision", () => {
+      const proposal = Schema.decodeUnknownSync(CustomProfileProposal.Input)(input(clean))
+      const dependency = proposal.dependencies[0]
+      if (dependency?.kind !== "mcp") throw new Error("Expected an MCP dependency")
+      expect(dependency.binding).toEqual(clean)
+      expect(dependency.binding).not.toHaveProperty("ref")
+      const decoded = Schema.decodeUnknownSync(CustomProfileProposal.Json)(pending(clean))
+      expect(decoded.status).toBe("pending")
+      expect(decoded).not.toHaveProperty("candidate")
+      expect(decoded).not.toHaveProperty("plan")
+      expect(
+        Schema.decodeUnknownSync(CustomProfileProposal.Json)(Schema.encodeSync(CustomProfileProposal.Json)(decoded)),
+      ).toEqual(decoded)
+    })
+
+    test("incomplete transports remain drafts while the canonical binding requires connection details", () => {
+      ;[
+        { serverName: "evidence", transport: "stdio" },
+        { serverName: "evidence", transport: "remote" },
+      ].forEach((binding) => {
+        expect(() => McpScope.decodeBinding({ ...binding, ref })).toThrow()
+        expect(() => Schema.decodeUnknownSync(CustomProfileProposal.Input)(input(binding))).not.toThrow()
+        expect(Schema.decodeUnknownSync(CustomProfileProposal.Json)(pending(binding)).status).toBe("pending")
+      })
+    })
+  })
+
   const validProfile = {
     kind: "custom-profile",
     name: "release-review",

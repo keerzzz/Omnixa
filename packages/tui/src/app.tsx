@@ -3,6 +3,7 @@ import { registerOpencodeSpinner } from "./component/register-spinner"
 import { Effect, Latch } from "effect"
 import { Service, type Endpoint } from "@omnixa/client/effect/service"
 import { Omnixa, type SessionInfo } from "@omnixa/client"
+import { ProductMode } from "@omnixa/schema/product-mode"
 import { Global } from "@omnixa/util/global"
 import { ClipboardProvider, useClipboard } from "./context/clipboard"
 import { LogProvider, type LogSink } from "./context/log"
@@ -210,7 +211,13 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   const config = Config.resolve(yield* Effect.tryPromise(() => input.config.get()), {
     terminalSuspend: process.platform !== "win32",
   })
-  const options = { baseUrl: input.server.endpoint.url, headers: Service.headers(input.server.endpoint) }
+  const options = {
+    baseUrl: input.server.endpoint.url,
+    headers: {
+      ...Service.headers(input.server.endpoint),
+      [ProductMode.CAPABILITIES_HEADER]: ProductMode.CAPABILITY_CUSTOM_V1,
+    },
+  }
   const api = Omnixa.make(options)
   const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
     Effect.map((response) => response.location),
@@ -224,7 +231,13 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     ? {
         reconnect: async (signal: AbortSignal) => {
           const endpoint = await managed.reconnect(signal)
-          const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint) }
+          const next = {
+            baseUrl: endpoint.url,
+            headers: {
+              ...Service.headers(endpoint),
+              [ProductMode.CAPABILITIES_HEADER]: ProductMode.CAPABILITY_CUSTOM_V1,
+            },
+          }
           return { api: Omnixa.make(next), url: endpoint.url }
         },
         restart: managed.restart,

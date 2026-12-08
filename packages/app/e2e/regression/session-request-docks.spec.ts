@@ -22,7 +22,7 @@ const title = "Request dock regression"
 
 test("SC03 responds only in the visible target owner and keeps late cross-server replies isolated", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   const sourceID = "ses_sc03_request_source"
@@ -40,13 +40,13 @@ test("SC03 responds only in the visible target owner and keeps late cross-server
     if (path === "/api/session" || /\/(prompt|interrupt)$/.test(path)) executions.push(request.url())
   })
 
-  const permission = (sessionID: string, resource: string) => ({
+  const permission = (sessionID: string, resource: string, save: string[] = []) => ({
     id: permissionID,
     sessionID,
     action: "read",
     resources: [resource],
     metadata: {},
-    save: [],
+    save,
   })
 
   const servers = await mockServers(page, {
@@ -64,14 +64,14 @@ test("SC03 responds only in the visible target owner and keeps late cross-server
     },
     [REMOTE_SERVER]: {
       directory: remoteDirectory,
-      project: project({ id: "proj_sc03_request_target", directory: remoteDirectory }),
+      project: project({ id: "proj_sc03_request_target", directory: remoteDirectory, name: "Remote request project" }),
       provider: provider(),
       sessions: [
         session({ id: targetID, directory: remoteDirectory, title: "Remote target" }),
         session({ id: childID, parentID: targetID, directory: remoteDirectory, title: "Remote child" }),
       ],
       pageMessages: () => ({ items: [] }),
-      sessionPermissions: { [childID]: [permission(childID, "remote-only")] },
+      sessionPermissions: { [childID]: [permission(childID, "remote-only", ["*"])] },
       onPermissionReply: (reply) => void replies.push({ server: REMOTE_SERVER, ...reply }),
       forms: [
         {
@@ -119,10 +119,53 @@ test("SC03 responds only in the visible target owner and keeps late cross-server
   await attach(REMOTE_SERVER)
   await expect(view).toContainText("Remote target")
   await expect(permissionDock(view)).toContainText("remote-only")
+  await expect(permissionDock(view)).toContainText("Always allow in Remote request project")
+  await expect(permissionDock(view)).toContainText("These rules also allow resources beyond this request.")
+  await expect(permissionDock(view).getByText("*", { exact: true })).toBeVisible()
+  await expect(
+    permissionDock(view).getByRole("button", { name: "Always allow in Remote request project", exact: true }),
+  ).toBeEnabled()
   await expect(questionDock(view)).toContainText("Continue the remote target?")
   await expect(permissionDock(main)).toHaveCount(0)
   await expect(questionDock(main)).toHaveCount(0)
   await expect(main.locator('[data-component="composer-editor"]')).toHaveText("Source A remains editable")
+  await testInfo.attach("closure-visual-permission-project-rules.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-permission-project-rules.json", {
+    body: JSON.stringify(
+      await permissionDock(view).evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
   await questionDock(view).getByRole("button", { name: "Minimize question", exact: true }).click()
   await expect(questionDock(view)).toBeVisible()
   await expect(view.locator('[data-component="composer-editor"]')).toHaveCount(0)
@@ -394,6 +437,41 @@ test("background Subagent feedback follows the child request owner", async ({ pa
   await expect(progress.locator('[data-wing="1"]')).toHaveCSS("animation-name", "session-agent-wing-chase")
 })
 
+test("permission dock accepts a request with omitted saved rules", async ({ page }) => {
+  const permissionID = "per_omitted_saved_rules"
+  const replies: { sessionID: string; permissionID: string; body: unknown }[] = []
+  await mockWorkspace(page, {
+    name: "RequestDocks",
+    directory,
+    sessions: [{ id: sessionID, title }],
+    sessionPermissions: {
+      [sessionID]: [{ id: permissionID, sessionID, action: "read", resources: ["once-only.txt"] }],
+    },
+    onPermissionReply: (reply) => void replies.push(reply),
+  })
+  await page.goto(sessionHref(sessionID))
+  await expectSessionTitle(page, title)
+
+  const permission = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  await expect(permission).toBeVisible()
+  await expect(permission.getByText("once-only.txt", { exact: true })).toBeVisible()
+  await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(2)
+  await expect(permission.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled()
+  await expect(permission.getByRole("button", { name: "Deny", exact: true })).toBeEnabled()
+  await expect(permission.getByRole("button", { name: /^Always allow in / })).toHaveCount(0)
+
+  const reply = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url() === `${SERVER}/api/session/${sessionID}/permission/${permissionID}/reply`,
+  )
+  await permission.getByRole("button", { name: "Deny", exact: true }).click()
+  expect((await reply).postDataJSON()).toEqual({ decision: "reject" })
+  await expect.poll(() => replies).toEqual([{ sessionID, permissionID, body: { decision: "reject" } }])
+  await expect(permission).toHaveCount(0)
+  await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
+})
+
 test("shows a pending permission dock", async ({ page }) => {
   const messages: SessionMessageInfo[] = [
     {
@@ -474,7 +552,8 @@ test("shows a pending permission dock", async ({ page }) => {
   await expect(permission).toBeVisible()
   await expect(permission.getByText("git status")).toBeVisible()
   await expect(permission.getByText("git diff")).toBeVisible()
-  await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(3)
+  await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(2)
+  await expect(permission.getByRole("button", { name: /^Always allow in / })).toHaveCount(0)
   await expect(page.locator('[data-component="composer"]')).toHaveCount(0)
 
   const group = page.locator('[data-component="context-tool-group-trigger"]')
@@ -484,7 +563,11 @@ test("shows a pending permission dock", async ({ page }) => {
   await expect(tool).toBeVisible()
   const shimmer = tool.locator('[data-slot="text-shimmer-char-shimmer"]').first()
   await expect(shimmer).toHaveCSS("animation-name", "none")
-  const reply = page.waitForResponse((response) => response.request().method() === "POST")
+  const reply = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url() === `${SERVER}/api/session/${sessionID}/permission/permission-request/reply`,
+  )
   await permission.getByRole("button", { name: "Allow once" }).click()
   const response = await reply
   expect(new URL(response.url()).pathname).toBe(`/api/session/${sessionID}/permission/permission-request/reply`)

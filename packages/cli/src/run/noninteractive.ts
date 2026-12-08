@@ -9,6 +9,7 @@ import type {
   ToolContent,
   SessionInfo,
 } from "@omnixa/client/promise"
+import { ClientError } from "@omnixa/client/promise"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { EOL } from "node:os"
 import { readFile } from "node:fs/promises"
@@ -721,18 +722,28 @@ export async function runNonInteractivePrompt(input: Input) {
     submitted = true
     completed = consume()
     admission = new AbortController()
+    const signal = admission.signal
+    const request = {
+      sessionID: input.sessionID,
+      id: messageID,
+      text: [input.message, ...prepared.flatMap((file) => (file.text ? [file.text] : []))].join("\n\n"),
+      files: prepared.flatMap((file) => (file.attachment ? [file.attachment] : [])),
+      delivery: "steer" as const,
+      ...(input.executionSource ? { executionSource: input.executionSource } : {}),
+    }
     const response = await input.client.session
-      .prompt(
-        {
-          sessionID: input.sessionID,
-          id: messageID,
-          text: [input.message, ...prepared.flatMap((file) => (file.text ? [file.text] : []))].join("\n\n"),
-          files: prepared.flatMap((file) => (file.attachment ? [file.attachment] : [])),
-          delivery: "steer",
-          ...(input.executionSource ? { executionSource: input.executionSource } : {}),
-        },
-        { signal: admission.signal },
-      )
+      .prompt(request, { signal })
+      .catch((error) => {
+        if (
+          input.compatibility === "v1" ||
+          interrupted ||
+          !(error instanceof ClientError) ||
+          (error.reason !== "Transport" && error.reason !== "MalformedResponse")
+        )
+          throw error
+        // A missing or truncated acknowledgement leaves admission unknown; retry the same durable input once.
+        return input.client.session.prompt(request, { signal })
+      })
       .catch(async (error) => {
         if (interrupted) {
           await input.client.session.interrupt({ sessionID: input.sessionID }).catch(() => {})

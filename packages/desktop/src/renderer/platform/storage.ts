@@ -25,16 +25,22 @@ export function createDesktopStorage(api: ElectronAPI) {
   // Dirty stores must serialize into their namespaces before the namespaces are sent; the app's
   // own pagehide listener registers after the IPC client's, so it cannot be relied on here.
   const flush = () => {
-    flushPersisted()
+    const stored = flushPersisted()
+    // Post the current namespace batches before yielding: pagehide cannot wait for a previous reply. Once all
+    // store writers have settled, flush again to include an edit queued behind an in-flight asynchronous writer.
+    const requested = Promise.all([...namespaces.values()].map((namespace) => namespace.flush()))
 
-    return Promise.all([...namespaces.values()].map((namespace) => namespace.flush()))
+    return Promise.all([stored, requested]).then(() =>
+      Promise.all([...namespaces.values()].map((namespace) => namespace.flush())),
+    )
   }
 
   api.onStoreChanged((name, insert, remove, revision) => namespaces.get(name)?.accept(insert, remove, revision))
   // Durability boundaries: the window going away, and it leaving the foreground.
   onBeforeDispose(flush)
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flush()
+    if (document.visibilityState === "hidden")
+      void flush().catch((error) => console.error("[persistence] background flush failed", error))
   })
 
   return {

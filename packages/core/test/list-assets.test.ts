@@ -58,7 +58,49 @@ const setup = Effect.gen(function* () {
 })
 
 describe("list_assets registered tool", () => {
-  it.live("preserves raw output while publishing JSON metadata only for a matching ordinary Session", () =>
+  it.live("publishes canonical recursive definitions for a matching Custom coordinator", () =>
+    Effect.gen(function* () {
+      const f = yield* setup
+      const database = yield* Database.Service
+      yield* database.db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: f.location.directory, sandboxes: [] })
+        .run()
+      yield* database.db
+        .insert(SessionTable)
+        .values({
+          id: call().sessionID,
+          project_id: Project.ID.global,
+          directory: f.location.directory,
+          slug: "custom-assets",
+          title: "Custom inventory",
+          version: "test",
+          mode: "custom",
+          agent: "meta",
+        })
+        .run()
+      yield* f.fs.writeWithDirs(
+        path.join(f.location.directory, ".omnixa/prompts/nested/review.md"),
+        "---\nkind: prompt\nname: Review\ndescription: Nested definition\n---\nInspect the evidence.",
+      )
+      const result = yield* executeTool(f.registry, call())
+      expect(result.status).toBe("completed")
+      expect(result.metadata?.publication).toBeDefined()
+      expect(result.output).toMatchObject({
+        assets: expect.arrayContaining([
+          expect.objectContaining({ kind: "prompt", name: "Review", relativePath: "nested/review.md" }),
+        ]),
+      })
+      const publication = Schema.decodeUnknownSync(AssetPublication.Json)(result.metadata?.publication)
+      expect(
+        publication.definitions.find((source) => source.kind === "prompt" && source.target.scope === "location")
+          ?.assets,
+      ).toMatchObject([
+        { name: "Review", relativePath: "nested/review.md", revision: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      ])
+    }),
+  )
+  it.live("publishes canonical definitions for matching ordinary and Custom Sessions and skips unmatched owners", () =>
     Effect.gen(function* () {
       const f = yield* setup
       const database = yield* Database.Service
@@ -95,8 +137,10 @@ describe("list_assets registered tool", () => {
         ),
       )
       const result = yield* executeTool(f.registry, call())
-      expect(result.output).toEqual({
-        assets: [{ kind: "skill", name: "craft", relativePath: ".omnixa/skills/craft.md" }],
+      expect(result.output).toMatchObject({
+        assets: expect.arrayContaining([
+          expect.objectContaining({ kind: "skill", name: "Craft definition", relativePath: "craft.md" }),
+        ]),
       })
       const publication = Schema.decodeUnknownSync(AssetPublication.Json)(result.metadata?.publication)
       expect(publication.runtime.skills[0].id).toBe(Skill.ID.make("runtime-craft"))
@@ -106,18 +150,14 @@ describe("list_assets registered tool", () => {
       ).toBe("Craft definition")
       expect(JSON.stringify(result.metadata)).not.toContain("PRIVATE_")
       expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("Registered skills:") }])
+      yield* database.db.update(SessionTable).set({ mode: "custom" }).where(eq(SessionTable.id, call().sessionID)).run()
+      expect((yield* executeTool(f.registry, call({}, "call-custom"))).metadata?.publication).toBeDefined()
       yield* registerToolPlugin(ListAssetsTool.Plugin).pipe(
         Effect.provideService(
           FSUtil.Service,
-          FSUtil.Service.of({ ...f.fs, scan: () => Effect.die("Frozen or unmatched Session read live sources") }),
+          FSUtil.Service.of({ ...f.fs, scan: () => Effect.die("Unmatched Session read live sources") }),
         ),
       )
-      yield* database.db.update(SessionTable).set({ mode: "custom" }).where(eq(SessionTable.id, call().sessionID)).run()
-      expect(yield* executeTool(f.registry, call({}, "call-custom"))).toEqual({
-        status: "completed",
-        output: result.output,
-        content: [{ type: "text", text: "Found 1 asset(s):\n- **skill**: craft" }],
-      })
       yield* database.db
         .update(SessionTable)
         .set({ mode: "work", directory: "/another-location" })

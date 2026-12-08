@@ -14,6 +14,13 @@ import { Bus } from "./bus"
 import { yamlEscape } from "./util/yaml-escape"
 import { AssetPlacement } from "./asset-placement"
 
+export function render(candidate: Candidate) {
+  return (
+    `---\nkind: prompt\nname: ${yamlEscape(candidate.name)}\ndescription: ${yamlEscape(candidate.description)}\n---\n` +
+    candidate.template
+  )
+}
+
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -312,9 +319,7 @@ export const locationLayer = Layer.effect(
             if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
             if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
 
-            const frontmatter = `---\nkind: prompt\nname: ${yamlEscape(input.candidate.name)}\ndescription: ${yamlEscape(input.candidate.description)}\n---\n`
-            // Establish rollback ownership before any readback, including one that fails.
-            const expected = new TextEncoder().encode(frontmatter + input.candidate.template)
+            const expected = new TextEncoder().encode(render(input.candidate))
             const writtenRevision = Hash.sha256(Buffer.from(expected))
             yield* files
               .writeAtomic({ target: prepared.target, content: expected })

@@ -395,6 +395,15 @@ export type DelegationTurnID = string
 
 export type SessionCommunicationDigest = string
 
+export type SessionTaskAcceptanceRule =
+  | { kind: "command"; claim: string; command: string; cwd: string }
+  | {
+      kind: "verifier"
+      claim: string
+      files: [string, ...Array<string>]
+      packages: [{ directory: string; script?: string }, ...Array<{ directory: string; script?: string }>]
+    }
+
 export type SessionTaskOperationPhase =
   | "waiting"
   | "reserved"
@@ -903,6 +912,18 @@ export type McpScopeMcpServerBinding = {
   credentialRef?: string | null
 }
 
+export type SkillAssetCandidate = {
+  name: string
+  description: string
+  slash: boolean
+  content: string
+  triggers: Array<string>
+  tags: Array<string>
+  relativePath: string
+}
+
+export type WorkflowAssetContent = string
+
 export type CompositionSnapshotMcpInfo = {
   bindings: Array<{
     serverName: string
@@ -956,8 +977,6 @@ export type NotebookResearchStatus = "pending" | "completed" | "failed" | "inter
 export type NotebookArtifactID = string
 
 export type ScheduleGoalResumeAuthorization = { goalRevision: number; pauseVersion: number }
-
-export type ScheduleExecutionPolicy = { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
 
 export type ScheduleErrorInfo = { code: string; message: string }
 
@@ -1608,6 +1627,18 @@ export type SessionTaskOperationSource =
       revision: number
     }
 
+export type SessionTaskVerificationClaim = {
+  claim: string
+  status: "passed" | "failed" | "missing_evidence"
+  source?: { sessionID: SessionID; messageID: SessionMessageID; id: string }
+  kind?: "command" | "verifier"
+  command?: string
+  exit?: number
+  outputDigest?: string
+  verifierStatus?: "passed" | "failed" | "unavailable" | "unchecked"
+  reason?: string
+}
+
 export type SessionCommunicationToolActor = {
   type: "tool"
   sessionID: SessionID
@@ -1617,6 +1648,8 @@ export type SessionCommunicationToolActor = {
 }
 
 export type SessionCommunicationResultSource = { messageID: SessionMessageID; id: string }
+
+export type CustomProfileProposalSource = { messageID: SessionMessageID; id: string }
 
 export type QuestionTool = { messageID: SessionMessageID; callID: string }
 
@@ -1786,6 +1819,7 @@ export type WorkflowAssetStepRunInfo = {
   id: WorkflowAssetStepRunID
   runId: WorkflowAssetRunID
   stepId: string
+  stepName?: string
   agentId: string
   status:
     | "pending"
@@ -2160,15 +2194,7 @@ export type SessionCommunicationBodyRef = {
   digest: SessionCommunicationDigest
 }
 
-export type SessionTaskOperationResultRef = {
-  sessionID: SessionID
-  inputID: SessionMessageID
-  messageIDs?: Array<SessionMessageID>
-  sharedInputs?: Array<SessionMessageID>
-  resultEventID?: EventID
-  text?: string
-  digest?: SessionTaskOperationDigest
-}
+export type SessionTaskAcceptance = [SessionTaskAcceptanceRule, ...Array<SessionTaskAcceptanceRule>]
 
 export type SessionTaskOperationConsumer = {
   consumerSessionID: SessionID
@@ -2593,6 +2619,13 @@ export type PromptAssetSummary = {
   revision: PromptAssetRevision
 }
 
+export type PromptAssetCandidate = {
+  name: PromptAssetName
+  description: PromptAssetDescription
+  template: PromptAssetTemplate
+  relativePath: string
+}
+
 export type SkillAssetSummary = {
   kind: "skill"
   name: string
@@ -2621,12 +2654,31 @@ export type MCPAssetInfo = {
   configJson: MCPAssetConfigJson
 }
 
+export type MCPAssetCandidate = {
+  name: MCPAssetName
+  description: MCPAssetDescription
+  command: MCPAssetCommand
+  args: Array<string>
+  env: { [x: string]: string }
+  configJson: MCPAssetConfigJson
+  relativePath: string
+}
+
 export type CommandAssetSummary = {
   kind: "command"
   name: CommandAssetName
   description: CommandAssetDescription
   relativePath: string
   revision: CommandAssetRevision
+}
+
+export type CommandAssetCandidate = {
+  name: CommandAssetName
+  description: CommandAssetDescription
+  invocation: CommandAssetInvocation
+  args?: string | null
+  source: CommandAssetSource
+  relativePath: string
 }
 
 export type AgentAssetSummary = {
@@ -2638,6 +2690,14 @@ export type AgentAssetSummary = {
   mode?: "subagent" | "primary" | "all"
   hidden?: boolean
   disabled?: boolean
+}
+
+export type AgentAssetCandidate = {
+  name: AgentAssetName
+  description: AgentAssetDescription
+  config: AgentAssetConfig
+  source: AgentAssetSource
+  relativePath: string
 }
 
 export type PluginAssetSummary = {
@@ -2658,6 +2718,13 @@ export type PluginAssetBridgeEntry = {
   originPath: string
   format: string
   bundled: PluginAssetBundledCounts
+}
+
+export type PluginAssetCandidate = {
+  name: PluginAssetName
+  description: PluginAssetDescription
+  content: PluginAssetContent
+  relativePath?: string
 }
 
 export type PluginAssetInfo = {
@@ -2699,6 +2766,13 @@ export type CustomProfileDeleteResult = { relativePath: string; referencingProfi
 export type CustomProfileListResponse = {
   assets: Array<CustomProfileSummary>
   invalid: Array<CustomProfileInvalidEntry>
+}
+
+export type WorkflowAssetCandidate = {
+  name: WorkflowAssetName
+  description: WorkflowAssetDescription
+  content: WorkflowAssetContent
+  relativePath?: string
 }
 
 export type PersonalMemoryInfo = {
@@ -3796,61 +3870,6 @@ export type V2EventScheduleDeliveryRead = {
   data: { deliveryKey: string; sessionID: SessionID; isRead: true }
 }
 
-export type V2EventScheduleOccurrenceChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "schedule.occurrence.changed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    occurrenceID: ScheduleOccurrenceID
-    change: {
-      status?: ScheduleOccurrenceStatus
-      cancelRequested?: boolean
-      targetSessionID?: SessionID
-      taskID?: string
-      taskRevision?: number
-      admission?: {
-        targetSessionID: SessionID
-        inputID: SessionMessageID
-        operationID: SessionTaskOperationID
-        admittedAt: number
-        taskID?: string
-        taskRevision?: number
-      }
-      actorAgent?: AgentID
-      receipt?: {
-        delegationID: DelegationID
-        turnID: DelegationTurnID
-        participantID: DelegationParticipantID
-        deliveryOrigin: string
-        senderParticipantID: DelegationParticipantID
-        attempt: number
-        childSessionID: SessionID
-        inputID: SessionMessageID
-      }
-      goalID?: string
-      roundID?: string
-      goalInputID?: SessionMessageID
-      result?: {
-        sessionID: SessionID
-        inputID: SessionMessageID
-        messageIDs?: Array<SessionMessageID>
-        sharedInputs?: Array<SessionMessageID>
-        resultEventID?: EventID
-        text?: string
-        digest?: SessionTaskOperationDigest
-      }
-      output?: string
-      sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
-      error?: { code: string; message: string } | null
-      completedAt?: number
-    }
-  }
-}
-
 export type V2EventFilesystemChanged = {
   id: EventID
   created: number
@@ -4665,6 +4684,72 @@ export type McpScopeScopedGrantInfo = {
 }
 
 export type SessionTaskOperationReference = { sourceSessionID: SessionID; boundary: SessionForkBoundary }
+
+export type V2EventScheduleOccurrenceChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "schedule.occurrence.changed"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    occurrenceID: ScheduleOccurrenceID
+    change: {
+      status?: ScheduleOccurrenceStatus
+      cancelRequested?: boolean
+      targetSessionID?: SessionID
+      taskID?: string
+      taskRevision?: number
+      admission?: {
+        targetSessionID: SessionID
+        inputID: SessionMessageID
+        operationID: SessionTaskOperationID
+        admittedAt: number
+        taskID?: string
+        taskRevision?: number
+      }
+      actorAgent?: AgentID
+      receipt?: {
+        delegationID: DelegationID
+        turnID: DelegationTurnID
+        participantID: DelegationParticipantID
+        deliveryOrigin: string
+        senderParticipantID: DelegationParticipantID
+        attempt: number
+        childSessionID: SessionID
+        inputID: SessionMessageID
+      }
+      goalID?: string
+      roundID?: string
+      goalInputID?: SessionMessageID
+      result?: {
+        sessionID: SessionID
+        inputID: SessionMessageID
+        messageIDs?: Array<SessionMessageID>
+        sharedInputs?: Array<SessionMessageID>
+        resultEventID?: EventID
+        text?: string
+        digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
+      }
+      output?: string
+      sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
+      error?: { code: string; message: string } | null
+      completedAt?: number
+    }
+  }
+}
+
+export type SessionTaskOperationVerification = {
+  status: "passed" | "failed" | "missing_evidence"
+  claims: Array<SessionTaskVerificationClaim>
+  compositionDigest?: CompositionDigest
+}
 
 export type SessionCommunicationContentSource = {
   sessionID: SessionID
@@ -5914,6 +5999,12 @@ export type SessionGoalCondition1 =
   | SessionGoalArtifactCondition1
   | SessionGoalHumanCondition1
 
+export type ScheduleExecutionPolicy = {
+  delivery: "queue" | "steer"
+  missed: "catch_up" | "skip"
+  acceptance?: SessionTaskAcceptance
+}
+
 export type FormField =
   | FormStringField
   | FormNumberField
@@ -6100,6 +6191,70 @@ export type PluginAssetListResponse = {
 export type WorkflowAssetListResponse = {
   assets: Array<WorkflowAssetSummary>
   invalid: Array<WorkflowAssetInvalidEntry>
+}
+
+export type CustomProfileProposalPendingDependency = {
+  dependency:
+    | {
+        kind: "prompt"
+        candidate: PromptAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "skill"
+        candidate: SkillAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "command"
+        candidate: CommandAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "agent"
+        candidate: AgentAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "workflow"
+        candidate: WorkflowAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "mcp"
+        candidate: MCPAssetCandidate
+        binding?: {
+          serverName: string
+          transport: "stdio" | "remote"
+          command?: Array<string> | null
+          url?: string | null
+          credentialRef?: string | null
+        } & { [x: string]: JsonValue }
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "plugin"
+        candidate: PluginAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+  reason: "proposal_unavailable" | "proposal_mismatch" | "not_saved" | "readback_mismatch"
 }
 
 export type NotebookSourceVersion = {
@@ -6358,6 +6513,17 @@ export type ExecutionSourceCatalogEntry = {
   sdkVersion?: string
   cliVersion?: string
   protocolVersion?: string
+}
+
+export type SessionTaskOperationResultRef = {
+  sessionID: SessionID
+  inputID: SessionMessageID
+  messageIDs?: Array<SessionMessageID>
+  sharedInputs?: Array<SessionMessageID>
+  resultEventID?: EventID
+  text?: string
+  digest?: SessionTaskOperationDigest
+  verification?: SessionTaskOperationVerification
 }
 
 export type SessionIdentityWorkContractPreset = { source: "preset"; revision: SessionIdentityPresetRevision }
@@ -7838,6 +8004,16 @@ export type CustomProfileProfile = {
   mcpBindings?: Array<McpScopeMcpServerBinding>
 }
 
+export type CustomProfileProposalDraft = {
+  root?: CompositionBuiltinRoot | CompositionAssetRoot
+  agents: Array<CompositionAgentRef>
+  workflow?: CompositionWorkflowRef
+  bindings: { [x: string]: CompositionBinding }
+  presentation: "native"
+  requestedCapabilities: Array<string>
+  mcpBindings: Array<McpScopeMcpServerBinding>
+}
+
 export type WorkContractSnapshot = WorkContractPreset | WorkContractWorkflow | WorkContractAdHoc
 
 export type CompositionHealth = {
@@ -8488,6 +8664,88 @@ export type CustomProfileInfo = {
   rawYaml?: string | null
 }
 
+export type CustomProfileProposalPending = {
+  name: string
+  description: string
+  relativePath: string
+  goal: string
+  inputs: Array<string>
+  deliverables: Array<string>
+  acceptance: Array<string>
+  draft: CustomProfileProposalDraft
+  dependencies: Array<
+    | {
+        kind: "prompt"
+        candidate: PromptAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "skill"
+        candidate: SkillAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "command"
+        candidate: CommandAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "agent"
+        candidate: AgentAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "workflow"
+        candidate: WorkflowAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "mcp"
+        candidate: MCPAssetCandidate
+        binding?: {
+          serverName: string
+          transport: "stdio" | "remote"
+          command?: Array<string> | null
+          url?: string | null
+          credentialRef?: string | null
+        } & { [x: string]: JsonValue }
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "plugin"
+        candidate: PluginAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+  >
+  pendingDependencies: Array<CustomProfileProposalPendingDependency>
+  diagnostics: Array<CompositionDiagnostic>
+  status: "pending"
+}
+
+export type CustomProfileCandidate = {
+  name: string
+  description: string
+  relativePath: string
+  profile: CustomProfileProfile
+}
+
 export type CompositionPlan = {
   version: 1 | 2
   digest: CompositionDigest
@@ -8596,6 +8854,11 @@ export type TaskOperationChanged = {
         resultEventID?: EventID
         text?: string
         digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
       }
       consumers?: Array<{
         consumerSessionID: SessionID
@@ -8638,6 +8901,11 @@ export type V2EventTaskOperationChanged = {
         resultEventID?: EventID
         text?: string
         digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
       }
       consumers?: Array<{
         consumerSessionID: SessionID
@@ -8674,6 +8942,7 @@ export type TaskOperationReserved = {
       delivery: SessionInboxDelivery
       resume: boolean
       background?: boolean
+      acceptance?: SessionTaskAcceptance
     }
     source: SessionTaskOperationSource
     selection: { agent: AgentID; eventID?: EventID; seq: EventSeq; compositionDigest?: CompositionDigest }
@@ -8709,6 +8978,7 @@ export type V2EventTaskOperationReserved = {
       delivery: SessionInboxDelivery
       resume: boolean
       background?: boolean
+      acceptance?: SessionTaskAcceptance
     }
     source: SessionTaskOperationSource
     selection: { agent: AgentID; eventID?: EventID; seq: EventSeq; compositionDigest?: CompositionDigest }
@@ -8738,7 +9008,7 @@ export type V2EventScheduleRuleUpdated = {
       recurrence?: TaskRecurrence
       timezone: string
       target?: ScheduleTarget
-      executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
+      executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip"; acceptance?: SessionTaskAcceptance }
       sourceAgent?: AgentID
       taskID?: string
       revision: number
@@ -8775,7 +9045,11 @@ export type V2EventScheduleOccurrenceUpdated = {
         recurrence?: TaskRecurrence
         timezone: string
         target?: ScheduleTarget
-        executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
+        executionPolicy: {
+          delivery: "queue" | "steer"
+          missed: "catch_up" | "skip"
+          acceptance?: SessionTaskAcceptance
+        }
         sourceAgent?: AgentID
         taskID?: string
         revision: number
@@ -8832,6 +9106,11 @@ export type V2EventScheduleOccurrenceUpdated = {
         resultEventID?: EventID
         text?: string
         digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
       }
       output?: string
       sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
@@ -8861,7 +9140,7 @@ export type V2EventScheduleRuleCreated = {
       recurrence?: TaskRecurrence
       timezone: string
       target?: ScheduleTarget
-      executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
+      executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip"; acceptance?: SessionTaskAcceptance }
       sourceAgent?: AgentID
       taskID?: string
       revision: number
@@ -8899,7 +9178,11 @@ export type V2EventScheduleOccurrenceClaimed = {
         recurrence?: TaskRecurrence
         timezone: string
         target?: ScheduleTarget
-        executionPolicy: { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
+        executionPolicy: {
+          delivery: "queue" | "steer"
+          missed: "catch_up" | "skip"
+          acceptance?: SessionTaskAcceptance
+        }
         sourceAgent?: AgentID
         taskID?: string
         revision: number
@@ -8956,6 +9239,11 @@ export type V2EventScheduleOccurrenceClaimed = {
         resultEventID?: EventID
         text?: string
         digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
       }
       output?: string
       sourceSettlement?: "pending" | "completed" | "conflict" | "cancelled" | "unavailable"
@@ -8984,7 +9272,7 @@ export type V2EventScheduleRuleChanged = {
       recurrence?: TaskRecurrence | null
       timezone?: string
       target?: ScheduleTarget | null
-      executionPolicy?: { delivery: "queue" | "steer"; missed: "catch_up" | "skip" }
+      executionPolicy?: { delivery: "queue" | "steer"; missed: "catch_up" | "skip"; acceptance?: SessionTaskAcceptance }
       status?: ScheduleRuleStatus
       nextDueAt?: number | null
       activeOccurrenceID?: ScheduleOccurrenceID | null
@@ -9252,6 +9540,90 @@ export type SessionConsultationAdmission =
   | { state: "cancelled"; id: SessionMessageID }
 
 export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
+
+export type CustomProfileProposalReady = {
+  name: string
+  description: string
+  relativePath: string
+  goal: string
+  inputs: Array<string>
+  deliverables: Array<string>
+  acceptance: Array<string>
+  draft: CustomProfileProposalDraft
+  dependencies: Array<
+    | {
+        kind: "prompt"
+        candidate: PromptAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "skill"
+        candidate: SkillAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "command"
+        candidate: CommandAssetCandidate
+        scope: AssetPlacementScope
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "agent"
+        candidate: AgentAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "workflow"
+        candidate: WorkflowAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "mcp"
+        candidate: MCPAssetCandidate
+        binding?: {
+          serverName: string
+          transport: "stdio" | "remote"
+          command?: Array<string> | null
+          url?: string | null
+          credentialRef?: string | null
+        } & { [x: string]: JsonValue }
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+    | {
+        kind: "plugin"
+        candidate: PluginAssetCandidate
+        source: CustomProfileProposalSource
+        consumer?: string
+        root?: boolean
+      }
+  >
+  pendingDependencies: Array<CustomProfileProposalPendingDependency>
+  diagnostics: Array<CompositionDiagnostic>
+  status: "ready"
+  candidate: CustomProfileCandidate
+  plan: CompositionPlan
+  proposed: {
+    relativePath: string
+    exists: boolean
+    revision: string | null
+    nameConflict: boolean
+    pathConflict: boolean
+  }
+}
 
 export type ScheduleNewOnceTarget = { policy: "new_once"; template: SessionTaskOperationNewRootTarget }
 
@@ -9641,6 +10013,7 @@ export type SessionTaskOperationRequest = {
   delivery: SessionInboxDelivery
   resume: boolean
   background?: boolean
+  acceptance?: SessionTaskAcceptance
 }
 
 export type SessionInfo = {
@@ -31674,6 +32047,36 @@ export type CustomProfileContentInput = {
 
 export type CustomProfileContentOutput = CustomProfileInfo
 
+export type CustomProfileProposalInput = {
+  readonly sessionID: { readonly sessionID: string }["sessionID"]
+  readonly directory?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly messageID: string
+    readonly id: string
+  }["directory"]
+  readonly workspace?: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly messageID: string
+    readonly id: string
+  }["workspace"]
+  readonly messageID: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly messageID: string
+    readonly id: string
+  }["messageID"]
+  readonly id: {
+    readonly directory?: string | undefined
+    readonly workspace?: string | undefined
+    readonly messageID: string
+    readonly id: string
+  }["id"]
+}
+
+export type CustomProfileProposalOutput = CustomProfileProposalPending | CustomProfileProposalReady
+
 export type CustomProfileApplyInput = {
   readonly directory?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["directory"]
   readonly workspace?: { readonly directory?: string | undefined; readonly workspace?: string | undefined }["workspace"]
@@ -33455,7 +33858,36 @@ export type ScheduleCreateInput = {
           readonly goalID: string
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
-    readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly executionPolicy?: {
+      readonly delivery: "queue" | "steer"
+      readonly missed: "catch_up" | "skip"
+      readonly acceptance?: readonly [
+        (
+          | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+          | {
+              readonly kind: "verifier"
+              readonly claim: string
+              readonly files: readonly [string, ...Array<string>]
+              readonly packages: readonly [
+                { readonly directory: string; readonly script?: string },
+                ...Array<{ readonly directory: string; readonly script?: string }>,
+              ]
+            }
+        ),
+        ...Array<
+          | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+          | {
+              readonly kind: "verifier"
+              readonly claim: string
+              readonly files: readonly [string, ...Array<string>]
+              readonly packages: readonly [
+                { readonly directory: string; readonly script?: string },
+                ...Array<{ readonly directory: string; readonly script?: string }>,
+              ]
+            }
+        >,
+      ]
+    }
     readonly clientIntentID?: string
   }
 }
@@ -33797,7 +34229,36 @@ export type ScheduleEditInput = {
           readonly goalID: string
           readonly resumeAuthorization?: { readonly goalRevision: number; readonly pauseVersion: number }
         }
-    readonly executionPolicy?: { readonly delivery: "queue" | "steer"; readonly missed: "catch_up" | "skip" }
+    readonly executionPolicy?: {
+      readonly delivery: "queue" | "steer"
+      readonly missed: "catch_up" | "skip"
+      readonly acceptance?: readonly [
+        (
+          | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+          | {
+              readonly kind: "verifier"
+              readonly claim: string
+              readonly files: readonly [string, ...Array<string>]
+              readonly packages: readonly [
+                { readonly directory: string; readonly script?: string },
+                ...Array<{ readonly directory: string; readonly script?: string }>,
+              ]
+            }
+        ),
+        ...Array<
+          | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+          | {
+              readonly kind: "verifier"
+              readonly claim: string
+              readonly files: readonly [string, ...Array<string>]
+              readonly packages: readonly [
+                { readonly directory: string; readonly script?: string },
+                ...Array<{ readonly directory: string; readonly script?: string }>,
+              ]
+            }
+        >,
+      ]
+    }
     readonly clientIntentID?: string
   }
 }
@@ -60997,6 +61458,32 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
     readonly delivery: "steer" | "queue"
     readonly resume: boolean
     readonly background?: boolean
+    readonly acceptance?: readonly [
+      (
+        | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+        | {
+            readonly kind: "verifier"
+            readonly claim: string
+            readonly files: readonly [string, ...Array<string>]
+            readonly packages: readonly [
+              { readonly directory: string; readonly script?: string },
+              ...Array<{ readonly directory: string; readonly script?: string }>,
+            ]
+          }
+      ),
+      ...Array<
+        | { readonly kind: "command"; readonly claim: string; readonly command: string; readonly cwd: string }
+        | {
+            readonly kind: "verifier"
+            readonly claim: string
+            readonly files: readonly [string, ...Array<string>]
+            readonly packages: readonly [
+              { readonly directory: string; readonly script?: string },
+              ...Array<{ readonly directory: string; readonly script?: string }>,
+            ]
+          }
+      >,
+    ]
   }
 }
 

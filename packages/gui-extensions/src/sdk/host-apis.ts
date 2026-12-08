@@ -776,7 +776,9 @@ export interface Sessions {
     readonly sessionID: string
   }): SessionTargetRef
   /**
-   * Opens an editable Chat draft on the source's server at the captured Location, using the original draft owner.
+   * Opens an editable draft on the source's server at the captured Location, using the original draft owner.
+   * Defaults to Chat. A saved primary/all Agent opens Coding with that exact revision selected for preview and
+   * explicit adoption. Subagents, unavailable declarations and changed revisions are rejected.
    * Does not create a Session, send a prompt, or save an asset. The user may edit the text and choose a new
    * project or workspace before sending. Rejects if the app interface is not mounted or the server is unavailable.
    *
@@ -795,6 +797,36 @@ export interface Sessions {
     readonly location: LocationRef
     /** Initial editable text, captured before asynchronous work. The draft retains it until the user edits or sends it. */
     readonly text: string
+    /** Optional saved primary/all Agent; selecting it never adopts or sends automatically. */
+    readonly agent?: {
+      /** The saved Agent's relative path from the source Location's Agent catalog. */
+      readonly relativePath: string
+      /** The exact saved revision captured with the selection; changes reject the handoff. */
+      readonly revision: string
+    }
+  }): Promise<void>
+  /**
+   * Opens the Compose workspace with a saved Profile, Agent, Workflow, or MCP declaration on the source's server
+   * and captured Location. Reads its complete saved content before staging; a supplied revision must still match.
+   * Existing unsaved Compose edits require the user's replacement confirmation. The user previews and confirms
+   * adoption in Compose. This method does not create a Session or execute a declaration.
+   *
+   * @param input - The exact source, captured Location, and saved asset reference.
+   */
+  compose(input: {
+    /** The actual source target on a registered live server; no shell tab is required. */
+    readonly source: SessionTargetRef
+    /** The source's saved Location, copied before asynchronous work. */
+    readonly location: LocationRef
+    /** The saved asset to read completely before staging it in Compose. */
+    readonly asset: {
+      /** The saved declaration family used to read the asset. */
+      readonly kind: "profile" | "agent" | "workflow" | "mcp"
+      /** The exact relative path returned by the selected asset's catalog. */
+      readonly relativePath: string
+      /** Optional expected saved revision; a mismatch rejects staging. */
+      readonly revision?: string
+    }
   }): Promise<void>
   /**
    * Inserts literal text into an existing target's saved Composer draft at its saved cursor, or appends when

@@ -413,6 +413,14 @@ const Root = Spec.make(typeof OMNIXA_CLI_NAME === "string" ? OMNIXA_CLI_NAME : "
           Flag.optional,
         ),
         agent: Flag.String("agent").pipe(Flag.withDescription("Agent to use"), Flag.optional),
+        profile: Flag.String("profile").pipe(
+          Flag.withDescription("Create a Custom session from a saved Profile path"),
+          Flag.optional,
+        ),
+        adoptAgent: Flag.String("adopt-agent").pipe(
+          Flag.withDescription("Create a Coding session from a saved Agent path"),
+          Flag.optional,
+        ),
         format: Flag.Literals("format", ["default", "json"]).pipe(
           Flag.withDescription("Output format"),
           Flag.withDefault("default"),

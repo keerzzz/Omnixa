@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { Extension, Store } from "../sdk"
 import en from "./i18n/en"
+import { SkillProposalContract } from "./contract"
 
 /** The persisted assistant/tool selection used by response actions and the existing candidate list. */
 export function candidateKey(messageID: string, toolID: string) {
@@ -16,8 +17,10 @@ export default Extension.define({
           Schema.String,
           Schema.Struct({ serverID: Schema.String, sessionID: Schema.String, candidateKey: Schema.String }),
         ),
+        writes: Schema.Record(Schema.String, SkillProposalContract.WriteIntent),
+        profiles: Schema.Record(Schema.String, SkillProposalContract.ProfileWriteIntent),
       }),
-      { targets: {} },
+      { targets: {}, writes: {}, profiles: {} },
     ),
     display: Store.global(
       Schema.Struct({
@@ -28,8 +31,18 @@ export default Extension.define({
         mcps: Schema.Boolean,
         plugins: Schema.Boolean,
         workflows: Schema.Boolean,
+        profiles: Schema.Boolean,
       }),
-      { main: true, commands: true, prompts: true, agents: true, mcps: true, plugins: true, workflows: true },
+      {
+        main: true,
+        commands: true,
+        prompts: true,
+        agents: true,
+        mcps: true,
+        plugins: true,
+        workflows: true,
+        profiles: true,
+      },
     ),
   },
   i18n: { en, zh: () => import("./i18n/zh"), zht: () => import("./i18n/zht") },

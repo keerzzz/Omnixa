@@ -18,6 +18,7 @@ import {
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { Model } from "@omnixa/schema/model"
 import { Session } from "@omnixa/schema/session"
 import { Badge } from "@omnixa/ui/badge"
 import { Button } from "@omnixa/ui/button"
@@ -38,6 +39,7 @@ import {
   bindingCount,
   buildProfileCandidate,
   BUILTIN_ROOTS,
+  customCompositionChatContext,
   composeDraftFromProfile,
   consumerKeyForAgent,
   diagnoseWorkflowSteps,
@@ -48,6 +50,8 @@ import {
   toTemporaryCompositionInput,
   validateMcpBindingInput,
   type ComposeDraft,
+  type PendingComposeStart,
+  type ProfileSaveIntent,
   type ScopedAssetKind,
   type StoredBinding,
   type StoredMcpBinding,
@@ -60,11 +64,7 @@ const sameProfile = Schema.toEquivalence(CustomProfile.Profile)
 const scopes = ["location", "project", "global"] as const
 const bindingKinds: readonly ScopedAssetKind[] = ["prompt", "skill", "command"]
 
-type Confirmation = {
-  sessionID: string
-  plan: CustomCompositionPlanOutput
-  model: ModelSelection | undefined
-}
+type Confirmation = PendingComposeStart & { plan?: CustomCompositionPlanOutput }
 
 type PlanProgress =
   | { type: "idle" }
@@ -73,12 +73,7 @@ type PlanProgress =
   | { type: "confirming"; confirmation: Confirmation; pending: boolean }
   | { type: "created"; session: SessionInfo; opening: boolean }
 
-type SaveAttempt = {
-  candidate: CustomProfile.Candidate
-  draftPath: string
-  baseRevision?: string
-  received: boolean
-}
+type SaveAttempt = ProfileSaveIntent
 
 type ProfileProgress =
   | { type: "idle" }
@@ -104,6 +99,7 @@ export function ComposeWorkspace(props: {
   active: () => boolean
   current: () => boolean
   storageReady: () => boolean
+  flush: () => Promise<void>
   draft: ComposeDraft
   updateDraft: (mutate: (current: ComposeDraft) => ComposeDraft) => void
   replaceDraft: (next: ComposeDraft) => void
@@ -414,7 +410,15 @@ export function ComposeWorkspace(props: {
       void loadWorkflows()
       void loadMcpAssets()
 
-      if (props.draft.kind === "profile" && props.draft.profilePath && !state.baseProfile) {
+      if (props.draft.pendingStart && state.planProgress.type === "idle") {
+        setState("planProgress", { type: "confirming", confirmation: props.draft.pendingStart, pending: false })
+      }
+
+      if (props.draft.saveIntent && state.profileProgress.type === "idle") {
+        void readSavedProfile(props.draft.saveIntent)
+      }
+
+      if (!props.draft.saveIntent && props.draft.kind === "profile" && props.draft.profilePath && !state.baseProfile) {
         void loadProfileBaseMetadata(props.draft.profilePath)
       }
     })
@@ -489,7 +493,15 @@ export function ComposeWorkspace(props: {
     lifetime.mcpAbort = new AbortController()
     setState({ agentsLoading: false, agentReading: false, profilesLoading: false, capturedRoot: undefined })
 
-    if (state.planProgress.type === "preview" || state.planProgress.type === "previewing") cancelPreview()
+    lifetime.planRev += 1
+    lifetime.planAbort.abort()
+    lifetime.planAbort = new AbortController()
+    const plan = state.planProgress
+    if (plan.type === "preview" || plan.type === "previewing") {
+      setState({ planProgress: { type: "idle" }, planError: "", previewProfile: undefined })
+    }
+    if (plan.type === "confirming") setState("planProgress", { ...plan, pending: false })
+    if (plan.type === "created") setState("planProgress", { ...plan, opening: false })
 
     const progress = state.profileProgress
 
@@ -1034,6 +1046,8 @@ export function ComposeWorkspace(props: {
   async function openCreated(session: SessionInfo) {
     const context = props.owner.context
     const connection = props.owner.connection
+    const revision = lifetime.planRev
+    const signal = lifetime.planAbort.signal
 
     if (!context || !connection || !current()) return
     setState({ planProgress: { type: "created", session, opening: true }, planError: "" })
@@ -1045,13 +1059,13 @@ export function ComposeWorkspace(props: {
       // already in the store, so fall back to it instead of reporting a failed open.
       const canonical = (await context.data.session.readback(session.id)) ?? context.data.session.get(session.id)
 
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.planRev) return
 
       if (!canonical) throw new Error(language.t("home.custom.error.readback"))
       props.replaceDraft(initialComposeDraft("build"))
       props.home.project.openProjectSession(connection, canonical.location.directory, canonical)
     } catch (error) {
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.planRev) return
       setState({
         planProgress: { type: "created", session, opening: false },
         planError: errorMessage(error, language.t("home.custom.error.readback")),
@@ -1063,7 +1077,17 @@ export function ComposeWorkspace(props: {
     const plan = previewPlan()
 
     if (state.planProgress.type !== "preview" || !plan?.valid || !ready()) return
-    await adoptConfirmation({ sessionID: Session.ID.create(), plan, model: props.model() })
+    const confirmation: Confirmation = {
+      sessionID: Session.ID.create(),
+      composition: Schema.decodeUnknownSync(Composition.CompositionInput)(plan.input),
+      expectedPlanDigest: Schema.decodeUnknownSync(Composition.Digest)(plan.digest),
+      ...(plan.adoption === undefined ? {} : { adoptionToken: plan.adoption.token }),
+      ...(props.model() ? { model: Schema.decodeUnknownSync(Model.Selection)(props.model()) } : {}),
+      plan,
+    }
+    const { plan: preview, ...pendingStart } = confirmation
+    props.updateDraft((draft) => ({ ...draft, pendingStart }))
+    await adoptConfirmation({ ...pendingStart, plan: preview })
   }
 
   async function adoptConfirmation(confirmation: Confirmation) {
@@ -1072,30 +1096,38 @@ export function ComposeWorkspace(props: {
     const directory = props.owner.directory
 
     if (!ready() || !client || !context || !directory || planBusy()) return
+    const revision = lifetime.planRev
+    const signal = lifetime.planAbort.signal
     setState({ planProgress: { type: "confirming", confirmation, pending: true }, planError: "" })
 
     try {
+      await props.flush()
+      if (!current() || signal.aborted || revision !== lifetime.planRev) return
+      if (!ready()) {
+        setState("planProgress", { type: "confirming", confirmation, pending: false })
+        return
+      }
       const payload = {
         sessionID: confirmation.sessionID,
-        composition: confirmation.plan.input,
-        expectedPlanDigest: confirmation.plan.digest,
+        composition: confirmation.composition,
+        expectedPlanDigest: confirmation.expectedPlanDigest,
         // The Server issued this confirmation for exactly this plan and target; carrying it back is what makes the
         // adoption a confirmed one.
-        adoption: confirmation.plan.adoption,
+        ...(confirmation.adoptionToken === undefined ? {} : { adoption: { token: confirmation.adoptionToken } }),
       }
       const response = await client["custom-composition"].adopt(
         {
           directory,
           payload: confirmation.model ? { ...payload, model: confirmation.model } : payload,
         },
-        { signal: lifetime.planAbort.signal },
+        { signal },
       )
 
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.planRev) return
       context.data.session.remember(response.session)
       await openCreated(response.session)
     } catch (error) {
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.planRev) return
 
       if (
         isCompositionResolveError(error) ||
@@ -1105,6 +1137,7 @@ export function ComposeWorkspace(props: {
             error.kind === "meta_model_unavailable" ||
             error.kind === "meta_model_invalid"))
       ) {
+        props.updateDraft((draft) => ({ ...draft, pendingStart: undefined }))
         setState({
           planProgress: { type: "idle" },
           planError: isCompositionResolveError(error)
@@ -1164,6 +1197,7 @@ export function ComposeWorkspace(props: {
 
       const nameByPath = new Map(state.agents.map((item) => [item.relativePath, item.name]))
       const untouchedSinceSave =
+        props.draft.editVersion === attempt.editVersion &&
         props.draft.name.trim() === attempt.candidate.name &&
         props.draft.description === attempt.candidate.description &&
         props.draft.path.trim() === attempt.draftPath
@@ -1179,6 +1213,7 @@ export function ComposeWorkspace(props: {
           profilePath: info.relativePath,
           baseRevision: info.revision,
           dirty: true,
+          saveIntent: undefined,
         }))
       }
 
@@ -1252,6 +1287,7 @@ export function ComposeWorkspace(props: {
         ? new CustomProfile.Candidate({ ...built.candidate, relativePath: replacement.relativePath })
         : built.candidate,
       draftPath: props.draft.path.trim(),
+      editVersion: props.draft.editVersion,
       received: false,
       baseRevision,
     }
@@ -1259,6 +1295,19 @@ export function ComposeWorkspace(props: {
     cancelPreview()
     const rev = ++lifetime.profileRev
     setState({ profileProgress: { type: "saving", attempt }, profileError: "", profileNotice: "" })
+    props.updateDraft((draft) => ({ ...draft, saveIntent: attempt }))
+    const connectionAttempt = props.owner.context?.sdk.connection.attempt()
+    try {
+      await props.flush()
+    } catch (error) {
+      if (!current() || rev !== lifetime.profileRev) return
+      setState({
+        profileProgress: { type: "read-failed", attempt },
+        profileError: errorMessage(error, language.t("home.custom.profile.error.save")),
+      })
+      return
+    }
+    if (!ready() || connectionAttempt !== props.owner.context?.sdk.connection.attempt()) return
 
     try {
       const answer = await client["custom-profile"].apply(
@@ -1272,8 +1321,9 @@ export function ComposeWorkspace(props: {
       )
 
       if (!current() || rev !== lifetime.profileRev) return
-      attempt.received = true
-      await readSavedProfile(attempt, decodeProfileInfo(answer))
+      const received = { ...attempt, received: true }
+      props.updateDraft((draft) => ({ ...draft, saveIntent: received }))
+      await readSavedProfile(received, decodeProfileInfo(answer))
     } catch (error) {
       if (!current() || rev !== lifetime.profileRev) return
 
@@ -1292,6 +1342,7 @@ export function ComposeWorkspace(props: {
       }
 
       if (isInvalidRequestError(error)) {
+        props.updateDraft((draft) => ({ ...draft, saveIntent: undefined }))
         setState({
           profileProgress: { type: "idle" },
           profileError: errorMessage(error, language.t("home.custom.profile.error.save")),
@@ -1426,6 +1477,7 @@ export function ComposeWorkspace(props: {
                 language.t("home.custom.use.chatDraftPrompt", {
                   target: props.draft.name || props.draft.root.id,
                   task: language.t("home.custom.compose.aiBoundary"),
+                  context: customCompositionChatContext(props.draft, props.owner.directory ?? ""),
                 }),
               )
             }

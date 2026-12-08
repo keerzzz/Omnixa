@@ -178,6 +178,52 @@ export class OperationReference extends Schema.Class<OperationReference>("Sessio
   boundary: SessionFork.Boundary,
 }) {}
 
+/** Expectations only; execution-owned source IDs and hashes are bound during settlement. */
+export const AcceptanceRule = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    claim: Schema.NonEmptyString,
+    command: Schema.NonEmptyString,
+    cwd: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("verifier"),
+    claim: Schema.NonEmptyString,
+    files: Schema.NonEmptyArray(Schema.NonEmptyString),
+    packages: Schema.NonEmptyArray(
+      Schema.Struct({
+        directory: Schema.NonEmptyString,
+        script: optional(Schema.NonEmptyString),
+      }),
+    ),
+  }),
+]).annotate({ identifier: "SessionTask.AcceptanceRule" })
+export type AcceptanceRule = typeof AcceptanceRule.Type
+
+export const Acceptance = Schema.NonEmptyArray(AcceptanceRule).annotate({ identifier: "SessionTask.Acceptance" })
+export type Acceptance = typeof Acceptance.Type
+
+export const VerificationStatus = Schema.Literals(["passed", "failed", "missing_evidence"])
+
+export const VerificationClaim = Schema.Struct({
+  claim: Schema.String,
+  status: VerificationStatus,
+  source: optional(Schema.Struct({ sessionID: SessionID, messageID: SessionMessage.ID, id: Schema.String })),
+  kind: optional(Schema.Literals(["command", "verifier"])),
+  command: optional(Schema.String),
+  exit: optional(Schema.Int),
+  outputDigest: optional(Schema.String),
+  verifierStatus: optional(Schema.Literals(["passed", "failed", "unavailable", "unchecked"])),
+  reason: optional(Schema.String),
+}).annotate({ identifier: "SessionTask.VerificationClaim" })
+export interface VerificationClaim extends Schema.Schema.Type<typeof VerificationClaim> {}
+
+export class OperationVerification extends Schema.Class<OperationVerification>("SessionTask.OperationVerification")({
+  status: VerificationStatus,
+  claims: Schema.Array(VerificationClaim),
+  compositionDigest: optional(Composition.Digest),
+}) {}
+
 /** Canonical request identity excludes service-owned provenance and later Task binding. */
 export class OperationRequest extends Schema.Class<OperationRequest>("SessionTask.OperationRequest")({
   operationID: OperationID,
@@ -195,6 +241,7 @@ export class OperationRequest extends Schema.Class<OperationRequest>("SessionTas
   delivery: SessionInbox.Delivery,
   resume: Schema.Boolean,
   background: optional(Schema.Boolean),
+  acceptance: optional(Acceptance),
 }) {}
 
 export class OperationPrepared extends Schema.Class<OperationPrepared>("SessionTask.OperationPrepared")({
@@ -212,6 +259,7 @@ export class OperationResultRef extends Schema.Class<OperationResultRef>("Sessio
   resultEventID: optional(Event.ID),
   text: optional(Schema.String),
   digest: optional(OperationDigest),
+  verification: optional(OperationVerification),
 }) {}
 
 /** Read-model evidence derived only from the target's committed Inbox event. */

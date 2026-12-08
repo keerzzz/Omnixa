@@ -10,6 +10,12 @@ import { LocationMutation } from "../location-mutation.js"
 import { Global } from "@omnixa/util/global"
 import { SessionStore } from "../session/store.js"
 import { Skill } from "../skill.js"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
+import { CustomProfile } from "../custom-profile.js"
+import { Credential } from "../credential.js"
+import { McpConnection } from "../mcp/connection.js"
+import { McpCredentialBindingStore } from "../mcp/binding/store.js"
+import { McpReadiness } from "../mcp/readiness.js"
 
 export const name = "list_assets"
 
@@ -42,6 +48,8 @@ const Output = Schema.Struct({
       kind: Schema.String,
       name: Schema.String,
       relativePath: Schema.String,
+      revision: Schema.optional(Schema.String),
+      target: Schema.optional(AssetPlacement.Target),
     }),
   ),
 })
@@ -70,6 +78,10 @@ export const Plugin = {
     const skills = Option.getOrUndefined(yield* Effect.serviceOption(Skill.Service))
     const mutation = Option.getOrUndefined(yield* Effect.serviceOption(LocationMutation.Service))
     const global = Option.getOrUndefined(yield* Effect.serviceOption(Global.Service))
+    const profiles = Option.getOrUndefined(yield* Effect.serviceOption(CustomProfile.Service))
+    const connections = Option.getOrUndefined(yield* Effect.serviceOption(McpConnection.Service))
+    const bindings = Option.getOrUndefined(yield* Effect.serviceOption(McpCredentialBindingStore.Service))
+    const credentials = Option.getOrUndefined(yield* Effect.serviceOption(Credential.Service))
 
     yield* ctx.tool
       .transform((editor) =>
@@ -114,7 +126,6 @@ export const Plugin = {
               const session = sessions === undefined ? undefined : yield* sessions.get(context.sessionID)
               if (
                 session === undefined ||
-                session.mode === "custom" ||
                 session.location.directory !== location.directory ||
                 session.location.workspaceID !== location.workspaceID
               )
@@ -123,14 +134,37 @@ export const Plugin = {
                 return yield* new ToolFailure({ message: "Asset publication sources are unavailable for this Session" })
               const { AssetPublication } = yield* Effect.promise(() => import("../asset-publication.js"))
               const publication = yield* AssetPublication.read({ fs, mutation, location, global }, yield* skills.list())
+              const mcp =
+                profiles === undefined ||
+                connections === undefined ||
+                bindings === undefined ||
+                credentials === undefined
+                  ? []
+                  : yield* McpReadiness.read(publication, { profiles, connections, bindings, credentials })
+              const inventory = new AssetPublication.Publication({
+                ...publication,
+                runtime: { ...publication.runtime, mcp },
+              })
+              const definitions = publication.definitions
+                .flatMap((source) =>
+                  source.assets.map((asset) => ({
+                    kind: asset.kind,
+                    name: asset.name,
+                    relativePath: asset.relativePath,
+                    revision: asset.revision,
+                    target: source.target,
+                  })),
+                )
+                .filter((asset) => input.kind === undefined || asset.kind === input.kind)
               return {
-                output: { assets },
+                output: { assets: definitions },
                 content: [
-                  toModelContent(assets),
+                  toModelContent(definitions),
                   "Definition inventory and registered Skills do not grant execution permissions.",
-                  ...AssetPublication.toModelAssets(publication).map((asset) => `${asset.kind}: ${asset.name}`),
+                  ...AssetPublication.toModelAssets(inventory).map((asset) => `${asset.kind}: ${asset.name}`),
+                  ...mcp.map((entry) => `MCP readiness: ${JSON.stringify(entry)}`),
                 ].join("\n"),
-                metadata: { publication: Schema.encodeSync(AssetPublication.Json)(publication) },
+                metadata: { publication: Schema.encodeSync(AssetPublication.Json)(inventory) },
               }
             }).pipe(
               Effect.mapError((error) =>

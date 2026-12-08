@@ -106,6 +106,8 @@ import { WebSearchTool } from "../tool/plugin/websearch.js"
 import { WellKnown } from "../wellknown.js"
 import { WriteTool } from "../tool/plugin/write.js"
 import { ListAssetsTool } from "../tool/list-assets.js"
+import { ApplyAssetTool } from "../tool/apply-asset.js"
+import { ProposeCustomProfileTool } from "../tool/propose-custom-profile.js"
 import { DelegationProtocolTool } from "../tool/delegation-protocol.js"
 import { TaskCreateTool } from "../tool/task-create.js"
 import { TaskDeleteTool } from "../tool/task-delete.js"
@@ -141,6 +143,17 @@ import { PersonalMemory } from "../session/personal-memory.js"
 import { MetaAgentMemory } from "../agent/meta/memory.js"
 import { MetaAgentService } from "../meta-agent/service.js"
 import { AgentAssetService } from "../agent-asset-service.js"
+import { AgentAsset } from "../agent-asset.js"
+import { CommandAsset } from "../command-asset.js"
+import { MCPAsset } from "../mcp-asset.js"
+import { PromptAsset } from "../prompt-asset.js"
+import { SkillAsset } from "../skill-asset.js"
+import { PluginAsset } from "../plugin-asset.js"
+import { CustomProfileService } from "../custom-profile-service.js"
+import { CompositionResolver } from "../composition-resolver.js"
+import { CustomProfile } from "../custom-profile.js"
+import { McpConnection } from "../mcp/connection.js"
+import { McpCredentialBindingStore } from "../mcp/binding/store.js"
 import { CommandAssetService } from "../command-asset-service.js"
 import { MCPAssetService } from "../mcp-asset-service.js"
 import { PromptAssetService } from "../prompt-asset-service.js"
@@ -237,6 +250,17 @@ const services = [
   MetaAgentMemory.Service,
   MetaAgentService.Service,
   AgentAssetService.Service,
+  AgentAsset.Service,
+  CommandAsset.Service,
+  MCPAsset.Service,
+  PromptAsset.Service,
+  SkillAsset.Service,
+  PluginAsset.Service,
+  CustomProfileService.Service,
+  CompositionResolver.Service,
+  CustomProfile.Service,
+  McpConnection.Service,
+  McpCredentialBindingStore.Service,
   CommandAssetService.Service,
   MCPAssetService.Service,
   PromptAssetService.Service,
@@ -320,6 +344,17 @@ export const requirements = LayerNode.group([
   MetaAgentMemory.node,
   MetaAgentService.node,
   AgentAssetService.node,
+  AgentAsset.node,
+  CommandAsset.node,
+  MCPAsset.node,
+  PromptAsset.node,
+  SkillAsset.node,
+  PluginAsset.node,
+  CustomProfileService.node,
+  CompositionResolver.node,
+  CustomProfile.node,
+  McpConnection.node,
+  McpCredentialBindingStore.node,
   CommandAssetService.node,
   MCPAssetService.node,
   PromptAssetService.node,
@@ -389,6 +424,8 @@ const pre = [
   ProposePromptAssetTool.Plugin,
   ProposeSkillAssetTool.Plugin,
   ProposeWorkflowAssetTool.Plugin,
+  ProposeCustomProfileTool.Plugin,
+  ApplyAssetTool.Plugin,
   TaskCreateTool.Plugin,
   TaskDeleteTool.Plugin,
   TaskReorderTool.Plugin,

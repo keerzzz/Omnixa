@@ -109,6 +109,7 @@ describe("command palette search", () => {
 
     await settled.promise
     expect(root.search.items()).toEqual([copy, file])
+    expect(root.search.failed()).toBe(true)
     root.dispose()
   })
 })

@@ -12,6 +12,7 @@ import { errorMessage } from "@omnixa/util/error"
 import { Match as EffectMatch } from "effect"
 import { createMemo, For, Match, onCleanup, Show, Switch } from "solid-js"
 import {
+  createKeyed,
   createLatest,
   createVisitState,
   useExtension,
@@ -22,6 +23,7 @@ import {
 import type definition from "./index"
 import type en from "./i18n/en"
 import { SkillProposal } from "./proposal"
+import type { SkillProposalContract } from "./contract"
 
 type Props = PanelProps & {
   kind?: SkillProposal.Ready["assetKind"]
@@ -53,8 +55,11 @@ type Failure =
   | "error.delete"
 
 class PinnedTargetError extends Error {
-  constructor(readonly issue: SkillProposal.PinnedInspectionIssue) {
+  readonly issue: SkillProposal.PinnedInspectionIssue
+
+  constructor(issue: SkillProposal.PinnedInspectionIssue) {
     super(issue)
+    this.issue = issue
   }
 }
 
@@ -62,11 +67,13 @@ type State =
   | { type: "idle" }
   | { type: "confirm" }
   | { type: "saving" }
+  | { type: "reading" }
+  | { type: "unconfirmed"; persistence?: boolean }
   | { type: "loading-conflict" }
   | { type: "overwrite"; current: CurrentAsset }
   | { type: "overwrite-invalid"; current: CurrentInvalidAsset }
   | { type: "failed"; issue: Failure }
-  | { type: "saved"; info: Asset; refreshing: boolean; refreshError: boolean }
+  | { type: "saved"; info: Asset; refreshing: boolean; refreshError: boolean; coding?: boolean }
   | { type: "delete-confirm"; info: Extract<Asset, { kind: "command" }> }
   | { type: "deleting" }
   | { type: "deleted" }
@@ -234,9 +241,9 @@ function ProposalDetail(props: Props & { owner: Scope; entry: Entry }) {
                 : undefined
             }
             keyed
-            fallback={<SkillReview {...props} proposal={proposal} />}
+            fallback={<SkillReview {...props} candidateKey={props.entry.key} proposal={proposal} />}
           >
-            {(selected) => <TargetReview {...props} proposal={selected} />}
+            {(selected) => <TargetReview {...props} candidateKey={props.entry.key} proposal={selected} />}
           </Show>
         )}
       </Show>
@@ -417,6 +424,8 @@ function TargetReview(
 function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: boolean; review?: () => void }) {
   const ctx = useExtension<typeof definition>()
   const text = useCopy(() => props.kind)
+  const stored = ctx.stores.responses(props.session)
+  const writeKey = () => `${contentTarget(props).key}\n${props.candidateKey}`
 
   const [state, setState] = createVisitState<State>({
     type: props.confirm && !props.proposal.facts.nameConflict ? "confirm" : "idle",
@@ -433,10 +442,96 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
 
   const enabled = () =>
     live() &&
+    stored.ready() &&
     !contentTarget(props).server.data.session.creating(contentTarget(props).id) &&
     contentTarget(props).server.connected &&
     contentTarget(props).server.compatible &&
     !!contentTarget(props).location
+
+  async function reconcile(intent: SkillProposalContract.WriteIntent) {
+    const location = contentTarget(props).location
+    const intended = "target" in intent.proposal ? intent.proposal.target : undefined
+    const inspected = "target" in props.proposal ? props.proposal.target : undefined
+
+    if (
+      !enabled() ||
+      !location ||
+      intent.serverID !== contentTarget(props).server.id ||
+      intent.sessionID !== contentTarget(props).id ||
+      intent.directory !== location.directory ||
+      intent.workspace !== location.workspaceID ||
+      intent.proposal.assetKind !== props.proposal.assetKind ||
+      intended?.scope !== inspected?.scope ||
+      intended?.root !== inspected?.root ||
+      JSON.stringify(intent.proposal.candidate) !== JSON.stringify(props.proposal.candidate)
+    )
+      return
+
+    setState({ type: "reading" })
+    const proposal = intent.proposal
+
+    const assets = EffectMatch.value(proposal.assetKind).pipe(
+      EffectMatch.when("workflow", () => contentTarget(props).server.client["workflow-asset"]),
+      EffectMatch.when("plugin", () => contentTarget(props).server.client["plugin-asset"]),
+      EffectMatch.when("mcp", () => contentTarget(props).server.client["mcp-asset"]),
+      EffectMatch.when("agent", () => contentTarget(props).server.client["agent-asset"]),
+      EffectMatch.when("prompt", () => contentTarget(props).server.client["prompt-asset"]),
+      EffectMatch.when("command", () => contentTarget(props).server.client["command-asset"]),
+      EffectMatch.when("skill", () => contentTarget(props).server.client["skill-asset"]),
+      EffectMatch.exhaustive,
+    )
+
+    const placement = { directory: intent.directory, workspace: intent.workspace }
+    const selected = "target" in proposal ? { ...placement, scope: proposal.target?.scope } : placement
+
+    try {
+      const [catalog, content] = await Promise.all([
+        assets.list(selected, { signal: controller.signal }),
+        assets.content({ ...selected, path: proposal.candidate.relativePath }, { signal: controller.signal }),
+      ])
+
+      if (!live()) return
+      const info = SkillProposal.readback(proposal, content, catalog, intent.skillReplacement)
+
+      if (!info || (intent.revision !== undefined && info.revision !== intent.revision)) {
+        setState({ type: "unconfirmed" })
+
+        return
+      }
+
+      stored.update((draft) => {
+        const write = draft.writes[writeKey()]
+
+        if (write) write.revision = info.revision
+      })
+      await stored.flush()
+
+      if (!live()) return
+
+      const summary = catalog.assets.find(
+        (entry) => entry.relativePath === info.relativePath && entry.revision === info.revision,
+      )
+
+      setState({
+        type: "saved",
+        info,
+        refreshing: false,
+        refreshError: false,
+        coding: summary?.kind === "agent" && summary.mode !== "subagent" && !summary.disabled && !summary.hidden,
+      })
+    } catch {
+      if (live()) setState({ type: "unconfirmed" })
+    }
+  }
+
+  createKeyed(
+    () => enabled() && stored.ready(),
+    () => {
+      const intent = stored.value?.writes[writeKey()]
+
+      if (intent) void reconcile(intent)
+    },
+  )
 
   const target = () =>
     props.proposal.assetKind === "skill" ||
@@ -473,6 +568,12 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
     const current = overwrite()
 
     return current?.kind === "workflow" ? current : undefined
+  }
+
+  const unconfirmed = () => {
+    const value = state()
+
+    return value.type === "unconfirmed" ? value : undefined
   }
 
   const saved = () => {
@@ -564,7 +665,33 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         : before.type === "overwrite-invalid" && proposal.assetKind === "skill"
           ? { kind: "invalid" }
           : undefined
+
+    const intent: SkillProposalContract.WriteIntent = {
+      proposal,
+      ...placement,
+      serverID: contentTarget(props).server.id,
+      sessionID: contentTarget(props).id,
+      overwrite: isOverwrite,
+      skillReplacement,
+    }
+
+    if (revision !== null) Object.assign(intent, { baseRevision: revision })
+
     setState({ type: "saving" })
+    const value = stored.value
+
+    if (!value) return
+    stored.set({ ...value, writes: { ...value.writes, [writeKey()]: intent } })
+
+    try {
+      await stored.flush()
+    } catch {
+      if (live()) setState({ type: "unconfirmed", persistence: true })
+
+      return
+    }
+
+    if (!enabled()) return
 
     try {
       const input = {
@@ -627,12 +754,20 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       const info = SkillProposal.applied(proposal, answer, skillReplacement)
 
       if (!info) {
-        setState({ type: "failed", issue: "error.readback" })
+        await reconcile(intent)
 
         return
       }
 
-      setState({ type: "saved", info, refreshing: false, refreshError: false })
+      stored.update((draft) => {
+        const write = draft.writes[writeKey()]
+
+        if (write) write.revision = info.revision
+      })
+      await stored.flush()
+
+      if (!live()) return
+      await reconcile({ ...intent, revision: info.revision })
     } catch (cause) {
       if (!live()) return
 
@@ -762,7 +897,7 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
         return
       }
 
-      setState({ type: "failed", issue: "error.save" })
+      await reconcile(intent)
     }
   }
 
@@ -876,6 +1011,10 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
       if (!live()) return
 
       setState({ type: "deleted" })
+      stored.update((draft) => {
+        delete draft.writes[writeKey()]
+      })
+      await stored.flush()
     } catch {
       if (!live()) return
 
@@ -992,8 +1131,34 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
             </div>
           </div>
         </Match>
-        <Match when={state().type === "saving" || state().type === "loading-conflict"}>
-          <p role="status">{text(state().type === "saving" ? "save.saving" : "save.loadingConflict")}</p>
+        <Match when={state().type === "saving" || state().type === "loading-conflict" || state().type === "reading"}>
+          <p role="status">
+            {state().type === "reading"
+              ? ctx.t("save.checking")
+              : text(state().type === "saving" ? "save.saving" : "save.loadingConflict")}
+          </p>
+        </Match>
+        <Match when={unconfirmed()}>
+          <div role="status" data-component="asset-save-unconfirmed">
+            <p>{ctx.t(unconfirmed()?.persistence ? "save.intentFailed" : "save.unconfirmed")}</p>
+            <div data-slot="skill-actions">
+              <Button
+                size="small"
+                variant="outline"
+                disabled={!enabled()}
+                onClick={() => {
+                  const intent = stored.value?.writes[writeKey()]
+
+                  if (intent) void reconcile(intent)
+                }}
+              >
+                {ctx.t("save.readAgain")}
+              </Button>
+              <Button size="small" variant="outline" disabled={!enabled()} onClick={() => setState({ type: "idle" })}>
+                {text("confirm.again")}
+              </Button>
+            </div>
+          </div>
         </Match>
         <Match when={overwrite()}>
           {(current) => (
@@ -1070,6 +1235,70 @@ function SkillReview(props: Props & { owner: Scope; proposal: Ready; confirm?: b
                 {(message) => <p>{message()}</p>}
               </Show>
               <Show when={savedAgent()}>{(agent) => <AgentWarnings warnings={agent().warnings} />}</Show>
+              <Show when={saved()?.coding}>
+                <Button
+                  size="small"
+                  variant="outline"
+                  disabled={!enabled()}
+                  onClick={() => {
+                    const info = savedAgent()
+                    const source = contentTarget(props)
+                    const location = source.location
+
+                    if (!info || !location) return
+                    void ctx.sessions
+                      .draft({
+                        source,
+                        location: { ...location },
+                        text: "",
+                        agent: { relativePath: info.relativePath, revision: info.revision },
+                      })
+                      .catch((error) =>
+                        showToast({
+                          variant: "error",
+                          title: ctx.t("common.requestFailed"),
+                          description: errorMessage(error, ctx.t("common.requestFailed")),
+                        }),
+                      )
+                  }}
+                >
+                  {ctx.t("save.coding")}
+                </Button>
+              </Show>
+              <Show when={["agent", "workflow", "mcp"].includes(saved().info.kind)}>
+                <Button
+                  size="small"
+                  variant="outline"
+                  disabled={!enabled()}
+                  onClick={() => {
+                    const info = saved()?.info
+                    const source = contentTarget(props)
+                    const location = source.location
+
+                    if (
+                      !info ||
+                      !location ||
+                      (info.kind !== "agent" && info.kind !== "workflow" && info.kind !== "mcp")
+                    )
+                      return
+                    void ctx.sessions
+                      .compose({
+                        source,
+                        location: { ...location },
+                        asset: { kind: info.kind, relativePath: info.relativePath, revision: info.revision },
+                      })
+                      .catch((error) =>
+                        showToast({
+                          variant: "error",
+                          title: ctx.t("common.requestFailed"),
+                          description: errorMessage(error, ctx.t("common.requestFailed")),
+                        }),
+                      )
+                  }}
+                >
+                  {ctx.t("save.compose")}
+                </Button>
+              </Show>
               <Show when={savedWorkflow()}>
                 {(workflow) => (
                   <>

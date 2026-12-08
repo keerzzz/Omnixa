@@ -77,6 +77,13 @@ export default {
   "session.goal.artifact": "Artifact ID",
   "session.goal.artifactRevision": "Artifact revision",
   "session.goal.artifactPath": "Artifact relative path",
+  "session.goal.existingArtifact": "Prefill from this session's saved artifact (Optional)",
+  "session.goal.artifactHint":
+    "Choose a saved artifact revision or enter the exact identifiers of a future artifact below.",
+  "session.goal.artifactOption": "{{title}} · {{path}} · {{revision}}",
+  "session.goal.artifactLoading": "Loading saved artifact…",
+  "session.goal.artifactLoadFailed":
+    "Could not load the saved artifact. Refresh to retry or enter its identifiers below.",
   "session.goal.addCondition": "Add condition",
   "session.goal.removeCondition": "Remove condition",
   "session.goal.budget": "Total budget",

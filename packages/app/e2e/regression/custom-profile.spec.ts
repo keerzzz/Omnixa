@@ -1,18 +1,461 @@
 import { expect, test } from "@playwright/test"
-import { ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import type { CustomProfileApplyPayload } from "@omnixa/protocol/groups/custom-profile"
 import { Composition } from "@omnixa/schema/composition"
 import { Agent } from "@omnixa/schema/agent"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { Schema } from "effect"
-import { expectPath, project, sessionHref } from "../utils/app"
+import { expectPath, holdRoute, pageMessagesFrom, project, SERVER, sessionHref, sessionKey } from "../utils/app"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
 import { selectGlobalMode } from "../utils/home-mode"
 import { MockNotFound } from "../utils/mock-api"
-import { mockWorkspace } from "../utils/workspace"
+import { mockWorkspace, openSession } from "../utils/workspace"
+import { openSidePanel } from "../utils/side-panel"
+import { SkillAssets } from "../utils/skill-asset"
 
 test.use({ serviceWorkers: "block" })
+
+test("F6 Custom Profile proposal follows the same Session into its new Location", async ({ page }) => {
+  const directory = "/profile-proposal/origin"
+  const destination = "/profile-proposal/destination"
+  const sessionID = "ses_profile_proposal_move"
+  const profile = CustomProfileFixture.info("build", { name: "Moved setup" })
+  const proposal = CustomProfileFixture.proposal(profile, [], true)
+  const reads: string[] = []
+  const workspace = await openSession(page, {
+    name: "Profile proposal move",
+    directory,
+    project: { id: "proj_profile_proposal_move" },
+    worktrees: [{ projectID: "proj_profile_proposal_move", directory: destination, name: "destination" }],
+    sessions: [{ id: sessionID, title: "Movable Profile proposal", mode: "coding" }],
+    pageMessages: pageMessagesFrom({ [sessionID]: CustomProfileFixture.history(proposal, "move") }),
+    onProfileProposal(input) {
+      reads.push(input.directory)
+      return { status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(proposal) }
+    },
+  })
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(panel.getByText(directory, { exact: true })).toBeVisible()
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect.poll(() => reads).toEqual([directory])
+  Object.assign(workspace.session, { directory: destination, location: { directory: destination } })
+  await workspace.push([
+    {
+      id: "evt_profile_proposal_move",
+      type: "session.moved",
+      created: 1700000000100,
+      durable: { aggregateID: sessionID, seq: 1, version: 1 },
+      data: { sessionID, location: { directory: destination }, projectID: workspace.projectID },
+    },
+  ])
+  await expect(panel.getByText(destination, { exact: true })).toBeVisible()
+  await expect(panel.getByRole("button", { name: "Refresh dependencies", exact: true })).toBeEnabled()
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect.poll(() => reads).toEqual([directory, destination])
+  await expect(panel.getByText(directory, { exact: true })).toHaveCount(0)
+})
+
+test("F6 a second dependency CAS failure preserves the first dependency lost-reply recovery across reopen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/profile-proposal/partial-save"
+  const sessionID = "ses_profile_partial_dependencies"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const stable = {
+    ...SkillAssets.info("a", SkillAssets.body("Stable").content, target),
+    ...SkillAssets.body("Stable"),
+    relativePath: "Stable.md",
+  }
+  const conflict = {
+    ...SkillAssets.info("b", "An external writer changed these instructions", target),
+    ...SkillAssets.body("Conflicting"),
+    content: "An external writer changed these instructions",
+    relativePath: "Conflicting.md",
+  }
+  const dependencies = ["Stable", "Conflicting"].map((name) =>
+    Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+      kind: "skill",
+      scope: "project",
+      consumer: "orchestrator",
+      candidate: { ...SkillAssets.body(name), triggers: [], tags: [], relativePath: name + ".md" },
+      source: { messageID: "msg_skill_profile_" + name + "_assistant", id: "call_skill_profile_" + name },
+    }),
+  )
+  const proposal = CustomProfileFixture.proposal(
+    CustomProfileFixture.info("build", { name: "Partially saved setup" }),
+    dependencies,
+    true,
+  )
+  const partial = Schema.decodeUnknownSync(CustomProfileProposal.Json)({
+    ...Schema.encodeSync(CustomProfileProposal.Output)(proposal),
+    pendingDependencies: [{ dependency: dependencies[1], reason: "readback_mismatch" }],
+  })
+  const state = { stable: false }
+  const profileWrites: unknown[] = []
+  const api = await SkillAssets.mock(page, {
+    inspect(input) {
+      const request = Schema.decodeUnknownSync(
+        Schema.Struct({ candidate: Schema.Struct({ relativePath: Schema.String }) }),
+      )(input.body)
+      return { status: 200, json: { ...SkillAssets.facts(request.candidate.relativePath), target } }
+    },
+    apply(input) {
+      const request = input.body
+      const name = Schema.decodeUnknownSync(
+        Schema.Struct({ candidate: Schema.Struct({ relativePath: Schema.String }) }),
+      )(request).candidate.relativePath
+      if (name === stable.relativePath) {
+        state.stable = true
+        return { status: 200, json: stable, disconnect: true }
+      }
+      return {
+        status: 409,
+        json: new ConflictError({ resource: conflict.relativePath, message: "Second dependency changed before CAS" }),
+      }
+    },
+    catalog: () => ({ assets: [...(state.stable ? [stable] : []), conflict], invalid: [], target }),
+    content: (url) => ({ status: 200, json: url.searchParams.get("path") === stable.relativePath ? stable : conflict }),
+  })
+  await openSession(page, {
+    name: "PartialProfileDependencies",
+    directory,
+    sessions: [{ id: sessionID, title: "Partial dependency recovery", mode: "coding" }],
+    pageMessages: pageMessagesFrom({
+      [sessionID]: [
+        ...SkillAssets.history("profile_Stable", SkillAssets.body("Stable"), {
+          ...SkillAssets.facts(stable.relativePath),
+          target,
+        }),
+        ...SkillAssets.history("profile_Conflicting", SkillAssets.body("Conflicting"), {
+          ...SkillAssets.facts(conflict.relativePath),
+          target,
+        }),
+        ...CustomProfileFixture.history(proposal, "partial"),
+      ],
+    }),
+    onProfileProposal: () => ({
+      status: 200,
+      body: Schema.encodeSync(CustomProfileProposal.Json)(state.stable ? partial : proposal),
+    }),
+    onProfileApply(input) {
+      profileWrites.push(input)
+      return { status: 503, body: { message: "A pending setup cannot be saved" } }
+    },
+  })
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await panel
+    .getByText("skill: Stable — Stable.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  const skills = page.locator('[data-component="skill-proposals-panel"]')
+  await skills.getByRole("button", { name: "Review save", exact: true }).click()
+  await skills.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(skills.locator('[data-component="skill-save-result"]')).toBeVisible()
+  expect(api.calls).toHaveLength(1)
+  const stableRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/skill-asset/content" &&
+      url.searchParams.get("path") === stable.relativePath &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("scope") === target.scope
+    )
+  })
+  await page.reload()
+  await openSidePanel(page, "Skill proposals")
+  await skills
+    .getByRole("navigation", { name: "Proposed skills", exact: true })
+    .getByRole("button", { name: "Stable", exact: true })
+    .click()
+  await expect(skills.locator('[data-component="skill-save-result"]')).toBeVisible()
+  const stableResponse = await stableRead
+  expect(stableResponse.status()).toBe(200)
+  expect(await stableResponse.json()).toEqual(stable)
+  expect(api.calls).toHaveLength(1)
+  await openSidePanel(page, "Custom Profile proposals")
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect(panel.getByText("This dependency is not saved yet.", { exact: true })).toHaveCount(0)
+  await panel
+    .getByText("skill: Conflicting — Conflicting.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  await skills.getByRole("button", { name: "Review save", exact: true }).click()
+  await skills.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(skills.getByRole("group", { name: "Confirm skill replacement", exact: true })).toContainText(
+    conflict.content,
+  )
+  expect(api.calls).toHaveLength(2)
+  const storageKey = sessionKey(directory, sessionID, "extension.skill-proposals.responses")
+  const decode = Schema.decodeUnknownSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        writes: Schema.Record(Schema.String, Schema.Unknown),
+        profiles: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+    ),
+  )
+  const intents = decode(await page.evaluate((key) => localStorage.getItem(key), storageKey))
+  expect(
+    Object.entries(intents.writes).map(([key, intent]) => ({ source: key.slice(key.lastIndexOf("\n") + 1), intent })),
+  ).toEqual(
+    ["Stable", "Conflicting"].map((name) => ({
+      source: "msg_skill_profile_" + name + "_assistant:call_skill_profile_" + name,
+      intent: {
+        proposal: {
+          kind: "ready",
+          assetKind: "skill",
+          candidate: { ...SkillAssets.body(name), triggers: [], tags: [], relativePath: name + ".md" },
+          facts: SkillAssets.facts(name + ".md"),
+          target,
+        },
+        directory,
+        serverID: SERVER,
+        sessionID,
+        overwrite: false,
+        ...(name === "Stable" ? { revision: stable.revision } : {}),
+      },
+    })),
+  )
+  expect(intents.profiles).toEqual({})
+  await page.reload()
+  await openSidePanel(page, "Skill proposals")
+  await skills
+    .getByRole("navigation", { name: "Proposed skills", exact: true })
+    .getByRole("button", { name: "Stable", exact: true })
+    .click()
+  await expect(skills.locator('[data-component="skill-save-result"]')).toBeVisible()
+  const conflictRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/skill-asset/content" &&
+      url.searchParams.get("path") === conflict.relativePath &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("scope") === target.scope
+    )
+  })
+  await skills
+    .getByRole("navigation", { name: "Proposed skills", exact: true })
+    .getByRole("button", { name: "Conflicting", exact: true })
+    .click()
+  await expect(skills.getByRole("button", { name: "Retry reading saved asset", exact: true })).toBeEnabled()
+  const conflictResponse = await conflictRead
+  expect(conflictResponse.status()).toBe(200)
+  expect(await conflictResponse.json()).toEqual(conflict)
+  const restored = decode(await page.evaluate((key) => localStorage.getItem(key), storageKey))
+  expect(restored.writes).toEqual(intents.writes)
+  expect(restored.profiles).toEqual({})
+  await openSidePanel(page, "Custom Profile proposals")
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect(
+    panel.getByText("skill: Stable — Stable.md", { exact: true }).locator("..").getByRole("status"),
+  ).toHaveCount(0)
+  await expect(
+    panel.getByText("skill: Conflicting — Conflicting.md", { exact: true }).locator("..").getByRole("status"),
+  ).toHaveText("The saved dependency does not match its reviewed declaration.")
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+  expect(api.calls).toHaveLength(2)
+  expect(profileWrites).toEqual([])
+})
+
+test("F6 Custom Profile proposal saves its exact dependency, survives reopen, then previews and adopts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/proposal-closure"
+  const sessionID = "ses_profile_proposal_closure"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const skill = { ...SkillAssets.info("a", undefined, target), name: "Review" }
+  const dependency = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("Review"), triggers: [], tags: [], relativePath: skill.relativePath },
+    source: { messageID: "msg_skill_profile_dependency_assistant", id: "call_skill_profile_dependency" },
+  })
+  const saved = CustomProfileFixture.info("build", {
+    name: "Release setup",
+    relativePath: "release-setup.yaml",
+    profile: {
+      bindings: {
+        orchestrator: new Composition.Binding({
+          prompts: [],
+          commands: [],
+          skills: [
+            Schema.decodeUnknownSync(Composition.SkillRef)({
+              kind: "skill",
+              relativePath: skill.relativePath,
+              revision: skill.revision,
+              target,
+            }),
+          ],
+        }),
+      },
+    },
+  })
+  const pending = CustomProfileFixture.proposal(saved, [dependency], true)
+  const ready = CustomProfileFixture.proposal(saved, [dependency])
+  const profiles: CustomProfile.Info[] = []
+  const starts: Composition.StartInput[] = []
+  const writes: (typeof CustomProfileApplyPayload.Type)[] = []
+  const refreshes: { messageID: string; id: string; sessionID: string }[] = []
+  const assets = await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: skill }),
+  })
+  await openSession(page, {
+    name: "ProfileProposalClosure",
+    directory,
+    sessions: [{ id: sessionID, title: "Profile proposal source", mode: "coding" }],
+    profiles,
+    pageMessages: pageMessagesFrom({
+      [sessionID]: [
+        ...SkillAssets.history("profile_dependency", SkillAssets.body("Review"), { ...SkillAssets.facts(), target }),
+        ...CustomProfileFixture.history(pending),
+      ],
+    }),
+    onProfileProposal(input) {
+      refreshes.push(input)
+      expect(input.directory).toBe(directory)
+      return {
+        status: 200,
+        body: Schema.encodeSync(CustomProfileProposal.Json)(assets.calls.length === 1 ? ready : pending),
+      }
+    },
+    onProfileApply(input) {
+      writes.push(input.body)
+      profiles.push(saved)
+      return { ...CustomProfileFixture.infoAnswer(saved), disconnect: true }
+    },
+    onCompositionPlan: () => CustomCompositionFixture.planAnswer(CustomProfileFixture.plan(saved)),
+    onCompositionStart(input) {
+      starts.push(input.body)
+      return CustomProfileFixture.startAnswer(input.body, directory, CustomProfileFixture.plan(saved), saved)
+    },
+  })
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(panel.getByText("This dependency is not saved yet.", { exact: true })).toBeVisible()
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+  await panel.getByRole("button", { name: "Review dependency candidate", exact: true }).click()
+  const skillPanel = page.locator('[data-component="skill-proposals-panel"]')
+  await expect(skillPanel).toContainText("Review")
+  await skillPanel.getByRole("button", { name: "Review save", exact: true }).click()
+  await skillPanel.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(skillPanel.locator('[data-component="skill-save-result"]')).toContainText(
+    "Saved. This version is not yet visible in the current session.",
+  )
+  expect(assets.calls).toHaveLength(1)
+  expect(writes).toEqual([])
+  expect(profiles).toEqual([])
+  expect(refreshes).toEqual([])
+  const dependencyRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/skill-asset/content" &&
+      url.searchParams.get("path") === skill.relativePath &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("scope") === target.scope
+    )
+  })
+  await page.reload()
+  await openSidePanel(page, "Skill proposals")
+  await expect(skillPanel.locator('[data-component="skill-save-result"]')).toBeVisible()
+  const dependencyResponse = await dependencyRead
+  expect(dependencyResponse.status()).toBe(200)
+  expect(await dependencyResponse.json()).toEqual(skill)
+  expect(assets.calls).toHaveLength(1)
+  await openSidePanel(page, "Custom Profile proposals")
+  await expect(panel.getByText("This dependency is not saved yet.", { exact: true })).toBeVisible()
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
+  await panel.getByText("Complete Profile declaration", { exact: true }).click()
+  await expect(panel.locator("details pre")).toHaveText(
+    JSON.stringify(Schema.encodeSync(Schema.toCodecJson(CustomProfile.Profile))(saved.profile), null, 2),
+  )
+  expect(refreshes).toHaveLength(1)
+  expect(writes).toEqual([])
+  expect(profiles).toEqual([])
+  await panel.getByRole("button", { name: "Review save", exact: true }).click()
+  const confirmation = panel.getByRole("group", { name: "Confirm Custom Profile save", exact: true })
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click()
+  expect(writes).toEqual([])
+  await panel.getByRole("button", { name: "Review save", exact: true }).click()
+  const readback = await holdRoute(
+    page,
+    (url) =>
+      url.origin === SERVER &&
+      url.pathname === "/custom-profile/content" &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("path") === saved.relativePath,
+    { method: "GET" },
+  )
+  const lostReply = page.waitForEvent("requestfailed", (request) => {
+    const url = new URL(request.url())
+    return request.method() === "POST" && url.origin === SERVER && url.pathname === "/custom-profile/apply"
+  })
+  const profileRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.origin === SERVER &&
+      url.pathname === "/custom-profile/content" &&
+      url.searchParams.get("directory") === directory &&
+      url.searchParams.get("path") === saved.relativePath
+    )
+  })
+  try {
+    await confirmation.getByRole("button", { name: "Save Custom Profile", exact: true }).click()
+    expect((await lostReply).failure()?.errorText).toBeTruthy()
+    await readback.arrived
+    expect(writes).toHaveLength(1)
+    expect(profiles).toEqual([saved])
+    await expect(panel.locator('[data-component="profile-save-result"]')).toHaveCount(0)
+    await expect(panel.getByRole("button", { name: "Open in Compose", exact: true })).toHaveCount(0)
+    await page.reload()
+  } finally {
+    readback.release()
+  }
+  await openSidePanel(page, "Custom Profile proposals")
+  const profileResponse = await profileRead
+  expect(profileResponse.status()).toBe(200)
+  expect(await profileResponse.json()).toEqual(Schema.encodeSync(Schema.toCodecJson(CustomProfile.Info))(saved))
+  await expect(panel).toContainText("Saved and read back at release-setup.yaml.")
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.candidate.profile).toEqual(saved.profile)
+  expect(
+    refreshes.every(
+      (input) =>
+        input.sessionID === sessionID &&
+        input.messageID === "msg_profile_release_assistant" &&
+        input.id === "call_profile_release",
+    ),
+  ).toBe(true)
+  await expect(panel.getByRole("button", { name: "Open in Compose", exact: true })).toBeEnabled()
+  expect(writes).toHaveLength(1)
+  await panel.getByRole("button", { name: "Open in Compose", exact: true }).click()
+  const composition = page.getByRole("region", { name: "Custom composition", exact: true })
+  const profile = page.getByRole("region", { name: "Custom profiles", exact: true })
+  await expect(profile.getByRole("textbox", { name: "Profile path", exact: true })).toHaveValue(saved.relativePath)
+  expect(starts).toEqual([])
+  await profile.getByRole("button", { name: "Preview saved profile", exact: true }).click()
+  await expect(composition.getByRole("button", { name: "Create session", exact: true })).toBeEnabled()
+  await composition.getByRole("button", { name: "Create session", exact: true }).click()
+  await expect.poll(() => starts.length).toBe(1)
+  expect(starts[0]).toMatchObject({
+    composition: { source: "profile", profilePath: saved.relativePath, profileRevision: saved.revision },
+  })
+})
 
 test("MA03 selects an asset root and executor, saves their references, and reads the adopted versions in Chinese", async ({
   page,
@@ -478,50 +921,168 @@ test("B06 keeps a save ACK after content readback fails and retries only reading
   await expectPath(page, "/mode/custom")
 })
 
-test("B06 recovers a lost save reply by comparing the target content and catalog without repeating apply", async ({
-  page,
-}) => {
-  const saved = CustomProfileFixture.info("meta")
-  const profiles: CustomProfile.Info[] = []
-  const writes: (typeof CustomProfileApplyPayload.Type)[] = []
-  const reads: string[] = []
-  await mockWorkspace(page, {
-    name: "Profile Lost Reply",
-    sessions: [],
-    profiles,
-    onCompositionPlan: () => CustomCompositionFixture.planAnswer(CustomCompositionFixture.plan("meta")),
-    onProfileApply(input) {
-      writes.push(input.body)
-      profiles.push(saved)
-
-      return { ...CustomProfileFixture.infoAnswer(saved), disconnect: true }
-    },
-    onProfileContent(input) {
-      reads.push(input.path)
-
-      return CustomProfileFixture.infoAnswer(saved)
-    },
-    seed: { tabs: [] },
-  })
-  await page.goto("/")
-  await selectGlobalMode(page, "Custom")
-  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Profile Lost Reply" }).click()
-  await page.getByRole("tab", { name: "Compose", exact: true }).click()
-  const composition = page.getByRole("region", { name: "Custom composition", exact: true })
-  const profile = page.getByRole("region", { name: "Custom profiles", exact: true })
-  await composition.getByRole("button", { name: "Meta", exact: true }).click()
-  await composition.getByRole("button", { name: "Preview composition", exact: true }).click()
-  await profile.getByRole("textbox", { name: "Profile name", exact: true }).fill(saved.name)
-  await profile.getByRole("textbox", { name: "Profile description", exact: true }).fill(saved.description)
-  await profile.getByRole("textbox", { name: "Profile path", exact: true }).fill(saved.relativePath)
-  await profile.getByRole("button", { name: "Save profile", exact: true }).click()
-  await expect(profile.getByText("Saved profile ready.", { exact: true })).toBeVisible()
-  await expect(profile.getByText(saved.revision, { exact: true })).toBeVisible()
-  await expect(profile.getByRole("button", { name: "Preview saved profile", exact: true })).toBeEnabled()
-  expect(writes).toHaveLength(1)
-  expect(reads).toEqual([saved.relativePath])
-  await expectPath(page, "/mode/custom")
-})
+for (const scenario of ["match", "root", "member", "mcp", "catalog", "deleted", "invalid"] as const) {
+  for (const reopen of scenario === "match" ? [false, true] : [true]) {
+    test(
+      "B06 checks the complete Profile after a lost save reply: " + scenario + (reopen ? " after reopening" : ""),
+      async ({ page }) => {
+        const directory = "/profile/lost-reply/" + scenario
+        const initial = CustomProfileFixture.info("meta", {
+          revision: "b".repeat(64),
+          profile: CustomProfile.decodeProfile({
+            ...CustomProfileFixture.info("meta").profile,
+            agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "c".repeat(64) }],
+            workflow: { kind: "workflow", relativePath: "release.yaml", revision: "d".repeat(64) },
+            bindings: {
+              orchestrator: {
+                prompts: [{ kind: "prompt", relativePath: "review.md", revision: "e".repeat(64) }],
+                skills: [{ kind: "skill", relativePath: "craft/SKILL.md", revision: "f".repeat(64) }],
+                commands: [{ kind: "command", relativePath: "verify.md", revision: "1".repeat(64) }],
+              },
+            },
+            requestedCapabilities: ["asset.info"],
+            mcpBindings: [
+              {
+                serverName: "Docs",
+                ref: { relativePath: "docs.yaml", revision: "2".repeat(64) },
+                transport: "stdio",
+                command: ["docs-mcp"],
+                credentialRef: "cred_docs",
+              },
+            ],
+          }),
+        })
+        const saved = CustomProfileFixture.info("meta", {
+          description: "Reviewed complete setup 中文",
+          profile: initial.profile,
+        })
+        const content = CustomProfile.Info.make({
+          ...saved,
+          profile: CustomProfile.decodeProfile({
+            ...saved.profile,
+            ...(scenario === "root" ? { root: { source: "builtin", id: "meta", revision: "3".repeat(64) } } : {}),
+            ...(scenario === "member"
+              ? { agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "3".repeat(64) }] }
+              : {}),
+            ...(scenario === "mcp"
+              ? {
+                  mcpBindings: [
+                    {
+                      serverName: "Docs",
+                      ref: { relativePath: "docs.yaml", revision: "3".repeat(64) },
+                      transport: "stdio",
+                      command: ["docs-mcp"],
+                      credentialRef: "cred_other",
+                    },
+                  ],
+                }
+              : {}),
+          }),
+        })
+        const state = { written: false, unreadable: reopen }
+        const writes: (typeof CustomProfileApplyPayload.Type)[] = []
+        const reads: { directory: string; path: string }[] = []
+        await mockWorkspace(page, {
+          name: "Profile Lost Reply",
+          directory,
+          sessions: [],
+          onProfileList() {
+            if (!state.written) return CustomProfileFixture.listAnswer([initial])
+            if (scenario === "deleted") return CustomProfileFixture.listAnswer([])
+            if (scenario === "invalid")
+              return {
+                status: 200,
+                body: { assets: [], invalid: [{ relativePath: saved.relativePath, errorTag: "bad_yaml" }] },
+              }
+            return CustomProfileFixture.listAnswer([
+              scenario === "catalog"
+                ? CustomProfile.Info.make({ ...saved, revision: CustomProfile.Revision.make("4".repeat(64)) })
+                : content,
+            ])
+          },
+          onProfileApply(input) {
+            writes.push(input.body)
+            state.written = true
+            return { ...CustomProfileFixture.infoAnswer(saved), disconnect: true }
+          },
+          onProfileContent(input) {
+            reads.push(input)
+            if (!state.written) return CustomProfileFixture.infoAnswer(initial)
+            if (state.unreadable) return { status: 503, body: "Profile readback unavailable" }
+            if (scenario === "deleted")
+              return {
+                status: 404,
+                body: Schema.encodeSync(ApiNotFoundError)(
+                  new ApiNotFoundError({ name: "NotFoundError", data: { message: "Profile no longer exists" } }),
+                ),
+              }
+            if (scenario === "invalid")
+              return {
+                status: 400,
+                body: Schema.encodeSync(Schema.toCodecJson(InvalidRequestError))(
+                  new InvalidRequestError({ message: "Saved profile is invalid" }),
+                ),
+              }
+            return CustomProfileFixture.infoAnswer(content)
+          },
+          seed: { tabs: [] },
+        })
+        await page.goto("/")
+        await selectGlobalMode(page, "Custom")
+        await page.locator('[data-component="home-project-row"]').filter({ hasText: "Profile Lost Reply" }).click()
+        await page.getByRole("tab", { name: "Compose", exact: true }).click()
+        const profile = page.getByRole("region", { name: "Custom profiles", exact: true })
+        await profile.getByRole("group", { name: "Saved profiles", exact: true }).getByRole("button").click()
+        await page.getByRole("option", { name: `${initial.name} (${initial.relativePath})`, exact: true }).click()
+        await expect(profile.getByRole("textbox", { name: "Profile name", exact: true })).toHaveValue(initial.name)
+        await profile.getByRole("textbox", { name: "Profile description", exact: true }).fill(saved.description)
+        await profile.getByRole("button", { name: "Overwrite profile", exact: true }).click()
+        if (reopen) {
+          await expect(profile.getByRole("button", { name: "Retry reading profile", exact: true })).toBeEnabled()
+          await page.reload()
+          await expect(profile.getByRole("textbox", { name: "Profile name", exact: true })).toHaveValue(saved.name)
+          await expect(profile.getByRole("button", { name: "Retry reading profile", exact: true })).toBeEnabled()
+          state.unreadable = false
+          await profile.getByRole("button", { name: "Retry reading profile", exact: true }).click()
+        }
+        if (scenario === "match") {
+          await expect(profile.getByText("Saved profile ready.", { exact: true })).toBeVisible()
+          await expect(profile.getByText(saved.revision, { exact: true })).toBeVisible()
+          await expect(profile.getByRole("button", { name: "Preview saved profile", exact: true })).toBeEnabled()
+        }
+        if (scenario !== "match") {
+          await expect(profile.getByRole("alert")).toContainText(
+            scenario === "deleted"
+              ? "was not found"
+              : scenario === "invalid"
+                ? "Saved profile is invalid"
+                : `Profile ${saved.relativePath} changed.`,
+          )
+          await expect(profile.getByText("Saved profile ready.", { exact: true })).toHaveCount(0)
+          await expect(profile.getByRole("button", { name: "Preview saved profile", exact: true })).toHaveCount(0)
+        }
+        await expect(profile.getByRole("textbox", { name: "Profile name", exact: true })).toHaveValue(saved.name)
+        await expect(profile.getByRole("textbox", { name: "Profile description", exact: true })).toHaveValue(
+          saved.description,
+        )
+        await expect(profile.getByRole("textbox", { name: "Profile path", exact: true })).toHaveValue(
+          saved.relativePath,
+        )
+        expect(writes).toHaveLength(1)
+        expect(writes[0]).toMatchObject({
+          overwrite: true,
+          baseRevision: initial.revision,
+          candidate: { profile: Schema.encodeSync(Schema.toCodecJson(CustomProfile.Profile))(saved.profile) },
+        })
+        expect(reads.length).toBeGreaterThanOrEqual(2)
+        expect(new Set(reads.map((read) => JSON.stringify(read)))).toEqual(
+          new Set([JSON.stringify({ directory, path: saved.relativePath })]),
+        )
+        await expectPath(page, "/mode/custom")
+      },
+    )
+  }
+}
 
 test("B06 preserves edits on CAS conflict and explicitly overwrites the current revision without dropping references", async ({
   page,

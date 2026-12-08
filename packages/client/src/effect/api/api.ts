@@ -62,6 +62,7 @@ import type { AgentAsset } from "@omnixa/schema/agent-asset"
 import type { PluginAsset } from "@omnixa/schema/plugin-asset"
 import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import type { CustomProfile } from "@omnixa/schema/custom-profile"
+import type { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import type { PersonalMemory } from "@omnixa/schema/personal-memory"
 import type { KBNote } from "@omnixa/schema/kb-note"
 import type { Notebook } from "@omnixa/schema/notebook"
@@ -2721,6 +2722,18 @@ export type CustomProfileContentOperation<E = never> = (
   input: CustomProfileContentInput,
 ) => Effect.Effect<CustomProfileContentOutput, E>
 
+export type CustomProfileProposalInput = {
+  readonly sessionID: Session.ID
+  readonly directory?: string | undefined
+  readonly workspace?: string | undefined
+  readonly messageID: SessionMessage.ID
+  readonly id: string
+}
+export type CustomProfileProposalOutput = CustomProfileProposal.Pending | CustomProfileProposal.Ready
+export type CustomProfileProposalOperation<E = never> = (
+  input: CustomProfileProposalInput,
+) => Effect.Effect<CustomProfileProposalOutput, E>
+
 export type CustomProfileApplyInput = {
   readonly directory?: string | undefined
   readonly workspace?: string | undefined
@@ -2759,6 +2772,7 @@ export type CustomProfileRemoveOperation<E = never> = (
 export interface CustomProfileApi<E = never> {
   readonly list: CustomProfileListOperation<E>
   readonly content: CustomProfileContentOperation<E>
+  readonly proposal: CustomProfileProposalOperation<E>
   readonly apply: CustomProfileApplyOperation<E>
   readonly delete: CustomProfileDeleteOperation<E>
   readonly remove: CustomProfileRemoveOperation<E>

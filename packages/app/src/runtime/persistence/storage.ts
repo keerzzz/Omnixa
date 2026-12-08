@@ -16,6 +16,7 @@ type PersistedWithReady<T> = [
   SetStoreFunction<T>,
   InitType,
   Accessor<boolean> & { promise: undefined | Promise<unknown> },
+  () => Promise<void>,
 ]
 
 type PersistTarget = {
@@ -611,7 +612,7 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
   // The newest serialized draft, replayed into storage if a slow load finishes after an edit.
   let draftLatest: string | undefined
 
-  const currentStorage = (() => {
+  const currentStorage: ((SyncStorage | AsyncStorage) & { flush?(): Promise<void> }) | undefined = (() => {
     if (draft) {
       return {
         getItem: (key: string) => draft.getItem(prefix + key),
@@ -759,10 +760,7 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
     write: draft
       ? (value, serialized) => {
           draftLatest = serialized
-          // A failed chunk upload is retried by the next save; see drafts.ts.
-          void draft
-            .setDocument(prefix + config.key, encode(value))
-            .catch((error) => console.error(`[persistence] draft write failed for ${config.key}`, error))
+          return draft.setDocument(prefix + config.key, encode(value))
         }
       : undefined,
   })
@@ -790,5 +788,24 @@ export function persisted<S extends Schema.ConstraintCodec<object, unknown>>(
     Object.assign(() => (ready.loading ? false : ready.latest === true), {
       promise: init instanceof Promise ? init : undefined,
     }),
+    async () => {
+      await init
+      await persist.flush()
+
+      if (!isDesktop && !draft) {
+        const scope = config.storage ? `prefix:${config.storage}` : "direct"
+
+        // Automatic saves may keep the UI in memory when browser storage fails. An explicit request boundary must
+        // retry the exact current document and receive real storage acceptance before releasing a server write.
+        if (fallbackDisabled(scope)) {
+          const key = config.storage ? `${config.storage}:${config.key}` : config.key
+
+          if (!write(localStorage, key, serialize(state))) throw new Error("Persistent storage is unavailable")
+          fallback.delete(scope)
+        }
+      }
+
+      await currentStorage?.flush?.()
+    },
   ]
 }

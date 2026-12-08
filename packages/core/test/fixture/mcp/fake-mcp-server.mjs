@@ -5,6 +5,7 @@
 // proto (advertises a tool literally named `__proto__` plus one normal tool),
 // envecho (echoes the injected MCP_CREDENTIAL_* env back through a tool call,
 //   so a test can prove the material actually reached the child process),
+// credentialcheck (echo succeeds only with the exact controlled fixture key),
 // stderrsecret (writes one very long stderr line whose secret straddles the
 //   log truncation boundary; exercises scan-before-truncate ordering),
 // pendingcall (handshakes normally then leaves tools/call unanswered),
@@ -112,6 +113,14 @@ if (mode === "garbage") {
         )
       send({ jsonrpc: "2.0", id: msg.id, result: { tools } })
     } else if (msg.method === "tools/call") {
+      if (mode === "credentialcheck" && process.env.MCP_CREDENTIAL_API_KEY !== "fixture-secret-material") {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { isError: true, content: [{ type: "text", text: "Fixture credential mismatch" }] },
+        })
+        return
+      }
       if (mode === "results") {
         if (pendingMarker) writeFileSync(pendingMarker, msg.params.name)
         if (Object.hasOwn(results, msg.params.name)) {

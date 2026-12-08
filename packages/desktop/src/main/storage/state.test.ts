@@ -69,14 +69,14 @@ describe("state store", () => {
     ])
   })
 
-  test("a failed flush keeps every acknowledged write until a later flush succeeds", () => {
+  test("a failed explicit flush rejects acknowledgement and keeps every write until a later flush succeeds", () => {
     const database = openDatabase(":memory:")
     const errors: unknown[] = []
     const store = createStateStore(database.db, { onError: (error) => errors.push(error) })
     store.set("w", "tabs", "[1]")
     store.set("w", "recent", "{}")
     database.db.run(sql`DROP TABLE state`)
-    store.flush()
+    expect(() => store.flush()).toThrow()
     expect(errors).toHaveLength(1)
     expect(store.get("w", "tabs")).toBe("[1]")
     database.db.run(

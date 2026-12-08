@@ -22630,6 +22630,131 @@
         "summary": "Get custom profile content"
       }
     },
+    "/session/{sessionID}/custom-profile/proposal": {
+      "get": {
+        "tags": ["custom-profile"],
+        "operationId": "custom-profile.proposal",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "messageID",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Message.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Current dependency readback and canonical profile proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CustomProfileProposal.PendingEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CustomProfileProposal.ReadyEncoded"
+                    }
+                  ],
+                  "description": "Current dependency readback and canonical profile proposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Re-read the exact dependencies of a completed proposal tool in this Session without invoking a model or saving assets.",
+        "summary": "Refresh a saved profile proposal"
+      }
+    },
     "/custom-profile/apply": {
       "post": {
         "tags": ["custom-profile"],
@@ -55932,6 +56057,990 @@
         "required": ["kind", "name", "description", "relativePath", "revision"],
         "additionalProperties": false
       },
+      "CustomProfileProposal.DraftEncoded": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Composition.BuiltinRootEncoded"
+              },
+              {
+                "$ref": "#/components/schemas/Composition.AssetRootEncoded"
+              }
+            ]
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Composition.AgentRefEncoded"
+            }
+          },
+          "workflow": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["workflow"]
+              },
+              "relativePath": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 32,
+                "maxLength": 64
+              },
+              "target": {
+                "not": {}
+              }
+            },
+            "required": ["kind", "relativePath", "revision"],
+            "additionalProperties": false
+          },
+          "bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Composition.BindingEncoded"
+            }
+          },
+          "presentation": {
+            "type": "string",
+            "enum": ["native"]
+          },
+          "requestedCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mcpBindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomProfile.McpBindingEncoded"
+            }
+          }
+        },
+        "required": ["agents", "bindings", "presentation", "requestedCapabilities", "mcpBindings"],
+        "additionalProperties": false
+      },
+      "CustomProfileProposal.PendingDependencyEncoded": {
+        "type": "object",
+        "properties": {
+          "dependency": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["prompt"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/PromptAsset.CandidateEncoded"
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/AssetPlacement.Scope"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "scope", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["skill"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/SkillAsset.CandidateEncoded"
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/AssetPlacement.Scope"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "scope", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["command"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/CommandAsset.CandidateEncoded"
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/AssetPlacement.Scope"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "scope", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["agent"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/AgentAsset.CandidateEncoded"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["workflow"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/WorkflowAsset.Candidate"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["mcp"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/MCPAsset.CandidateEncoded"
+                  },
+                  "binding": {
+                    "type": "object",
+                    "properties": {
+                      "serverName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "transport": {
+                        "type": "string",
+                        "enum": ["stdio", "remote"]
+                      },
+                      "command": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 4096
+                            },
+                            "maxItems": 32
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "url": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "credentialRef": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^cred_",
+                            "maxLength": 128
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["serverName", "transport"],
+                    "allOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": {}
+                      }
+                    ]
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "source"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["plugin"]
+                  },
+                  "candidate": {
+                    "$ref": "#/components/schemas/PluginAsset.Candidate"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "root": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["kind", "candidate", "source"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["proposal_unavailable", "proposal_mismatch", "not_saved", "readback_mismatch"]
+          }
+        },
+        "required": ["dependency", "reason"],
+        "additionalProperties": false
+      },
+      "CustomProfileProposal.PendingEncoded": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deliverables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acceptance": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "draft": {
+            "$ref": "#/components/schemas/CustomProfileProposal.DraftEncoded"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/PromptAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/SkillAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/CommandAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/AgentAsset.CandidateEncoded"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/WorkflowAsset.Candidate"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/MCPAsset.CandidateEncoded"
+                    },
+                    "binding": {
+                      "type": "object",
+                      "properties": {
+                        "serverName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "transport": {
+                          "type": "string",
+                          "enum": ["stdio", "remote"]
+                        },
+                        "command": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 4096
+                              },
+                              "maxItems": 32
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "credentialRef": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^cred_",
+                              "maxLength": 128
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": ["serverName", "transport"],
+                      "allOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      ]
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["plugin"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/PluginAsset.Candidate"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "pendingDependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomProfileProposal.PendingDependencyEncoded"
+            }
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Composition.DiagnosticEncoded"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending"]
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "relativePath",
+          "goal",
+          "inputs",
+          "deliverables",
+          "acceptance",
+          "draft",
+          "dependencies",
+          "pendingDependencies",
+          "diagnostics",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "CustomProfileProposal.ReadyEncoded": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deliverables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acceptance": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "draft": {
+            "$ref": "#/components/schemas/CustomProfileProposal.DraftEncoded"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["prompt"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/PromptAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["skill"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/SkillAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["command"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/CommandAsset.CandidateEncoded"
+                    },
+                    "scope": {
+                      "$ref": "#/components/schemas/AssetPlacement.Scope"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "scope", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["agent"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/AgentAsset.CandidateEncoded"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["workflow"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/WorkflowAsset.Candidate"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["mcp"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/MCPAsset.CandidateEncoded"
+                    },
+                    "binding": {
+                      "type": "object",
+                      "properties": {
+                        "serverName": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "transport": {
+                          "type": "string",
+                          "enum": ["stdio", "remote"]
+                        },
+                        "command": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 4096
+                              },
+                              "maxItems": 32
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "credentialRef": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^cred_",
+                              "maxLength": 128
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": ["serverName", "transport"],
+                      "allOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      ]
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["plugin"]
+                    },
+                    "candidate": {
+                      "$ref": "#/components/schemas/PluginAsset.Candidate"
+                    },
+                    "source": {
+                      "$ref": "#/components/schemas/CustomProfileProposal.SourceEncoded"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "root": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["kind", "candidate", "source"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "pendingDependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CustomProfileProposal.PendingDependencyEncoded"
+            }
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Composition.DiagnosticEncoded"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ready"]
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/CustomProfile.CandidateEncoded"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Composition.PlanEncoded_1"
+          },
+          "proposed": {
+            "type": "object",
+            "properties": {
+              "relativePath": {
+                "type": "string"
+              },
+              "exists": {
+                "type": "boolean"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "nameConflict": {
+                "type": "boolean"
+              },
+              "pathConflict": {
+                "type": "boolean"
+              }
+            },
+            "required": ["relativePath", "exists", "revision", "nameConflict", "pathConflict"],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "relativePath",
+          "goal",
+          "inputs",
+          "deliverables",
+          "acceptance",
+          "draft",
+          "dependencies",
+          "pendingDependencies",
+          "diagnostics",
+          "status",
+          "candidate",
+          "plan",
+          "proposed"
+        ],
+        "additionalProperties": false
+      },
+      "CustomProfileProposal.SourceEncoded": {
+        "type": "object",
+        "properties": {
+          "messageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["messageID", "id"],
+        "additionalProperties": false
+      },
       "Delegation.DeliveryInfoEncoded": {
         "type": "object",
         "properties": {
@@ -69239,6 +70348,9 @@
               "missed": {
                 "type": "string",
                 "enum": ["catch_up", "skip"]
+              },
+              "acceptance": {
+                "$ref": "#/components/schemas/SessionTask.Acceptance"
               }
             },
             "required": ["delivery", "missed"],
@@ -69361,6 +70473,9 @@
               "missed": {
                 "type": "string",
                 "enum": ["catch_up", "skip"]
+              },
+              "acceptance": {
+                "$ref": "#/components/schemas/SessionTask.Acceptance"
               }
             },
             "required": ["delivery", "missed"],
@@ -69384,6 +70499,9 @@
           "missed": {
             "type": "string",
             "enum": ["catch_up", "skip"]
+          },
+          "acceptance": {
+            "$ref": "#/components/schemas/SessionTask.Acceptance"
           }
         },
         "required": ["delivery", "missed"],
@@ -69842,6 +70960,26 @@
               },
               "digest": {
                 "$ref": "#/components/schemas/SessionTask.OperationDigest"
+              },
+              "verification": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["passed", "failed", "missing_evidence"]
+                  },
+                  "claims": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SessionTask.VerificationClaim"
+                    }
+                  },
+                  "compositionDigest": {
+                    "$ref": "#/components/schemas/Composition.Digest"
+                  }
+                },
+                "required": ["status", "claims"],
+                "additionalProperties": false
               }
             },
             "required": ["sessionID", "inputID"],
@@ -77252,6 +78390,110 @@
           }
         ]
       },
+      "SessionTask.Acceptance": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "$ref": "#/components/schemas/SessionTask.AcceptanceRule"
+          }
+        ],
+        "minItems": 1,
+        "items": {
+          "$ref": "#/components/schemas/SessionTask.AcceptanceRule"
+        }
+      },
+      "SessionTask.AcceptanceRule": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["command"]
+              },
+              "claim": {
+                "type": "string",
+                "minLength": 1
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["kind", "claim", "command", "cwd"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["verifier"]
+              },
+              "claim": {
+                "type": "string",
+                "minLength": 1
+              },
+              "files": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "packages": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "directory": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "script": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["directory"],
+                    "additionalProperties": false
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "script": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["directory"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["kind", "claim", "files", "packages"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "SessionTask.InfoEncoded": {
         "type": "object",
         "properties": {
@@ -77551,6 +78793,26 @@
               },
               "digest": {
                 "$ref": "#/components/schemas/SessionTask.OperationDigest"
+              },
+              "verification": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["passed", "failed", "missing_evidence"]
+                  },
+                  "claims": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SessionTask.VerificationClaim"
+                    }
+                  },
+                  "compositionDigest": {
+                    "$ref": "#/components/schemas/Composition.Digest"
+                  }
+                },
+                "required": ["status", "claims"],
+                "additionalProperties": false
               }
             },
             "required": ["sessionID", "inputID"],
@@ -77748,6 +79010,9 @@
           },
           "background": {
             "type": "boolean"
+          },
+          "acceptance": {
+            "$ref": "#/components/schemas/SessionTask.Acceptance"
           }
         },
         "required": ["operationID", "inputID", "target", "prompt", "delivery", "resume"],
@@ -77863,6 +79128,56 @@
           }
         },
         "required": ["type", "sessionID", "agent"],
+        "additionalProperties": false
+      },
+      "SessionTask.VerificationClaim": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["passed", "failed", "missing_evidence"]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "messageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": ["sessionID", "messageID", "id"],
+            "additionalProperties": false
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["command", "verifier"]
+          },
+          "command": {
+            "type": "string"
+          },
+          "exit": {
+            "type": "integer"
+          },
+          "outputDigest": {
+            "type": "string"
+          },
+          "verifierStatus": {
+            "type": "string",
+            "enum": ["passed", "failed", "unavailable", "unchecked"]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["claim", "status"],
         "additionalProperties": false
       },
       "SessionTransfer.Data": {
@@ -82763,6 +84078,9 @@
             "$ref": "#/components/schemas/WorkflowAsset.RunID"
           },
           "stepId": {
+            "type": "string"
+          },
+          "stepName": {
             "type": "string"
           },
           "agentId": {

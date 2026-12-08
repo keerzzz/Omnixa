@@ -306,6 +306,7 @@ export const Plugin = define({
           { action: "propose_agent_asset", resource: "*", effect: "allow" },
           { action: "propose_workflow_asset", resource: "*", effect: "allow" },
           { action: "propose_plugin_asset", resource: "*", effect: "allow" },
+          { action: "propose_custom_profile", resource: "*", effect: "allow" },
           { action: "shell", resource: "*", effect: "ask" },
           { action: "edit", resource: "*", effect: "ask" },
           { action: "write", resource: "*", effect: "ask" },

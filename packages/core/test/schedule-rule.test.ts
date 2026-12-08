@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { DateTime, Effect, Layer, Stream } from "effect"
+import { DateTime, Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Bus } from "@omnixa/core/bus"
 import { Database } from "@omnixa/core/database/database"
@@ -67,6 +67,175 @@ const setup = Effect.gen(function* () {
 })
 
 describe("Schedule rule and occurrence ownership", () => {
+  it.effect("binds acceptance to Schedule intent identity and rejects acceptance on non-execution rules", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const schedules = yield* ScheduleService.Service
+      const policy = (command: string) =>
+        new Schedule.ExecutionPolicy({
+          delivery: "queue",
+          missed: "catch_up",
+          acceptance: [{ kind: "command", claim: "Check saved output", command, cwd: "." }],
+        })
+      const input = new Schedule.Create({
+        sessionID,
+        kind: "prompt",
+        content: "Check saved output",
+        dueAt: 60_000,
+        timezone: "UTC",
+        target: new Schedule.NewTarget({
+          policy: "new",
+          template: new SessionTask.OperationNewRootTarget({ type: "new_root", mode: "coding" }),
+        }),
+        executionPolicy: policy("bun check.ts"),
+        clientIntentID: "acceptance-identity",
+      })
+      const rule = yield* schedules.createRule(input)
+      expect(yield* schedules.createRule(input)).toEqual(rule)
+      expect(
+        yield* schedules
+          .createRule(new Schedule.Create({ ...input, executionPolicy: policy("bun other.ts") }))
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "conflicting_retry" })
+      const source = { messageID: SessionMessage.ID.create(), id: "acceptance-identity" }
+      yield* schedules.createRule(
+        new Schedule.Create({ ...input, clientIntentID: undefined }),
+        Agent.ID.make("meta"),
+        source,
+      )
+      expect(
+        yield* schedules
+          .createRule(
+            new Schedule.Create({ ...input, executionPolicy: policy("bun other.ts"), clientIntentID: undefined }),
+            Agent.ID.make("meta"),
+            source,
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "conflicting_retry" })
+      expect(
+        yield* schedules
+          .createRule(
+            new Schedule.Create({
+              sessionID,
+              kind: "reminder",
+              content: "Reminder",
+              dueAt: 60_000,
+              timezone: "UTC",
+              executionPolicy: policy("bun check.ts"),
+            }),
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "invalid_target" })
+      expect(
+        yield* schedules
+          .createRule(
+            new Schedule.Create({
+              sessionID,
+              kind: "goal",
+              content: "Goal",
+              dueAt: 60_000,
+              timezone: "UTC",
+              target: new Schedule.GoalTarget({ policy: "goal", goalID: "goal_future" }),
+              executionPolicy: policy("bun check.ts"),
+            }),
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "invalid_target" })
+    }),
+  )
+
+  it.effect("freezes mechanical acceptance with the original occurrence execution policy", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const schedules = yield* ScheduleService.Service
+      const acceptance = [{ kind: "command", claim: "Check output", command: "bun check.ts", cwd: "." }]
+      const rule = yield* schedules.createRule(
+        new Schedule.Create({
+          sessionID,
+          kind: "prompt",
+          content: "Check saved work",
+          dueAt: 60_000,
+          timezone: "UTC",
+          target: new Schedule.NewTarget({
+            policy: "new",
+            template: new SessionTask.OperationNewRootTarget({ type: "new_root", mode: "coding" }),
+          }),
+          executionPolicy: Schema.decodeUnknownSync(Schedule.ExecutionPolicy)({
+            delivery: "queue",
+            missed: "catch_up",
+            acceptance,
+          }),
+        }),
+      )
+      expect((yield* schedules.getRule(rule.id))?.executionPolicy).toMatchObject({ acceptance })
+      const occurrence = yield* schedules.claimOccurrence(rule.id, 60_000, "acceptance")
+      if (!occurrence) return yield* Effect.die(new Error("Missing claimed occurrence"))
+      yield* schedules.editRule(
+        rule.id,
+        new Schedule.Edit({
+          expectedRevision: rule.revision,
+          executionPolicy: new Schedule.ExecutionPolicy({ delivery: "steer", missed: "skip" }),
+        }),
+      )
+      expect((yield* schedules.occurrence(occurrence.id))?.snapshot.executionPolicy).toMatchObject({ acceptance })
+      expect((yield* schedules.getRule(rule.id))?.executionPolicy).toEqual(
+        new Schedule.ExecutionPolicy({ delivery: "steer", missed: "skip" }),
+      )
+      return undefined
+    }),
+  )
+
+  it.effect("requires exact Custom composition on create and edit without changing an admitted occurrence", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const schedules = yield* ScheduleService.Service
+      const target = (mode: "custom" | "coding") =>
+        new Schedule.NewTarget({
+          policy: "new",
+          template: new SessionTask.OperationNewRootTarget({ type: "new_root", mode }),
+        })
+      expect(
+        yield* schedules
+          .createRule(
+            new Schedule.Create({
+              sessionID,
+              kind: "prompt",
+              content: "Custom task",
+              dueAt: 60_000,
+              timezone: "UTC",
+              target: target("custom"),
+            }),
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "invalid_target" })
+      const rule = yield* schedules.createRule(
+        new Schedule.Create({
+          sessionID,
+          kind: "prompt",
+          content: "Coding task",
+          dueAt: 60_000,
+          timezone: "UTC",
+          target: target("coding"),
+        }),
+      )
+      const occurrence = yield* schedules.claimOccurrence(rule.id, 60_000, "first")
+      if (!occurrence) return yield* Effect.die(new Error("Missing claimed occurrence"))
+      expect(
+        yield* schedules
+          .editRule(
+            rule.id,
+            new Schedule.Edit({
+              expectedRevision: rule.revision,
+              target: target("custom"),
+            }),
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "invalid_target" })
+      expect((yield* schedules.occurrence(occurrence.id))?.snapshot.target).toEqual(rule.target)
+      return undefined
+    }),
+  )
+
   it.effect("preserves the first rule and target identity for an exact Schedule Tool invocation retry", () =>
     Effect.gen(function* () {
       yield* setup

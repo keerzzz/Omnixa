@@ -47,6 +47,7 @@ import {
   OperationRequest,
   OperationTarget,
   OperationToolSource,
+  Acceptance,
 } from "@omnixa/schema/session-task"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import { optional } from "@omnixa/schema/schema"
@@ -77,6 +78,10 @@ export const Input = Schema.Struct({
   }),
   resume: optional(Schema.Boolean).annotate({
     description: "Root-target execution defaults to true. False durably admits the input without starting execution.",
+  }),
+  acceptance: optional(Acceptance).annotate({
+    description:
+      "Root-task mechanical expectations. Exact commands/directories or Verifier file/package checks are bound to this input's actual tools at durable settlement.",
   }),
   verification: Schema.optionalKey(
     Schema.Struct({
@@ -831,6 +836,7 @@ export const Plugin = {
               delivery: input.delivery ?? "queue",
               resume: input.resume ?? true,
               background: input.background,
+              acceptance: input.acceptance,
             }),
           },
           {
@@ -895,10 +901,13 @@ export const Plugin = {
           execute: (input, invocation) =>
             input.target !== undefined
               ? dispatchRoot(input, invocation, input.target)
-              : input.delivery !== undefined || input.resume !== undefined || input.replacesOperationID !== undefined
+              : input.delivery !== undefined ||
+                  input.resume !== undefined ||
+                  input.replacesOperationID !== undefined ||
+                  input.acceptance !== undefined
                 ? Effect.gen(function* () {
                     return yield* new ToolFailure({
-                      message: "delivery, resume, and replacesOperationID require a root target",
+                      message: "delivery, resume, replacesOperationID, and acceptance require a root target",
                     })
                   })
                 : withVerification(input, invocation, (context, verificationPrompt, verificationEvidence) =>
@@ -935,16 +944,18 @@ export const Plugin = {
                           SessionWorkSnapshot.isWorkflowBound(parent.workContract) &&
                           SessionWorkSnapshot.coordinator(parent.workContract) === parent.agent
                         const selectedCoordinator =
-                          parent.agent === SessionWorkSnapshot.coordinator(parent.workContract) &&
-                          (workflowCoordinator || parent.agent === "meta")
+                          parent.mode === "custom"
+                            ? parent.agent === "meta"
+                            : parent.agent === SessionWorkSnapshot.coordinator(parent.workContract) &&
+                              (workflowCoordinator || parent.agent === "meta")
                         if (
-                          parent.mode !== "work" ||
+                          (parent.mode !== "work" && parent.mode !== "custom") ||
                           !selectedCoordinator ||
                           context.agent !== parent.agent ||
                           parent.controller?.kind !== "root"
                         )
                           return yield* new ToolFailure({
-                            message: "Workflow Task requires the selected Work coordinator",
+                            message: "Workflow Task requires the selected Work coordinator or Custom Meta root",
                           })
                         if (
                           input.background === true ||

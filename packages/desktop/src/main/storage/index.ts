@@ -59,8 +59,15 @@ function make(filename: string, onError?: (error: unknown) => void) {
     state,
     drafts,
     flush() {
-      state.flush()
-      drafts.flush()
+      // Lifecycle events retain their best-effort flush. Each writer reports its own failure,
+      // and a state-store failure must not prevent the draft store from flushing.
+      for (const store of [state, drafts]) {
+        try {
+          store.flush()
+        } catch (error) {
+          if (!onError) throw error
+        }
+      }
     },
     close() {
       state.close()

@@ -11,18 +11,22 @@ import type {
   WorkflowAssetInfo,
 } from "@omnixa/client/promise"
 import { Agent } from "@omnixa/schema/agent"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { McpScope } from "@omnixa/schema/mcp-scope"
+import { AbsolutePath } from "@omnixa/schema/schema"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { Schema } from "effect"
-import { expectPath, provider, session, sessionHref } from "../utils/app"
+import { expectPath, project, provider, session, sessionHref, SERVER } from "../utils/app"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
 import { selectGlobalMode } from "../utils/home-mode"
 import { openSidePanel } from "../utils/side-panel"
 import { mockWorkspace } from "../utils/workspace"
+import { installSseTransport } from "../utils/sse-transport"
 
 const revA = "a".repeat(64)
 const revB = "b".repeat(64)
@@ -143,6 +147,101 @@ function bridgedPlugin(): PluginAssetBridgeEntry {
     format: "codex-skill-v1",
     bundled: { commands: 0, skills: 1, agents: 0, hooks: 0, mcpServers: 0 },
   }
+}
+
+function aiDraftProfile(directory: string) {
+  return CustomProfileFixture.info("build", {
+    name: "AI Review Team",
+    description: "Saved team for AI draft context",
+    relativePath: "team/ai-review.yaml",
+    revision: revD,
+    profile: {
+      agents: [
+        new Composition.AgentRef({
+          kind: "agent",
+          relativePath: "reviewer.md",
+          revision: Composition.Revision.make(revA),
+        }),
+      ],
+      bindings: {
+        orchestrator: new Composition.Binding({
+          prompts: [
+            new Composition.PromptRef({
+              kind: "prompt",
+              relativePath: "shared/review.md",
+              revision: Composition.Revision.make(revB),
+              target: new AssetPlacement.Target({
+                scope: "project",
+                root: AbsolutePath.make(`${directory}/.omnixa/prompts`),
+              }),
+            }),
+          ],
+          skills: [
+            new Composition.SkillRef({
+              kind: "skill",
+              relativePath: "verify-diffs/SKILL.md",
+              revision: Composition.Revision.make(revC),
+              target: new AssetPlacement.Target({
+                scope: "location",
+                root: AbsolutePath.make(`${directory}/.omnixa/skills`),
+              }),
+            }),
+          ],
+          commands: [
+            new Composition.CommandRef({
+              kind: "command",
+              relativePath: "audit.md",
+              revision: Composition.Revision.make(revD),
+              target: new AssetPlacement.Target({
+                scope: "location",
+                root: AbsolutePath.make(`${directory}/.omnixa/commands`),
+              }),
+            }),
+          ],
+        }),
+        "agents/reviewer": new Composition.Binding({ prompts: [], skills: [], commands: [] }),
+      },
+      workflow: new Composition.WorkflowRef({
+        kind: "workflow",
+        relativePath: "review-flow.yaml",
+        revision: Composition.Revision.make(revB),
+      }),
+      mcpBindings: [
+        new McpScope.McpServerBinding({
+          serverName: "docs-mcp",
+          ref: { relativePath: "docs.md", revision: Composition.Revision.make(revA) },
+          transport: "stdio",
+          command: ["npx", "docs-mcp"],
+          credentialRef: McpScope.CredentialRef.make("cred_docs"),
+        }),
+      ],
+    },
+  })
+}
+
+async function expectAiDraftContext(page: Page, directory: string, profile: ReturnType<typeof aiDraftProfile>) {
+  const editor = page.locator('[data-component="composer-editor"]')
+  await expect(editor).toBeEditable()
+  await expect(editor).toContainText("Selected location and composition references:")
+  const text = await editor.innerText()
+  expect(
+    Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(
+      text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1),
+    ),
+  ).toEqual({
+    location: { directory },
+    profile: { name: profile.name, relativePath: profile.relativePath, revision: profile.revision },
+    composition: {
+      root: profile.profile.root,
+      agents: profile.profile.agents.map((agent) => ({ relativePath: agent.relativePath, revision: agent.revision })),
+      bindings: profile.profile.bindings,
+      workflow: profile.profile.workflow,
+      mcpBindings: profile.profile.mcpBindings,
+      presentation: profile.profile.presentation,
+      requestedCapabilities: profile.profile.requestedCapabilities,
+    },
+  })
+  return text
 }
 
 test("Use Home displays real team cards, filters roles, and reuses visible details in the sidebar", async ({
@@ -351,6 +450,107 @@ test("Surface 1: zero-asset Use Home starts a two-stage task with retry-safe fir
   expect(genericCreates).toEqual([])
 })
 
+for (const stage of ["compose-adopt", "use-adopt", "first-prompt"] as const) {
+  test(
+    "F6 " + stage + " ignores an old ACK after SSE reconnect and retries the same durable intent",
+    async ({ page }) => {
+      const directory = "/custom/reconnect-" + stage
+      const starts: Composition.StartInput[] = []
+      const prompts: Schema.JsonObject[] = []
+      const received = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const finished = Promise.withResolvers<void>()
+      const plan = CustomCompositionFixture.plan("build")
+      const transport = await installSseTransport(page, { server: SERVER })
+      await mockWorkspace(page, {
+        name: "Reconnect " + stage,
+        directory,
+        sessions: [],
+        profiles: [],
+        onCompositionPlan: () => CustomCompositionFixture.planAnswer(plan),
+        async onCompositionStart(input) {
+          starts.push(input.body)
+          if (stage !== "first-prompt" && starts.length === 1) {
+            received.resolve()
+            await release.promise
+            finished.resolve()
+          }
+          return CustomCompositionFixture.startAnswer(input.body, directory, plan)
+        },
+        async onPrompt(input) {
+          prompts.push(input.body)
+          if (stage === "first-prompt" && prompts.length === 1) {
+            received.resolve()
+            await release.promise
+            finished.resolve()
+          }
+        },
+        seed: { tabs: [] },
+      })
+      await page.goto("/")
+      await selectGlobalMode(page, "Custom")
+      await page
+        .locator('[data-component="home-project-row"]')
+        .filter({ hasText: "Reconnect " + stage })
+        .click()
+      if (stage === "compose-adopt") await page.getByRole("tab", { name: "Compose", exact: true }).click()
+      const surface = page.getByRole("region", {
+        name: stage === "compose-adopt" ? "Custom composition" : "Start a Custom task",
+        exact: true,
+      })
+      if (stage !== "compose-adopt")
+        await surface
+          .getByRole("textbox", { name: "Task instructions", exact: true })
+          .fill("Keep this task through reconnect")
+      await surface
+        .getByRole("button", {
+          name: stage === "compose-adopt" ? "Preview composition" : "Preview & start task",
+          exact: true,
+        })
+        .click()
+      const connection = await transport.waitForConnection()
+      try {
+        await surface
+          .getByRole("button", {
+            name: stage === "compose-adopt" ? "Create session" : "Start task session",
+            exact: true,
+          })
+          .click()
+        await received.promise
+        await transport.disconnect()
+        await transport.waitForConnection({ after: connection.id })
+      } finally {
+        release.resolve()
+      }
+      await finished.promise
+      const retry = surface.getByRole("button", {
+        name: stage === "first-prompt" ? "Retry sending task" : "Retry confirmation",
+        exact: true,
+      })
+      await expect(retry).toBeEnabled()
+      if (stage !== "compose-adopt")
+        await expect(surface.getByRole("textbox", { name: "Task instructions", exact: true })).toHaveValue(
+          "Keep this task through reconnect",
+        )
+      expect(starts).toHaveLength(1)
+      expect(prompts).toHaveLength(stage === "first-prompt" ? 1 : 0)
+      await retry.click()
+      const id = starts[0]?.sessionID
+      if (!id) throw new Error("Reconnect fixture requires the reserved Session ID")
+      await expectPath(page, sessionHref(id))
+      if (stage === "first-prompt") {
+        expect(starts).toHaveLength(1)
+        expect(prompts).toHaveLength(2)
+        expect(prompts[1]?.id).toBe(prompts[0]?.id)
+      }
+      if (stage !== "first-prompt") {
+        expect(starts).toHaveLength(2)
+        expect(starts[1]).toEqual(starts[0])
+      }
+    },
+  )
+}
+
 for (const retry of ["frozen", "edited"] as const) {
   test(`Custom creation ${retry} recovery preserves the correct request identity`, async ({ page }) => {
     const directory = "/custom/create-recovery"
@@ -387,6 +587,7 @@ for (const retry of ["frozen", "edited"] as const) {
       await page.reload()
       await use.getByRole("button", { name: "Retry confirmation", exact: true }).click()
     }
+    await expect.poll(() => starts.length).toBe(2)
     await expectPath(page, sessionHref(starts[1].sessionID!))
     expect(starts).toHaveLength(2)
     if (retry === "edited") expect(starts[1].sessionID).not.toBe(starts[0].sessionID)
@@ -681,6 +882,318 @@ test("Surface 2: Compose Workspace wires real role bindings, workflow diagnostic
   await profileSection.getByRole("button", { name: "Delete profile", exact: true }).click()
   await profileSection.getByRole("alert").getByRole("button", { name: "Delete profile", exact: true }).click()
   await expect.poll(() => removals).toEqual(["team/review.yaml"])
+})
+
+test("Custom AI drafts carry the selected location and composition identities without executing", async ({ page }) => {
+  const directory = "/custom/ai-draft-context"
+  const profile = aiDraftProfile(directory)
+  const profileRead = Promise.withResolvers<void>()
+  const releaseProfile = Promise.withResolvers<void>()
+  const mutations: string[] = []
+
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return
+    const pathname = new URL(request.url()).pathname
+    if (/^\/(?:custom-(?:composition|profile)|api\/session)(?:\/|$)/.test(pathname)) mutations.push(pathname)
+  })
+
+  await mockWorkspace(page, {
+    name: "AI Draft Context",
+    directory,
+    project: { id: "proj_ai_draft_context" },
+    sessions: [],
+    profiles: [profile],
+    onProfileContent: async () => {
+      profileRead.resolve()
+      await releaseProfile.promise
+      return CustomProfileFixture.infoAnswer(profile)
+    },
+    agentAssets: [reviewerAgent()],
+    promptAssets: [promptFixture("project", directory)],
+    skillAssets: [skillFixture(directory)],
+    commandAssets: [commandFixture(directory)],
+    workflowAssets: [reviewWorkflow()],
+    mcpAssets: [mcpFixture()],
+    seed: { tabs: [] },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "AI Draft Context" }).click()
+
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.getByRole("button", { name: /AI Review Team/ }).click()
+  const discuss = use.getByRole("button", { name: "Discuss in Chat", exact: true })
+  await profileRead.promise
+  try {
+    await expect(discuss).toBeDisabled()
+    expect(mutations).toEqual([])
+  } finally {
+    releaseProfile.resolve()
+  }
+  await expect(discuss).toBeEnabled()
+  await discuss.click()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  const draftURL = page.url()
+  const draftText = await expectAiDraftContext(page, directory, profile)
+  expect(mutations).toEqual([])
+  await expect
+    .poll(async () => {
+      const documents = await page.evaluate(async () => {
+        const database = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open("omnixa-drafts", 1)
+          request.addEventListener("success", () => resolve(request.result))
+          request.addEventListener("error", () => reject(request.error))
+        })
+        try {
+          return await new Promise<unknown[]>((resolve, reject) => {
+            const request = database.transaction("documents", "readonly").objectStore("documents").getAll()
+            request.addEventListener("success", () => resolve(request.result))
+            request.addEventListener("error", () => reject(request.error))
+          })
+        } finally {
+          database.close()
+        }
+      })
+      return Schema.decodeUnknownSync(Schema.Array(Schema.String))(documents).some((document) =>
+        document.includes(JSON.stringify(draftText)),
+      )
+    })
+    .toBe(true)
+  await page.reload()
+  await expect(page).toHaveURL(draftURL)
+  expect(await expectAiDraftContext(page, directory, profile)).toBe(draftText)
+  expect(mutations).toEqual([])
+
+  await page.goBack()
+  await expect(use).toBeVisible()
+  await page.getByRole("tab", { name: "Compose", exact: true }).click()
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  const profileSection = compose.getByRole("region", { name: "Custom profiles", exact: true })
+  await profileSection.getByRole("group", { name: "Saved profiles", exact: true }).getByRole("button").click()
+  await page.getByRole("option", { name: "AI Review Team (team/ai-review.yaml)", exact: true }).click()
+  await expect(profileSection.getByRole("textbox", { name: "Profile name", exact: true })).toHaveValue(profile.name)
+  await expect(profileSection.getByRole("textbox", { name: "Profile path", exact: true })).toHaveValue(
+    profile.relativePath,
+  )
+  await compose.getByRole("button", { name: "Draft with AI in Chat", exact: true }).click()
+  const composeDraftText = await expectAiDraftContext(page, directory, profile)
+  const composeDraftURL = page.url()
+  const agent = page.locator('[data-component="composer"]').getByRole("button", { name: "Choose agent", exact: true })
+  await expect(agent).toContainText("meta")
+  await page.reload()
+  await expect(page).toHaveURL(composeDraftURL)
+  expect(await expectAiDraftContext(page, directory, profile)).toBe(composeDraftText)
+  await expect(agent).toContainText("meta")
+  await agent.click()
+  await page.getByRole("menuitemradio", { name: "plan", exact: true }).click()
+  await expect(agent).toContainText("plan")
+  expect(mutations).toEqual([])
+  await page.reload()
+  await expect(page).toHaveURL(composeDraftURL)
+  expect(await expectAiDraftContext(page, directory, profile)).toBe(composeDraftText)
+  await expect(agent).toContainText("plan")
+  expect(mutations).toEqual([])
+})
+
+test("Custom AI draft handoff discards held hydration after changing the selected project", async ({
+  page,
+}, testInfo) => {
+  const directory = "/custom/draft-lifetime/original"
+  const otherDirectory = "/custom/draft-lifetime/other"
+  const received = Promise.withResolvers<{ key: string; empty: boolean }>()
+  const release = Promise.withResolvers<void>()
+  const resumed = Promise.withResolvers<string>()
+  const mutations: string[] = []
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.exposeBinding("__holdCustomDraftHydration", async (_source, key: string, empty: boolean) => {
+    received.resolve({ key, empty })
+    await release.promise
+  })
+  await page.exposeBinding("__customDraftHydrationResumed", (_source, key: string) => {
+    resumed.resolve(key)
+  })
+  await page.addInitScript(() => {
+    const bindings: Window & {
+      __holdCustomDraftHydration?: (key: string, empty: boolean) => Promise<void>
+      __customDraftHydrationResumed?: (key: string) => Promise<void>
+    } = window
+    const hold = bindings.__holdCustomDraftHydration
+    const notifyResumed = bindings.__customDraftHydrationResumed
+    if (!hold || !notifyResumed) throw new Error("Custom draft hydration bindings must be installed")
+    // oxlint-disable-next-line typescript/unbound-method -- get.call below supplies the native receiver.
+    const get = IDBObjectStore.prototype.get
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key)
+      if (this.name !== "documents" || typeof key !== "string" || !/^omnixa\.draft\..+:draft:prompt$/.test(key))
+        return request
+      const add = request.addEventListener.bind(request)
+      Object.defineProperty(request, "addEventListener", {
+        value(
+          type: string,
+          listener: EventListenerOrEventListenerObject | null,
+          options?: boolean | AddEventListenerOptions,
+        ) {
+          if (listener === null) return
+          if (type !== "success") return add(type, listener, options)
+          return add(
+            type,
+            (event: Event) => {
+              void hold(key, request.result === undefined).then(() => {
+                if (typeof listener === "function") listener.call(request, event)
+                else listener.handleEvent(event)
+                void notifyResumed(key)
+              })
+            },
+            options,
+          )
+        },
+      })
+      return request
+    }
+  })
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return
+    const pathname = new URL(request.url()).pathname
+    if (/^\/(?:custom-(?:composition|profile)|api\/session)(?:\/|$)/.test(pathname)) mutations.push(pathname)
+  })
+  await mockWorkspace(page, {
+    name: "Original Custom draft owner",
+    directory,
+    project: { id: "proj_custom_draft_original" },
+    projects: [
+      project({ id: "proj_custom_draft_original", directory, name: "Original Custom draft owner" }),
+      project({ id: "proj_custom_draft_other", directory: otherDirectory, name: "Other Custom draft owner" }),
+    ],
+    sessions: [],
+    seed: {
+      tabs: [],
+      projects: {
+        local: [
+          { worktree: directory, expanded: true },
+          { worktree: otherDirectory, expanded: true },
+        ],
+      },
+    },
+  })
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Original Custom draft owner" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const task = use.getByRole("textbox", { name: "Task instructions", exact: true })
+  await task.fill("Keep the original Custom project input")
+  const discuss = use.getByRole("button", { name: "Discuss in Chat", exact: true })
+  await expect(discuss).toBeEnabled()
+  const otherProject = page
+    .locator('[data-component="home-project-row"]')
+    .filter({ hasText: "Other Custom draft owner" })
+  const tabs = page.locator("[data-titlebar-tab-slot]")
+  const titles = await tabs.allTextContents()
+  const customURL = page.url()
+  try {
+    await discuss.click()
+    const hydration = await received.promise
+    expect(hydration.key).toMatch(/^omnixa\.draft\..+:draft:prompt$/)
+    expect(hydration.empty).toBe(true)
+    await expect(page.locator('[data-component="new-session"]')).toHaveCount(0)
+    const listed = page.waitForRequest((request) => {
+      const url = new URL(request.url())
+      return (
+        request.method() === "GET" &&
+        url.pathname === "/custom-profile" &&
+        url.searchParams.get("directory") === otherDirectory
+      )
+    })
+    await otherProject.click()
+    await listed
+    await expect(otherProject).toHaveAttribute("aria-current", "page")
+    await expect(task).toHaveValue("")
+    await task.fill("Keep the other Custom project input")
+    await expect(discuss).toBeEnabled()
+    await expect(page).toHaveURL(customURL)
+  } finally {
+    release.resolve()
+  }
+  expect(await resumed.promise).toBe((await received.promise).key)
+  // The empty draft has no asynchronous blob reads; one real task drains its hydration and newDraft continuations.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const channel = new MessageChannel()
+        channel.port1.onmessage = () => {
+          channel.port1.close()
+          channel.port2.close()
+          resolve()
+        }
+        channel.port2.postMessage(null)
+      }),
+  )
+  const documents = await page.evaluate(
+    async (key) => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("omnixa-drafts", 1)
+        request.addEventListener("success", () => resolve(request.result))
+        request.addEventListener("error", () => reject(request.error))
+      })
+      try {
+        return await new Promise<unknown>((resolve, reject) => {
+          const request = database.transaction("documents").objectStore("documents").getAll(IDBKeyRange.only(key))
+          request.addEventListener("success", () => resolve(request.result))
+          request.addEventListener("error", () => reject(request.error))
+        })
+      } finally {
+        database.close()
+      }
+    },
+    (await received.promise).key,
+  )
+  const outcome = {
+    hydration: await received.promise,
+    hydrationResumed: await resumed.promise,
+    route: page.url(),
+    tabs: await tabs.allTextContents(),
+    documents,
+    mutations,
+  }
+  await testInfo.attach("custom-draft-hydration-release.json", {
+    body: JSON.stringify(outcome, null, 2),
+    contentType: "application/json",
+  })
+  expect(outcome.tabs).toEqual(titles)
+  expect(outcome.documents).toEqual([])
+  expect(outcome.route).toBe(customURL)
+  await expect(otherProject).toHaveAttribute("aria-current", "page")
+  await expect(task).toHaveValue("Keep the other Custom project input")
+  await expect(page.locator('[data-component="new-session"]')).toHaveCount(0)
+  expect(mutations).toEqual([])
+  expect(errors).toEqual([])
+  await expect(page.getByText("Request failed", { exact: true })).toBeHidden()
+})
+
+test("Custom surfaces explain how to enable the server feature while disconnected", async ({ page }) => {
+  const transport = await installSseTransport(page, { server: SERVER, retry: 60_000 })
+  await mockWorkspace(page, {
+    name: "Custom Feature Gate",
+    directory: "/custom/feature-gate",
+    sessions: [],
+    seed: { tabs: [] },
+  })
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Custom Feature Gate" }).click()
+
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const guidance = /Set OMNIXA_CUSTOM_MODE=true on the server process before startup, then connect to it/
+  const catalog = use.getByRole("region", { name: "My agents and teams", exact: true })
+  await transport.waitForConnection()
+  await expect(catalog).toBeVisible()
+  await expect(use.getByText(guidance)).toHaveCount(0)
+  await transport.disconnect()
+  await expect(catalog.getByRole("status").filter({ hasText: guidance })).toBeVisible()
+  await page.getByRole("tab", { name: "Compose", exact: true }).click()
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expect(compose.getByRole("status").filter({ hasText: guidance })).toBeVisible()
 })
 
 test("agent asset identity colors match both origin path and revision in Compose and Assets", async ({ page }) => {

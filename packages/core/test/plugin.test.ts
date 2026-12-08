@@ -29,7 +29,7 @@ import { fromPromise } from "@omnixa/plugin/promise/adapter"
 import { OmnixaEvent } from "../../protocol/src/groups/event"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
-import { executeTool, toolIdentity } from "./lib/tool"
+import { executeTool, toolDefinitions, toolIdentity } from "./lib/tool"
 import { tempGlobalLayer } from "./fixture/global"
 import { tempLocationLayer } from "./fixture/location"
 import { emptyMcpLayer } from "./fixture/mcp"
@@ -44,6 +44,27 @@ const capturedPluginTest = testEffect(
     Config.node.replace(Config.testLayer()),
     Mcp.node.replace(emptyMcpLayer),
   ]),
+)
+
+capturedPluginTest.live("registers the reusable profile proposal and permission-gated asset save tools", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const internal = yield* PluginInternal.list()
+    yield* plugins.activate(
+      internal.pre
+        .filter((plugin) => ["omnixa.tool.apply_asset", "omnixa.tool.propose_custom_profile"].includes(plugin.id))
+        .map((plugin) => ({ ...plugin, revision: "closure-test" })),
+    )
+    expect((yield* toolDefinitions(tools)).map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["apply_asset", "propose_custom_profile"]),
+    )
+    expect(
+      (yield* toolDefinitions(tools, [{ action: "edit", resource: "*", effect: "deny" }])).some(
+        (tool) => tool.name === "apply_asset",
+      ),
+    ).toBe(false)
+  }),
 )
 
 capturedPluginTest.live("retains asset source services through the real internal plugin capture", () =>
@@ -83,7 +104,7 @@ capturedPluginTest.live("retains asset source services through the real internal
     expect(result).toMatchObject({ status: "completed" })
     const publication = Schema.decodeUnknownSync(AssetPublication.Json)(result.metadata?.publication)
     expect(publication.runtime.sourceLocation.directory).toBe(location.directory)
-    expect(publication.definitions).toHaveLength(13)
+    expect(publication.definitions).toHaveLength(14)
   }),
 )
 

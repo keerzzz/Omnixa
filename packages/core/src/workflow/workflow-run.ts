@@ -329,11 +329,12 @@ export const decodeAdmission = Effect.fn("WorkflowRun.decodeAdmission")(function
   return { run: rowToRunInfo(row), snapshot, taskBinding, requestDigest: row.request_digest } satisfies Admission
 })
 
-function rowToStepInfo(row: typeof WorkflowStepRunTable.$inferSelect): WorkflowAsset.StepRunInfo {
+function rowToStepInfo(row: typeof WorkflowStepRunTable.$inferSelect, stepName?: string): WorkflowAsset.StepRunInfo {
   return new WorkflowAsset.StepRunInfo({
     id: row.id,
     runId: row.run_id,
     stepId: row.step_id,
+    stepName,
     agentId: row.agent_id,
     status: row.status,
     attempt: row.attempt,
@@ -650,6 +651,13 @@ export const layer = Layer.effect(
     })
 
     const getSteps: Interface["getSteps"] = Effect.fn("WorkflowRun.getSteps")(function* (runID) {
+      const run = yield* db
+        .select()
+        .from(WorkflowRunTable)
+        .where(eq(WorkflowRunTable.id, runID))
+        .get()
+        .pipe(Effect.orDie)
+      const frozen = run ? (yield* decodeAdmission(run).pipe(Effect.orDie)).snapshot?.data.workflow : undefined
       const rows = yield* db
         .select()
         .from(WorkflowStepRunTable)
@@ -657,7 +665,7 @@ export const layer = Layer.effect(
         .orderBy(WorkflowStepRunTable.time_created)
         .all()
         .pipe(Effect.orDie)
-      return rows.map(rowToStepInfo)
+      return rows.map((row) => rowToStepInfo(row, frozen?.steps.find((step) => step.id === row.step_id)?.name))
     })
 
     const listForRecovery: Interface["listForRecovery"] = db

@@ -61,6 +61,7 @@ describe("command palette sessions", () => {
             },
             untitled: () => "Untitled",
             category: () => "Sessions",
+            recentCategory: () => "Recent sessions",
           })
 
           const first = search("palette")
@@ -107,6 +108,7 @@ describe("command palette sessions", () => {
             },
             untitled: () => "Untitled",
             category: () => "Sessions",
+            recentCategory: () => "Recent sessions",
           })
 
           search(exact.id).then(resolve, reject).finally(dispose)

@@ -294,6 +294,7 @@ export function SideRegion(props: {
                 </div>
                 <div onPointerDown={() => props.size.start()}>
                   <ResizeHandle
+                    aria-label={language.t("ui.resize.files")}
                     direction="horizontal"
                     edge="start"
                     size={fileTreeWidth()}

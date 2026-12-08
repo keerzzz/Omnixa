@@ -16,7 +16,6 @@ import { SessionAssistantSnapshot } from "../session/assistant-snapshot.js"
 import { SessionComposition } from "../session/composition.js"
 import { SessionEvent } from "../session/event.js"
 import { SessionInbox } from "../session/inbox.js"
-import { SessionInputResult } from "../session/input-result.js"
 import type { SessionSchema } from "../session/schema.js"
 import { SessionStore } from "../session/store.js"
 import { ExecutionSourceAdoption } from "./adoption.js"
@@ -210,13 +209,10 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
     }
     const managedCredential = managedCredentialResult.success
 
-    // Step 4: Promote the inbox item atomically into visible Session messages.
-    const promoted = yield* SessionInbox.promote(db, bus, session.id, input.promotable)
-    if (promoted === undefined || promoted === 0) {
-      return { handled: true, outcome: "completed" as const }
+    // The external request sends only this user input, not a batch of pending steers.
+    if (!(yield* SessionInbox.promoteBoundUser(db, bus, session.id, pending.id, input.promotable))) {
+      return { handled: true }
     }
-    const currentInput = yield* SessionInputResult.current(db, session.id)
-    const anchorInputID = currentInput?.anchorInputID ?? pending.id
 
     // Step 5: Compute handoff plan (watermark derived from accepted receipts, A->B->A delta, attachments, omissions).
     const handoff = yield* ExecutionSourceHandoff.buildHandoffPlan(db, {
@@ -572,7 +568,7 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
           : undefined,
         completed: Date.now(),
         needsContinuation: false,
-        inputMembership: { anchorInputID },
+        inputMembership: runResult.status === "completed" ? { anchorInputID: pending.id } : undefined,
       })
       .pipe(Effect.ignore)
 

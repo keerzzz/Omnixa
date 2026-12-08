@@ -9,7 +9,8 @@ import { useWorkspaceLocation } from "@/workspaces/location"
 import { sessionPermissionRequest, sessionFormRequest, sessionTreeIDs } from "@/session/requests/session-request-tree"
 import { createWebSearchRequest } from "./websearch"
 import { createSessionBackground } from "@/session/requests/background"
-import { useData } from "@/runtime/server/current"
+import { useData, useServer } from "@/runtime/server/current"
+import { displayName } from "@omnixa/ui/project-avatar"
 import { useSessionContent, useSessionParams } from "../content-context"
 
 export function createSessionRequestModel() {
@@ -18,6 +19,7 @@ export function createSessionRequestModel() {
   const sdk = useWorkspaceLocation()
   const serverSDK = useServerSDK()
   const data = useData()
+  const server = useServer()
   const language = useLanguage()
   const settings = useSettings()
   createEffect(() => {
@@ -74,6 +76,13 @@ export function createSessionRequestModel() {
     if (settings.permissions.autoApprove()) return undefined
 
     return sessionPermissionRequest(data.session.list(), data.session.permission.list, params.id)
+  })
+  const permissionProject = createMemo(() => {
+    const request = permissionRequest()
+    const session = request ? data.session.get(request.sessionID) : undefined
+    if (!session) return undefined
+    const project = server.ctx.projects.forSession(session)
+    return project ? displayName(project) : session.location.directory
   })
 
   const blocked = createMemo(() => {
@@ -167,6 +176,7 @@ export function createSessionRequestModel() {
     questionRequest,
     websearch,
     permissionRequest,
+    permissionProject,
     permissionResponding,
     background: {
       blocking,

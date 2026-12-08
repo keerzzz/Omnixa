@@ -437,6 +437,8 @@ import type {
   CustomProfileListOutput,
   CustomProfileContentInput,
   CustomProfileContentOutput,
+  CustomProfileProposalInput,
+  CustomProfileProposalOutput,
   CustomProfileApplyInput,
   CustomProfileApplyOutput,
   CustomProfileDeleteInput,
@@ -3958,6 +3960,19 @@ const EndpointCustomProfileContent = (raw: RawClient["custom-profile"]) => (inpu
     }).pipe(Effect.mapError(mapClientError)),
   )
 
+const EndpointCustomProfileProposal = (raw: RawClient["custom-profile"]) => (input: CustomProfileProposalInput) =>
+  preserveEffect<CustomProfileProposalOutput>()(
+    raw["custom-profile.proposal"]({
+      params: { sessionID: input["sessionID"] },
+      query: {
+        directory: input["directory"],
+        workspace: input["workspace"],
+        messageID: input["messageID"],
+        id: input["id"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 type CustomProfileApplyRequest = Parameters<RawClient["custom-profile"]["custom-profile.apply"]>[0]
 const EndpointCustomProfileApplyPayload = SchemaParser.makeEffect(
   Schema.make<Schema.ConstraintDecoder<CustomProfileApplyRequest["payload"]>>(
@@ -4008,6 +4023,7 @@ const EndpointCustomProfileRemove = (raw: RawClient["custom-profile"]) => (input
 const adaptGroupCustomProfile = (raw: RawClient["custom-profile"]) => ({
   list: EndpointCustomProfileList(raw),
   content: EndpointCustomProfileContent(raw),
+  proposal: EndpointCustomProfileProposal(raw),
   apply: EndpointCustomProfileApply(raw),
   delete: EndpointCustomProfileDelete(raw),
   remove: EndpointCustomProfileRemove(raw),

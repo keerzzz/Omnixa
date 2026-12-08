@@ -1,5 +1,13 @@
 import { Service, type Endpoint } from "@omnixa/client/effect/service"
-import { Omnixa, type ExecutionSourceSelection, type SessionMessageAssistantTool } from "@omnixa/client/promise"
+import {
+  Omnixa,
+  type ExecutionSourceSelection,
+  type ModelSelection,
+  type OmnixaClient,
+  type SessionMessageAssistantTool,
+} from "@omnixa/client/promise"
+import { ProductMode } from "@omnixa/schema/product-mode"
+import { SessionID } from "@omnixa/schema/session-id"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { open } from "node:fs/promises"
 import path from "node:path"
@@ -24,6 +32,8 @@ export type RunCommandInput = {
   externalModel?: string
   instance?: string
   agent?: string
+  profile?: string
+  adoptAgent?: string
   format: "default" | "json"
   file: string[]
   title?: string
@@ -73,6 +83,8 @@ export function runNonInteractiveWithOptions(input: RunCommandInput, options: Ex
 }
 
 async function run(input: RunCommandInput, options: ExecutionOptions) {
+  const conflict = runCreationConflict(input)
+  if (conflict) fail(conflict)
   if (input.fork && !input.continue && !input.session) fail("--fork requires --continue or --session")
   const root = options.root ?? process.env.PWD ?? process.cwd()
   const local = localDirectory(root)
@@ -87,41 +99,53 @@ async function run(input: RunCommandInput, options: ExecutionOptions) {
 async function execute(input: RunCommandInput, prepared: Prepared, endpoint: Endpoint, options: ExecutionOptions) {
   const client = Omnixa.make({
     baseUrl: endpoint.url,
-    headers: Service.headers(endpoint),
+    headers: {
+      ...Service.headers(endpoint),
+      [ProductMode.CAPABILITIES_HEADER]: ProductMode.CAPABILITY_CUSTOM_V1,
+    },
     // Bun's default five-minute deadline terminates the event stream used by long-running sessions.
     fetch: ((request: RequestInfo | URL, init?: RequestInit) =>
       fetch(request, { ...init, timeout: false } as BunFetchRequestInit)) as typeof fetch,
   })
   const explicit = parseRunModel(input.model)
-  const target = await resolveSessionTarget({
-    client,
-    location: prepared.directory ? { directory: prepared.directory } : undefined,
-    continue: input.continue,
-    session: input.session,
-    fork: input.fork,
-    model: explicit ? toModelSelection(explicit.model, explicit.variant) : undefined,
-    agent: input.agent,
-    environment: input.server.service ? Env.session() : undefined,
-    prepare: async (next) => {
-      const selected =
-        next.model ??
-        (options.variant
-          ? await client.model.group.definition
-              .get({ location: { directory: next.location.directory } })
-              .then((result) => result.data.defaultSelection)
-          : undefined)
-      if (selected && isModelGroup(selected) && options.variant)
-        throw new RunTargetError("Model groups use each member's configured variant", next.session?.id)
-      const model = selected
-        ? isModelGroup(selected)
-          ? selected
-          : { providerID: selected.providerID, id: selected.id, variant: options.variant ?? selected.variant }
-        : undefined
-      if ((options.variant ?? explicit?.variant) && !model)
-        throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
-      return { model, agent: next.agent }
-    },
-  }).catch((error) => {
+  const target = await (
+    input.profile !== undefined || input.adoptAgent !== undefined
+      ? createRunTarget(
+          client,
+          input,
+          prepared.directory,
+          explicit ? toModelSelection(explicit.model, explicit.variant) : undefined,
+        )
+      : resolveSessionTarget({
+          client,
+          location: prepared.directory ? { directory: prepared.directory } : undefined,
+          continue: input.continue,
+          session: input.session,
+          fork: input.fork,
+          model: explicit ? toModelSelection(explicit.model, explicit.variant) : undefined,
+          agent: input.agent,
+          environment: input.server.service ? Env.session() : undefined,
+          prepare: async (next) => {
+            const selected =
+              next.model ??
+              (options.variant
+                ? await client.model.group.definition
+                    .get({ location: { directory: next.location.directory } })
+                    .then((result) => result.data.defaultSelection)
+                : undefined)
+            if (selected && isModelGroup(selected) && options.variant)
+              throw new RunTargetError("Model groups use each member's configured variant", next.session?.id)
+            const model = selected
+              ? isModelGroup(selected)
+                ? selected
+                : { providerID: selected.providerID, id: selected.id, variant: options.variant ?? selected.variant }
+              : undefined
+            if ((options.variant ?? explicit?.variant) && !model)
+              throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
+            return { model, agent: next.agent }
+          },
+        })
+  ).catch((error) => {
     if (!(error instanceof RunTargetError)) throw error
     reportRunError(input, error.message, error.sessionID)
     return undefined
@@ -150,7 +174,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     location: target.location,
     message: prepared.message,
     files: prepared.files,
-    agent: target.agent,
+    agent: input.agent,
     selection: target.session.controller ? target.session : undefined,
     model,
     variant,
@@ -163,6 +187,86 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     renderTool: (part) => renderTool(part, target.location.directory),
     renderToolError: (part) => renderToolError(part, target.location.directory),
   }).catch((error) => reportRunError(input, errorMessage(error), target.session.id))
+}
+
+export function runCreationConflict(
+  input: Pick<RunCommandInput, "profile" | "adoptAgent" | "session" | "continue" | "fork" | "agent">,
+) {
+  if (input.profile !== undefined && input.adoptAgent !== undefined)
+    return "--profile and --adopt-agent cannot be combined"
+  const flag = input.profile !== undefined ? "--profile" : input.adoptAgent !== undefined ? "--adopt-agent" : undefined
+  if (!flag) return undefined
+  const conflict =
+    input.session !== undefined
+      ? "--session"
+      : input.continue
+        ? "--continue"
+        : input.fork
+          ? "--fork"
+          : input.agent !== undefined
+            ? "--agent"
+            : undefined
+  return conflict ? `${flag} and ${conflict} cannot be combined` : undefined
+}
+
+async function createRunTarget(
+  client: OmnixaClient,
+  input: RunCommandInput,
+  directory: string | undefined,
+  model: ModelSelection | undefined,
+) {
+  const location = await client.location.get(directory ? { location: { directory } } : undefined)
+  const session = await (async () => {
+    if (input.profile !== undefined) {
+      const profile = await client["custom-profile"].content({ directory: location.directory, path: input.profile })
+      const composition = {
+        source: "profile" as const,
+        profilePath: profile.relativePath,
+        profileRevision: profile.revision,
+        ...(model ? { model } : {}),
+      }
+      const plan = await client["custom-composition"].plan({ directory: location.directory, payload: composition })
+      if (!plan.valid)
+        throw new Error(
+          plan.diagnostics.map((diagnostic) => diagnostic.message).join("; ") || "Profile preview is invalid",
+        )
+      const adopted = await client["custom-composition"].adopt({
+        directory: location.directory,
+        payload: {
+          sessionID: SessionID.create(),
+          composition,
+          expectedPlanDigest: plan.digest,
+          adoption: plan.adoption,
+          ...(model ? { model } : {}),
+        },
+      })
+      return adopted.session
+    }
+    const asset = await client["agent-asset"].content({ directory: location.directory, path: input.adoptAgent! })
+    const root = {
+      source: "asset" as const,
+      kind: "agent" as const,
+      id: asset.name,
+      relativePath: asset.relativePath,
+      revision: asset.revision,
+    }
+    const plan = await client.session.planAgent({
+      location: { directory: location.directory },
+      root,
+      ...(model ? { model } : {}),
+    })
+    if (!plan.valid)
+      throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join("; ") || "Agent preview is invalid")
+    return client.session.create({
+      id: SessionID.create(),
+      mode: "coding",
+      location: { directory: location.directory },
+      agentAdoption: { root, expectedPlanDigest: plan.digest, adoption: plan.adoption },
+      ...(model ? { model } : {}),
+    })
+  })()
+  if (input.server.service) await client.session.environment({ sessionID: session.id, variables: Env.session() })
+  return { session, location, model: session.model ?? model, agent: undefined, resume: false }
 }
 
 export function mergeInput(message: string | undefined, piped: string | undefined) {

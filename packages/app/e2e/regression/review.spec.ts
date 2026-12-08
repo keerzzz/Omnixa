@@ -1738,3 +1738,154 @@ test("WK08 S9A WorkReview gates requireReview apply, inserts change prompt, dete
   await expect(review.getByText("Approved", { exact: true })).toBeVisible()
   await expect(artifact.getByRole("status")).toHaveText("Applied. The file matches this candidate.")
 })
+
+test("Review and Details retain diffs on refresh failure and expose an explicit retry", async ({ page }, testInfo) => {
+  const state = { error: "Diff unavailable" }
+  const workspace = await openSession(page, {
+    name: "ReviewReadFailure",
+    vcsDiff: [fileDiff("src/retained.ts")],
+    vcsDiffError: () => state.error || undefined,
+  })
+  await openSidePanel(page, "Review")
+  const review = page.locator("#review-panel")
+  await expect(review.getByRole("alert")).toContainText("Diff unavailable")
+  await expect(review.getByText("No changes", { exact: true })).toHaveCount(0)
+  state.error = ""
+  await review.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(review.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("retained.ts")
+  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  const details = page.locator('[data-component="session-summary-panel"]:visible')
+  await expect(details).toContainText("1 Changed file")
+  state.error = "Refresh failed"
+  await workspace.push([filesystemEvent(workspace.directory, "src/retained.ts", "change")])
+  await expect(review.getByRole("alert")).toContainText("Refresh failed")
+  await expect(review.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("retained.ts")
+  await expect(details.getByRole("alert")).toContainText("Refresh failed")
+  await expect(details).toContainText("1 Changed file")
+  await testInfo.attach("closure-visual-review-retained-diff-error.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-review-retained-diff-error.json", {
+    body: JSON.stringify(
+      await review.getByRole("alert").evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  state.error = ""
+  await details.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(details.getByRole("alert")).toHaveCount(0)
+  await expect(details).toContainText("1 Changed file")
+  await expect(review.getByRole("alert")).toContainText("Refresh failed")
+  await expect(review.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("retained.ts")
+  await page.keyboard.press("Escape")
+  await expect(details).toHaveCount(0)
+  await review.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(review.getByRole("alert")).toHaveCount(0)
+  await expect(review.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("retained.ts")
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const views = page.getByRole("tablist", { name: "Session view", exact: true })
+  await views.getByRole("tab", { name: "More...", exact: true }).click()
+  await page
+    .getByRole("dialog", { name: "More options", exact: true })
+    .getByRole("button", { name: "Session details", exact: true })
+    .click()
+  const drawer = page.getByRole("dialog", { name: "Session details", exact: true })
+  const panel = drawer.locator('[data-component="session-summary-panel"]')
+  const changes = panel.getByRole("button", { name: /^1 Changed file/ })
+  await expect(panel).toHaveAttribute("data-mobile", "true")
+  await expect(changes).toBeVisible()
+  state.error = "Drawer refresh failed"
+  await workspace.push([
+    { ...filesystemEvent(workspace.directory, "src/retained.ts", "change"), id: "evt_details_drawer_refresh_failure" },
+  ])
+  await expect(panel.getByRole("alert")).toContainText("Drawer refresh failed")
+  await expect(changes).toBeVisible()
+  state.error = ""
+  await panel.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  await expect(changes).toBeVisible()
+
+  await changes.click()
+  await expect(drawer).toBeHidden()
+  await expect(views.getByRole("tab", { selected: true })).toHaveText("Changes")
+  const mobileReview = page.locator('[data-slot="session-chat-panel"]')
+  const mobileFile = mobileReview.locator('[data-slot="session-review-filename"]')
+  await expect(mobileReview.locator('[data-component="session-review"]')).toBeVisible()
+  await expect(mobileFile).toHaveText("retained.ts")
+  state.error = "Narrow review refresh failed"
+  await workspace.push([
+    { ...filesystemEvent(workspace.directory, "src/retained.ts", "change"), id: "evt_narrow_review_refresh_failure" },
+  ])
+  await expect(mobileReview.getByRole("alert")).toContainText("Narrow review refresh failed")
+  await expect(mobileFile).toHaveText("retained.ts")
+  await testInfo.attach("closure-visual-review-narrow-error.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-review-narrow-error.json", {
+    body: JSON.stringify(
+      await mobileReview.getByRole("alert").evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  state.error = ""
+  await mobileReview.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(mobileReview.getByRole("alert")).toHaveCount(0)
+  await expect(mobileFile).toHaveText("retained.ts")
+})

@@ -13,6 +13,7 @@ export default {
   "git.description": "在此项目中跟踪、审查和撤销更改",
   loadingChanges: "正在加载更改…",
   noChanges: "无更改",
+  retry: "重试",
   "settings.wrapLines.title": "自动换行",
   "settings.wrapLines.description": "在移动端查看差异时自动换行显示长行，避免水平滚动",
 }

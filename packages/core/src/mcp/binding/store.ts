@@ -172,7 +172,7 @@ export interface GetInput {
   readonly serverName: string
 }
 
-interface Interface {
+export interface Interface {
   readonly bind: (input: BindInput) => Effect.Effect<Info, StateError>
   readonly rebind: (
     id: string,

@@ -27,6 +27,8 @@ function HomeSessionsContent(props: Parameters<typeof HomeSessions>[0]) {
           mode={props.sessions.mode.current()}
           onModeSelect={props.sessions.mode.select}
           loading={props.sessions.data.loading()}
+          error={props.sessions.data.error()}
+          onRetry={() => void props.sessions.data.retry()}
           desktop={props.sessions.platform.desktop}
           location={props.sessions.location.value}
           onRevealLocations={props.sessions.location.sync}
@@ -41,6 +43,11 @@ function HomeSessionsContent(props: Parameters<typeof HomeSessions>[0]) {
           searchResults={props.search.result.list()}
           searchActive={props.search.result.active()}
           searchNoResultsLabel={props.search.result.noResultsLabel()}
+          historyLoading={props.search.history.loading()}
+          historyError={props.search.history.error()}
+          historyScope={props.search.history.scope()}
+          historySearched={props.search.history.searched()}
+          onSearchHistory={props.search.history.search}
           titleOpacity={props.scroll.header.titleOpacity}
           isOpenTab={props.sessions.tab.isOpen}
           onCreateSession={props.sessions.session.create}

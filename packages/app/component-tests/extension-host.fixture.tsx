@@ -118,7 +118,11 @@ const servers: Servers = { list: () => [], get: () => undefined }
 const workspaces: Workspaces = { on: () => () => undefined }
 
 /** Every HostApi faked at its boundary, with the given storage. */
-function fakeApis(storage: (extension: string) => Storage, customLayout: Layout = layout): HostApiFactories {
+function fakeApis(
+  storage: (extension: string) => Storage,
+  compose: Interface["compose"] = () => Promise.reject(new Error("The fixture has no Compose workspace")),
+  customLayout: Layout = layout,
+): HostApiFactories {
   return {
     build: () => build,
     locale: () => locale,
@@ -142,6 +146,7 @@ function fakeApis(storage: (extension: string) => Storage, customLayout: Layout 
       openTask: () => false,
       openCommunication: () => false,
       draft: async () => undefined,
+      compose,
       insertText: async () => undefined,
     }),
     screen: () => ({ current: () => undefined }),
@@ -253,6 +258,8 @@ export function mountExtensions(input: {
   responseActions?: () => Parameters<typeof ExtensionSlot<"session.response.actions">>[0]["input"]
   /** Mounts the production Composer with the supplied state and target. */
   composer?: Parameters<typeof FixtureComposer>[0]["state"]
+  /** Handles saved-asset Compose requests at the fake HostApi boundary. */
+  compose?: Interface["compose"]
   /**
    * Renders the Composer action row for this target. The fixture supplies the slot's own structural fields, so a
    * test states only the target and the action it wants to observe.
@@ -261,14 +268,13 @@ export function mountExtensions(input: {
     session: SessionTargetRef
     active?: boolean
     draftAgent?: string
-    openProfileInCompose?: (profilePath: string) => Promise<boolean>
   }
 }) {
   const held = Promise.withResolvers<void>()
 
   /** The Composer slot's structural fields; a test supplies only the target and the action it observes. */
   const composerActionsInput = (position: NonNullable<typeof input.composerActions>) => ({
-    // SAFETY: the pilot contribution reads only `session`, `active`, and the action; the screen and source are
+    // SAFETY: the pilot contribution reads only `session` and `active`; the screen and source are
     // never dereferenced, and the fixture supplies them because the slot contract requires the fields.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- see SAFETY above
     screen: { route: "session" } as unknown as SessionScreen,
@@ -277,7 +283,6 @@ export function mountExtensions(input: {
     session: position.session,
     active: position.active ?? true,
     draftAgent: position.draftAgent,
-    openProfileInCompose: position.openProfileInCompose,
   })
   const [disabled, setDisabled] = createSignal<ReadonlySet<string>>(new Set(input.disabled ?? []))
   const hosts: ExtensionHost[] = []
@@ -307,7 +312,7 @@ export function mountExtensions(input: {
     store<S extends Schema.ConstraintCodec<object, unknown>>(key: string, options: StoreOptions<S>) {
       const pair = persisted(Persist.global(`extension.${extension}.${key}`), options.schema, options.initial, platform)
 
-      return persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise })
+      return persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise, flush: pair[4] })
     },
     memory: (_key, options) => {
       const [value, set] = createStore(options.initial)
@@ -391,7 +396,7 @@ export function mountExtensions(input: {
       <ExtensionHostProvider
         definitions={input.definitions}
         disabled={disabledState}
-        apis={fakeApis(storage, fixtureLayout)}
+        apis={fakeApis(storage, input.compose, fixtureLayout)}
         whenMounted={mounted}
       >
         <Capture />
@@ -584,6 +589,7 @@ function standIn(overrides: Partial<Interface>): Interface {
     sessions: () => [],
     openSession() {},
     draft: async () => undefined,
+    compose: () => Promise.reject(new Error("The fixture has no Compose workspace")),
     insertText: async () => undefined,
     content: () => null,
     current: () => undefined,

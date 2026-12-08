@@ -109,6 +109,8 @@ export const Draft = Persistence.struct({
   mcp: Persistence.optional(Persistence.struct({ target: Schema.String, states: Persistence.record(Schema.Boolean) })),
   work: Persistence.optional(WorkDraft),
   assistant: Persistence.optional(AssistantDraft),
+  recommendedAgent: Persistence.optional(Schema.String),
+  agent: Persistence.optional(Persistence.struct({ relativePath: Schema.String, revision: Schema.String })),
 })
 
 const SessionCodec = Session.pipe(

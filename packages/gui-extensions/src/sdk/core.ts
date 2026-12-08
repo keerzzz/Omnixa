@@ -735,6 +735,12 @@ export interface Persisted<T, V = T | undefined> {
    * @param next - The complete next value, typed by the store's schema.
    */
   set(next: T): void
+  /**
+   * Waits for queued load and writes, then for the host's durable storage acknowledgement. Call after recording a
+   * request intent and before a dependent server mutation. Rejects when storage is unavailable or the write fails;
+   * keep the intent for retry and do not submit the dependent mutation. In main, writes already reach disk at once.
+   */
+  flush(): Promise<void>
 }
 
 /** A stored value's writable draft, recursively removing readonly fields and collection entries. */

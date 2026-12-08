@@ -142,7 +142,7 @@ describe("Workflow Run owner events", () => {
   it.effect("MC08 W2 commits one complete frozen admission and keeps exact request conflicts immutable", () =>
     Effect.gen(function* () {
       const fixture = yield* setup([
-        step("A", { input: { value: "published" }, next: "B" }),
+        step("A", { name: "Frozen step label", input: { value: "published" }, next: "B" }),
         step("B", { next: "END" }),
       ])
       const cancelled = yield* fixture.runs.cancelRun(fixture.run.id)
@@ -234,6 +234,7 @@ describe("Workflow Run owner events", () => {
       })
       const first = (yield* fixture.runs.getSteps(run.id))[0]
       if (!first) return yield* Effect.die(new Error("Missing first frozen step"))
+      expect(first).toMatchObject({ stepId: "A", stepName: "Frozen step label" })
       const running = yield* fixture.runs.startStep(first.id)
       const failed = yield* fixture.runs.settleStep({
         stepRunID: running.id,

@@ -13,6 +13,14 @@ import { Hash } from "@omnixa/util/hash"
 import { yamlEscape } from "./util/yaml-escape"
 import { AssetPlacement } from "./asset-placement"
 
+export function render(candidate: Candidate) {
+  const argsLine = candidate.args !== undefined ? `args: ${yamlEscape(candidate.args)}\n` : ""
+  return (
+    `---\nkind: command\nname: ${yamlEscape(candidate.name)}\ndescription: ${yamlEscape(candidate.description)}\ninvocation: ${yamlEscape(candidate.invocation)}\n${argsLine}---\n` +
+    candidate.source
+  )
+}
+
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -298,10 +306,7 @@ const locationLayer = Layer.effect(
             if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
             if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
 
-            const argsLine = input.candidate.args !== undefined ? `args: ${yamlEscape(input.candidate.args)}\n` : ""
-            const frontmatter = `---\nkind: command\nname: ${yamlEscape(input.candidate.name)}\ndescription: ${yamlEscape(input.candidate.description)}\ninvocation: ${yamlEscape(input.candidate.invocation)}\n${argsLine}---\n`
-            // Hash intended bytes before the first readback, including a readback that fails.
-            const expected = new TextEncoder().encode(frontmatter + input.candidate.source)
+            const expected = new TextEncoder().encode(render(input.candidate))
             const writtenRevision = Hash.sha256(Buffer.from(expected))
             yield* files
               .writeAtomic({ target: prepared.target, content: expected })

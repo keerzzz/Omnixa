@@ -1,4 +1,5 @@
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { Session } from "@omnixa/schema/session"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
@@ -60,6 +61,21 @@ export const CustomProfileGroup = HttpApiGroup.make("custom-profile")
         identifier: "custom-profile.content",
         summary: "Get custom profile content",
         description: "Get the full content of a custom profile asset by path.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.get("custom-profile.proposal", `${sessionRoot}/proposal`, {
+      params: { sessionID: Session.ID },
+      query: Schema.Struct({ ...WorkspaceRoutingQueryFields, ...CustomProfileProposal.Source.fields }),
+      success: described(CustomProfileProposal.Output, "Current dependency readback and canonical profile proposal"),
+      error: [InvalidRequestError, ConflictError, ApiNotFoundError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "custom-profile.proposal",
+        summary: "Refresh a saved profile proposal",
+        description:
+          "Re-read the exact dependencies of a completed proposal tool in this Session without invoking a model or saving assets.",
       }),
     ),
   )

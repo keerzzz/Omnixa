@@ -7,6 +7,8 @@
   "type": "module",
   "packageManager": "bun@1.4.2",
   "scripts": {
+    "dev": "bun --preload ./packages/cli/dev/preload.ts packages/cli/src/index.ts",
+    "dev:live": "bun script/dev-live.ts",
     "dev:desktop": "bun --cwd packages/desktop dev",
     "dev:web": "bun --cwd packages/app dev",
     "dev:storybook": "bun --cwd packages/storybook storybook",

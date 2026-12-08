@@ -22,6 +22,7 @@ import type { HomeController } from "../model"
 import {
   BUILTIN_ROOTS,
   buildFirstPromptPayload,
+  customCompositionChatContext,
   composeDraftFromProfile,
   initialComposeDraft,
   nextInputIDAfterEdit,
@@ -54,6 +55,7 @@ export function CustomUseHome(props: {
   active: () => boolean
   current: () => boolean
   storageReady: () => boolean
+  flush: () => Promise<void>
   workspace: CustomWorkspaceState
   setSelectedUse: (next: SelectedUse) => void
   setTaskInput: (text: string, materials: TaskMaterial[], pending?: PendingTaskStart) => void
@@ -280,8 +282,18 @@ export function CustomUseHome(props: {
         lifetime.healthAbort.abort()
         lifetime.healthAbort = new AbortController()
 
-        if (!isConnected && (state.progress.type === "preview" || state.progress.type === "previewing")) {
-          cancelPreview()
+        if (!isConnected) {
+          lifetime.previewRevision += 1
+          lifetime.previewAbort.abort()
+          lifetime.previewAbort = new AbortController()
+          setState("recovering", false)
+          const progress = state.progress
+          if (progress.type === "preview" || progress.type === "previewing") {
+            setState({ progress: { type: "idle" }, error: "" })
+          }
+          if (progress.type === "confirming") setState("progress", { ...progress, pending: false })
+          if (progress.type === "admitting") setState("progress", { ...progress, type: "admit-unknown" })
+          if (progress.type === "created") setState("progress", { ...progress, opening: false })
         }
       })
 
@@ -565,6 +577,8 @@ export function CustomUseHome(props: {
   async function openCreated(session: SessionInfo) {
     const context = props.owner.context
     const connection = props.owner.connection
+    const revision = lifetime.previewRevision
+    const signal = lifetime.previewAbort.signal
 
     if (!context || !connection || !current()) return
     setState({ progress: { type: "created", session, opening: true }, error: "" })
@@ -576,14 +590,14 @@ export function CustomUseHome(props: {
       // The confirmed Session is already in the store, so fall back to it rather than reporting a failed open.
       const canonical = (await context.data.session.readback(session.id)) ?? context.data.session.get(session.id)
 
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
 
       if (!canonical) throw new Error(language.t("home.custom.error.readback"))
       props.setPendingStart(undefined)
       setState("progress", { type: "idle" })
       props.home.project.openProjectSession(connection, canonical.location.directory, canonical)
     } catch (error) {
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
       const pending = props.workspace.pendingStart
       if (pending) props.setPendingStart({ ...pending, stage: "created_open_failed", createdSessionID: session.id })
       setState({
@@ -597,10 +611,18 @@ export function CustomUseHome(props: {
     const context = props.owner.context
     const directory = props.owner.directory
     if (!context || !directory || !current()) return
+    const revision = lifetime.previewRevision
+    const signal = lifetime.previewAbort.signal
     setState({ progress: { type: "admitting", session, confirmation }, error: "" })
     const pending = { ...confirmation, stage: "admitting" as const, createdSessionID: session.id }
     props.setPendingStart(pending)
     try {
+      await props.flush()
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
+      if (!ready()) {
+        setState("progress", { type: "admit-unknown", session, confirmation: pending })
+        return
+      }
       await context.data.session.prompt(
         buildFirstPromptPayload({
           sessionID: session.id,
@@ -610,11 +632,11 @@ export function CustomUseHome(props: {
           materials: pending.materials,
         }),
       )
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
       props.setTaskInput("", [], { ...pending, stage: "admitted" })
       await openCreated(session)
     } catch (error) {
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
       props.setPendingStart({ ...pending, stage: "admit_unknown" })
       setState({
         progress: { type: "admit-unknown", session, confirmation: pending },
@@ -653,8 +675,16 @@ export function CustomUseHome(props: {
       !confirmation.expectedPlanDigest
     )
       return
+    const revision = lifetime.previewRevision
+    const signal = lifetime.previewAbort.signal
     setState({ progress: { type: "confirming", confirmation, pending: true }, error: "" })
     try {
+      await props.flush()
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
+      if (!ready()) {
+        setState("progress", { type: "confirming", confirmation, pending: false })
+        return
+      }
       const payload = {
         sessionID: confirmation.sessionID,
         composition: confirmation.composition,
@@ -668,13 +698,17 @@ export function CustomUseHome(props: {
           directory,
           payload: confirmation.model ? { ...payload, model: confirmation.model } : payload,
         },
-        { signal: lifetime.previewAbort.signal },
+        { signal },
       )
 
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
       // Creation ACK recorded: never repeat `start` if prompt admission or open readback fails.
       context.data.session.remember(response.session)
-      props.setPendingStart({ ...confirmation, createdSessionID: response.session.id, stage: "admitted" })
+      props.setPendingStart({
+        ...confirmation,
+        createdSessionID: response.session.id,
+        stage: confirmation.text.trim().length > 0 || confirmation.materials.length > 0 ? "admitting" : "admitted",
+      })
 
       if (confirmation.text.trim().length > 0 || confirmation.materials.length > 0) {
         await admitFirstPrompt(response.session, confirmation)
@@ -684,7 +718,7 @@ export function CustomUseHome(props: {
 
       await openCreated(response.session)
     } catch (error) {
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
 
       if (
         isCompositionResolveError(error) ||
@@ -732,12 +766,25 @@ export function CustomUseHome(props: {
 
   function discussInChat() {
     const selected = props.workspace.selectedUse
+    const composition =
+      selected.kind === "builtin"
+        ? initialComposeDraft(selected.id)
+        : state.selectedProfile
+          ? composeDraftFromProfile(state.selectedProfile)
+          : undefined
+    if (!props.owner.directory || !composition) return
     const target =
       selected.kind === "profile"
         ? (state.selectedProfile?.name ?? selected.path)
         : language.t(`home.custom.root.${selected.id}`)
     const task = props.workspace.taskText.trim() || language.t("home.custom.use.discussionPlaceholder")
-    props.openChatDraft(language.t("home.custom.use.chatDraftPrompt", { target, task }))
+    props.openChatDraft(
+      language.t("home.custom.use.chatDraftPrompt", {
+        target,
+        task,
+        context: customCompositionChatContext(composition, props.owner.directory ?? ""),
+      }),
+    )
   }
 
   const selectedLabel = () => {
@@ -760,12 +807,14 @@ export function CustomUseHome(props: {
       await executeStart(pending)
       return
     }
+    const revision = lifetime.previewRevision
+    const signal = lifetime.previewAbort.signal
     setState({ recovering: true, error: "" })
     try {
       const sessionID = pending.createdSessionID ?? pending.sessionID
       context.data.session.invalidate(sessionID)
       const session = (await context.data.session.readback(sessionID)) ?? context.data.session.get(sessionID)
-      if (!current()) return
+      if (!current() || signal.aborted || revision !== lifetime.previewRevision) return
       if (!session) throw new Error(language.t("home.custom.error.readback"))
       setState("recovering", false)
       if (
@@ -777,7 +826,7 @@ export function CustomUseHome(props: {
       }
       await openCreated(session)
     } catch (error) {
-      if (current())
+      if (current() && !signal.aborted && revision === lifetime.previewRevision)
         setState({ error: errorMessage(error, language.t("home.custom.error.readback")), recovering: false })
     }
   }
@@ -1376,7 +1425,9 @@ export function CustomUseHome(props: {
                 type="button"
                 size="small"
                 variant="ghost"
-                disabled={!props.owner.directory}
+                disabled={
+                  !props.owner.directory || (props.workspace.selectedUse.kind === "profile" && !state.selectedProfile)
+                }
                 onClick={discussInChat}
               >
                 {language.t("home.custom.use.discussChat")}

@@ -1,8 +1,10 @@
-import { Schema, Struct } from "effect"
+import { Effect, Schema, Struct } from "effect"
 import { Asset } from "./asset.js"
 import { AssetPlacement } from "./asset-placement.js"
 import { AgentAsset } from "./agent-asset.js"
 import { CommandAsset } from "./command-asset.js"
+import { CustomProfile } from "./custom-profile.js"
+import { Composition } from "./composition.js"
 import { MCPAsset } from "./mcp-asset.js"
 import { PluginAsset } from "./plugin-asset.js"
 import { PromptAsset } from "./prompt-asset.js"
@@ -12,16 +14,73 @@ import { Location } from "./location.js"
 import { Skill } from "./skill.js"
 import { optional } from "./schema.js"
 
-export const Kind = Asset.AssetKindId.pick(["prompt", "skill", "command", "agent", "mcp", "workflow", "plugin"])
+export const Kind = Asset.AssetKindId.pick([
+  "prompt",
+  "skill",
+  "command",
+  "agent",
+  "mcp",
+  "workflow",
+  "plugin",
+  "custom-profile",
+])
 export type Kind = typeof Kind.Type
 
 export class RegisteredSkill extends Schema.Class<RegisteredSkill>("AssetPublication.RegisteredSkill")(
   Struct.pick(Skill.Info.fields, ["id", "name", "description", "autoinvoke", "path"]),
 ) {}
 
+export class McpReadiness extends Schema.Class<McpReadiness>("AssetPublication.McpReadiness")({
+  serverName: Schema.String,
+  relativePath: Schema.String,
+  revision: Schema.String,
+  transportFingerprint: Composition.Digest.pipe(optional),
+  credentialRef: Schema.String.pipe(optional),
+  state: Schema.Literals([
+    "declared",
+    "unknown",
+    "missing-binding",
+    "missing-credential",
+    "expired",
+    "revoked",
+    "connection-failed",
+    "registered",
+  ]),
+  sources: Schema.Array(
+    Schema.Literals([
+      "declaration",
+      "profile-binding",
+      "connection",
+      "registration",
+      "credential-binding",
+      "credential",
+    ]),
+  ),
+  health: Composition.McpConnectionHealth.pipe(optional),
+  credentialStatus: Composition.McpCredentialStatus.pipe(optional),
+  tools: Schema.Array(Schema.String),
+}) {}
+
 export class Runtime extends Schema.Class<Runtime>("AssetPublication.Runtime")({
   sourceLocation: Location.Ref,
   skills: Schema.Array(RegisteredSkill),
+  mcp: Schema.Array(McpReadiness).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+    Schema.withConstructorDefault(Effect.succeed([])),
+  ),
+}) {}
+
+export class AgentSummary extends Schema.Class<AgentSummary>("AssetPublication.AgentSummary")({
+  ...Asset.AssetSummary.fields,
+  kind: Schema.Literal("agent"),
+  mode: Schema.Literals(["primary", "subagent", "all"]),
+  disabled: Schema.Boolean,
+}) {}
+
+export class ProfileSummary extends Schema.Class<ProfileSummary>("AssetPublication.ProfileSummary")({
+  ...CustomProfile.Summary.fields,
+  rootType: Schema.Literals(["builtin", "asset", "legacy"]),
+  memberCount: Schema.Int,
 }) {}
 
 function definitionFields<const K extends Kind, I extends Schema.Constraint>(kind: K, invalid: I) {
@@ -48,9 +107,10 @@ export class SkillDefinitions extends Schema.Class<SkillDefinitions>("AssetPubli
 export class CommandDefinitions extends Schema.Class<CommandDefinitions>("AssetPublication.CommandDefinitions")(
   definitionFields("command", CommandAsset.InvalidEntry),
 ) {}
-export class AgentDefinitions extends Schema.Class<AgentDefinitions>("AssetPublication.AgentDefinitions")(
-  definitionFields("agent", AgentAsset.InvalidEntry),
-) {}
+export class AgentDefinitions extends Schema.Class<AgentDefinitions>("AssetPublication.AgentDefinitions")({
+  ...definitionFields("agent", AgentAsset.InvalidEntry),
+  assets: Schema.Array(AgentSummary),
+}) {}
 export class MCPDefinitions extends Schema.Class<MCPDefinitions>("AssetPublication.MCPDefinitions")(
   definitionFields("mcp", MCPAsset.InvalidEntry),
 ) {}
@@ -60,6 +120,10 @@ export class WorkflowDefinitions extends Schema.Class<WorkflowDefinitions>("Asse
 export class PluginDefinitions extends Schema.Class<PluginDefinitions>("AssetPublication.PluginDefinitions")(
   definitionFields("plugin", PluginAsset.InvalidEntry),
 ) {}
+export class ProfileDefinitions extends Schema.Class<ProfileDefinitions>("AssetPublication.ProfileDefinitions")({
+  ...definitionFields("custom-profile", CustomProfile.InvalidEntry),
+  assets: Schema.Array(ProfileSummary),
+}) {}
 
 export const Definition = Schema.Union([
   PromptDefinitions,
@@ -69,6 +133,7 @@ export const Definition = Schema.Union([
   MCPDefinitions,
   WorkflowDefinitions,
   PluginDefinitions,
+  ProfileDefinitions,
 ]).pipe(Schema.toTaggedUnion("kind"), Schema.annotate({ identifier: "AssetPublication.Definition" }))
 export type Definition = typeof Definition.Type
 

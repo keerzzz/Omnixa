@@ -1013,9 +1013,12 @@ describe("mini command", () => {
 
   test("constructs a fresh authenticated client for a replacement endpoint", async () => {
     const authorization: Array<string | null> = []
+    const capabilities: Array<string | null> = []
     const initial = Bun.serve({
       port: 0,
-      fetch() {
+      fetch(request) {
+        authorization.push(request.headers.get("authorization"))
+        capabilities.push(request.headers.get("x-omnixa-capabilities"))
         return Response.json({
           version: OMNIXA_VERSION,
           pid: process.pid,
@@ -1028,6 +1031,7 @@ describe("mini command", () => {
       port: 0,
       fetch(request) {
         authorization.push(request.headers.get("authorization"))
+        capabilities.push(request.headers.get("x-omnixa-capabilities"))
         return Response.json({
           version: OMNIXA_VERSION,
           pid: process.pid,
@@ -1050,13 +1054,15 @@ describe("mini command", () => {
           }
         },
       })
+      await connection.sdk.server.info()
       const client = await connection.reconnect?.(controller.signal)
       if (!client) throw new Error("Expected a replacement client")
       await client.server.info()
 
       expect(client).not.toBe(connection.sdk)
       expect(signal).toBe(controller.signal)
-      expect(authorization).toEqual([`Basic ${btoa("replacement:secret")}`])
+      expect(authorization).toEqual([null, `Basic ${btoa("replacement:secret")}`])
+      expect(capabilities).toEqual(["product-mode-custom-v1", "product-mode-custom-v1"])
       expect(createMiniConnection({ endpoint: { url: initial.url.toString() } }).reconnect).toBeUndefined()
     } finally {
       initial.stop(true)

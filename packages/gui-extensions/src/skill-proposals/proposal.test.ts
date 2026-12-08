@@ -18,6 +18,7 @@ import type {
 import { AgentAsset } from "@omnixa/schema/agent-asset"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { CommandAsset } from "@omnixa/schema/command-asset"
+import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { MCPAsset } from "@omnixa/schema/mcp-asset"
 import { PluginAsset } from "@omnixa/schema/plugin-asset"
 import { PromptAsset } from "@omnixa/schema/prompt-asset"
@@ -26,6 +27,7 @@ import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { Match, Schema } from "effect"
 import { SkillProposalContract } from "./contract"
 import { SkillProposal } from "./proposal"
+import { ProfileProposal } from "./profile-proposal"
 
 function input() {
   return { name: " Review ", description: "Review changes", slash: false, content: "Check the changed code.\n" }
@@ -197,6 +199,249 @@ function inspection(scope: AssetPlacement.Scope = "project") {
   return { ...facts(), target: target(scope) }
 }
 
+describe("saved proposal recovery readback", () => {
+  for (const entry of [
+    {
+      name: "Skill",
+      proposal: () => ready(tool()),
+      content: () => asset(),
+      changed: () => ({ ...asset(), content: "Unrelated saved body" }),
+      catalog: () => ({ assets: [asset()], invalid: [] }),
+    },
+    {
+      name: "Command",
+      proposal: () => ready(commandTool()),
+      content: () => commandAsset(),
+      changed: () => ({ ...commandAsset(), source: "Unrelated command" }),
+      catalog: () => commandCatalog(),
+    },
+    {
+      name: "Prompt",
+      proposal: () => ready(promptTool()),
+      content: () => promptAsset(),
+      changed: () => ({ ...promptAsset(), template: "Unrelated template" }),
+      catalog: () => promptCatalog(),
+    },
+    {
+      name: "Agent",
+      proposal: () => ready(agentTool()),
+      content: () => agentResult().asset,
+      changed: () => ({ ...agentResult().asset, source: "Unrelated instructions" }),
+      catalog: () => ({ assets: [agentResult().asset], invalid: [] }),
+    },
+    {
+      name: "MCP",
+      proposal: () => ready(mcpTool()),
+      content: () => mcpAsset(),
+      changed: () => ({ ...mcpAsset(), command: "unrelated-command" }),
+      catalog: () => ({ assets: [mcpAsset()], invalid: [] }),
+    },
+    {
+      name: "Plugin",
+      proposal: () => ready(pluginTool()),
+      content: () => pluginAsset(),
+      changed: () => ({ ...pluginAsset(), content: "Unrelated declaration" }),
+      catalog: () => pluginCatalog(),
+    },
+    {
+      name: "Workflow",
+      proposal: () => ready(workflowTool()),
+      content: () => workflowAsset(),
+      changed: () => ({ ...workflowAsset(), content: "Unrelated workflow" }),
+      catalog: () => workflowCatalog(),
+    },
+  ]) {
+    test(entry.name + " requires full declaration and catalog identity after an uncertain save", () => {
+      const proposal = entry.proposal()
+      const content = entry.content()
+      expect(SkillProposal.readback(proposal, content, entry.catalog())).toMatchObject(content)
+      expect(SkillProposal.readback(proposal, entry.changed(), entry.catalog())).toBeUndefined()
+      expect(
+        SkillProposal.readback(proposal, { ...content, revision: "b".repeat(64) }, entry.catalog()),
+      ).toBeUndefined()
+      expect(SkillProposal.readback(proposal, content, { assets: [], invalid: [] })).toBeUndefined()
+
+      if (proposal.assetKind !== "plugin") return
+
+      for (const value of [
+        { yaml: ".nan", json: "NaN", decoded: Number.NaN },
+        { yaml: ".inf", json: "Infinity", decoded: Number.POSITIVE_INFINITY },
+        { yaml: "-.inf", json: "-Infinity", decoded: Number.NEGATIVE_INFINITY },
+      ]) {
+        const declaration = pluginInput().content.replace(
+          '    command: "node review.cjs"\n',
+          `    command: "node review.cjs"\n    timeout: ${value.yaml}\n`,
+        )
+
+        const selected = ready(pluginTool({ ...pluginInput(), content: declaration }))
+        const response = { ...pluginAsset(), content: declaration }
+        // Keep the HttpApi wire value so recovery owns its one JSON decode.
+        Object.defineProperty(response, "hooks", {
+          value: [{ event: "PreToolUse", command: "node review.cjs", timeout: value.json }],
+        })
+        const recovered = SkillProposal.readback(selected, response, entry.catalog())
+        expect(recovered).toEqual({
+          ...response,
+          hooks: [{ event: "PreToolUse", command: "node review.cjs", timeout: value.decoded }],
+        })
+        expect(
+          SkillProposal.readback(selected, { ...response, content: "Unrelated declaration" }, entry.catalog()),
+        ).toBeUndefined()
+        expect(
+          SkillProposal.readback(selected, { ...response, relativePath: "Other.plugin.yaml" }, entry.catalog()),
+        ).toBeUndefined()
+        expect(
+          SkillProposal.readback(selected, { ...response, revision: "b".repeat(64) }, entry.catalog()),
+        ).toBeUndefined()
+        expect(SkillProposal.readback(selected, response, { assets: [], invalid: [] })).toBeUndefined()
+      }
+    })
+  }
+})
+
+describe("Custom Profile proposal readback", () => {
+  const profile = () =>
+    Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Info))({
+      kind: "custom-profile",
+      name: "Release review",
+      description: "Approved release setup",
+      relativePath: "release-review.yaml",
+      revision: "a".repeat(64),
+      profile: {
+        kind: "custom-profile",
+        name: "Release review",
+        description: "Approved release setup",
+        root: { source: "builtin", id: "build", revision: "b".repeat(64) },
+        agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "c".repeat(64) }],
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+        mcpBindings: [
+          {
+            serverName: "review-mcp",
+            ref: { relativePath: "review-mcp.md", revision: "d".repeat(64) },
+            transport: "stdio",
+            command: ["node", "review.cjs"],
+            credentialRef: "cred_review",
+          },
+        ],
+      },
+    })
+
+  test("requires exact catalog revision and complete Profile content before handoff", () => {
+    const info = profile()
+    const catalog = { assets: [info], invalid: [] }
+    const encoded = Schema.encodeSync(CustomProfile.Info)(info)
+    const encode = Schema.encodeSync(Schema.toCodecJson(CustomProfile.Info))
+    const wire = encode(info)
+
+    const candidate = CustomProfile.Candidate.make({
+      name: info.name,
+      description: info.description,
+      relativePath: info.relativePath,
+      profile: info.profile,
+    })
+
+    expect(ProfileProposal.current(wire, catalog)).toEqual(info)
+    expect(ProfileProposal.matches(candidate, info)).toBe(true)
+    expect(
+      ProfileProposal.matches(
+        candidate,
+        CustomProfile.Info.make({
+          ...encoded,
+          profile: CustomProfile.Profile.make({ ...encoded.profile, requestedCapabilities: ["filesystem"] }),
+        }),
+      ),
+    ).toBe(false)
+
+    for (const changed of [
+      { root: { source: "builtin", id: "build", revision: "e".repeat(64) } },
+      { agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "e".repeat(64) }] },
+      {
+        mcpBindings: [
+          {
+            serverName: "review-mcp",
+            ref: { relativePath: "review-mcp.md", revision: "e".repeat(64) },
+            transport: "stdio",
+            command: ["node", "review.cjs"],
+            credentialRef: "cred_other",
+          },
+        ],
+      },
+    ]) {
+      const altered = Schema.decodeUnknownSync(CustomProfile.Info)({
+        ...encoded,
+        profile: { ...encoded.profile, ...changed },
+      })
+
+      expect(ProfileProposal.current(encode(altered), catalog)).toEqual(altered)
+      expect(ProfileProposal.matches(candidate, altered)).toBe(false)
+    }
+
+    expect(
+      ProfileProposal.current(wire, { assets: [{ ...encoded, revision: "c".repeat(64) }], invalid: [] }),
+    ).toBeUndefined()
+    expect(ProfileProposal.current(wire, { assets: [], invalid: [] })).toBeUndefined()
+    expect(
+      ProfileProposal.current(wire, { assets: [{ ...encoded, name: "Other setup" }], invalid: [] }),
+    ).toBeUndefined()
+    expect(
+      ProfileProposal.current(wire, {
+        assets: [info],
+        invalid: [{ relativePath: info.relativePath, errorTag: "parse_error" }],
+      }),
+    ).toBeUndefined()
+    expect(ProfileProposal.current({ ...encoded, profile: undefined }, catalog)).toBeUndefined()
+  })
+
+  test("retains a pending proposal source without inventing a canonical saved candidate", () => {
+    const part = tool()
+
+    const pending = {
+      status: "pending",
+      name: "Release review",
+      description: "Approved release setup",
+      relativePath: "release-review.yaml",
+      goal: "Review the release",
+      inputs: ["Release diff"],
+      deliverables: ["Report"],
+      acceptance: ["Check changed source"],
+      draft: {
+        root: { source: "builtin", id: "build" },
+        agents: [],
+        bindings: {},
+        presentation: "native",
+        requestedCapabilities: [],
+        mcpBindings: [],
+      },
+      dependencies: [],
+      pendingDependencies: [],
+      diagnostics: [],
+    }
+
+    const entry = ProfileProposal.list([
+      message("msg_profile", {
+        ...part,
+        name: "propose_custom_profile",
+        state: { status: "completed", input: {}, metadata: pending, content: [] },
+      }),
+    ])[0]
+
+    expect(entry).toMatchObject({ messageID: "msg_profile", toolID: part.id, proposal: { status: "pending" } })
+    expect(entry?.proposal).not.toHaveProperty("candidate")
+    expect(
+      ProfileProposal.list([
+        message("msg_profile", {
+          ...part,
+          name: "propose_custom_profile",
+          state: { status: "completed", input: {}, metadata: { status: "ready" }, content: [] },
+        }),
+      ])[0]?.proposal,
+    ).toBeUndefined()
+    expect(ProfileProposal.list([message("msg_skill", part)])).toEqual([])
+  })
+})
+
 describe("saved Workflow proposal parser", () => {
   test("reads original Workflow YAML and five own facts without requiring another family's fields", () => {
     const parsed = SkillProposal.read(
@@ -211,7 +456,7 @@ describe("saved Workflow proposal parser", () => {
     if (parsed.kind !== "ready" || parsed.assetKind !== "workflow") throw new Error("Expected a Workflow proposal")
     expect(parsed.assetKind).toBe("workflow")
     expect(parsed.candidate).toEqual({
-      ...Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput()),
+      ...Schema.encodeSync(WorkflowAsset.Candidate)(Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput())),
       relativePath: "Review.yaml",
     })
     expect(parsed.candidate).not.toHaveProperty("slash")
@@ -233,11 +478,13 @@ describe("saved Workflow proposal parser", () => {
     expect(workflow.assetKind).toBe("workflow")
     expect(plugin.assetKind).toBe("plugin")
     expect(workflow.candidate).toEqual({
-      ...Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput("Review.plugin")),
+      ...Schema.encodeSync(WorkflowAsset.Candidate)(
+        Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput("Review.plugin")),
+      ),
       relativePath: "Review.plugin.yaml",
     })
     expect(plugin.candidate).toEqual({
-      ...Schema.decodeUnknownSync(PluginAsset.Candidate)(pluginInput()),
+      ...Schema.encodeSync(PluginAsset.Candidate)(Schema.decodeUnknownSync(PluginAsset.Candidate)(pluginInput())),
       relativePath: "Review.plugin.yaml",
     })
   })
@@ -1986,8 +2233,9 @@ describe("saved Agent proposal contract", () => {
 
   test("preserves the canonical apply wrapper warnings with the exact saved Agent", () => {
     const result = SkillProposal.applied(ready(agentTool()), agentResult())
+
     expect(result).toEqual({
-      ...Schema.decodeUnknownSync(AgentAsset.Info)(agentResult().asset),
+      ...Schema.encodeSync(AgentAsset.Info)(Schema.decodeUnknownSync(AgentAsset.Info)(agentResult().asset)),
       warnings: [new AgentAsset.Warning({ code: "wildcard_allow", action: "read", resource: "*" })],
     })
   })
@@ -2384,7 +2632,7 @@ describe("saved Plugin proposal contract", () => {
 
     if (parsed.kind !== "ready" || parsed.assetKind !== "plugin") throw new Error("Expected a Plugin candidate")
 
-    expect(parsed.candidate).toEqual({ ...candidate(), relativePath: "Review.plugin.yaml" })
+    expect(parsed.candidate).toEqual(Schema.encodeSync(PluginAsset.Candidate)(candidate()))
     expect(parsed.candidate.content).toBe(PluginAsset.Content.make(pluginInput().content))
     expect(parsed.candidate.relativePath.endsWith(".plugin.yaml")).toBe(true)
     expect(parsed.candidate).not.toHaveProperty("source")
@@ -2921,7 +3169,9 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         },
       ),
     )
+
     expect(nestedSkill.kind).toBe("ready")
+
     if (nestedSkill.kind !== "ready") throw new Error("Expected nested Skill proposal")
     expect(nestedSkill.candidate.relativePath).toBe("shared/team/Review.md")
     expect(nestedSkill.facts.pinned).toBe(true)
@@ -2932,6 +3182,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         { ...workflowFacts("team/Review.yaml"), exists: true, revision: "a".repeat(64), pinned: true },
       ),
     )
+
     expect(nestedWorkflow.kind).toBe("ready")
 
     // Multi-segment relative paths are rejected when exists === false (new file creation stays single-segment).
@@ -2996,6 +3247,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
       },
       "global",
     )
+
     expect(refreshed?.target).toEqual(Schema.decodeUnknownSync(AssetPlacement.Target)(target("global")))
     expect(refreshed?.facts.pinned).toBe(true)
     expect(refreshed?.facts.revision).toBe(SkillAsset.Revision.make("b".repeat(64)))
@@ -3041,7 +3293,9 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
               target: promptTarget("project"),
             }),
           )
+
           if (parsed.kind !== "ready" || parsed.assetKind !== "prompt") throw new Error("Expected pinned Prompt")
+
           return parsed
         })(),
         movedRoot: { scope: "project" as const, root: "/other-project/.omnixa/prompts" },
@@ -3059,6 +3313,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         pathConflict: false,
         target: entry.movedRoot,
       }
+
       expect(SkillProposal.inspected(entry.proposal, movedResponse, "project")).toBeUndefined()
       expect(SkillProposal.pinnedInspectionIssue(entry.proposal, movedResponse, "project")).toBe("target.pinnedMoved")
 
@@ -3071,6 +3326,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         pathConflict: false,
         target: entry.sameTarget,
       }
+
       expect(SkillProposal.inspected(entry.proposal, deletedResponse, "project")).toBeUndefined()
       expect(SkillProposal.pinnedInspectionIssue(entry.proposal, deletedResponse, "project")).toBe(
         "target.pinnedMissing",
@@ -3088,6 +3344,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         target: target("project"),
       }),
     )
+
     const responseWithMetadata: SkillAssetApplyOutput = {
       ...asset(),
       triggers: ["manual", "review"],
@@ -3096,11 +3353,13 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
     }
 
     expect(SkillProposal.applied(proposal, responseWithMetadata)).toBeUndefined()
+
     const validReplaced = SkillProposal.applied(proposal, responseWithMetadata, {
       kind: "valid",
       triggers: ["manual", "review"],
       tags: ["quality"],
     })
+
     if (validReplaced?.kind !== "skill") throw new Error("Expected replaced Skill Info")
     expect(validReplaced.triggers).toEqual(["manual", "review"])
     expect(
@@ -3111,6 +3370,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
       }),
     ).toBeUndefined()
     const invalidReplaced = SkillProposal.applied(proposal, responseWithMetadata, { kind: "invalid" })
+
     if (invalidReplaced?.kind !== "skill") throw new Error("Expected repaired Skill Info")
     expect(invalidReplaced.tags).toEqual(["quality"])
   })
@@ -3135,6 +3395,7 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
       errorTag: "parse_error",
       target: target("global"),
     }
+
     const invalidCatalog: SkillAssetListOutput = {
       assets: [],
       invalid: [{ relativePath: "shared/broken.md", errorTag: "parse_error" }],

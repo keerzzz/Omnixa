@@ -1092,16 +1092,19 @@ export const make = Effect.gen(function* () {
         const workflowBound = SessionWorkSnapshot.isWorkflowBound(parent.workContract)
         const coordinator = SessionWorkSnapshot.coordinator(parent.workContract)
         const selectedCoordinator =
-          parent.agent === input.agent && parent.agent === coordinator && (workflowBound || parent.agent === "meta")
+          parent.agent === input.agent &&
+          (parent.mode === "custom"
+            ? parent.agent === "meta"
+            : parent.agent === coordinator && (workflowBound || parent.agent === "meta"))
         if (
-          parent.mode !== "work" ||
+          (parent.mode !== "work" && parent.mode !== "custom") ||
           parent.parentID !== undefined ||
           !selectedCoordinator ||
           parent.controller?.kind !== "root"
         )
           return yield* new InvalidError({
             sessionID: parent.id,
-            reason: "workflow_task_requires_selected_work_coordinator",
+            reason: "workflow_task_requires_selected_work_or_custom_meta_coordinator",
           })
         yield* metas
           .assertOwner(parent)
@@ -1185,6 +1188,12 @@ export const make = Effect.gen(function* () {
               const composition = input.composition
               if (!composition)
                 return yield* new InvalidError({ sessionID: parent.id, reason: "workflow_definition_required" })
+              if (parent.mode === "custom") {
+                const selected = yield* root(parent.id)
+                if (selected.snapshot.digest !== CompositionDigest.computeCompositionDigest(composition))
+                  return yield* new ConflictError({ sessionID: parent.id, reason: "workflow_snapshot_conflict" })
+                return selected
+              }
               if (parent.mode === "work" && SessionWorkSnapshot.isWorkflowBound(parent.workContract)) {
                 const workSnapshot = yield* SessionWorkSnapshot.read(database.db, parent.id)
                 const decoded = workSnapshot?.workflowSnapshot
@@ -1362,6 +1371,7 @@ export const make = Effect.gen(function* () {
           sessionID: input.sessionID,
           workflow: selected.workflow,
           snapshotDigest: selected.snapshot.digest,
+          frozenSnapshot: selected.snapshot,
           requestID: input.requestID,
         })
         const accepted = yield* status(admitted.id)

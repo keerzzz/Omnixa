@@ -29,16 +29,18 @@ Omnixa 不把 AI 局限在单一对话框或单一编码循环中，而是提供
 
 ## 核心特性
 
-- **五大领域工作面 + 自定义智能体装配**
-  - **Coding（编程）**：提供 `build`（完整读写与终端执行）与 `plan`（默认只读探索与架构规划）双模式体验。
-  - **Chat（资产工坊）**：沉淀、审阅与版本化保存可复用的 Prompt、Skill、Command、Tool 与 Agent 元件。
-  - **Work（任务协同）**：承载结构化任务拆解、工作流运行、任务委派图谱与产物审阅。
+- **五种工作模式**
+  - **Coding（编程）**：使用 `build` 实施开发，使用 `plan` 探索代码与设计架构。Plan 限制文件编辑，用户明确要求时可在计划目录写入；命令执行遵循当前权限配置。
+  - **Chat（资产工坊）**：沉淀、审阅与版本化保存七类标准资产：Prompt、Skill、Command、Agent、Workflow、MCP、Plugin。
+  - **Work（任务协同）**：承载结构化任务、工作流、委派图谱与产物审阅。八类内置预设覆盖视频分镜、长视频逐字稿、PRD、ADR、文献综述、科研开题、行政公文与竞品简报。
   - **Custom（自由装配）**：将底座能力与用户资产组装为版本锁定的自定义智能体组合，显式确认后快照采用。
-  - **Assistant（个人助手）**：支持长期个人记忆、笔记、知识库与定时提醒。
+  - **Assistant（个人助手）**：支持个人记忆、笔记、知识库与定时提醒。研究笔记本支持带来源引用的选段问答、简报、问答卡和纯文本音频概览脚本。
+
+  Custom 默认关闭，需在**服务端进程**启动前设置 `OMNIXA_CUSTOM_MODE=true` 才会启用。
 
 - **Meta 元智能体统筹与闭环治理**
   - 在 **`build`**、**`plan`** 之外并列提供 **`meta`** 统筹智能体，按需开启多智能体调度。
-  - **任务委派与多模型评审**：支持派生隔离子会话（`Task` / `Subagent`）、多模型并行评审（`Judge`）以及右侧栏实时调度拓扑可视化。
+  - **任务委派与多模型评审**：支持派生隔离子会话（`Task` / `Subagent`）与右侧栏实时调度拓扑。`Judge` 多模型评审适用于 Work 模式的 Meta 根会话，且要求至少两个不同的实际模型。
   - **可验证目标（Goal）与定时任务（Schedule）**：为会话绑定带机器校验的命令/人工验收条件与步骤预算的 `Goal` 自动推进闭环，或通过 `Schedule` 执行周期唤醒。
   - **跨会话通信与项目记忆**：支持多根会话与子会话间带精确 `replyTo` 溯源的消息投递/触发，以及受权限门控的项目级事实记忆沉淀。
 
@@ -48,7 +50,7 @@ Omnixa 不把 AI 局限在单一对话框或单一编码循环中，而是提供
 
 - **多模型自由接入与开放协议**
   - 支持接入 **Anthropic、OpenAI、Google Gemini、DeepSeek、OpenRouter、Ollama** 及任意 OpenAI 兼容网关，支持 `models.dev` 在线模型能力/价格元数据更新与离线快照兜底。
-  - 原生集成 **MCP（Model Context Protocol）**、**LSP**、持久化 **PTY** 终端与 **CodeMode**。
+  - 内置 **MCP（Model Context Protocol）**、持久化 **PTY** 终端、**CodeMode** 与浏览器自动化。
 
 ## 下载与快速开始
 
@@ -62,35 +64,64 @@ Omnixa 不把 AI 局限在单一对话框或单一编码循环中，而是提供
 
 ### 2. 从源码运行与构建
 
-环境要求：[Bun](https://bun.sh) `1.4.2+`（与根目录 `packageManager` 对齐）。
+环境要求：[Bun](https://bun.sh) `1.4.2`（根目录 `packageManager` 固定版本）。桌面开发还需安装 Node.js，以运行 Electron 工具链。
 
 ```bash
 git clone https://github.com/keerzzz/Omnixa.git
 cd Omnixa
 bun install
 
-# 启动 Web 开发工作区
-bun run dev:web
+# 启动源码 CLI / TUI
+bun run dev .
 
 # 启动 Electron 桌面端开发环境
 bun run dev:desktop
 ```
 
-将本地构建生成的 CLI 二进制安装至 `$HOME/.omnixa/bin`：
+Web 开发需要在两个终端分别启动后端与前端：
 
 ```bash
+# 终端 1：源码服务端
+bun run --cwd packages/cli dev serve --port 4196
+
+# 终端 2：连接该服务的 Web 工作区
+VITE_OMNIXA_SERVER_PORT=4196 bun run dev:web
+```
+
+打开 Vite 输出的地址，连接服务端，再在设置中配置模型提供商和默认模型。服务端需要密码时，可在连接表单输入，或使用 `omnixa pair` 生成的配对链接。试用 Custom 时，在服务端命令前加 `OMNIXA_CUSTOM_MODE=true`。
+
+源码 TUI 连接已运行的 installed 服务时，使用 `bun run dev:live [directory]`。该入口发现 elected server，私有注入其凭据，并使用 `dev` TUI 存储频道。详见 [CLI 开发指南](packages/cli/dev/README.md)。
+
+先构建当前平台 CLI，再将二进制安装至 `$HOME/.omnixa/bin`：
+
+```bash
+bun run --cwd packages/cli build --single
 ./install --binary /absolute/path/to/omnixa
 "$HOME/.omnixa/bin/omnixa" --version
 ```
+
+二进制位于 `packages/cli/dist/cli-<platform>-<arch>/bin/omnixa`（Windows 带 `.exe`）。将该文件的绝对路径传给 `--binary`。
+
+在项目目录中执行已保存的 Profile 或采用 Agent。从 JSON 输出事件中读取 `sessionID`，再使用该值换输入复用（替换下例中的 `ses_example`）：
+
+```bash
+omnixa run --profile review.yaml --format json "审查当前仓库改动"
+omnixa run --adopt-agent reviewer.md --format json "审查当前仓库改动"
+omnixa run --session ses_example "审查更新后的改动"
+```
+
+Profile 路径相对于 `.omnixa/custom-profiles`，Agent 路径相对于 `.omnixa/agents`。Profile 执行要求服务端已启用 Custom。省略 `-m` 时，两种创建入口沿已配置的默认模型解析；每次执行选择一种创建入口。
+
+首次任务示例：开发者可让 Coding 修复一个失败测试；知识工作者可从笔记本选段生成带出处的简报；个人用户可让 Assistant 准备提醒并确认日程。
 
 桌面端同源打包与启动基准测试说明详见 [packages/desktop/README.md](packages/desktop/README.md)。
 
 ## 内置智能体
 
-可在输入框选择器或按 `Tab` 键随时切换主智能体：
+Web/Desktop 使用输入框选择器或 `Cmd/Ctrl+.` 切换主智能体；TUI 使用 `Shift+Tab` 或 `/agents`：
 
 - **`build`** — 默认开发智能体，具备文件读写与命令执行能力。
-- **`plan`** — 只读分析智能体，默认禁止修改文件并在执行命令前请求确认，适合熟悉代码库与方案设计。
+- **`plan`** — 分析智能体，限制文件编辑；用户明确要求时可在计划目录写入，命令执行遵循当前权限配置。
 - **`meta`** — 元智能体统筹角色，负责复杂任务拆解、子智能体委派、Goal 验收推进、定时调度与跨会话协同。
 - **`@general`** — 内置通用子智能体，可在消息中通过 `@general` 调用以执行深度检索与多步调研。
 

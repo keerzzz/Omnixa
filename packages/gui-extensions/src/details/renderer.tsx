@@ -95,7 +95,8 @@ const setup: Setup<typeof Details> = (ctx) => {
                 shown={frame.visible()}
                 session={props.session}
                 project={project()}
-                diffs={project().vcs ? review()?.details() : []}
+                diffs={project().vcs ? review()?.details()?.data : []}
+                changeLoad={project().vcs ? review()?.details() : undefined}
                 moveDismissed={store.dismissed}
                 onMoveDismiss={() => setStore("dismissed", true)}
                 onReview={review()?.open}

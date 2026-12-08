@@ -1,5 +1,7 @@
 import { CustomProfile } from "@omnixa/core/custom-profile"
 import { CustomProfileService } from "@omnixa/core/custom-profile-service"
+import { ProposeCustomProfileTool } from "@omnixa/core/tool/propose-custom-profile"
+import { SessionStore } from "@omnixa/core/session/store"
 import { Flag } from "@omnixa/core/flag/flag"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { ApiNotFoundError, ConflictError, InvalidRequestError, UnknownError } from "@omnixa/protocol/errors"
@@ -9,10 +11,13 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { locationRefForRoute } from "../middleware/workspace-routing"
+import { AssetLocation } from "./asset-location"
 
 export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", (handlers) =>
   Effect.gen(function* () {
     const locations = yield* LocationServiceMap.Service
+    const store = yield* SessionStore.Service
+    const scope = yield* AssetLocation.make("Custom profile")
     const atLocation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
         const route = yield* WorkspaceRouteContext
@@ -57,6 +62,23 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
             return yield* profiles.getByPath(query.path).pipe(
               Effect.mapError((error) => notFound(`Profile not found: ${error.relativePath}`)),
               Effect.map((asset) => new Info(asset)),
+            )
+          }),
+        ),
+      )
+      .handle("custom-profile.proposal", ({ params, query }) =>
+        scope.atSessionLocation(
+          params.sessionID,
+          Effect.gen(function* () {
+            if (!Flag.OMNIXA_EXPERIMENTAL_CHAT_ASSET)
+              return yield* new InvalidRequestError({ message: "Custom profile creation is not enabled" })
+            return yield* ProposeCustomProfileTool.resolveSaved({
+              sessionID: params.sessionID,
+              messageID: query.messageID,
+              id: query.id,
+            }).pipe(
+              Effect.provideService(SessionStore.Service, store),
+              Effect.mapError((error) => new InvalidRequestError({ message: error.message })),
             )
           }),
         ),

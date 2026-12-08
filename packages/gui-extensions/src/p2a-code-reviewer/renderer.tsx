@@ -1,6 +1,8 @@
 import { createSignal, Show } from "solid-js"
 import { Button } from "@omnixa/ui/button"
 import { Slot, type Setup } from "../sdk"
+import { showToast } from "@omnixa/ui/toast"
+import { errorMessage } from "@omnixa/util/error"
 import type definition from "./index"
 
 /** The saved Profile this pilot adopts, relative to this Location's `.omnixa/custom-profiles`. */
@@ -16,7 +18,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     at: "session.composer.actions",
     render(input) {
       const [opening, setOpening] = createSignal(false)
-      const available = () => input.active && input.openProfileInCompose !== undefined
+      const available = () => input.active && input.session.server.connected && !!input.session.location
 
       return (
         <Show when={available()}>
@@ -27,13 +29,25 @@ const setup: Setup<typeof definition> = (ctx) => {
             data-action="p2a-open-profile"
             disabled={opening()}
             onClick={() => {
-              if (opening() || !input.openProfileInCompose) return
+              const location = input.session.location
+
+              if (opening() || !location) return
 
               setOpening(true)
               // The host reports a failed read; this only restores the button so the user can try again.
-              void input
-                .openProfileInCompose(pilotProfilePath)
-                .catch(() => false)
+              void ctx.sessions
+                .compose({
+                  source: input.session,
+                  location: { ...location },
+                  asset: { kind: "profile", relativePath: pilotProfilePath },
+                })
+                .catch((error) =>
+                  showToast({
+                    variant: "error",
+                    title: ctx.t("common.requestFailed"),
+                    description: errorMessage(error, ctx.t("common.requestFailed")),
+                  }),
+                )
                 .finally(() => setOpening(false))
             }}
           >

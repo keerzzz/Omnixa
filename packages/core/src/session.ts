@@ -113,6 +113,7 @@ import { SessionAssistantSnapshot } from "./session/assistant-snapshot.js"
 import { Hash } from "@omnixa/util/hash"
 import { Global } from "@omnixa/util/global"
 import { materialize } from "./composition/provider-sdk-source.js"
+import { OperationVerification } from "./session/operation-verification.js"
 
 // get project -> project.locations
 //
@@ -659,6 +660,19 @@ const layer = Layer.effect(
                   : completion?.status === "interrupted"
                     ? "Task execution was interrupted"
                     : undefined
+            const verification =
+              completed && target && current.request.acceptance
+                ? yield* OperationVerification.settle(
+                    db,
+                    target,
+                    current.request,
+                    global.home,
+                    (yield* compositions.read(targetSessionID).pipe(Effect.orDie))?.digest,
+                  ).pipe(Effect.provideService(FSUtil.Service, fs), Effect.orDie)
+                : undefined
+            const resultText = verification
+              ? `${text}\n\n<verification>${JSON.stringify(Schema.encodeSync(SessionTask.OperationVerification)(verification))}</verification>`
+              : text
             const observed =
               completed && text !== undefined
                 ? yield* tasks
@@ -677,12 +691,16 @@ const layer = Layer.effect(
                           messageIDs: completion.status === "completed" ? [completion.assistant.id] : undefined,
                           sharedInputs: completion.sharedInputs,
                           resultEventID: completion.resultEventID,
-                          text,
+                          text: resultText,
+                          verification,
                           digest: SessionTask.OperationDigest.make(
                             CompositionDigest.computeDigest({
-                              text,
+                              text: resultText,
                               inputID: current.inputID,
                               resultEventID: completion.resultEventID,
+                              ...(verification
+                                ? { verification: Schema.encodeSync(SessionTask.OperationVerification)(verification) }
+                                : {}),
                             }),
                           ),
                         }),
@@ -1113,13 +1131,9 @@ const layer = Layer.effect(
         const payload = yield* Consultation.attach(
           db,
           targetID,
-          SessionInbox.UserPayload.make({
-            text: item.payload.text,
-            agents: item.payload.agents,
-            skills: item.payload.skills,
-            files: reference ? [...(item.payload.files ?? []), reference.file] : item.payload.files,
-            metadata: item.payload.metadata,
-          }),
+          reference
+            ? SessionInbox.UserPayload.make({ ...item.payload, files: [...(item.payload.files ?? []), reference.file] })
+            : item.payload,
         )
         const prepared = new SessionTask.OperationPrepared({
           payload,

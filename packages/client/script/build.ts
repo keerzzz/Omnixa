@@ -42,6 +42,7 @@ import { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { AssistantContract } from "@omnixa/schema/assistant-contract"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { PersonalMemory } from "@omnixa/schema/personal-memory"
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Notebook } from "@omnixa/schema/notebook"
@@ -127,6 +128,7 @@ const effectTypeReferences = [
   ...namespaceTypes("AssistantContract", "@omnixa/schema/assistant-contract", AssistantContract),
   ...namespaceTypes("Composition", "@omnixa/schema/composition", Composition),
   ...namespaceTypes("CustomProfile", "@omnixa/schema/custom-profile", CustomProfile),
+  ...namespaceTypes("CustomProfileProposal", "@omnixa/schema/custom-profile-proposal", CustomProfileProposal),
   ...namespaceTypes("PersonalMemory", "@omnixa/schema/personal-memory", PersonalMemory),
   ...namespaceTypes("KBNote", "@omnixa/schema/kb-note", KBNote),
   ...namespaceTypes("Notebook", "@omnixa/schema/notebook", Notebook),

@@ -1,7 +1,4 @@
 import { ErrorBoundary, Show, createEffect, createMemo, on, onCleanup, untrack, type Accessor } from "solid-js"
-import { useNavigate } from "@solidjs/router"
-import { Option, Schema } from "effect"
-import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { Button } from "@omnixa/ui/button"
 import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
@@ -25,7 +22,7 @@ import { ServerProvider, useData, useServer } from "@/runtime/server/current"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
 import { errorMessage } from "@/shell/layout/helpers"
-import { useCurrentRoute, useLayout } from "@/shell/state/layout"
+import { useCurrentRoute } from "@/shell/state/layout"
 import { SessionUIProvider } from "@/shell/routes/session-ui-provider"
 import { useTabs } from "@/shell/tabs/tabs"
 import { showToast } from "@/shell/notifications/toast"
@@ -36,9 +33,6 @@ import { SessionContentContext, useSessionContent } from "./content-context"
 import { SessionRunningMenu } from "./header/session-running-menu"
 import { useSessionModel, type SessionModel } from "./model"
 import { sessionTreeIDs } from "./requests/session-request-tree"
-import { stageComposeDraftFromProfile } from "@/home/custom/handoff"
-import { pilotComposerProfile } from "@/runtime/extension/pilot"
-import { ModeRoute } from "@/shell/routes/mode"
 import { SessionIdentityHeader } from "./session-identity-header"
 import { createSessionResolution } from "./session-resolution"
 import { createTimelineCache } from "./timeline/cache"
@@ -62,82 +56,11 @@ export function createSessionContent(input: {
   centered: Accessor<boolean>
   hideHeader: Accessor<boolean>
   reserveReviewToggle: Accessor<boolean>
-  /**
-   * The pilot's Composer action, supplied only by the explicit pilot assembly that also registers the sample
-   * extension. Ordinary assembly omits it, so no Composer offers the entry.
-   */
-  pilotProfile?: () => { readonly path: string } | undefined
 }) {
   const embedded = useSessionContent()
   const language = useLanguage()
   const host = useExtensionHost()
-  const navigate = useNavigate()
-  const server = useServer()
-  const layout = useLayout()
   const timeline = createSessionTimelineInteraction(input.session)
-
-  /**
-   * Opens one saved Custom Profile in the Compose workspace for the Composer that received this action. The extension
-   * only names a Profile: the target is the one this slot was handed, the read happens on that target, and the user
-   * still confirms the preview there. It never starts a Session or calls a tool.
-   *
-   * A target that is unavailable, or that changed while the Profile was being read, fails without navigating: the
-   * user stays in this Session rather than landing on another project's Compose workspace.
-   */
-  async function openProfileInCompose(target: SessionTargetRef, profilePath: string) {
-    const directory = target.location?.directory
-    const scope = server.ctx.sdk.scope
-    const composerTarget = target.key
-    // The slot's own target is the one the user is looking at; it follows the Composer, not this closure.
-    const currentComposerTarget = () => input.target?.() ?? input.view?.()
-
-    if (server.ctx.sdk.connection.status() !== "connected" || !directory) {
-      showToast({ variant: "error", title: language.t("session.composition.unavailable") })
-
-      return false
-    }
-
-    // The host owns failure reporting: a failed read leaves the user where they are, with the reason shown. The
-    // decode runs on the value the host already owns, so a malformed payload never moves the user's selection.
-    const profile = await server.ctx.sdk.api["custom-profile"]
-      .content({ directory, path: profilePath }, { signal: AbortSignal.timeout(15_000) })
-      .then((content) => Schema.decodeUnknownOption(Schema.toCodecJson(CustomProfile.Info))(content))
-      .then(Option.getOrUndefined)
-      .catch(() => undefined)
-
-    if (profile === undefined) {
-      showToast({ variant: "error", title: language.t("session.composition.profileUnreadable") })
-
-      return false
-    }
-
-    // The read is asynchronous: the Composer may have switched sessions, moved its Location, or closed while it ran.
-    // Only the original target, still on the same Location and a live connection, may change Home and stage the
-    // handoff. The session key alone cannot prove the Location: a Session can move between Locations.
-    const targetNow = currentComposerTarget()
-
-    if (
-      server.ctx.sdk.connection.status() !== "connected" ||
-      server.ctx.sdk.scope !== scope ||
-      targetNow?.key !== composerTarget ||
-      targetNow?.location?.directory !== directory
-    ) {
-      showToast({ variant: "error", title: language.t("session.composition.unavailable") })
-
-      return false
-    }
-
-    // Navigation alone does not focus another server: point Home at this Session's own server and Location first, so
-    // the Compose workspace that opens is the one this Composer belongs to. Opening the project also registers the
-    // Location the handoff is keyed by.
-    server.ctx.projects.open(directory)
-    layout.home.setSelection({ server: server.key, directory })
-
-    stageComposeDraftFromProfile(scope, directory, profile)
-    navigate(ModeRoute.href("custom"))
-
-    return true
-  }
 
   const binding = createMemo(() => {
     const source = input.source?.() ?? input.view?.()
@@ -344,13 +267,6 @@ export function createSessionContent(input: {
                           },
                           get draftAgent() {
                             return model.composer.view.agent?.current()
-                          },
-                          get openProfileInCompose() {
-                            const pilot = input.pilotProfile?.()
-
-                            if (!pilot) return undefined
-
-                            return (profilePath: string) => openProfileInCompose(current.target, profilePath)
                           },
                         }}
                       />
@@ -565,7 +481,6 @@ function EmbeddedSessionConversation(props: {
     target: () => props.target,
     screen: props.screen,
     // The side chat uses the same pilot assembly as the routed view, so both paths offer the same entry.
-    pilotProfile: () => pilotComposerProfile,
     visible: () => props.active,
     boundary: props.boundary,
     centered: () => false,

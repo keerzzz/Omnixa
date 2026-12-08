@@ -31,7 +31,7 @@ import {
   type RenderDiff,
 } from "./kinds"
 import type { ReviewModel } from "./model"
-import { ReviewPanelEmpty, ReviewTitle } from "./parts"
+import { ReviewFailure, ReviewPanelEmpty, ReviewTitle } from "./parts"
 
 type ReviewPanelState = {
   sidebar: PanelSidebar
@@ -79,35 +79,42 @@ export default function ReviewPanelContent(props: {
   const panel = usePanel()
 
   return (
-    <ReviewPanel
-      session={props.session}
-      screen={props.review.screen}
-      title={<ReviewTitle review={props.review} />}
-      empty={<ReviewPanelEmpty review={props.review} />}
-      diffs={props.review.renderable()}
-      kinds={props.review.kinds()}
-      diffsReady={props.review.ready()}
-      diffVersion={props.review.diffVersion()}
-      loadDiff={props.review.loadDiff}
-      activeFile={props.review.activeFile()}
-      onSelectFile={props.review.focusFile}
-      diffStyle={props.diffStyle}
-      onDiffStyleChange={props.onDiffStyleChange}
-      state={{
-        sidebar: panel.sidebar,
-        filter: props.review.filter,
-        setFilter: props.review.setFilter,
-        expandMode: () => props.expandMode,
-        setExpandMode: props.onExpandModeChange,
-      }}
-      onLineComment={props.review.comments.add}
-      onLineCommentUpdate={props.review.comments.update}
-      onLineCommentDelete={props.review.comments.remove}
-      lineCommentActions={props.review.comments.actions()}
-      comments={props.review.comments.all()}
-      focusedComment={props.review.comments.focus()}
-      onFocusedCommentChange={props.review.comments.changeFocus}
-    />
+    <div class="flex h-full min-h-0 flex-col">
+      <Show when={props.review.renderable().length > 0}>
+        <ReviewFailure review={props.review} />
+      </Show>
+      <div class="min-h-0 flex-1">
+        <ReviewPanel
+          session={props.session}
+          screen={props.review.screen}
+          title={<ReviewTitle review={props.review} />}
+          empty={<ReviewPanelEmpty review={props.review} />}
+          diffs={props.review.renderable()}
+          kinds={props.review.kinds()}
+          diffsReady={props.review.ready()}
+          diffVersion={props.review.diffVersion()}
+          loadDiff={props.review.loadDiff}
+          activeFile={props.review.activeFile()}
+          onSelectFile={props.review.focusFile}
+          diffStyle={props.diffStyle}
+          onDiffStyleChange={props.onDiffStyleChange}
+          state={{
+            sidebar: panel.sidebar,
+            filter: props.review.filter,
+            setFilter: props.review.setFilter,
+            expandMode: () => props.expandMode,
+            setExpandMode: props.onExpandModeChange,
+          }}
+          onLineComment={props.review.comments.add}
+          onLineCommentUpdate={props.review.comments.update}
+          onLineCommentDelete={props.review.comments.remove}
+          lineCommentActions={props.review.comments.actions()}
+          comments={props.review.comments.all()}
+          focusedComment={props.review.comments.focus()}
+          onFocusedCommentChange={props.review.comments.changeFocus}
+        />
+      </div>
+    </div>
   )
 }
 

@@ -1,33 +1,26 @@
-## Usage
+# Omnixa App
 
-Dependencies for these templates are managed with [pnpm](https://pnpm.io) using `pnpm up -Lri`.
+The shared Solid Web workspace used by the browser and Electron renderer. Package ownership and UI contracts are in [ARCHITECTURE.md](../../ARCHITECTURE.md), [DESIGN.md](../../DESIGN.md), and [AGENTS.md](AGENTS.md).
 
-This is the reason you see a `pnpm-lock.yaml`. That said, any package manager will work. This file can safely be removed once you clone a template.
+## Development
+
+Use Bun 1.4.2 from the root `packageManager` and install workspace dependencies with `bun install` from the repository root. Start the source server and frontend in separate terminals:
 
 ```bash
-$ npm install # or pnpm install or yarn install
+# Repository root, terminal 1
+bun run --cwd packages/cli dev serve --port 4196
+
+# Repository root, terminal 2
+VITE_OMNIXA_SERVER_PORT=4196 bun run dev:web
 ```
 
-### Learn more on the [Solid Website](https://solidjs.com) and come chat with us on our [Discord](https://discord.com/invite/solidjs)
+Open the Vite address, connect to the server, and choose a provider and default model in Settings. Enter the server password in the connection form when required, or use `omnixa pair` to generate a pairing link. Custom is disabled by default; set `OMNIXA_CUSTOM_MODE=true` on the server process to enable it.
 
-## Available Scripts
+`bun run build` from this package creates production assets in `dist`; `bun run serve` previews them. For Electron development, use `bun run dev:desktop` from the repository root with Node.js installed. See the [Desktop guide](../desktop/README.md) for packaging.
 
-In the project directory, you can run:
+## Verification
 
-### `npm run dev` or `npm start`
-
-Runs the app in the development mode.<br>
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
-
-The page will reload if you make edits.<br>
-
-### `npm run build`
-
-Builds the app for production to the `dist` folder.<br>
-It correctly bundles Solid in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.<br>
-Your app is ready to be deployed!
+Follow the [local verification protocol](../../docs/testing.md#本机智能体验证) before running package checks. The package has separate `test:unit`, `test:browser`, `typecheck`, and `typecheck:e2e` scripts. E2E type checking is required independently of the app type check.
 
 ## E2E Testing
 

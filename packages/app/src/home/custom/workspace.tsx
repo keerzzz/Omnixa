@@ -12,6 +12,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { ServerConnection } from "@/runtime/server/registry"
 import { errorMessage } from "@/shell/layout/helpers"
+import { showToast } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import type { HomeController } from "../model"
 import {
@@ -272,12 +273,28 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
     }
   }
 
-  function openChatDraft(prompt: string | Prompt) {
+  function openChatDraft(prompt: string | Prompt, recommendedAgent?: string) {
     const server = props.owner.server
     const directory = props.owner.directory
 
-    if (!server || !directory) return
-    void tabs.newDraft({ server, directory, location: { directory }, mode: "chat" }, prompt)
+    if (!current() || !server || !directory) return
+    const handoff = { live: current }
+    void tabs
+      .newDraft(
+        { server, directory, location: { directory }, mode: "chat", recommendedAgent },
+        prompt,
+        undefined,
+        handoff,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.cause === handoff) return
+        if (!current()) return
+        showToast({
+          variant: "error",
+          title: language.t("common.requestFailed"),
+          description: errorMessage(error, language.t("common.requestFailed")),
+        })
+      })
   }
 
   function handleTabKeyDown(event: KeyboardEvent, index: number) {
@@ -338,6 +355,10 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
             active={() => workspace.activeTab === "use"}
             current={current}
             storageReady={storageReady}
+            flush={() => {
+              if (!persistedPair) return Promise.reject(new Error(language.t("home.custom.compose.storageLoading")))
+              return persistedPair[4]()
+            }}
             workspace={workspace}
             setSelectedUse={(next: SelectedUse) => patchWorkspace({ selectedUse: next })}
             setTaskInput={(text: string, materials: TaskMaterial[], pending?: PendingTaskStart) => {
@@ -370,11 +391,15 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
               active={() => workspace.activeTab === "compose"}
               current={current}
               storageReady={storageReady}
+              flush={() => {
+                if (!persistedPair) return Promise.reject(new Error(language.t("home.custom.compose.storageLoading")))
+                return persistedPair[4]()
+              }}
               draft={workspace.compose}
               updateDraft={(mutate) => patchWorkspace({ compose: mutate(workspace.compose) })}
               replaceDraft={(next) => patchWorkspace({ compose: next })}
               confirmDraftReplacement={confirmDraftReplacement}
-              openChatDraft={openChatDraft}
+              openChatDraft={(prompt) => openChatDraft(prompt, "meta")}
               model={() => modelState.model}
               defaultModel={() => modelState.defaultModel}
               modelsLoading={() => modelState.loading}

@@ -2,6 +2,7 @@ import type { FileDiffInfo } from "@omnixa/client/promise"
 import type { SessionReviewLineComment } from "@omnixa/session-ui/session-review"
 import { previewSelectedLines } from "@omnixa/session-ui/pierre/selection-bridge"
 import { checksum } from "@omnixa/util/encode"
+import { errorMessage } from "@omnixa/util/error"
 import { showToast } from "@omnixa/ui/toast"
 import { createQuery, useQueryClient } from "@tanstack/solid-query"
 import { debounce } from "@solid-primitives/scheduled"
@@ -158,6 +159,7 @@ export function createReviewModel(input: {
       // Desktop storage loads asynchronously; until this session's mode is known, a request would use the default.
       enabled: !!stored() && view().server.connected && wantsReview() && !!view().project?.vcs,
       refetchOnMount: "always" as const,
+      retry: false,
       // A finished turn does not change on focus or filesystem events; refresh it when the session goes idle.
       refetchOnWindowFocus: !turn,
       queryFn: turn
@@ -178,15 +180,11 @@ export function createReviewModel(input: {
   const detailsQuery = createQuery(() => ({
     queryKey: detailsKey(),
     enabled: input.demand.details > 0 && view().server.connected && !!view().project?.vcs,
+    retry: false,
     queryFn: () =>
       view()
         .server.client.vcs.diff({ location: { directory: view().directory }, mode: "working" })
-        .then((result) => result.data)
-        .catch((error) => {
-          console.debug("[session-review] failed to load session details diff", { error })
-
-          return []
-        }),
+        .then((result) => result.data),
   }))
 
   const refresh = debounce(() => {
@@ -578,7 +576,19 @@ export function createReviewModel(input: {
     },
     count,
     deferRender,
-    details: (): FileDiffInfo[] | undefined => (detailsQuery.isFetched ? (detailsQuery.data ?? []) : undefined),
+    details: () => ({
+      data: detailsQuery.data,
+      error: detailsQuery.isError ? errorMessage(detailsQuery.error, ctx.t("common.requestFailed")) : undefined,
+      loading: detailsQuery.isFetching,
+      retry: async () => {
+        await detailsQuery.refetch()
+      },
+    }),
+    error: () => (diffQuery.isError ? errorMessage(diffQuery.error, ctx.t("common.requestFailed")) : undefined),
+    retry: async () => {
+      await diffQuery.refetch()
+    },
+    refreshing: () => diffQuery.isFetching,
     diffVersion: () => diffQuery.dataUpdatedAt,
     diffs,
     renderable,
