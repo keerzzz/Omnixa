@@ -110,6 +110,7 @@ export const DialogConnectProvider: Component<{
             directory={props.directory}
             defaultLocation={props.defaultLocation}
             onSaved={props.onConnected}
+            onSelectBuiltin={select}
           />
         </Match>
         <Match

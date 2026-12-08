@@ -939,6 +939,8 @@ test("provider definitions discover and import models, resume saves, and preserv
     previews: PreviewInput[]
     refreshes: RefreshInput[]
     discovery?: DiscoveryRead
+    dropNextOverrideSave: boolean
+    overrideWriteCount: number
   }
 
   const target = {
@@ -949,7 +951,14 @@ test("provider definitions discover and import models, resume saves, and preserv
     writable: true,
   }
 
-  const state: DefinitionState = { saves: [], removed: false, previews: [], refreshes: [] }
+  const state: DefinitionState = {
+    saves: [],
+    removed: false,
+    previews: [],
+    refreshes: [],
+    dropNextOverrideSave: false,
+    overrideWriteCount: 0,
+  }
 
   const metadata: DiscoveryRead["candidates"][number]["metadata"] = {
     name: "Listed Model B",
@@ -1065,12 +1074,35 @@ test("provider definitions discover and import models, resume saves, and preserv
 
       if (state.previews.length === 3)
         return {
+          status: {
+            providerID: "custom-provider",
+            identity,
+            phase: "failed",
+            latencyMs: 42,
+            cachePersisted: false,
+            generation: 1,
+            lastAttemptAt: 1_794_701_000_000,
+            error: {
+              kind: "network",
+              message: "The model directory returned HTTP 404",
+              httpStatus: 404,
+            },
+          },
+          candidates: [],
+          managed: [],
+        }
+
+      if (state.previews.length === 4)
+        return {
           ...listing,
-          status: { ...listing.status, phase: "partial", lastSuccessAt: undefined },
+          status: { ...listing.status, phase: "partial", latencyMs: 68, lastSuccessAt: undefined },
           inventory: { ...listing.inventory!, complete: false, digest: "partial-list" },
         }
 
-      return listing
+      return {
+        ...listing,
+        status: { ...listing.status, latencyMs: 35 },
+      }
     },
     onProviderDiscoveryRefresh: (input) => {
       state.refreshes.push(input)
@@ -1109,13 +1141,46 @@ test("provider definitions discover and import models, resume saves, and preserv
     onProviderDefinitionSave: (input) => {
       state.saves.push(input)
       const partial = state.saves.length === 1
+      const isRetry =
+        state.info?.definition.adoption?.submissionID === input.submissionID &&
+        state.info.definition.adoption.phase === "ready"
+      if (isRetry && state.info) {
+        return {
+          providerID: input.providerID,
+          submissionID: input.submissionID,
+          definition: { status: "unchanged" as const, target: { ...target } },
+          credential: { status: "kept" as const },
+          catalog: { status: "ready" as const },
+          info: state.info,
+          addedModelIDs: [],
+        }
+      }
+      if (!partial && state.saves.length !== 2 && input.expectedDigest !== target.digest && state.info) {
+        return {
+          providerID: input.providerID,
+          submissionID: input.submissionID,
+          definition: {
+            status: "conflict",
+            target: { ...target },
+            message: "The configuration changed since it was read",
+          },
+          credential: { status: "skipped" },
+          catalog: { status: "pending" },
+          info: state.info,
+          addedModelIDs: [],
+        }
+      }
       const definition = { ...(state.info?.definition ?? input.patch.set ?? {}) }
 
       if (state.saves.length === 3 && state.info)
         return {
           providerID: input.providerID,
           submissionID: input.submissionID,
-          definition: { status: "conflict", target, message: "The configuration changed since it was read" },
+          definition: {
+            status: "conflict",
+            target: { ...target },
+            message: "The configuration changed since it was read",
+          },
           credential: { status: "skipped" },
           catalog: { status: "pending" },
           info: state.info,
@@ -1151,10 +1216,17 @@ test("provider definitions discover and import models, resume saves, and preserv
           "model-b": { modelID: "model-b", seed: definition.models?.["model-b"]?.seed },
         }
 
+      const dropAfterWrite = state.dropNextOverrideSave
+      if (dropAfterWrite) {
+        state.dropNextOverrideSave = false
+        state.overrideWriteCount++
+        target.digest = "after-override-write"
+      }
+
       state.info = {
         providerID: input.providerID,
         source: { scope: "global", path: target.path },
-        target,
+        target: { ...target },
         definition: {
           ...definition,
           adoption: {
@@ -1175,10 +1247,12 @@ test("provider definitions discover and import models, resume saves, and preserv
           : [{ type: "credential", id: "credential-provider-test", label: "Saved account", method: "key" }],
       }
 
+      if (dropAfterWrite) throw new Error("Simulated lost save response")
+
       return {
         providerID: input.providerID,
         submissionID: input.submissionID,
-        definition: { status: "saved" as const, target },
+        definition: { status: "saved" as const, target: { ...target } },
         credential: {
           status: partial ? ("pending" as const) : ("created" as const),
           message: partial ? "Credential write failed" : undefined,
@@ -1206,12 +1280,21 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^Provider ID/ })
     .click()
   await form.getByRole("textbox", { name: "Provider ID", exact: true }).fill("custom-provider")
-  await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1")
+  // Verify Base URL normalization is advisory only and never silently rewrites input.
+  await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1/chat/completions")
+  await expect(form.getByRole("textbox", { name: "Base URL", exact: true })).toHaveValue(
+    "https://api.example.com/v1/chat/completions",
+  )
+  await expect(form.getByRole("button", { name: "Use suggested URL", exact: true })).toBeVisible()
+  await form.getByRole("button", { name: "Use suggested URL", exact: true }).click()
+  await expect(form.getByRole("textbox", { name: "Base URL", exact: true })).toHaveValue("https://api.example.com/v1")
   const authentication = form.getByRole("radiogroup", { name: "Authentication", exact: true })
   const keepAuth = authentication.getByRole("radio", { name: /Keep current authentication/ })
   const useAuth = authentication.getByRole("radio", { name: /Use an existing account/ })
   const createAuth = authentication.getByRole("radio", { name: /Add an API key/ })
   const account = form.getByRole("group", { name: "Choose an account", exact: true }).getByRole("button")
+  const stepConnection = form.getByRole("tab", { name: "1. Connection", exact: true })
+  const stepModels = form.getByRole("tab", { name: "2. Models", exact: true })
   await useAuth.click()
   await expect(useAuth).toBeChecked()
   await expect(account).toBeEnabled()
@@ -1229,21 +1312,36 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(account).toHaveCount(0)
   await form.getByLabel("API key", { exact: true }).fill("test-only-key")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
+  // Wizard step 2 still exposes the Save to scope selector.
+  await expect(form.getByRole("group", { name: "Save to", exact: true }).getByRole("button")).toBeEnabled()
   await expect(form.getByRole("button", { name: "Cancel fetch", exact: true })).toBeVisible()
   await expect.poll(() => state.previews.length).toBe(1)
   expect(state.previews[0]?.credential).toEqual({ type: "key", key: "test-only-key" })
   expect(state.previews[0]?.definition.type).toBe("new")
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v2")
+  await stepModels.click()
   await expect(form.getByRole("button", { name: "Cancel fetch", exact: true })).toBeHidden()
   changed.resolve(stale)
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
   await expect.poll(() => state.previews.length).toBe(2)
   await form.getByRole("button", { name: "Cancel fetch", exact: true }).click()
   canceled.resolve(stale)
   await expect(form.getByText("Stale Model", { exact: true })).toBeHidden()
+  // Verify objective HTTP 404 hint and latency display.
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("The model list was not fetched completely", { exact: true })).toBeVisible()
+  await expect(form.getByText(/42 ms/)).toBeVisible()
+  await expect(
+    form.getByText(
+      "The endpoint returned HTTP 404. Check the Base URL or custom model list URL, or add models manually.",
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await form.getByRole("button", { name: "Fetch models", exact: true }).click()
+  await expect(form.getByText(/The model list was not fetched completely/)).toBeVisible()
+  await expect(form.getByText(/68 ms/)).toBeVisible()
   await expect(form.getByText(/Showing the last successful model list from/)).toHaveCount(0)
   await form.getByRole("searchbox", { name: "Search discovered models", exact: true }).fill("model-b")
   const candidate = form.getByRole("checkbox", { name: /Listed Model B/ })
@@ -1256,22 +1354,36 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("")
   expect(state.saves).toHaveLength(0)
   await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Draft override")
-  await form.getByText("Model overrides", { exact: true }).click()
-  await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("12345")
+  await form.getByRole("button", { name: "Model overrides", exact: true }).first().click()
+  const overrideDialog = page.getByRole("dialog", { name: "Edit Draft override", exact: true })
+  await expect(overrideDialog).toBeVisible()
+  await overrideDialog.getByRole("textbox", { name: "Context window override", exact: true }).fill("12345")
+  await overrideDialog.getByRole("button", { name: "Apply overrides", exact: true }).click()
+  await expect(overrideDialog).toBeHidden()
+  await expect(form.getByText("1 override", { exact: true })).toBeVisible()
+  await stepConnection.click()
   await form.getByLabel("API key", { exact: true }).fill("fresh-draft-key")
+  await stepModels.click()
   await expect(form.getByRole("textbox", { name: "ID", exact: true }).first()).toHaveValue("model-b")
   await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Draft override")
-  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("12345")
-  await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("")
-  await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("")
+  await form.getByRole("button", { name: "Model overrides", exact: true }).first().click()
+  await expect(overrideDialog.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue(
+    "12345",
+  )
+  await overrideDialog.getByRole("button", { name: "Restore Auto", exact: true }).click()
+  await overrideDialog.getByRole("button", { name: "Apply overrides", exact: true }).click()
+  await expect(overrideDialog).toBeHidden()
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({ type: "key", key: "fresh-draft-key" })
   await candidate.focus()
   await candidate.press("Space")
   await form.getByRole("button", { name: "Add selected models", exact: true }).click()
   await expect(form.getByRole("textbox", { name: "ID", exact: true })).toHaveCount(1)
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Display name", exact: true }).fill("Custom Provider")
+  await form.getByRole("button", { name: "Next: Models", exact: true }).click()
   await form.getByRole("button", { name: "Add model", exact: true }).click()
   await form.getByRole("textbox", { name: "ID", exact: true }).nth(1).fill("model-a")
   await form.getByRole("textbox", { name: "Name", exact: true }).nth(1).fill("Model A")
@@ -1364,11 +1476,103 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(visibility).toBeChecked({ checked: false })
   await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
   await expect(settings.getByRole("switch", { name: "Candidate C", exact: true })).toHaveCount(0)
+  // Inject a dropped response after server write to verify idempotent retry reuses the same submissionID.
+  state.dropNextOverrideSave = true
+  const savesBeforeOverride = state.saves.length
   await settings.getByRole("button", { name: "Edit Listed Model B", exact: true }).click()
   await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Personal Model B")
   await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("128000")
-  await form.getByText("Provider connection", { exact: true }).click()
-  await form.locator("details > summary").filter({ hasText: "Model list" }).click()
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByRole("button", { name: "Continue save", exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Check saved result", exact: true })).toBeVisible()
+  const firstOverrideSubmissionID = state.saves[savesBeforeOverride]?.submissionID
+  expect(firstOverrideSubmissionID).toBeTruthy()
+  expect(state.overrideWriteCount).toBe(1)
+  await form.getByRole("button", { name: "Continue save", exact: true }).click()
+  await expect(form).toBeHidden()
+  expect(state.saves).toHaveLength(savesBeforeOverride + 2)
+  expect(state.saves.at(-1)?.submissionID).toBe(firstOverrideSubmissionID)
+  expect(state.overrideWriteCount).toBe(1)
+  await expect(settings.getByRole("button", { name: "Edit Personal Model B", exact: true })).toBeVisible()
+  // Verify conflict shows explicit discard-and-reload action and preserves reload intent across a failed read.
+  await settings.getByRole("button", { name: "Edit Personal Model B", exact: true }).click()
+  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("128000")
+  await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Pending conflict name")
+  target.digest = "digest-external"
+  if (state.info?.definition.models?.["model-b"]) {
+    state.info = {
+      ...state.info,
+      target: { ...target },
+      definition: {
+        ...state.info.definition,
+        models: {
+          ...state.info.definition.models,
+          "model-b": {
+            ...state.info.definition.models["model-b"],
+            limit: { context: 256000 },
+          },
+        },
+      },
+    }
+  }
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByText("The configuration changed since it was read", { exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Discard edits and reload", exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0)
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Pending conflict name")
+  let failDefinitionReloadOnce = true
+  await page.route("**/api/provider/definition*", async (route) => {
+    if (failDefinitionReloadOnce && route.request().method() === "GET") {
+      failDefinitionReloadOnce = false
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Temporary read failure" }),
+      })
+      return
+    }
+    await route.fallback()
+  })
+  await form.getByRole("button", { name: "Discard edits and reload", exact: true }).click()
+  await expect(form.getByRole("alert")).toBeVisible()
+  await expect(form.getByRole("button", { name: "Discard edits and reload", exact: true })).toBeVisible()
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Pending conflict name")
+  await form.getByRole("button", { name: "Discard edits and reload", exact: true }).click()
+  await page.unroute("**/api/provider/definition*")
+  await expect(form.getByRole("alert")).toHaveCount(0)
+  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("256000")
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Personal Model B")
+  // Inject a post-save catalog sync failure once to verify recovery completes without re-submitting save.
+  let failModelSyncOnce = true
+  await page.route("**/api/model*", async (route) => {
+    if (failModelSyncOnce && route.request().method() === "GET") {
+      failModelSyncOnce = false
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Sync unavailable" }),
+      })
+      return
+    }
+    await route.fallback()
+  })
+  const savesBeforeRestore = state.saves.length
+  await form.getByRole("button", { name: "Restore Auto", exact: true }).click()
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByText("The saved result was confirmed.", { exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Refresh model list", exact: true })).toBeVisible()
+  await form.getByRole("button", { name: "Refresh model list", exact: true }).click()
+  await expect(form).toBeHidden()
+  await page.unroute("**/api/model*")
+  expect(state.saves).toHaveLength(savesBeforeRestore + 1)
+  expect(state.saves.at(-1)?.expectedDigest).toBe("digest-external")
+  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "name"])
+  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "limit", "context"])
+  expect(state.saves.at(-1)?.patch.set?.models?.["model-b"]?.seed).toEqual(savedSeed)
+  await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
+  await expect(visibility).toBeChecked({ checked: false })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await settings.getByRole("button", { name: "Edit Edited Provider", exact: true }).click()
   await useAuth.click()
   await expect(useAuth).toBeChecked()
   await account.click()
@@ -1389,7 +1593,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(account).toHaveText("Saved account")
   await expect(form.getByLabel("API key", { exact: true })).toHaveCount(0)
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({
     type: "connection",
     connection: { type: "credential", id: "credential-provider-test" },
@@ -1398,7 +1602,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(form.getByLabel("API key", { exact: true })).toHaveValue("")
   await form.getByLabel("API key", { exact: true }).fill(" fresh-preview-key ")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({ type: "key", key: "fresh-preview-key" })
   expect(state.previews.at(-1)?.definition).toMatchObject({
     type: "stored",
@@ -1406,19 +1610,8 @@ test("provider definitions discover and import models, resume saves, and preserv
     expectedDigest: target.digest,
   })
   await keepAuth.click()
-  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await form.getByRole("button", { name: "Done", exact: true }).click()
   await expect(form).toBeHidden()
-  await expect(settings.getByRole("button", { name: "Edit Personal Model B", exact: true })).toBeVisible()
-  await settings.getByRole("button", { name: "Edit Personal Model B", exact: true }).click()
-  await form.getByRole("button", { name: "Restore Auto", exact: true }).click()
-  await form.getByRole("button", { name: "Save", exact: true }).click()
-  await expect(form).toBeHidden()
-  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "name"])
-  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "limit", "context"])
-  expect(state.saves.at(-1)?.patch.set?.models?.["model-b"]?.seed).toEqual(savedSeed)
-  await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
-  await expect(visibility).toBeChecked({ checked: false })
-  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
   await settings.getByRole("button", { name: "Disable execution", exact: true }).click()
   await expect(settings.getByText("Execution disabled", { exact: true })).toBeVisible()
   await settings.getByRole("button", { name: "Allow execution", exact: true }).click()
@@ -1432,6 +1625,7 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^Provider ID/ })
     .click()
   await expect(form.getByRole("textbox", { name: "Provider ID", exact: true })).toBeEditable()
+  await stepModels.click()
   await form.getByRole("button", { name: "List options", exact: true }).click()
   await expect(form.getByRole("group", { name: "Model list protocol", exact: true }).getByRole("button")).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath("provider-form-en.png") })
@@ -1448,11 +1642,6 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^提供商 ID/ })
     .click()
   await expect(localizedForm.getByRole("textbox", { name: "提供商 ID", exact: true })).toBeEditable()
-  await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
-  await expect(
-    localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),
-  ).toBeEnabled()
-  await expect(localizedForm.getByRole("textbox", { name: "自定义模型列表 URL（可选）", exact: true })).toBeEditable()
   await expect(localizedForm.getByRole("radiogroup", { name: "认证", exact: true }).getByRole("radio")).toHaveCount(3)
   await localizedForm.locator("summary").filter({ hasText: "请求头（可选）" }).click()
   const titlePreset = localizedForm.getByRole("group", { name: "常用预设", exact: true }).getByRole("button", {
@@ -1462,6 +1651,12 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(titlePreset).toHaveAttribute("aria-pressed", "true")
   await expect(localizedForm.getByRole("textbox", { name: "请求头", exact: true }).first()).toHaveValue("X-Title")
   await expect(localizedForm.getByRole("textbox", { name: "值", exact: true }).first()).toHaveValue("omnixa")
+  await localizedForm.getByRole("tab", { name: "2. Models", exact: true }).click()
+  await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
+  await expect(
+    localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),
+  ).toBeEnabled()
+  await expect(localizedForm.getByRole("textbox", { name: "自定义模型列表 URL（可选）", exact: true })).toBeEditable()
   await page.screenshot({ path: testInfo.outputPath("provider-form-zh-narrow.png") })
 })
 

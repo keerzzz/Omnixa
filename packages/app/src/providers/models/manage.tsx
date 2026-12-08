@@ -1,5 +1,5 @@
 import { Button } from "@omnixa/ui/button"
-import { Dialog, DialogBody, DialogHeader, DialogTitle, DialogTitleGroup } from "@omnixa/ui/dialog"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
 import { Switch } from "@omnixa/ui/switch"
 import { TextInput } from "@omnixa/ui/text-input"
 import { Tooltip } from "@omnixa/ui/tooltip"
@@ -11,7 +11,7 @@ import { popularProviders } from "@/providers/catalog/providers"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { DialogConnectProvider } from "@/providers/connect/dialog"
-import { CustomProviderForm } from "@/providers/credentials/dialog"
+import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import { ModelTooltip } from "@/providers/models/tooltip"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
@@ -73,21 +73,15 @@ export const DialogManageModels: Component = () => {
     const definition = editable(item)
 
     if (!definition) return
-    void dialog.show(() => (
-      <Dialog size="large" preventBackdropDismiss>
-        <DialogHeader>
-          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <CustomProviderForm
-            directory={directory()}
-            providerID={item.provider.id}
-            modelID={item.id}
-            targetPath={definition.target?.path}
-            autofocus={false}
-          />
-        </DialogBody>
-      </Dialog>
+    void dialog.push(() => (
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={item.provider.id}
+        modelID={item.id}
+        modelName={item.name}
+        targetPath={definition.target?.path}
+        directory={directory()}
+      />
     ))
   }
 

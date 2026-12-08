@@ -409,6 +409,9 @@ export const SettingsProviders: Component<{
           {language.t(
             "provider.discovery.phase." + (state.discoveryBusy ? "fetching" : (list()?.status.phase ?? "idle")),
           )}
+          <Show when={!state.discoveryBusy && list()?.status.latencyMs !== undefined}>
+            <span> · {language.t("provider.discovery.latency", { ms: list()!.status.latencyMs! })}</span>
+          </Show>
         </p>
         <Show when={state.discoveryError}>
           <p role="alert" class="text-13-regular text-text-base">
@@ -420,9 +423,18 @@ export const SettingsProviders: Component<{
             <>
               <Show when={read().status.error}>
                 {(error) => (
-                  <p role="alert" class="text-13-regular text-text-base">
-                    {error().message}
-                  </p>
+                  <div role="alert" class="flex flex-col gap-1 text-13-regular text-text-base">
+                    <p>
+                      {error().httpStatus !== undefined &&
+                      error().httpStatus !== 404 &&
+                      !error().message.includes(String(error().httpStatus))
+                        ? `${error().message} (${language.t("provider.discovery.httpStatus", { status: error().httpStatus! })})`
+                        : error().message}
+                    </p>
+                    <Show when={error().httpStatus === 404}>
+                      <p class="text-12-regular text-text-weak">{language.t("provider.discovery.http404")}</p>
+                    </Show>
+                  </div>
                 )}
               </Show>
               <Show when={read().status.identity}>

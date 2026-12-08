@@ -2,7 +2,6 @@ import { DelegatedModelSetting } from "@/settings/providers/delegated-model"
 import { useFilteredList } from "@omnixa/ui/hooks"
 import { Button } from "@omnixa/ui/button"
 import { useDialog } from "@omnixa/ui/context/dialog"
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@omnixa/ui/dialog"
 import { Switch } from "@omnixa/ui/switch"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { type Component, createEffect, For, onCleanup, Show, untrack } from "solid-js"
@@ -14,7 +13,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useModels } from "@/providers/models/models"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
-import { CustomProviderForm } from "@/providers/credentials/dialog"
+import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import { ModelTooltip } from "@/providers/models/tooltip"
 import { popularProviders } from "@/providers/catalog/providers"
 import { Persist, persisted } from "@/runtime/persistence/storage"
@@ -80,20 +79,14 @@ export const SettingsModels: Component<{
 
     if (!definition) return
     void dialog.show(() => (
-      <Dialog size="large" preventBackdropDismiss>
-        <DialogHeader>
-          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <CustomProviderForm
-            providerID={item.provider.id}
-            modelID={item.id}
-            targetPath={definition.target?.path}
-            defaultLocation
-            autofocus={false}
-          />
-        </DialogBody>
-      </Dialog>
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={item.provider.id}
+        modelID={item.id}
+        modelName={item.name}
+        targetPath={definition.target?.path}
+        defaultLocation
+      />
     ))
   }
 
