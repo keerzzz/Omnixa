@@ -5,6 +5,7 @@ import { Browser } from "@omnixa/plugin-browser/rpc"
 import { BrowserProxy } from "@omnixa/plugin-browser/proxy"
 import { Effect } from "effect"
 import { Base64 } from "effect/encoding"
+import { readIconRequest } from "./icon-request"
 
 export type BrowserNetwork = Effect.Success<ReturnType<typeof createBrowserNetwork>>
 
@@ -76,44 +77,9 @@ export const createBrowserNetwork = Effect.fn("BrowserNetwork.create")(function*
      * small image: a failure, a timeout, another content type, or more than `MAX_ICON_BYTES`.
      */
     icon: (url: string) =>
-      new Promise<{ mime: string; data: Buffer } | undefined>((resolve) => {
-        const request = net.request({ url, session: partition, useSessionCookies: true, redirect: "follow" })
-        const chunks: Buffer[] = []
-
-        const finish = (value?: { mime: string; data: Buffer }) => {
-          clearTimeout(timeout)
-          resolve(value)
-        }
-
-        const fail = () => {
-          request.abort()
-          finish()
-        }
-
-        const timeout = setTimeout(fail, 5_000)
-        request.on("login", (auth, callback) => {
-          if (auth.isProxy && auth.host === proxy.host && auth.port === proxy.port)
-            return callback(proxy.credentials.username, proxy.credentials.password)
-          callback()
-        })
-        request.on("response", (response) => {
-          const header = response.headers["content-type"]
-          const mime = (Array.isArray(header) ? header[0] : header)?.split(";")[0]?.trim().toLowerCase() ?? ""
-
-          if (response.statusCode !== 200 || !mime.startsWith("image/")) return fail()
-          response.on("data", (chunk) => {
-            chunks.push(chunk)
-
-            if (chunks.reduce((size, item) => size + item.length, 0) > MAX_ICON_BYTES) fail()
-          })
-          response.on("end", () => finish({ mime, data: Buffer.concat(chunks) }))
-          response.on("error", fail)
-        })
-        request.on("error", fail)
-        request.end()
-      }),
+      readIconRequest(
+        () => net.request({ url, session: partition, useSessionCookies: true, redirect: "follow" }),
+        proxy,
+      ),
   }
 })
-
-/** Icons larger than this are not worth reducing; sites list a favicon of a few kilobytes. */
-const MAX_ICON_BYTES = 256 * 1024

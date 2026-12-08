@@ -1,8 +1,32 @@
 export * as BrowserFiles from "./files.js"
 
+import type { FileHandle } from "node:fs/promises"
 import { Browser } from "./rpc.js"
 import { Tool } from "@omnixa/schema/tool"
 import { Effect } from "effect"
+
+const READ_CHUNK_BYTES = 64 * 1024
+
+export async function readBounded(file: FileHandle, maxBytes: number): Promise<Uint8Array | undefined> {
+  const chunks: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const remaining = maxBytes - total
+    const buffer = new Uint8Array(Math.min(READ_CHUNK_BYTES, remaining + 1))
+    const { bytesRead } = await file.read(buffer, 0, buffer.byteLength, null)
+    if (bytesRead === 0) break
+    total += bytesRead
+    if (total > maxBytes) return undefined
+    chunks.push(bytesRead === buffer.byteLength ? buffer : buffer.subarray(0, bytesRead))
+  }
+  const result = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return result
+}
 
 // Files cross machines as bytes. Only this endpoint interprets its local paths.
 export const read = Effect.fn("BrowserFiles.read")((paths: readonly string[], directory: string) =>
@@ -10,33 +34,46 @@ export const read = Effect.fn("BrowserFiles.read")((paths: readonly string[], di
     try: async () => {
       const { open } = await import("node:fs/promises")
       const { resolve, basename, extname } = await import("node:path")
-      const files = await Promise.all(
-        paths.map(async (input) => {
-          const file = await open(resolve(directory, input), "r")
-          try {
-            const stat = await file.stat()
-            if (!stat.isFile())
-              throw new Error("Upload paths must name files, not directories. Select a server-local file.")
-            if (stat.size > Browser.MAX_FILE_BYTES)
-              throw new Error(
-                `Upload is ${stat.size} bytes; the limit is ${Browser.MAX_FILE_BYTES} bytes (5 MiB). Select a smaller file; do not retry the same upload.`,
-              )
-            return {
-              id: Browser.FileID.make(`file_${crypto.randomUUID()}`),
-              name: basename(input),
-              mime: types[extname(input).toLowerCase()] ?? "application/octet-stream",
-              data: new Uint8Array(await file.readFile()),
-            }
-          } finally {
-            await file.close()
-          }
-        }),
-      )
-      if (files.reduce((size, file) => size + file.data.byteLength, 0) > Browser.MAX_FILE_BYTES)
-        throw new Error(
-          "The selected upload files exceed 5 MiB in total. Send fewer or smaller files; splitting them into one batch does not bypass the total limit.",
-        )
-      return files
+      const opened: Array<{ input: string; handle: FileHandle }> = []
+      try {
+        let plannedBytes = 0
+        for (const input of paths) {
+          const handle = await open(resolve(directory, input), "r")
+          opened.push({ input, handle })
+          const stat = await handle.stat()
+          if (!stat.isFile())
+            throw new Error("Upload paths must name files, not directories. Select a server-local file.")
+          if (stat.size > Browser.MAX_FILE_BYTES)
+            throw new Error(
+              `Upload is ${stat.size} bytes; the limit is ${Browser.MAX_FILE_BYTES} bytes (5 MiB). Select a smaller file; do not retry the same upload.`,
+            )
+          plannedBytes += stat.size
+          if (plannedBytes > Browser.MAX_FILE_BYTES)
+            throw new Error(
+              "The selected upload files exceed 5 MiB in total. Send fewer or smaller files; splitting them into one batch does not bypass the total limit.",
+            )
+        }
+
+        const files = []
+        let totalBytes = 0
+        for (const entry of opened) {
+          const data = await readBounded(entry.handle, Browser.MAX_FILE_BYTES - totalBytes)
+          if (!data)
+            throw new Error(
+              "The selected upload files exceed 5 MiB in total. Send fewer or smaller files; splitting them into one batch does not bypass the total limit.",
+            )
+          totalBytes += data.byteLength
+          files.push({
+            id: Browser.FileID.make(`file_${crypto.randomUUID()}`),
+            name: basename(entry.input),
+            mime: types[extname(entry.input).toLowerCase()] ?? "application/octet-stream",
+            data,
+          })
+        }
+        return files
+      } finally {
+        await Promise.allSettled(opened.map((entry) => entry.handle.close()))
+      }
     },
     catch: (error) => failure("read", error),
   }),

@@ -33,7 +33,7 @@ export function required(config: Info) {
 export function authorized(credentials: DecodedCredentials, config: Info) {
   if (Option.isNone(config.password) || credentials.username !== config.username) return false
   const password = Redacted.value(credentials.password)
-  return password === config.password.value || verifySession(password, config)
+  return equalSecret(password, config.password.value) || verifySession(password, config)
 }
 
 // Sessions are signed with a key derived from the server password, so rotating the password revokes every session.
@@ -63,4 +63,16 @@ export function sessionCookieName(host: string | undefined) {
 function sign(password: string, payload: string) {
   const key = createHmac("sha256", password).update("omnixa-session-v1").digest()
   return createHmac("sha256", key).update(payload).digest("base64url")
+}
+
+// Encode JS strings as UTF-16LE code units so unpaired surrogates stay distinct,
+// then compare fixed-length keyed digests so mismatched lengths do not short-circuit timing.
+function equalSecret(actual: string, expected: string) {
+  const expectedBytes = Buffer.from(expected, "utf16le")
+  const actualBytes = Buffer.from(actual, "utf16le")
+  const key = createHmac("sha256", expectedBytes).update("omnixa-secret-compare-v1").digest()
+  return timingSafeEqual(
+    createHmac("sha256", key).update(actualBytes).digest(),
+    createHmac("sha256", key).update(expectedBytes).digest(),
+  )
 }
