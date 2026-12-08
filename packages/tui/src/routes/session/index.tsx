@@ -334,6 +334,10 @@ export function Session(props: {
 
   createEffect(() => {
     if (client.connection.status() !== "connected") return
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
     setSynced(false)
     const sessionID = route.sessionID
     void (async () => {
@@ -342,6 +346,7 @@ export function Session(props: {
         data.session.permission.sync(sessionID).catch(() => undefined),
         data.session.form.sync(sessionID).catch(() => undefined),
       ])
+      if (!active || route.sessionID !== sessionID) return
       const info = data.session.get(sessionID)
       if (!info) {
         toast.show({
@@ -355,7 +360,7 @@ export function Session(props: {
       editor.reconnect(info.location.directory)
       setSynced(true)
     })().catch((error) => {
-      if (route.sessionID !== sessionID) return
+      if (!active || route.sessionID !== sessionID) return
       toast.show({
         message: errorMessage(error),
         variant: "error",
