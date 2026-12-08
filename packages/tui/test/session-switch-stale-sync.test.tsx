@@ -228,17 +228,31 @@ async function runStaleSwitch(mode: "valid-directory" | "missing-session") {
 
     const marker = stdout.split("\n").find((line) => line.startsWith("STALE_SYNC_RESULT:"))
     if (!marker) throw new Error(`Missing STALE_SYNC_RESULT in stdout:\n${stdout}`)
-    const payload = JSON.parse(marker.slice("STALE_SYNC_RESULT:".length)) as {
-      frame: string
-      editorA: { opens: number; closes: number }
-      editorB: { opens: number; closes: number }
-    }
-
-    return payload
+    return parseStaleSyncResult(marker.slice("STALE_SYNC_RESULT:".length))
   } finally {
     await barrier.stop(true)
     await editorA.server.stop(true)
     await editorB.server.stop(true)
+  }
+}
+
+function parseStats(value: unknown) {
+  if (!value || typeof value !== "object") throw new Error("Invalid editor stats payload")
+  const opens = "opens" in value ? value.opens : undefined
+  const closes = "closes" in value ? value.closes : undefined
+  if (typeof opens !== "number" || typeof closes !== "number") throw new Error("Invalid editor stats payload")
+  return { opens, closes }
+}
+
+function parseStaleSyncResult(raw: string) {
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== "object") throw new Error(`Invalid STALE_SYNC_RESULT payload: ${raw}`)
+  const frame = "frame" in parsed ? parsed.frame : undefined
+  if (typeof frame !== "string") throw new Error(`Invalid STALE_SYNC_RESULT frame: ${raw}`)
+  return {
+    frame,
+    editorA: parseStats("editorA" in parsed ? parsed.editorA : undefined),
+    editorB: parseStats("editorB" in parsed ? parsed.editorB : undefined),
   }
 }
 
