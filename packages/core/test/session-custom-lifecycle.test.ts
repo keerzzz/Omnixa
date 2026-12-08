@@ -89,6 +89,7 @@ const resolverLayer = Layer.effect(
     const fixture = yield* Fixture
     return CompositionResolver.Service.of({
       resolve: () => Effect.die(new Error("Lifecycle tests freeze directly")),
+      previewProfile: () => Effect.die(new Error("Lifecycle tests do not preview Profiles")),
       checkHealth: () => Effect.die(new Error("Lifecycle tests do not query asset health")),
       freeze: Effect.fn("SessionCustomLifecycle.freeze")(function* (input) {
         fixture.freezes.push(input)

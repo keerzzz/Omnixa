@@ -188,7 +188,10 @@ const recordPromptProposal = (tools: Tool.Interface) =>
     const database = yield* Database.Service
     const sessions = yield* SessionStore.Service
     const { id, type, ...data } = message
-    yield* database.db.insert(SessionMessageTable).values({ id, type, data, session_id: sessionID, seq: 1 }).run()
+    yield* database.db
+      .insert(SessionMessageTable)
+      .values({ id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: 1 })
+      .run()
     expect((yield* sessions.message(messageID))?.sessionID).toBe(sessionID)
   })
 
@@ -231,7 +234,7 @@ describe("propose_custom_profile persisted dependency closure", () => {
         .values(
           [local, external].map((message, index) => {
             const { id, type, ...data } = encode(message)
-            return { id, type, data, session_id: sessionID, seq: index + 1 }
+            return { id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: index + 1 }
           }),
         )
         .run()
@@ -308,7 +311,10 @@ describe("propose_custom_profile persisted dependency closure", () => {
         }),
       )
       const { id, type, ...data } = recorded
-      yield* database.db.insert(SessionMessageTable).values({ id, type, data, session_id: sessionID, seq: 2 }).run()
+      yield* database.db
+        .insert(SessionMessageTable)
+        .values({ id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: 2 })
+        .run()
       const source = { sessionID, messageID: profileMessageID, id: "call-profile-pending" }
       const beforeReadback = yield* sessions.message(profileMessageID)
       expect(yield* ProposeCustomProfileTool.resolveSaved(source)).toEqual(pending)
@@ -342,11 +348,16 @@ describe("propose_custom_profile persisted dependency closure", () => {
       expect(yield* ProposeCustomProfileTool.resolveSaved(source)).toEqual(ready)
       expect(yield* sessions.message(profileMessageID)).toEqual(beforeReadback)
       expect(ready.pendingDependencies).toEqual([])
-      expect(ready.candidate.profile.root.source).toBe("builtin")
-      expect(ready.candidate.profile.root.id).toBe("build")
-      expect(ready.candidate.profile.root.revision).toMatch(/^[a-f0-9]{64}$/)
+      expect(ready.candidate.profile.root?.source).toBe("builtin")
+      expect(ready.candidate.profile.root?.id).toBe("build")
+      expect(ready.candidate.profile.root?.revision).toMatch(/^[a-f0-9]{64}$/)
       expect(ready.candidate.profile.bindings.orchestrator?.prompts).toEqual([
-        { kind: "prompt", relativePath: prompt.relativePath, revision: asset.revision, target: selected.target },
+        {
+          kind: "prompt",
+          relativePath: prompt.relativePath,
+          revision: Composition.Revision.make(asset.revision),
+          target: selected.target,
+        },
       ])
       expect(ready.plan.valid).toBe(true)
       expect(ready.plan.input.source).toBe("profile")
@@ -378,7 +389,7 @@ describe("propose_custom_profile persisted dependency closure", () => {
         }),
       )
       expect(adopted.data.root).toEqual(ready.candidate.profile.root)
-      expect(adopted.data.bindings?.orchestrator?.prompts[0]?.revision).toBe(asset.revision)
+      expect(adopted.data.bindings?.orchestrator?.prompts[0]?.revision).toBe(Composition.Revision.make(asset.revision))
     }),
   )
 
@@ -431,7 +442,7 @@ describe("propose_custom_profile persisted dependency closure", () => {
             const { id, type, ...data } = message
             yield* database.db
               .insert(SessionMessageTable)
-              .values({ id, type, data, session_id: sessionID, seq: index + 2 })
+              .values({ id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: index + 2 })
               .run()
             const refreshed = yield* ProposeCustomProfileTool.resolveSaved({
               sessionID,
@@ -592,7 +603,10 @@ describe("propose_custom_profile persisted dependency closure", () => {
         }),
       )
       const { id, type, ...data } = message
-      yield* database.db.insert(SessionMessageTable).values({ id, type, data, session_id: sessionID, seq: 1 }).run()
+      yield* database.db
+        .insert(SessionMessageTable)
+        .values({ id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: 1 })
+        .run()
       expect((yield* sessions.message(dependencyMessageID))?.sessionID).toBe(sessionID)
       const input = Schema.decodeUnknownSync(CustomProfileProposal.Input)({
         ...profileInput(),
@@ -698,7 +712,7 @@ describe("propose_custom_profile persisted dependency closure", () => {
           serverName: "evidence",
           transport: "stdio",
           command: ["bun", "evidence-server.ts"],
-          ref: { relativePath: actualMcp.relativePath, revision: actualMcp.revision },
+          ref: { relativePath: actualMcp.relativePath, revision: Composition.Revision.make(actualMcp.revision) },
         },
       ])
       expect(ready.plan.valid).toBe(false)

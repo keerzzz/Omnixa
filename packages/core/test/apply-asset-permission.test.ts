@@ -135,7 +135,7 @@ const withOwner = <A, E, R>(run: Effect.Effect<A, E, R>) =>
           Location.node.replace(
             Layer.unwrap(
               Effect.gen(function* () {
-                const tmp = yield* tmpdirScoped()
+                const tmp = yield* tmpdirScoped().pipe(Effect.orDie)
                 const directory = AbsolutePath.make(path.join(tmp.path, "nested"))
                 yield* Effect.promise(() => mkdir(directory))
                 return Layer.succeed(

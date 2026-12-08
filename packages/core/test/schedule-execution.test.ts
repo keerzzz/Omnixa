@@ -372,7 +372,7 @@ describe("Schedule execution consumes original owners", () => {
       })
       const acceptance = [
         { kind: "command", claim: "Scheduled command must execute", command: "bun check.ts", cwd: "." },
-      ]
+      ] as const
       const rule = yield* fixture.schedules.createRule(
         new Schedule.Create({
           sessionID: fixture.parent.id,
@@ -403,7 +403,7 @@ describe("Schedule execution consumes original owners", () => {
         status: "missing_evidence",
         claims: [{ status: "missing_evidence" }],
       })
-      expect((yield* fixture.runtime.reconcile(run.id)).result).toEqual(settled.result)
+      expect((yield* fixture.runtime.reconcile(run.id))?.result).toEqual(settled.result)
       yield* fixture.sessions.wait(target.id)
       yield* fixture.sessions.wait(fixture.parent.id)
       const requests = yield* fixture.llm.requests()

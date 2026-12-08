@@ -580,7 +580,7 @@ describe("controlled asset extension closure", () => {
                 "declaration",
                 "profile-binding",
                 "credential-binding",
-                ...(difference === "missing-credential" ? ["credential"] : []),
+                ...(difference === "missing-credential" ? ["credential" as const] : []),
               ],
         )
         if (difference === "missing-credential") {

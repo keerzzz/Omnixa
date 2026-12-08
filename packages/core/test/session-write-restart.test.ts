@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Composition } from "@omnixa/schema/composition"
+import { Session } from "@omnixa/schema/session"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Shell } from "@omnixa/schema/shell"
@@ -119,7 +120,7 @@ test("F3 actual process restart preserves passed and failed command acceptance, 
       receipts: Schema.Array(
         Schema.Struct({
           inputID: SessionMessage.ID,
-          source: Schema.Struct({ sessionID: Schema.String, messageID: SessionMessage.ID, id: Schema.String }),
+          source: Schema.Struct({ sessionID: Session.ID, messageID: SessionMessage.ID, id: Schema.String }),
           settled: Schema.Boolean,
           ambiguous: Schema.Boolean,
           executed: Schema.Boolean,

@@ -1001,7 +1001,8 @@ leafIt.live(
       expect(response.status).toBe("completed")
       const output = Schema.decodeUnknownSync(TaskTool.OperationOutput)(response.output)
       const result = output.operation.result
-      if (!result) return yield* Effect.die(new Error("The foreground acceptance result is missing"))
+      if (result?.text === undefined)
+        return yield* Effect.die(new Error("The foreground acceptance result text is missing"))
       expect(output.output).toBe(result.text)
       expect(structuredClone(result)).toMatchObject({
         text: expect.stringContaining(`${body}\n\n<verification>`),
