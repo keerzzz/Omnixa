@@ -280,10 +280,12 @@ describe("saved proposal recovery readback", () => {
           value: [{ event: "PreToolUse", command: "node review.cjs", timeout: value.json }],
         })
         const recovered = SkillProposal.readback(selected, response, entry.catalog())
-        expect(recovered).toEqual({
-          ...response,
-          hooks: [{ event: "PreToolUse", command: "node review.cjs", timeout: value.decoded }],
-        })
+        expect(recovered).toEqual(
+          Schema.decodeUnknownSync(PluginAsset.Info)({
+            ...response,
+            hooks: [{ event: "PreToolUse", command: "node review.cjs", timeout: value.decoded }],
+          }),
+        )
         expect(
           SkillProposal.readback(selected, { ...response, content: "Unrelated declaration" }, entry.catalog()),
         ).toBeUndefined()
@@ -348,8 +350,8 @@ describe("Custom Profile proposal readback", () => {
       ProfileProposal.matches(
         candidate,
         CustomProfile.Info.make({
-          ...encoded,
-          profile: CustomProfile.Profile.make({ ...encoded.profile, requestedCapabilities: ["filesystem"] }),
+          ...info,
+          profile: CustomProfile.Profile.make({ ...info.profile, requestedCapabilities: ["filesystem"] }),
         }),
       ),
     ).toBe(false)
@@ -421,9 +423,8 @@ describe("Custom Profile proposal readback", () => {
 
     const entry = ProfileProposal.list([
       message("msg_profile", {
-        ...part,
+        ...tool({}, pending),
         name: "propose_custom_profile",
-        state: { status: "completed", input: {}, metadata: pending, content: [] },
       }),
     ])[0]
 
@@ -432,9 +433,8 @@ describe("Custom Profile proposal readback", () => {
     expect(
       ProfileProposal.list([
         message("msg_profile", {
-          ...part,
+          ...tool({}, { status: "ready" }),
           name: "propose_custom_profile",
-          state: { status: "completed", input: {}, metadata: { status: "ready" }, content: [] },
         }),
       ])[0]?.proposal,
     ).toBeUndefined()
@@ -456,7 +456,7 @@ describe("saved Workflow proposal parser", () => {
     if (parsed.kind !== "ready" || parsed.assetKind !== "workflow") throw new Error("Expected a Workflow proposal")
     expect(parsed.assetKind).toBe("workflow")
     expect(parsed.candidate).toEqual({
-      ...Schema.encodeSync(WorkflowAsset.Candidate)(Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput())),
+      ...Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput()),
       relativePath: "Review.yaml",
     })
     expect(parsed.candidate).not.toHaveProperty("slash")
@@ -478,13 +478,11 @@ describe("saved Workflow proposal parser", () => {
     expect(workflow.assetKind).toBe("workflow")
     expect(plugin.assetKind).toBe("plugin")
     expect(workflow.candidate).toEqual({
-      ...Schema.encodeSync(WorkflowAsset.Candidate)(
-        Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput("Review.plugin")),
-      ),
+      ...Schema.decodeUnknownSync(WorkflowAsset.Candidate)(workflowInput("Review.plugin")),
       relativePath: "Review.plugin.yaml",
     })
     expect(plugin.candidate).toEqual({
-      ...Schema.encodeSync(PluginAsset.Candidate)(Schema.decodeUnknownSync(PluginAsset.Candidate)(pluginInput())),
+      ...Schema.decodeUnknownSync(PluginAsset.Candidate)(pluginInput()),
       relativePath: "Review.plugin.yaml",
     })
   })
@@ -2235,7 +2233,7 @@ describe("saved Agent proposal contract", () => {
     const result = SkillProposal.applied(ready(agentTool()), agentResult())
 
     expect(result).toEqual({
-      ...Schema.encodeSync(AgentAsset.Info)(Schema.decodeUnknownSync(AgentAsset.Info)(agentResult().asset)),
+      ...Schema.decodeUnknownSync(AgentAsset.Info)(agentResult().asset),
       warnings: [new AgentAsset.Warning({ code: "wildcard_allow", action: "read", resource: "*" })],
     })
   })
@@ -2619,9 +2617,6 @@ function pluginCatalog(): PluginAssetListOutput {
 }
 
 describe("saved Plugin proposal contract", () => {
-  const candidate = () =>
-    Schema.decodeUnknownSync(PluginAsset.Candidate)({ ...pluginInput(), relativePath: "Review.plugin.yaml" })
-
   test("preserves raw Plugin YAML and the short facts path without falling into Skill or Command parsing", () => {
     const parsed = SkillProposal.read(
       pluginTool(
@@ -2632,7 +2627,10 @@ describe("saved Plugin proposal contract", () => {
 
     if (parsed.kind !== "ready" || parsed.assetKind !== "plugin") throw new Error("Expected a Plugin candidate")
 
-    expect(parsed.candidate).toEqual(Schema.encodeSync(PluginAsset.Candidate)(candidate()))
+    expect(parsed.candidate).toEqual({
+      ...Schema.decodeUnknownSync(PluginAsset.Candidate)(pluginInput()),
+      relativePath: "Review.plugin.yaml",
+    })
     expect(parsed.candidate.content).toBe(PluginAsset.Content.make(pluginInput().content))
     expect(parsed.candidate.relativePath.endsWith(".plugin.yaml")).toBe(true)
     expect(parsed.candidate).not.toHaveProperty("source")
