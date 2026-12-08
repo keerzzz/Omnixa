@@ -7,6 +7,9 @@ import type {
   AgentInfo,
   CommandInfo,
   ConfigEntry,
+  ExecutionSourceCatalogEntry,
+  ExecutionSourceInstanceDescriptor,
+  ExecutionSourceSelection,
   SessionFormCancelInput,
   FormInfo,
   SessionFormReplyInput,
@@ -149,6 +152,7 @@ type LocationData = {
   info?: LocationGetOutput
   vcs?: VcsInfo
   agent?: AgentInfo[]
+  executionSource?: ExecutionSourceCatalogEntry[]
   command?: CommandInfo[]
   config?: ConfigEntry[]
   integration?: IntegrationInfo[]
@@ -1534,6 +1538,40 @@ export function createData(config: CreateDataInput) {
             },
           })
         return
+      case "session.execution_source.selected":
+        result.session.invalidate(event.data.sessionID)
+        sync.invalidate(`session.family:${resolveRoot(event.data.sessionID)}`)
+        if (store.session.info[event.data.sessionID])
+          setStore("session", "info", event.data.sessionID, {
+            executionSource: event.data.executionSource,
+            time: {
+              ...store.session.info[event.data.sessionID].time,
+              updated: Math.max(store.session.info[event.data.sessionID].time.updated, event.created),
+            },
+          })
+        return
+      case "session.external_message.recorded":
+        result.session.invalidate(event.data.sessionID)
+        if (store.session.message[event.data.sessionID]) {
+          message.insert(event.data.sessionID, {
+            id: event.data.messageID,
+            type: "assistant",
+            agent: event.data.agent,
+            model: event.data.model,
+            executionMeta: event.data.executionMeta,
+            content: event.data.content as SessionMessageAssistant["content"],
+            finish: event.data.error ? "error" : "stop",
+            needsContinuation: event.data.needsContinuation ?? false,
+            cost: event.data.cost,
+            tokens: event.data.tokens,
+            error: event.data.error,
+            time: {
+              created: event.created,
+              completed: event.data.completed ?? event.created,
+            },
+          })
+        }
+        return
       case "session.renamed": {
         // Preserve the live title when it races the session's initial read.
         refresh(() => {
@@ -2285,6 +2323,10 @@ export function createData(config: CreateDataInput) {
         result.location.agent.invalidate(location)
         refresh(() => result.location.agent.sync(location))
         break
+      case "execution_source.catalog.changed":
+        result.location.executionSource.invalidate(location)
+        refresh(() => result.location.executionSource.sync(location))
+        break
       case "command.updated":
         result.location.command.invalidate(location)
         refresh(() => result.location.command.sync(location))
@@ -2554,6 +2596,28 @@ export function createData(config: CreateDataInput) {
         // Cache publication must not mutate the canonical mutation response.
         result.session.remember(structuredClone(info))
         return info
+      },
+      async previewExecutionSource(input: { sessionID: string; executionSource: ExecutionSourceSelection }) {
+        const client = api()
+        const preview = await client.session.previewExecutionSource({
+          sessionID: input.sessionID,
+          executionSource: input.executionSource,
+        })
+        return preview
+      },
+      async switchExecutionSource(input: { sessionID: string; executionSource: ExecutionSourceSelection }) {
+        const client = api()
+        const info = await client.session.switchExecutionSource({
+          sessionID: input.sessionID,
+          executionSource: input.executionSource,
+        })
+        if (disposed || api() !== client || !store.session.info[input.sessionID]) return info
+        result.session.remember(structuredClone(info))
+        return info
+      },
+      async bindings(sessionID: string) {
+        const client = api()
+        return client.session.bindings({ sessionID })
       },
       setStatus(sessionID: string, status: DataSessionStatus) {
         setSessionActive(sessionID, status)
@@ -3628,6 +3692,7 @@ export function createData(config: CreateDataInput) {
               text: request.text,
               agents: request.agents?.map((agent) => ({ ...agent })),
               metadata: request.metadata,
+              ...(request.executionSource ? { executionSource: request.executionSource } : {}),
             },
           })
         }
@@ -4145,6 +4210,7 @@ export function createData(config: CreateDataInput) {
         sync.invalidate(`location:${locationKey(location)}`)
         result.location.vcs.invalidate(location)
         result.location.agent.invalidate(location)
+        result.location.executionSource.invalidate(location)
         result.location.command.invalidate(location)
         result.location.config.invalidate(location)
         result.location.integration.invalidate(location)
@@ -4162,6 +4228,55 @@ export function createData(config: CreateDataInput) {
       },
       vcs: { info: vcs.list, sync: vcs.sync, invalidate: vcs.invalidate },
       agent: locationResource("agent", (location, client) => client.agent.list({ location })),
+      executionSource: {
+        ...locationResource(
+          "executionSource",
+          (location, client) => client["server.executionSource"].list({ location }),
+          {
+            alias: true,
+          },
+        ),
+        async setEnabled(sourceID: string, enabled: boolean, ref?: LocationRef) {
+          const client = api()
+          const location = ref ?? defaultLocation()
+          const response = await client["server.executionSource"].setEnabled({
+            sourceID,
+            enabled,
+            location: locationQuery(location),
+          })
+          if (disposed || api() !== client) return response.data
+          const key = locationKey(response.location)
+          setStore("location", key, { executionSource: response.data })
+          const reqKey = locationKey(location)
+          if (reqKey !== key) setStore("location", reqKey, { executionSource: response.data })
+          return response.data
+        },
+        async upsertInstance(sourceID: string, instance: ExecutionSourceInstanceDescriptor, ref?: LocationRef) {
+          const client = api()
+          const location = ref ?? defaultLocation()
+          const response = await client["server.executionSource"].upsertInstance({
+            sourceID,
+            ...instance,
+            location: locationQuery(location),
+          })
+          if (disposed || api() !== client) return response.data
+          const key = locationKey(response.location)
+          setStore("location", key, { executionSource: response.data })
+          return response.data
+        },
+        async removeInstance(sourceID: string, instanceID: string, ref?: LocationRef) {
+          const client = api()
+          const location = ref ?? defaultLocation()
+          await client["server.executionSource"].removeInstance({
+            sourceID,
+            instanceID,
+            location: locationQuery(location),
+          })
+          if (disposed || api() !== client) return
+          result.location.executionSource.invalidate(location)
+          await result.location.executionSource.sync(location)
+        },
+      },
       command: locationResource("command", (location, client) => client.command.list({ location })),
       config: locationResource("config", async (location, client) => ({
         location: { directory: location.directory },

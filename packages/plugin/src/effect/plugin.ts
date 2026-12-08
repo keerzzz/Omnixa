@@ -7,6 +7,7 @@ import type { AgentDomain } from "./agent.js"
 import type { AISDKDomain } from "./aisdk.js"
 import type { CommandDomain } from "./command.js"
 import type { EventDomain } from "./event.js"
+import type { ExecutionSourceDomain } from "./execution-source.js"
 import type { IntegrationDomain } from "./integration.js"
 import type { MCPDomain } from "./mcp.js"
 import type { ModelDomain } from "./model.js"
@@ -31,6 +32,7 @@ export interface Context {
   readonly aisdk: AISDKDomain
   readonly command: CommandDomain
   readonly event: EventDomain
+  readonly executionSource: ExecutionSourceDomain
   readonly experimental: {
     readonly terminal: Pick<ExperimentalApi<unknown>["persistentPty"], "read">
   }

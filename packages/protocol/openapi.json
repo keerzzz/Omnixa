@@ -473,6 +473,429 @@
         "summary": "Get agent"
       }
     },
+    "/api/execution-source": {
+      "get": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.list",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExecutionSource.CatalogEntry"
+                      }
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve registered execution sources, capabilities, instances, and availability for a Location.",
+        "summary": "List execution sources"
+      }
+    },
+    "/api/execution-source/{sourceID}/enabled": {
+      "post": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.setEnabled",
+        "parameters": [
+          {
+            "name": "sourceID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/ExecutionSource.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExecutionSource.CatalogEntry"
+                      }
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Toggle production availability of an execution source across all clients without terminating active runs.",
+        "summary": "Enable or disable an execution source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["enabled"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/execution-source/{sourceID}/instance": {
+      "post": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.upsertInstance",
+        "parameters": [
+          {
+            "name": "sourceID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/ExecutionSource.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExecutionSource.CatalogEntry"
+                      }
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Configure a named connection instance storing only non-secret metadata and credential references.",
+        "summary": "Create or update an execution source connection instance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionSource.InstanceDescriptor"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/execution-source/{sourceID}/instance/{instanceID}": {
+      "delete": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.removeInstance",
+        "parameters": [
+          {
+            "name": "sourceID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/ExecutionSource.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "instanceID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete a custom connection instance descriptor for an execution source.",
+        "summary": "Remove an execution source connection instance"
+      }
+    },
     "/path-identity/compare": {
       "post": {
         "tags": ["pathIdentity"],
@@ -3018,6 +3441,279 @@
         }
       }
     },
+    "/api/session/{sessionID}/execution-source/preview": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.previewExecutionSource",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionPreview"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError | UnsupportedProductModeError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnsupportedProductModeErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Preview compatibility and adoption confirmation for switching a Session execution source without starting a native process.",
+        "summary": "Preview execution source selection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "executionSource": {
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_6"
+                  }
+                },
+                "required": ["executionSource"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/execution-source": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.switchExecutionSource",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session.Info_1"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError | UnsupportedProductModeError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnsupportedProductModeErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Switch the default main-session execution source, enforcing adoption checks on managed roots.",
+        "summary": "Switch session execution source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "executionSource": {
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_6"
+                  }
+                },
+                "required": ["executionSource"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/bindings": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.bindings",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExecutionSource.SessionBindingsSnapshot"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve durable native bindings, handoff receipts, and external execution records for a Session.",
+        "summary": "Get session native bindings"
+      }
+    },
     "/api/session/{sessionID}/move": {
       "post": {
         "tags": ["session"],
@@ -3236,6 +3932,9 @@
                   "workWorkflow": {
                     "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
                   },
+                  "executionSource": {
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_5"
+                  },
                   "metadata": {
                     "type": "object"
                   },
@@ -3380,6 +4079,9 @@
                   },
                   "workWorkflow": {
                     "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
+                  },
+                  "executionSource": {
+                    "$ref": "#/components/schemas/ExecutionSource.Selection_5"
                   },
                   "delivery": {
                     "anyOf": [
@@ -46154,6 +46856,9 @@
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
           },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_8"
+          },
           "executorPreference": {
             "anyOf": [
               {
@@ -46793,6 +47498,9 @@
               }
             ]
           },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.FrozenCompositionSource"
+          },
           "agent": {
             "anyOf": [
               {
@@ -46977,6 +47685,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_2"
           },
           "profilePath": {
             "type": "string"
@@ -47314,6 +48025,9 @@
             "items": {
               "$ref": "#/components/schemas/Composition.SnapshotProviderSDKSourceEncoded"
             }
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.FrozenCompositionSource_1"
           },
           "mcp": {
             "$ref": "#/components/schemas/Composition.SnapshotMcpInfoEncoded"
@@ -47730,6 +48444,9 @@
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
           },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_8"
+          },
           "executorPreference": {
             "anyOf": [
               {
@@ -47773,6 +48490,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_1"
           },
           "profilePath": {
             "anyOf": [
@@ -47880,6 +48600,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_9"
           },
           "executorPreference": {
             "anyOf": [
@@ -56810,6 +57533,1341 @@
       },
       "Event.SeqEncoded": {
         "type": "string"
+      },
+      "ExecutionSource.AssistantExecutionMeta": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "executionID": {
+            "type": "string"
+          },
+          "bindingID": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "nativeID": {
+            "type": "string"
+          },
+          "nativeTurnID": {
+            "type": "string"
+          },
+          "requestedModel": {
+            "type": "string"
+          },
+          "resolvedRuntime": {
+            "$ref": "#/components/schemas/ExecutionSource.ResolvedRuntime"
+          },
+          "handoffStrategy": {
+            "$ref": "#/components/schemas/ExecutionSource.HandoffStrategy"
+          },
+          "handoffReceiptID": {
+            "type": "string"
+          }
+        },
+        "required": ["sourceID", "contributionID", "executionID"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Availability": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["ready"]
+              }
+            },
+            "required": ["status"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["disabled"]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["missing_dependency"]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["protocol_incompatible"]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "detectedVersion": {
+                "type": "string"
+              },
+              "requiredVersion": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unverified_producer"]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["unavailable"]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["status", "reason"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ExecutionSource.Capabilities": {
+        "type": "object",
+        "properties": {
+          "persistentSession": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "resume": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "nativeInject": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "inlineHandoff": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "historyRead": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "historyPagination": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "attachments": {
+            "type": "object",
+            "properties": {
+              "inlineBytes": {
+                "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+              },
+              "serverPath": {
+                "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+              },
+              "remoteUpload": {
+                "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+              }
+            },
+            "required": ["inlineBytes", "serverPath", "remoteUpload"],
+            "additionalProperties": false
+          },
+          "permissions": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              },
+              "fileWrite": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              },
+              "permissionsApproval": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              },
+              "userInput": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              },
+              "mcpElicitation": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              },
+              "dynamicTool": {
+                "$ref": "#/components/schemas/ExecutionSource.PermissionHandling"
+              }
+            },
+            "required": ["command", "fileWrite", "permissionsApproval", "userInput", "mcpElicitation", "dynamicTool"],
+            "additionalProperties": false
+          },
+          "cancel": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "steer": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "readResult": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "nativeFork": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "nativeDelete": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          }
+        },
+        "required": [
+          "persistentSession",
+          "resume",
+          "nativeInject",
+          "inlineHandoff",
+          "historyRead",
+          "historyPagination",
+          "attachments",
+          "permissions",
+          "cancel",
+          "steer",
+          "readResult",
+          "nativeFork",
+          "nativeDelete",
+          "usage"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.CapabilityStatus": {
+        "type": "string",
+        "enum": ["supported", "unverified", "unsupported"]
+      },
+      "ExecutionSource.CatalogEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "pluginID": {
+            "type": "string"
+          },
+          "localID": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["builtin", "external"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "verifiedProducer": {
+            "type": "boolean"
+          },
+          "activationRevision": {
+            "type": "string"
+          },
+          "availability": {
+            "$ref": "#/components/schemas/ExecutionSource.Availability"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ExecutionSource.Capabilities"
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.InstanceDescriptor"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.ModelDescriptor"
+            }
+          },
+          "sdkVersion": {
+            "type": "string"
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "protocolVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "contributionID",
+          "pluginID",
+          "localID",
+          "name",
+          "description",
+          "kind",
+          "enabled",
+          "verifiedProducer",
+          "activationRevision",
+          "availability",
+          "capabilities",
+          "instances",
+          "models"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Connection": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ExecutionSource.NativeDefaultConnection"
+          },
+          {
+            "$ref": "#/components/schemas/ExecutionSource.ManagedConnection"
+          }
+        ]
+      },
+      "ExecutionSource.ExecutionPhase": {
+        "type": "string",
+        "enum": [
+          "admitted",
+          "starting",
+          "sent",
+          "running",
+          "waiting_approval",
+          "completed",
+          "failed",
+          "interrupted",
+          "unknown"
+        ]
+      },
+      "ExecutionSource.ExternalExecutionRecord": {
+        "type": "object",
+        "properties": {
+          "executionID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "bindingID": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "inputID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "requestedSelection": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_6"
+          },
+          "resolvedRuntime": {
+            "$ref": "#/components/schemas/ExecutionSource.ResolvedRuntime"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/ExecutionSource.ExecutionPhase"
+          },
+          "nativeID": {
+            "type": "string"
+          },
+          "nativeTurnID": {
+            "type": "string"
+          },
+          "assistantMessageID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "recoveryReason": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "executionID",
+          "sessionID",
+          "inputID",
+          "sourceID",
+          "contributionID",
+          "requestedSelection",
+          "phase",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.FrozenCompositionSource": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["sourceID", "contributionID", "producer", "requiredCapabilities"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.FrozenCompositionSource_1": {
+        "type": "object",
+        "properties": {
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["sourceID", "contributionID", "producer", "requiredCapabilities"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.HandoffAttachmentRecord": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["inline_bytes", "server_path", "remote_upload", "omitted"]
+          },
+          "delivered": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["mode", "delivered"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.HandoffOmission": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["kind", "reason"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.HandoffReceipt": {
+        "type": "object",
+        "properties": {
+          "receiptID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "bindingID": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "executionID": {
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/ExecutionSource.HandoffStrategy"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExecutionSource.HandoffStatus"
+          },
+          "fromMessageSeq": {
+            "type": "integer"
+          },
+          "throughMessageSeq": {
+            "type": "integer"
+          },
+          "instructionEpoch": {
+            "type": "integer"
+          },
+          "includedMessageIDs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "omissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.HandoffOmission"
+            }
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.HandoffAttachmentRecord"
+            }
+          },
+          "nativeID": {
+            "type": "string"
+          },
+          "nativeTurnID": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "number"
+          },
+          "settledAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "receiptID",
+          "sessionID",
+          "bindingID",
+          "generation",
+          "executionID",
+          "strategy",
+          "status",
+          "fromMessageSeq",
+          "throughMessageSeq",
+          "instructionEpoch",
+          "includedMessageIDs",
+          "omissions",
+          "attachments",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.HandoffStatus": {
+        "type": "string",
+        "enum": ["sent", "accepted", "unknown", "failed"]
+      },
+      "ExecutionSource.HandoffStrategy": {
+        "type": "string",
+        "enum": ["native_resume", "native_inject", "inline_handoff", "fresh_session"]
+      },
+      "ExecutionSource.ID": {
+        "type": "string",
+        "minLength": 1
+      },
+      "ExecutionSource.InstanceDescriptor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "accountLabel": {
+            "type": "string"
+          },
+          "endpointLabel": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "unavailableReason": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "label", "connection", "available"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.ManagedConnection": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["managed"]
+          },
+          "instanceID": {
+            "type": "string"
+          },
+          "providerID": {
+            "type": "string"
+          },
+          "credentialID": {
+            "type": "string"
+          },
+          "modelID": {
+            "type": "string"
+          },
+          "baseURL": {
+            "type": "string"
+          }
+        },
+        "required": ["mode", "providerID"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.ModelDescriptor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "supportedEfforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultEffort": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.NativeBinding": {
+        "type": "object",
+        "properties": {
+          "bindingID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "connectionKey": {
+            "type": "string"
+          },
+          "credentialID": {
+            "type": "string"
+          },
+          "nativeID": {
+            "type": "string"
+          },
+          "protocolIdentity": {
+            "$ref": "#/components/schemas/ExecutionSource.ProtocolIdentity"
+          },
+          "resolvedRuntime": {
+            "$ref": "#/components/schemas/ExecutionSource.ResolvedRuntime"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExecutionSource.NativeBindingStatus"
+          },
+          "lastExecutionID": {
+            "type": "string"
+          },
+          "lastTurnID": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "number"
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "bindingID",
+          "sessionID",
+          "generation",
+          "sourceID",
+          "contributionID",
+          "location",
+          "connectionKey",
+          "nativeID",
+          "protocolIdentity",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.NativeBindingStatus": {
+        "type": "string",
+        "enum": ["active", "superseded", "incompatible", "deleted", "unknown"]
+      },
+      "ExecutionSource.NativeDefaultConnection": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["native_default"]
+          },
+          "instanceID": {
+            "type": "string"
+          },
+          "configProfile": {
+            "type": "string"
+          }
+        },
+        "required": ["mode"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.OptionValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ExecutionSource.PermissionHandling": {
+        "type": "string",
+        "enum": ["native", "omnixa_intercept", "unsupported"]
+      },
+      "ExecutionSource.Producer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "revision"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.ProtocolIdentity": {
+        "type": "object",
+        "properties": {
+          "transport": {
+            "type": "string"
+          },
+          "sdkVersion": {
+            "type": "string"
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "handshakeVersion": {
+            "type": "string"
+          }
+        },
+        "required": ["transport"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.ResolvedRuntime": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "reroutedFromModel": {
+            "type": "string"
+          },
+          "accountRef": {
+            "type": "string"
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "handshakeVersion": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_1": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_2": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_3": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_4": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_5": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_6": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_7": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_8": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.Selection_9": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ExecutionSource.Connection"
+          },
+          "model": {
+            "type": "string"
+          },
+          "modelProvider": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ExecutionSource.OptionValue"
+            }
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": ["source"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.SessionBindingsSnapshot": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "defaultSelection": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_7"
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.NativeBinding"
+            }
+          },
+          "receipts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.HandoffReceipt"
+            }
+          },
+          "executions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.ExternalExecutionRecord"
+            }
+          }
+        },
+        "required": ["sessionID", "bindings", "receipts", "executions"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.SourceAdoptionConfirmation": {
+        "type": "object",
+        "properties": {
+          "planDigest": {
+            "type": "string"
+          },
+          "executionDigest": {
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "selectionKey": {
+            "type": "string"
+          },
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "connectionKey": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "planDigest",
+          "executionDigest",
+          "location",
+          "selectionKey",
+          "sourceID",
+          "contributionID",
+          "producer",
+          "connectionKey",
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "ExecutionSource.SourceAdoptionPreview": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "requiresConfirmation": {
+            "type": "boolean"
+          },
+          "planDigest": {
+            "type": "string"
+          },
+          "executionDigest": {
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "selectionKey": {
+            "type": "string"
+          },
+          "sourceID": {
+            "$ref": "#/components/schemas/ExecutionSource.ID"
+          },
+          "contributionID": {
+            "type": "string"
+          },
+          "producer": {
+            "$ref": "#/components/schemas/ExecutionSource.Producer"
+          },
+          "connectionKey": {
+            "type": "string"
+          },
+          "requiredCapabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compatible": {
+            "type": "boolean"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirmation": {
+            "$ref": "#/components/schemas/ExecutionSource.SourceAdoptionConfirmation"
+          }
+        },
+        "required": [
+          "sessionID",
+          "requiresConfirmation",
+          "executionDigest",
+          "location",
+          "selectionKey",
+          "sourceID",
+          "contributionID",
+          "connectionKey",
+          "requiredCapabilities",
+          "compatible",
+          "diagnostics"
+        ],
+        "additionalProperties": false
       },
       "File.Content": {
         "type": "object",
@@ -68673,6 +70731,9 @@
               "$ref": "#/components/schemas/Prompt.SkillAttachment"
             }
           },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_3"
+          },
           "metadata": {
             "type": "object"
           }
@@ -68734,6 +70795,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection"
           },
           "controller": {
             "$ref": "#/components/schemas/Session.Controller"
@@ -68860,6 +70924,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection"
           },
           "controller": {
             "$ref": "#/components/schemas/Session.Controller"
@@ -69005,6 +71072,9 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Ref"
+          },
+          "executionMeta": {
+            "$ref": "#/components/schemas/ExecutionSource.AssistantExecutionMeta"
           },
           "attempts": {
             "type": "array",
@@ -69933,6 +72003,9 @@
             "items": {
               "$ref": "#/components/schemas/Prompt.SkillAttachment"
             }
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_4"
           },
           "type": {
             "type": "string",
@@ -71051,6 +73124,9 @@
           },
           "workWorkflow": {
             "$ref": "#/components/schemas/PromptInput.WorkWorkflowRequest"
+          },
+          "executionSource": {
+            "$ref": "#/components/schemas/ExecutionSource.Selection_5"
           },
           "metadata": {
             "type": "object"
@@ -81333,6 +83409,10 @@
     },
     {
       "name": "agent"
+    },
+    {
+      "name": "executionSource",
+      "description": "Pluggable main-session execution source catalog and lifecycle management."
     },
     {
       "name": "pathIdentity",

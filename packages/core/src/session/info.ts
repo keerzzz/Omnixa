@@ -12,11 +12,13 @@ import { Money } from "@omnixa/schema/money"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkReview } from "@omnixa/schema/work-review"
 import { AssistantContract } from "@omnixa/schema/assistant-contract"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 const decodeWorkContract = Schema.decodeUnknownSync(WorkContract.Snapshot)
 const decodeWorkReview = Schema.decodeUnknownSync(WorkReview.Review)
 const decodeAssistantContract = Schema.decodeUnknownSync(AssistantContract.Summary)
+const decodeExecutionSource = Schema.decodeUnknownSync(ExecutionSource.Selection)
 
 export function fromRow(
   row: typeof SessionTable.$inferSelect & {
@@ -55,6 +57,7 @@ export function fromRow(
               : Model.VariantID.make(model.variant ?? "default"),
           }
       : undefined,
+    executionSource: row.execution_source ? decodeExecutionSource(row.execution_source) : undefined,
     cost: Money.USD.make(row.cost),
     unknownPriceAttempts: row.unknown_price_attempts ?? undefined,
     missingUsageAttempts: row.missing_usage_attempts ?? undefined,

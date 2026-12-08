@@ -364,8 +364,11 @@ function currentSelection(input: ComposerSubmitInput): ComposerSelection | undef
   const controls = input.adapter.controls()
   const model = controls.model.selection.identity?.() ?? controls.model.selection.current()
   const agent = controls.agents.current
+  const executionSource = controls.executionSource?.selection()
+  const external = executionSource && executionSource.source !== "builtin"
 
-  if (!model || !agent) return
+  if (!agent) return
+  if (!model && !external) return
 
   const preference = agent === "meta" ? controls.executor?.preference() : undefined
 
@@ -374,10 +377,15 @@ function currentSelection(input: ComposerSubmitInput): ComposerSelection | undef
     executorPreference: preference
       ? { ...preference, model: preference.model ? { ...preference.model } : undefined }
       : undefined,
-    model:
-      "type" in model && model.type === "group"
+    ...(executionSource ? { executionSource } : {}),
+    model: model
+      ? "type" in model && model.type === "group"
         ? { type: "group", groupID: model.groupID }
-        : { modelID: model.id, providerID: model.provider.id },
+        : { modelID: model.id, providerID: model.provider.id }
+      : {
+          modelID: executionSource?.model ?? executionSource?.source ?? "default",
+          providerID: executionSource?.modelProvider ?? executionSource?.source ?? "external",
+        },
     variant: controls.model.selection.variant.current(),
   }
 }
@@ -549,11 +557,13 @@ async function applySelection(
 
     await beforeModel?.()
 
-    // The server deduplicates unchanged selections; cached SSE state may still be behind an earlier switch.
-    await session.api.switchModel({
-      sessionID: session.id,
-      model: toSelection(selection.model, selection.variant),
-    })
+    if (!selection.executionSource || selection.executionSource.source === "builtin") {
+      // The server deduplicates unchanged selections; cached SSE state may still be behind an earlier switch.
+      await session.api.switchModel({
+        sessionID: session.id,
+        model: toSelection(selection.model, selection.variant),
+      })
+    }
 
     if (current?.controller || selection.agent === "meta") {
       session.data.session.invalidate?.(session.id)
@@ -610,6 +620,7 @@ async function sendPrompt(
     })),
     agents: request.agents,
     skills: request.skills,
+    ...(value.selection.executionSource ? { executionSource: value.selection.executionSource } : {}),
     metadata: {
       displayText: request.displayText,
       comments: request.comments,

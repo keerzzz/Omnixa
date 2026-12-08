@@ -1,11 +1,13 @@
 import type { Data } from "@omnixa/client/solid"
 import type {
+  ExecutionSourceSelection,
   SessionExecutorPreference,
   SessionController,
   SessionMessageUser,
   SessionInfo,
 } from "@omnixa/client/promise"
 import type { Accessor } from "solid-js"
+import type { ExecutionSourceControl } from "@/providers/models/execution-source-helpers"
 import type { ModelSelection } from "@/providers/models/selection"
 import type { ServerSDK } from "@/runtime/server/client"
 import type { ComposerStateTarget } from "./submission-state"
@@ -32,6 +34,7 @@ export type ComposerControls = {
     paid: boolean
     loading: boolean
   }
+  executionSource?: ExecutionSourceControl
 }
 
 export type ComposerSelection = {
@@ -39,6 +42,7 @@ export type ComposerSelection = {
   model: ModelKey
   variant?: string
   executorPreference?: SessionExecutorPreference
+  executionSource?: ExecutionSourceSelection
 }
 
 export type ComposerDelivery = "steer" | "queue"

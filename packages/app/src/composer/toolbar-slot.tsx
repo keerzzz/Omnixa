@@ -1,5 +1,5 @@
-import { useContext, Show, type JSX } from "solid-js"
-import type { ComposerToolbarTarget } from "@omnixa/gui-extensions/sdk"
+import { createMemo, useContext, Show, type JSX } from "solid-js"
+import { Slot, type ComposerToolbarTarget } from "@omnixa/gui-extensions/sdk"
 import { ExtensionSlot } from "@/runtime/extension/render"
 import { HostContext } from "@/runtime/extension/host"
 
@@ -45,4 +45,11 @@ export function useComposerHost() {
   const host = useContext(HostContext)
 
   return () => host !== undefined
+}
+
+/** Whether at least one active extension contribution currently populates a Composer toolbar slot. */
+export function useComposerSlotActive(at: "session.composer.attach" | "session.composer.model") {
+  const host = useContext(HostContext)
+
+  return createMemo(() => Boolean(host?.items(Slot).some((item) => item.value.at === at)))
 }

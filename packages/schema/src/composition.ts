@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import { Agent } from "./agent.js"
+import { ExecutionSource } from "./execution-source.js"
 import { Session } from "./session.js"
 import { optional } from "./schema.js"
 import { WorkflowAsset } from "./workflow-asset.js"
@@ -216,6 +217,8 @@ export class TemporaryInput extends Schema.Class<TemporaryInput>("Composition.Te
   source: Schema.Literal("temporary"),
   // An explicit model choice is previewed and frozen with this adoption, independently of the saved Agent.
   model: Model.Selection.pipe(optional),
+  // No default: adding an executionSource while decoding would change historical input digests.
+  executionSource: ExecutionSource.Selection.pipe(optional),
   profilePath: Schema.optional(Schema.String),
   profileRevision: Schema.optional(Revision),
   // No default: adding a root while decoding would change historical input digests.
@@ -230,6 +233,7 @@ export class TemporaryInput extends Schema.Class<TemporaryInput>("Composition.Te
 export class ProfileInput extends Schema.Class<ProfileInput>("Composition.ProfileInput")({
   source: Schema.Literal("profile"),
   model: Model.Selection.pipe(optional),
+  executionSource: ExecutionSource.Selection.pipe(optional),
   profilePath: Schema.String,
   profileRevision: Revision,
 }) {}
@@ -363,6 +367,7 @@ export class Plan extends Schema.Class<Plan>("Composition.Plan")({
   executionDigest: Digest.pipe(optional),
   valid: Schema.Boolean,
   input: CompositionInput,
+  executionSource: ExecutionSource.FrozenCompositionSource.pipe(optional),
   agent: Schema.optional(AgentInfo),
   orchestrator: Agent.Info.pipe(optional),
   agents: Schema.optional(Schema.Array(AgentInfo)).pipe(
@@ -503,6 +508,8 @@ export class SnapshotDataV2 extends Schema.Class<SnapshotDataV2>("Composition.Sn
   tools: SnapshotToolInfo,
   // Historical snapshots have no source identity; managed execution rejects missing dynamic SDK bindings.
   sdkSources: Schema.Array(SnapshotProviderSDKSource).pipe(optional),
+  // Optional frozen initial root execution source; absent on historical snapshots to preserve legacy digests.
+  executionSource: ExecutionSource.FrozenCompositionSource.pipe(optional),
   mcp: SnapshotMcpInfo.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(new SnapshotMcpInfo({ bindings: [], tools: [] }))),
     Schema.withConstructorDefault(Effect.succeed(new SnapshotMcpInfo({ bindings: [], tools: [] }))),
@@ -549,6 +556,7 @@ export class StartInput extends Schema.Class<StartInput>("Composition.StartInput
   expectedPlanDigest: Schema.optional(Digest),
   title: Schema.optional(Schema.String),
   model: Model.Selection.pipe(optional),
+  executionSource: ExecutionSource.Selection.pipe(optional),
   executorPreference: Schema.optional(Session.ExecutorPreference),
 }) {}
 
@@ -571,6 +579,7 @@ export class UpgradeInput extends Schema.Class<UpgradeInput>("Composition.Upgrad
   expectedPlanDigest: Schema.optional(Digest),
   title: Schema.optional(Schema.String),
   model: Model.Selection.pipe(optional),
+  executionSource: ExecutionSource.Selection.pipe(optional),
   executorPreference: Schema.optional(Session.ExecutorPreference),
 }) {}
 

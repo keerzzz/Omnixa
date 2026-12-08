@@ -8,6 +8,10 @@ import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
 import { Model } from "./model.js"
 import { ModelGroup } from "./model-group.js"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
+import { ExecutionSourceAdoption } from "./execution-source/adoption.js"
+import { ExecutionSourceRegistry } from "./execution-source/registry.js"
+import { ExecutionSourceStore } from "./execution-source/store.js"
 import { ModelResolver } from "./model-resolver.js"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
 import { MetaAgentService } from "./meta-agent/service.js"
@@ -235,6 +239,7 @@ type CreateBaseInput = {
   title?: string
   agent?: Agent.ID
   model?: Model.Selection
+  executionSource?: ExecutionSource.Selection
   metadata?: SessionSchema.Metadata
   permissions?: Permission.Ruleset
   control?: "meta"
@@ -289,6 +294,7 @@ type CreateCustomInput = {
   }
   title?: string
   model?: Model.Selection
+  executionSource?: ExecutionSource.Selection
   executorPreference?: SessionSchema.ExecutorPreference
 }
 
@@ -298,6 +304,7 @@ type UpgradeCustomInput = {
   expectedPlanDigest?: Composition.Digest
   title?: string
   model?: Model.Selection
+  executionSource?: ExecutionSource.Selection
   executorPreference?: SessionSchema.ExecutorPreference
 }
 
@@ -474,6 +481,27 @@ export interface Interface {
     | ControllerConflictError
     | FileSystem.DirectoryNotFoundError
   >
+  readonly previewExecutionSource: (input: {
+    sessionID: SessionSchema.ID
+    executionSource: ExecutionSource.Selection
+  }) => Effect.Effect<
+    ExecutionSource.SourceAdoptionPreview,
+    NotFoundError | ProductModePolicy.UnsupportedProductModeError | FileSystem.DirectoryNotFoundError
+  >
+  readonly switchExecutionSource: (input: {
+    sessionID: SessionSchema.ID
+    executionSource: ExecutionSource.Selection
+  }) => Effect.Effect<
+    SessionSchema.Info,
+    | NotFoundError
+    | ProductModePolicy.UnsupportedProductModeError
+    | ControllerConflictError
+    | ExecutionSourceAdoption.AdoptionError
+    | FileSystem.DirectoryNotFoundError
+  >
+  readonly bindings: (
+    sessionID: SessionSchema.ID,
+  ) => Effect.Effect<ExecutionSource.SessionBindingsSnapshot, NotFoundError>
   readonly selectExecutor: (input: {
     sessionID: SessionSchema.ID
     executorPreference: SessionSchema.ExecutorPreference
@@ -1646,6 +1674,7 @@ const layer = Layer.effect(
             title: input.title,
             agent: root.id,
             model: meta?.model ?? input.model,
+            executionSource: input.executionSource,
             groupBehavior,
             controller: meta?.controller,
             // Managed preferences may select a frozen executor, but its model remains owned by that snapshot.
@@ -2421,6 +2450,7 @@ const layer = Layer.effect(
               subpath: RelativePath.make(path.relative(project.directory, location.directory).replaceAll("\\", "/")),
               title: input.title,
               agent,
+              executionSource: parent ? undefined : input.executionSource,
               controller,
               executorPreference: metaSelected ? input.executorPreference : undefined,
               // Children inherit metadata and permissions the way they inherit
@@ -3047,6 +3077,54 @@ const layer = Layer.effect(
             ? yield* captureGroupBehavior(session.id, session.location, model)
             : undefined
         return yield* sessions.forSession(input.sessionID).switchModel({ ...input, model, groupBehavior })
+      }),
+      previewExecutionSource: Effect.fn("Session.previewExecutionSource")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+        return yield* Effect.gen(function* () {
+          yield* Plugin.awaitActivation
+          const registry = yield* ExecutionSourceRegistry.Service
+          return yield* ExecutionSourceAdoption.preview({
+            session,
+            selection: input.executionSource,
+            compositions,
+            registry,
+          })
+        }).pipe(instances.provide(session))
+      }),
+      switchExecutionSource: Effect.fn("Session.switchExecutionSource")(function* (input) {
+        const session = yield* result.get(input.sessionID)
+        yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+        yield* Effect.gen(function* () {
+          yield* Plugin.awaitActivation
+          const registry = yield* ExecutionSourceRegistry.Service
+          yield* ExecutionSourceAdoption.verifyAndCommit({
+            db: database.db,
+            session,
+            selection: input.executionSource,
+            compositions,
+            registry,
+          })
+        }).pipe(instances.provide(session))
+        yield* sessions.forSession(input.sessionID).switchExecutionSource({
+          executionSource: input.executionSource,
+        })
+        return yield* result.get(input.sessionID)
+      }),
+      bindings: Effect.fn("Session.bindings")(function* (sessionID) {
+        const session = yield* result.get(sessionID)
+        const [bindings, receipts, executions] = yield* Effect.all([
+          ExecutionSourceStore.listBindings(database.db, sessionID),
+          ExecutionSourceStore.listReceipts(database.db, sessionID),
+          ExecutionSourceStore.listExecutions(database.db, sessionID),
+        ])
+        return {
+          sessionID,
+          defaultSelection: session.executionSource,
+          bindings,
+          receipts,
+          executions,
+        } satisfies ExecutionSource.SessionBindingsSnapshot
       }),
       selectExecutor: Effect.fn("Session.selectExecutor")(function* (input) {
         const session = yield* result.get(input.sessionID)

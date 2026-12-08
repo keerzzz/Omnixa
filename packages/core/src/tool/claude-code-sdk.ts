@@ -15,10 +15,26 @@ import { DelegationReceipt } from "../delegation/receipt.js"
 interface ClaudeQuery
   extends AsyncIterable<{
     type: string
+    subtype?: string
     result?: string
     is_error?: boolean
     session_id?: string
     uuid?: string
+    model?: string
+    claude_code_version?: string
+    tools?: readonly string[]
+    mcp_servers?: readonly unknown[]
+    message?:
+      | string
+      | {
+          readonly role?: string
+          readonly model?: string
+          readonly content?: unknown
+          readonly usage?: unknown
+        }
+    usage?: unknown
+    total_cost_usd?: number
+    errors?: readonly string[]
   }> {
   close?: () => void
 }
@@ -42,12 +58,37 @@ export interface ClaudeSdk {
       | "abortController"
       | "canUseTool"
       | "tools"
+      | "allowedTools"
+      | "disallowedTools"
+      | "permissionMode"
+      | "systemPrompt"
+      | "effort"
+      | "maxTurns"
+      | "includePartialMessages"
       | "settingSources"
       | "strictMcpConfig"
       | "mcpServers"
       | "hooks"
     >
   }): ClaudeQuery
+  readonly getSessionInfo?: (
+    sessionId: string,
+    options?: { readonly dir?: string },
+  ) => Promise<{ readonly sessionId: string; readonly summary?: string; readonly cwd?: string } | undefined>
+  readonly getSessionMessages?: (
+    sessionId: string,
+    options?: {
+      readonly dir?: string
+      readonly limit?: number
+      readonly offset?: number
+      readonly includeSystemMessages?: boolean
+    },
+  ) => Promise<readonly unknown[]>
+  readonly listSessions?: (options?: {
+    readonly dir?: string
+    readonly limit?: number
+    readonly offset?: number
+  }) => Promise<readonly { readonly sessionId: string; readonly summary?: string; readonly cwd?: string }[]>
 }
 
 const toSdkPermissionResult = (decision: "allow" | "deny") =>
@@ -330,8 +371,563 @@ function errorMessage(error: unknown, route?: DelegatedRoute) {
 }
 
 // Explicitly use the user's installation instead of the CLI shipped with the SDK.
-export const adapter: CliAdapterValue = makeClaudeCodeSdkAdapter(async (command) => {
+export const loadProductionClaudeSdk = async (command = "claude"): Promise<ClaudeSdk> => {
   const pathToClaudeCodeExecutable = CliExecutable.resolve("claude", which(command))
-  const { query } = await import("@anthropic-ai/claude-agent-sdk")
-  return { query: (input) => query({ ...input, options: { ...input.options, pathToClaudeCodeExecutable } }) }
-})
+  const mod = await import("@anthropic-ai/claude-agent-sdk")
+  return {
+    query: (input) => mod.query({ ...input, options: { ...input.options, pathToClaudeCodeExecutable } }),
+    getSessionInfo: (sessionId, options) => mod.getSessionInfo(sessionId, options),
+    getSessionMessages: (sessionId, options) => mod.getSessionMessages(sessionId, options),
+    listSessions: (options) => mod.listSessions(options),
+  }
+}
+
+export const adapter: CliAdapterValue = makeClaudeCodeSdkAdapter(loadProductionClaudeSdk)
+
+export const CLAUDE_SDK_PINNED_VERSION = "0.3.220"
+
+export type ClaudeMainSessionAttachment =
+  | { readonly kind: "image_base64"; readonly mime: string; readonly data: string; readonly name?: string }
+  | { readonly kind: "text"; readonly text: string; readonly name?: string }
+
+export interface ClaudeMainSessionInput {
+  readonly prompt: string
+  readonly attachments?: readonly ClaudeMainSessionAttachment[]
+  readonly cwd: string
+  readonly command?: string
+  readonly resumeId?: string
+  readonly persistSession?: boolean
+  /** Stable isolated config/home dir for managed or per-instance sessions; never writes to user's global ~/.claude. */
+  readonly configDir?: string
+  readonly model?: string
+  readonly effort?: Options["effort"]
+  readonly systemPrompt?: Options["systemPrompt"]
+  readonly readOnly: boolean
+  readonly allowedTools?: readonly string[]
+  readonly disallowedTools?: readonly string[]
+  readonly settingSources?: Options["settingSources"]
+  readonly mcpServers?: Options["mcpServers"]
+  readonly strictMcpConfig?: boolean
+  readonly managedRoute?: {
+    readonly baseURL: string
+    readonly apiKey: Redacted.Redacted<string>
+    readonly apiModelID?: string
+  }
+  readonly timeoutMs?: number
+  readonly onPermission?: (request: SdkPermissionRequest) => Promise<"allow" | "deny">
+  readonly onInit?: (info: {
+    readonly sessionID?: string
+    readonly model?: string
+    readonly cliVersion?: string
+    readonly tools?: readonly string[]
+  }) => Effect.Effect<void, Error>
+  readonly onText?: (delta: string) => Effect.Effect<void, Error>
+  readonly onToolUse?: (event: {
+    readonly id: string
+    readonly name: string
+    readonly input: Record<string, unknown>
+  }) => Effect.Effect<void, Error>
+  readonly onToolResult?: (event: {
+    readonly toolUseID: string
+    readonly content: string
+    readonly isError: boolean
+  }) => Effect.Effect<void, Error>
+  readonly onActiveHandle?: (handle: { readonly interrupt: () => Effect.Effect<void> }) => Effect.Effect<void, Error>
+}
+
+export interface ClaudeMainSessionResult {
+  readonly status: "completed" | "failed" | "interrupted" | "unknown"
+  readonly text: string
+  readonly sessionID?: string
+  readonly messageID?: string
+  readonly sdkVersion: string
+  readonly cliVersion?: string
+  readonly resolvedModel?: string
+  readonly usage?: unknown
+  readonly costUSD?: number
+  readonly errorCode?: string
+  readonly errorMessage?: string
+  readonly phase: "not_sent" | "sent_no_ack" | "running" | "settled" | "unknown"
+}
+
+const READ_ONLY_CLAUDE_TOOLS = ["Read", "Grep", "Glob"]
+
+const redactSecret = (text: string, secret?: Redacted.Redacted<string>) =>
+  secret ? text.replaceAll(Redacted.value(secret), "[redacted]") : text
+
+const buildMainSessionEnv = (input: ClaudeMainSessionInput): Record<string, string | undefined> | undefined => {
+  if (!input.configDir && !input.managedRoute) return undefined
+  const base: Record<string, string | undefined> = {
+    ...process.env,
+  }
+  if (input.configDir) {
+    base.CLAUDE_CONFIG_DIR = input.configDir
+    base.XDG_CONFIG_HOME = path.join(input.configDir, "config")
+    base.XDG_CACHE_HOME = path.join(input.configDir, "cache")
+    base.XDG_DATA_HOME = path.join(input.configDir, "data")
+  }
+  if (input.managedRoute) {
+    // Replace inherited auth variables when using an Omnixa-managed endpoint so credentials never leak or mix.
+    delete base.ANTHROPIC_AUTH_TOKEN
+    delete base.CLAUDE_CODE_USE_BEDROCK
+    delete base.CLAUDE_CODE_USE_VERTEX
+    base.ANTHROPIC_BASE_URL = input.managedRoute.baseURL
+    base.ANTHROPIC_API_KEY = Redacted.value(input.managedRoute.apiKey)
+    if (input.managedRoute.apiModelID) {
+      base.ANTHROPIC_MODEL = input.managedRoute.apiModelID
+      base.ANTHROPIC_DEFAULT_SONNET_MODEL = input.managedRoute.apiModelID
+      base.ANTHROPIC_DEFAULT_HAIKU_MODEL = input.managedRoute.apiModelID
+      base.ANTHROPIC_DEFAULT_OPUS_MODEL = input.managedRoute.apiModelID
+    }
+    base.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+  }
+  return base
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function toImageMediaType(mime: string): "image/jpeg" | "image/png" | "image/gif" | "image/webp" {
+  if (mime === "image/jpeg" || mime === "image/png" || mime === "image/gif" || mime === "image/webp") return mime
+  return "image/png"
+}
+
+const buildMainSessionPrompt = (
+  prompt: string,
+  attachments?: readonly ClaudeMainSessionAttachment[],
+): string | AsyncIterable<SDKUserMessage> => {
+  if (!attachments || attachments.length === 0) return prompt
+  const blocks: Exclude<SDKUserMessage["message"]["content"], string> = [{ type: "text", text: prompt }]
+  for (const attachment of attachments) {
+    if (attachment.kind === "image_base64") {
+      blocks.push({
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: toImageMediaType(attachment.mime),
+          data: attachment.data,
+        },
+      })
+      continue
+    }
+    blocks.push({
+      type: "text",
+      text: attachment.name ? `[Attachment: ${attachment.name}]\n${attachment.text}` : attachment.text,
+    })
+  }
+  const message: SDKUserMessage = {
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: blocks,
+    },
+  }
+  return (async function* () {
+    yield message
+  })()
+}
+
+export const executeMainSession = (
+  sdk: ClaudeSdk | ((command: string) => Promise<ClaudeSdk>),
+  input: ClaudeMainSessionInput,
+): Effect.Effect<ClaudeMainSessionResult, Error> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const secret = input.managedRoute?.apiKey
+      const client =
+        typeof sdk === "function"
+          ? yield* Effect.tryPromise({
+              try: () => sdk(input.command ?? "claude"),
+              catch: (error) => new Error(redactSecret(error instanceof Error ? error.message : String(error), secret)),
+            })
+          : sdk
+
+      const abortController = yield* Effect.acquireRelease(
+        Effect.sync(() => new AbortController()),
+        (controller) => Effect.sync(() => controller.abort()),
+      )
+
+      let observedSessionID: string | undefined = input.resumeId
+      let observedCliVersion: string | undefined
+      let resolvedModel: string | undefined
+      let userInterrupted = false
+
+      // Enforce Omnixa permission boundaries on EVERY tool call via PreToolUse hook,
+      // because SDK permission rules / auto-allow lists can bypass canUseTool.
+      const preToolHook: HookCallback = async (hookInput, _toolUseID, options) => {
+        if (hookInput.hook_event_name !== "PreToolUse") return {}
+        if (hookInput.session_id) observedSessionID = hookInput.session_id
+        if (input.readOnly && !READ_ONLY_CLAUDE_TOOLS.includes(hookInput.tool_name)) {
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: "denied by Omnixa read-only policy",
+            },
+          }
+        }
+        const record = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(hookInput.tool_input)
+        const parsedInput = Option.isSome(record) ? record.value : {}
+        const decision = input.onPermission
+          ? await input.onPermission({
+              toolName: hookInput.tool_name,
+              input: parsedInput,
+              externalSessionID: hookInput.session_id,
+              toolUseID: hookInput.tool_use_id,
+              signal: options.signal,
+            })
+          : input.readOnly
+            ? "allow"
+            : "deny"
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: decision,
+            ...(decision === "deny" ? { permissionDecisionReason: "denied by Omnixa permission policy" } : {}),
+          },
+        }
+      }
+
+      const canUseTool: CanUseTool = async (toolName, toolInput, options) => {
+        if (input.readOnly && !READ_ONLY_CLAUDE_TOOLS.includes(toolName)) {
+          return { behavior: "deny", message: "denied by Omnixa read-only policy" }
+        }
+        if (!input.onPermission) {
+          return input.readOnly
+            ? { behavior: "allow" }
+            : { behavior: "deny", message: "denied by Omnixa permission policy" }
+        }
+        const decision = await input.onPermission({
+          toolName,
+          input: toolInput,
+          ...(observedSessionID ? { externalSessionID: observedSessionID } : {}),
+          toolUseID: options.toolUseID,
+          requestId: options.requestId,
+          signal: options.signal,
+        })
+        return toSdkPermissionResult(decision)
+      }
+
+      const env = buildMainSessionEnv(input)
+      const requestedModel = input.managedRoute?.apiModelID ?? input.model
+
+      const sdkQuery = yield* Effect.acquireRelease(
+        Effect.try({
+          try: () => {
+            const active = client.query({
+              prompt: buildMainSessionPrompt(input.prompt, input.attachments),
+              options: {
+                cwd: input.cwd,
+                resume: input.resumeId,
+                persistSession: input.persistSession ?? true,
+                ...(requestedModel ? { model: requestedModel } : {}),
+                ...(input.effort ? { effort: input.effort } : {}),
+                ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
+                ...(env ? { env } : {}),
+                abortController,
+                settingSources: input.settingSources ?? [],
+                strictMcpConfig: input.strictMcpConfig ?? true,
+                mcpServers: input.mcpServers ?? {},
+                ...(input.readOnly
+                  ? { tools: READ_ONLY_CLAUDE_TOOLS, permissionMode: "plan" as const }
+                  : {
+                      ...(input.allowedTools ? { allowedTools: [...input.allowedTools] } : {}),
+                      ...(input.disallowedTools ? { disallowedTools: [...input.disallowedTools] } : {}),
+                    }),
+                hooks: { PreToolUse: [{ hooks: [preToolHook] }] },
+                canUseTool,
+              },
+            })
+            return { active, iterator: active[Symbol.asyncIterator]() }
+          },
+          catch: (error) => new Error(redactSecret(error instanceof Error ? error.message : String(error), secret)),
+        }),
+        (query) =>
+          Effect.tryPromise({
+            try: async () => {
+              abortController.abort()
+              query.active.close?.()
+              await query.iterator.return?.()
+            },
+            catch: (error) => new Error(redactSecret(error instanceof Error ? error.message : String(error), secret)),
+          }).pipe(Effect.ignore),
+      )
+
+      if (input.onActiveHandle) {
+        yield* input.onActiveHandle({
+          interrupt: () =>
+            Effect.sync(() => {
+              userInterrupted = true
+              abortController.abort()
+              sdkQuery.active.close?.()
+            }),
+        })
+      }
+
+      const runEffect = Effect.runPromiseWith(yield* Effect.context())
+
+      const collected = yield* Effect.tryPromise({
+        try: async () => {
+          let finalText = ""
+          let streamedText = ""
+          let isError = false
+          let sawResult = false
+          let sawAnyFrame = false
+          let sessionID: string | undefined = observedSessionID
+          let messageID: string | undefined
+          let usage: unknown
+          let costUSD: number | undefined
+
+          if (!abortController.signal.aborted) {
+            for await (const frame of { [Symbol.asyncIterator]: () => sdkQuery.iterator }) {
+              sawAnyFrame = true
+              if (frame.session_id) {
+                observedSessionID = frame.session_id
+                sessionID = frame.session_id
+              }
+              if (frame.type === "system" && frame.subtype === "init") {
+                if (frame.model) resolvedModel = frame.model
+                if (frame.claude_code_version) observedCliVersion = frame.claude_code_version
+                if (input.onInit) {
+                  await runEffect(
+                    input.onInit({
+                      sessionID: frame.session_id,
+                      model: frame.model,
+                      cliVersion: frame.claude_code_version,
+                      tools: frame.tools,
+                    }),
+                    { signal: abortController.signal },
+                  )
+                }
+                continue
+              }
+              if (frame.type === "assistant" && typeof frame.message === "object" && frame.message !== null) {
+                if (frame.message.model) resolvedModel = frame.message.model
+                if (frame.message.usage) usage = frame.message.usage
+                if (Array.isArray(frame.message.content)) {
+                  for (const block of frame.message.content) {
+                    if (!isRecord(block)) continue
+                    if (block.type === "text" && typeof block.text === "string") {
+                      const clean = redactSecret(block.text, secret)
+                      streamedText += clean
+                      if (input.onText) await runEffect(input.onText(clean), { signal: abortController.signal })
+                    }
+                    if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+                      const toolInput = isRecord(block.input) ? block.input : {}
+                      if (input.onToolUse) {
+                        await runEffect(input.onToolUse({ id: block.id, name: block.name, input: toolInput }), {
+                          signal: abortController.signal,
+                        })
+                      }
+                    }
+                  }
+                }
+                continue
+              }
+              if (
+                frame.type === "user" &&
+                typeof frame.message === "object" &&
+                frame.message !== null &&
+                Array.isArray(frame.message.content)
+              ) {
+                for (const block of frame.message.content) {
+                  if (!isRecord(block)) continue
+                  if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+                    const contentText =
+                      typeof block.content === "string" ? block.content : JSON.stringify(block.content ?? "")
+                    if (input.onToolResult) {
+                      await runEffect(
+                        input.onToolResult({
+                          toolUseID: block.tool_use_id,
+                          content: redactSecret(contentText, secret),
+                          isError: block.is_error === true,
+                        }),
+                        { signal: abortController.signal },
+                      )
+                    }
+                  }
+                }
+                continue
+              }
+              if (frame.type === "result") {
+                sawResult = true
+                isError = frame.is_error === true
+                if (frame.usage) usage = frame.usage
+                if (typeof frame.total_cost_usd === "number") costUSD = frame.total_cost_usd
+                if (frame.uuid) messageID = frame.uuid
+                if (frame.result) finalText = redactSecret(frame.result, secret)
+                if (isError && !finalText && frame.errors?.length) {
+                  finalText = frame.errors.map((detail) => redactSecret(detail, secret)).join("\n")
+                }
+              }
+            }
+          }
+          return {
+            text: finalText || streamedText,
+            isError,
+            sawResult,
+            sawAnyFrame,
+            sessionID,
+            messageID,
+            usage,
+            costUSD,
+            timedOut: false as const,
+            transportError: undefined as string | undefined,
+          }
+        },
+        catch: (error) => new Error(redactSecret(error instanceof Error ? error.message : String(error), secret)),
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.millis(input.timeoutMs ?? 300_000),
+          orElse: () =>
+            Effect.succeed({
+              text: "",
+              isError: true,
+              sawResult: false,
+              sawAnyFrame: observedSessionID !== undefined,
+              sessionID: observedSessionID,
+              messageID: undefined,
+              usage: undefined,
+              costUSD: undefined,
+              timedOut: true as const,
+              transportError: "Claude SDK execution timed out",
+            }),
+        }),
+        Effect.catch((error) =>
+          Effect.succeed({
+            text: "",
+            isError: true,
+            sawResult: false,
+            sawAnyFrame: observedSessionID !== undefined,
+            sessionID: observedSessionID,
+            messageID: undefined,
+            usage: undefined,
+            costUSD: undefined,
+            timedOut: false as const,
+            transportError: error.message,
+          }),
+        ),
+      )
+
+      if (userInterrupted) {
+        return {
+          status: "interrupted" as const,
+          text: collected.text,
+          sessionID: collected.sessionID,
+          messageID: collected.messageID,
+          sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+          cliVersion: observedCliVersion,
+          resolvedModel,
+          usage: collected.usage,
+          costUSD: collected.costUSD,
+          errorCode: "interrupted",
+          errorMessage: "Claude execution interrupted",
+          phase: "settled" as const,
+        }
+      }
+      if (collected.timedOut) {
+        return {
+          status: "unknown" as const,
+          text: collected.text,
+          sessionID: collected.sessionID,
+          messageID: collected.messageID,
+          sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+          cliVersion: observedCliVersion,
+          resolvedModel,
+          usage: collected.usage,
+          costUSD: collected.costUSD,
+          errorCode: "timeout",
+          errorMessage: collected.transportError,
+          phase: "unknown" as const,
+        }
+      }
+      if (collected.transportError) {
+        return {
+          status: collected.sawAnyFrame ? ("unknown" as const) : ("failed" as const),
+          text: collected.text,
+          sessionID: collected.sessionID,
+          messageID: collected.messageID,
+          sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+          cliVersion: observedCliVersion,
+          resolvedModel,
+          usage: collected.usage,
+          costUSD: collected.costUSD,
+          errorCode: collected.sawAnyFrame ? "transport_unknown" : "provider_error",
+          errorMessage: collected.transportError,
+          phase: collected.sawAnyFrame ? ("unknown" as const) : ("sent_no_ack" as const),
+        }
+      }
+      if (collected.isError) {
+        return {
+          status: "failed" as const,
+          text: collected.text,
+          sessionID: collected.sessionID,
+          messageID: collected.messageID,
+          sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+          cliVersion: observedCliVersion,
+          resolvedModel,
+          usage: collected.usage,
+          costUSD: collected.costUSD,
+          errorCode: "provider_error",
+          errorMessage: collected.text || "Claude Code reported an error",
+          phase: "settled" as const,
+        }
+      }
+      if (!collected.sawResult) {
+        return {
+          status: "unknown" as const,
+          text: collected.text,
+          sessionID: collected.sessionID,
+          messageID: collected.messageID,
+          sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+          cliVersion: observedCliVersion,
+          resolvedModel,
+          usage: collected.usage,
+          costUSD: collected.costUSD,
+          errorCode: "missing_result_frame",
+          errorMessage: "Claude SDK stream ended without a terminal result frame",
+          phase: "unknown" as const,
+        }
+      }
+      return {
+        status: "completed" as const,
+        text: collected.text,
+        sessionID: collected.sessionID,
+        messageID: collected.messageID,
+        sdkVersion: CLAUDE_SDK_PINNED_VERSION,
+        cliVersion: observedCliVersion,
+        resolvedModel,
+        usage: collected.usage,
+        costUSD: collected.costUSD,
+        phase: "settled" as const,
+      }
+    }),
+  )
+
+export const readMainSessionHistory = (
+  sdk: ClaudeSdk,
+  input: { readonly sessionID: string; readonly dir?: string; readonly limit?: number; readonly offset?: number },
+) =>
+  Effect.gen(function* () {
+    const info = sdk.getSessionInfo
+      ? yield* Effect.tryPromise({
+          try: () => sdk.getSessionInfo!(input.sessionID, { dir: input.dir }),
+          catch: (error) => new Error(String(error)),
+        })
+      : undefined
+    const messages = sdk.getSessionMessages
+      ? yield* Effect.tryPromise({
+          try: () =>
+            sdk.getSessionMessages!(input.sessionID, {
+              dir: input.dir,
+              limit: input.limit,
+              offset: input.offset,
+              includeSystemMessages: false,
+            }),
+          catch: (error) => new Error(String(error)),
+        })
+      : []
+    return { info, messages }
+  })

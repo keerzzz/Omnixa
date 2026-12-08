@@ -35,6 +35,7 @@ import { SessionCommunication } from "./session-communication.js"
 import { AssistantContract } from "./assistant-contract.js"
 import { WorkContract } from "./work-contract.js"
 import { WorkPreset } from "./work-preset.js"
+import { ExecutionSource } from "./execution-source.js"
 
 export const Source = Schema.Struct({
   start: NonNegativeInt,
@@ -80,6 +81,7 @@ export const Created = Event.durable({
     title: Schema.String.pipe(optional),
     agent: Agent.ID.pipe(optional),
     model: Model.Selection.pipe(optional),
+    executionSource: ExecutionSource.Selection.pipe(optional),
     /** Server-captured behavior for a frozen composition when it is not carried by the controller. */
     groupBehavior: ModelGroup.BehaviorSnapshot.pipe(optional),
     controller: MetaAgent.Controller.pipe(optional),
@@ -129,6 +131,73 @@ export const ExecutorSelected = Event.durable({
   schema: { ...Base, executorPreference: MetaAgent.ExecutorPreference },
 })
 export type ExecutorSelected = typeof ExecutorSelected.Type
+
+export const ExecutionSourceSelected = Event.durable({
+  type: "session.execution_source.selected",
+  ...options,
+  schema: {
+    ...Base,
+    executionSource: ExecutionSource.Selection,
+    previous: ExecutionSource.Selection.pipe(optional),
+  },
+})
+export type ExecutionSourceSelected = typeof ExecutionSourceSelected.Type
+
+export const NativeBindingRecorded = Event.durable({
+  type: "session.native_binding.recorded",
+  ...options,
+  schema: {
+    ...Base,
+    binding: ExecutionSource.NativeBinding,
+  },
+})
+export type NativeBindingRecorded = typeof NativeBindingRecorded.Type
+
+export const HandoffReceiptRecorded = Event.durable({
+  type: "session.handoff_receipt.recorded",
+  ...options,
+  schema: {
+    ...Base,
+    receipt: ExecutionSource.HandoffReceipt,
+  },
+})
+export type HandoffReceiptRecorded = typeof HandoffReceiptRecorded.Type
+
+export const ExternalExecutionUpdated = Event.durable({
+  type: "session.external_execution.updated",
+  ...options,
+  schema: {
+    ...Base,
+    execution: ExecutionSource.ExternalExecutionRecord,
+  },
+})
+export type ExternalExecutionUpdated = typeof ExternalExecutionUpdated.Type
+
+/**
+ * Records an observable Assistant message produced by an external execution source.
+ * Keeps external agent runs distinct from built-in single-call `session.step.*` records
+ * while projecting standard Assistant messages readable across all clients even after plugin unload.
+ */
+export const ExternalMessageRecorded = Event.durable({
+  type: "session.external_message.recorded",
+  ...options,
+  schema: {
+    ...Base,
+    messageID: SessionMessage.ID,
+    executionID: Schema.String,
+    agent: Agent.ID,
+    model: Model.Ref,
+    executionMeta: ExecutionSource.AssistantExecutionMeta,
+    content: Schema.Array(SessionMessage.AssistantContentEncoded),
+    cost: Money.USD.pipe(optional),
+    tokens: TokenUsage.Info.pipe(optional),
+    error: SessionError.Error.pipe(optional),
+    completed: Schema.Finite.pipe(optional),
+    needsContinuation: Schema.Boolean.pipe(optional),
+    inputMembership: InputMembership.pipe(optional),
+  },
+})
+export type ExternalMessageRecorded = typeof ExternalMessageRecorded.Type
 
 export const Moved = Event.durable({
   type: "session.moved",
@@ -814,6 +883,11 @@ export const Definitions = Event.inventory(
   AgentSelected,
   ModelSelected,
   ExecutorSelected,
+  ExecutionSourceSelected,
+  NativeBindingRecorded,
+  HandoffReceiptRecorded,
+  ExternalExecutionUpdated,
+  ExternalMessageRecorded,
   Moved,
   Renamed,
   MetadataUpdated,

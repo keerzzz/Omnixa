@@ -3,6 +3,7 @@ export * as Session from "./session.js"
 import { DateTime, Effect, Fiber, Option, Scope } from "effect"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
 import type { Agent } from "@omnixa/schema/agent"
+import type { ExecutionSource } from "@omnixa/schema/execution-source"
 import type { Model } from "@omnixa/schema/model"
 import type { ModelGroup } from "@omnixa/schema/model-group"
 import type { Permission } from "@omnixa/schema/permission"
@@ -191,6 +192,26 @@ export const make = Effect.fn("Session.make")(function* () {
       model: input.model,
       previous: session.model,
       groupBehavior: input.groupBehavior,
+    })
+  })
+  const switchExecutionSource = Effect.fn("Session.switchExecutionSource")(function* (
+    sessionID: SessionSchema.ID,
+    input: { executionSource: ExecutionSource.Selection },
+  ) {
+    const session = yield* get(sessionID)
+    yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+    if (session.controller?.kind === "child") {
+      return yield* new ControllerConflictError({
+        sessionID,
+        field: "executionSource",
+        kind: "meta_binding_conflict",
+        message: "Delegated child binding is immutable",
+      })
+    }
+    return yield* bus.publish(SessionEvent.ExecutionSourceSelected, {
+      sessionID,
+      executionSource: input.executionSource,
+      previous: session.executionSource,
     })
   })
   const mutatePending = (
@@ -452,6 +473,7 @@ export const make = Effect.fn("Session.make")(function* () {
     setPermissions,
     switchAgent,
     switchModel,
+    switchExecutionSource,
     inbox,
     prompt,
     synthetic,
@@ -476,6 +498,7 @@ export const make = Effect.fn("Session.make")(function* () {
     const setPermissions = operations.setPermissions.bind(undefined, sessionID)
     const switchAgent = operations.switchAgent.bind(undefined, sessionID)
     const switchModel = operations.switchModel.bind(undefined, sessionID)
+    const switchExecutionSource = operations.switchExecutionSource.bind(undefined, sessionID)
     const inbox = operations.inbox.bind(undefined, sessionID)
     const prompt = operations.prompt.bind(undefined, sessionID)
     const synthetic = operations.synthetic.bind(undefined, sessionID)
@@ -503,6 +526,7 @@ export const make = Effect.fn("Session.make")(function* () {
       setPermissions,
       switchAgent,
       switchModel,
+      switchExecutionSource,
       inbox,
       prompt,
       synthetic,

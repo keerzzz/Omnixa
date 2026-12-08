@@ -63,6 +63,11 @@ const Handlers = Runtime.handlers(Commands, {
   run: () => import("./commands/handlers/run"),
   pair: () => import("./commands/handlers/pair"),
   reload: () => import("./commands/handlers/reload"),
+  "execution-source": {
+    list: () => import("./commands/handlers/execution-source/list"),
+    enable: () => import("./commands/handlers/execution-source/enable"),
+    disable: () => import("./commands/handlers/execution-source/disable"),
+  },
   session: {
     list: () => import("./commands/handlers/session/list"),
     delete: () => import("./commands/handlers/session/delete"),

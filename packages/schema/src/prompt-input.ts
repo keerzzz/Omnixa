@@ -2,6 +2,7 @@ export * as PromptInput from "./prompt-input.js"
 
 import { Schema } from "effect"
 import { WorkflowRef } from "./composition-ref.js"
+import { ExecutionSource } from "./execution-source.js"
 import { AgentAttachment, PromptMention } from "./prompt.js"
 import { optional, PositiveInt, statics } from "./schema.js"
 import { Skill } from "./skill.js"
@@ -56,4 +57,5 @@ export const Prompt = Schema.Struct({
   agents: Schema.Array(AgentAttachment).pipe(optional),
   skills: Schema.Array(SkillAttachment).pipe(optional),
   workWorkflow: WorkWorkflowRequest.pipe(optional),
+  executionSource: ExecutionSource.Selection.pipe(optional),
 }).annotate({ identifier: "PromptInput" })

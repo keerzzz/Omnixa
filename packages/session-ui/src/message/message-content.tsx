@@ -731,12 +731,26 @@ export function AssistantTextContent(props: {
     })
   })
 
+  const executionSourceLabel = createMemo(() => {
+    const exec = props.message.executionMeta
+    if (!exec || exec.sourceID === "builtin") return ""
+    const sourceName =
+      exec.sourceID === "claude-code" ? "Claude Code" : exec.sourceID === "codex" ? "Codex" : exec.sourceID
+    const resolved = exec.resolvedRuntime?.model
+    const requested = exec.requestedModel
+    if (resolved && requested && resolved !== requested) return `${sourceName} (${requested} → ${resolved})`
+    if (resolved) return `${sourceName} (${resolved})`
+    if (requested) return `${sourceName} (${requested})`
+    return sourceName
+  })
+
   const meta = createMemo(() => {
     const agent = props.message.agent
+    const external = executionSourceLabel()
 
     return [
       agent ? agent[0]?.toUpperCase() + agent.slice(1) : "",
-      model(),
+      external || model(),
       duration(),
       interrupted() ? i18n.t("ui.message.interrupted") : "",
     ]

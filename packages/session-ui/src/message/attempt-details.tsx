@@ -11,13 +11,15 @@ import { useData } from "../context"
 export function AssistantAttemptsPopover(props: { messages: readonly SessionMessageAssistant[] }) {
   const i18n = useI18n()
   const [state, setState] = createStore({ open: false })
-  const messages = createMemo(() => props.messages.filter((message) => message.attempts?.length))
+  const messages = createMemo(() =>
+    props.messages.filter((message) => Boolean(message.attempts?.length || message.executionMeta)),
+  )
 
-  const title = () =>
-    i18n.plural(
-      "ui.modelAttempts.title",
-      messages().reduce((count, message) => count + (message.attempts?.length ?? 0), 0),
-    )
+  const title = () => {
+    const attemptCount = messages().reduce((count, message) => count + (message.attempts?.length ?? 0), 0)
+    if (attemptCount > 0) return i18n.plural("ui.modelAttempts.title", attemptCount)
+    return "Execution details"
+  }
 
   return (
     <Show when={messages().length}>
@@ -104,6 +106,43 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant }) {
             <Show when={props.message.missingUsageAttempts !== undefined}>
               <dt class="text-text-weak">{i18n.t("ui.modelAttempts.missingUsage")}</dt>
               <dd class="tabular-nums text-text-base">{number().format(props.message.missingUsageAttempts ?? 0)}</dd>
+            </Show>
+            <Show when={props.message.executionMeta}>
+              {(meta) => (
+                <>
+                  <dt class="text-text-weak">Execution source</dt>
+                  <dd class="truncate font-mono text-text-strong" title={meta().contributionID}>
+                    {meta().sourceID}
+                  </dd>
+                  <Show when={meta().requestedModel}>
+                    <dt class="text-text-weak">Requested model</dt>
+                    <dd class="truncate font-mono text-text-base">{meta().requestedModel}</dd>
+                  </Show>
+                  <Show when={meta().resolvedRuntime?.model}>
+                    <dt class="text-text-weak">Resolved model</dt>
+                    <dd class="truncate font-mono text-text-strong">
+                      {meta().resolvedRuntime?.model}
+                      <Show when={meta().resolvedRuntime?.provider}>
+                        {(provider) => <span class="text-text-weak"> ({provider()})</span>}
+                      </Show>
+                    </dd>
+                  </Show>
+                  <Show when={meta().resolvedRuntime?.reroutedFromModel}>
+                    <dt class="text-text-weak">Rerouted from</dt>
+                    <dd class="truncate font-mono text-text-weak">{meta().resolvedRuntime?.reroutedFromModel}</dd>
+                  </Show>
+                  <Show when={meta().handoffStrategy}>
+                    <dt class="text-text-weak">Handoff</dt>
+                    <dd class="truncate font-mono text-text-base">{meta().handoffStrategy}</dd>
+                  </Show>
+                  <Show when={meta().nativeID}>
+                    <dt class="text-text-weak">Native session</dt>
+                    <dd class="truncate font-mono text-text-base" title={meta().nativeID}>
+                      {meta().nativeID}
+                    </dd>
+                  </Show>
+                </>
+              )}
             </Show>
           </dl>
         </div>

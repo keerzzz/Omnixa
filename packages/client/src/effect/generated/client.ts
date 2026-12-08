@@ -16,6 +16,14 @@ import type {
   AgentListOutput,
   AgentGetInput,
   AgentGetOutput,
+  ServerExecutionSourceListInput,
+  ServerExecutionSourceListOutput,
+  ServerExecutionSourceSetEnabledInput,
+  ServerExecutionSourceSetEnabledOutput,
+  ServerExecutionSourceUpsertInstanceInput,
+  ServerExecutionSourceUpsertInstanceOutput,
+  ServerExecutionSourceRemoveInstanceInput,
+  ServerExecutionSourceRemoveInstanceOutput,
   ServerPathIdentityCompareInput,
   ServerPathIdentityCompareOutput,
   ServerGrantListInput,
@@ -59,6 +67,12 @@ import type {
   SessionSwitchAgentOutput,
   SessionSwitchModelInput,
   SessionSwitchModelOutput,
+  SessionPreviewExecutionSourceInput,
+  SessionPreviewExecutionSourceOutput,
+  SessionSwitchExecutionSourceInput,
+  SessionSwitchExecutionSourceOutput,
+  SessionBindingsInput,
+  SessionBindingsOutput,
   SessionUpdateInput,
   SessionUpdateOutput,
   SessionMoveInput,
@@ -928,6 +942,56 @@ const adaptGroupAgent = (raw: RawClient["server.agent"]) => ({
   get: EndpointAgentGet(raw),
 })
 
+const EndpointServerExecutionSourceList =
+  (raw: RawClient["server.executionSource"]) => (input?: ServerExecutionSourceListInput) =>
+    preserveEffect<ServerExecutionSourceListOutput>()(
+      raw["executionSource.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerExecutionSourceSetEnabled =
+  (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceSetEnabledInput) =>
+    preserveEffect<ServerExecutionSourceSetEnabledOutput>()(
+      raw["executionSource.setEnabled"]({
+        params: { sourceID: input["sourceID"] },
+        query: { location: input["location"] },
+        payload: { enabled: input["enabled"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerExecutionSourceUpsertInstance =
+  (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceUpsertInstanceInput) =>
+    preserveEffect<ServerExecutionSourceUpsertInstanceOutput>()(
+      raw["executionSource.upsertInstance"]({
+        params: { sourceID: input["sourceID"] },
+        query: { location: input["location"] },
+        payload: {
+          id: input["id"],
+          label: input["label"],
+          connection: input["connection"],
+          accountLabel: input["accountLabel"],
+          endpointLabel: input["endpointLabel"],
+          available: input["available"],
+          unavailableReason: input["unavailableReason"],
+        },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointServerExecutionSourceRemoveInstance =
+  (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceRemoveInstanceInput) =>
+    preserveEffect<ServerExecutionSourceRemoveInstanceOutput>()(
+      raw["executionSource.removeInstance"]({
+        params: { sourceID: input["sourceID"], instanceID: input["instanceID"] },
+        query: { location: input["location"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const adaptGroupServerExecutionSource = (raw: RawClient["server.executionSource"]) => ({
+  list: EndpointServerExecutionSourceList(raw),
+  setEnabled: EndpointServerExecutionSourceSetEnabled(raw),
+  upsertInstance: EndpointServerExecutionSourceUpsertInstance(raw),
+  removeInstance: EndpointServerExecutionSourceRemoveInstance(raw),
+})
+
 type ServerPathIdentityCompareRequest = Parameters<RawClient["server.pathIdentity"]["pathIdentity.compare"]>[0]
 const EndpointServerPathIdentityComparePayload = SchemaParser.makeEffect(
   Schema.make<Schema.ConstraintDecoder<ServerPathIdentityCompareRequest["payload"]>>(
@@ -1355,6 +1419,38 @@ const EndpointSessionSwitchModel = (raw: RawClient["server.session"]) => (input:
     }),
   )
 
+const EndpointSessionPreviewExecutionSource =
+  (raw: RawClient["server.session"]) => (input: SessionPreviewExecutionSourceInput) =>
+    preserveEffect<SessionPreviewExecutionSourceOutput>()(
+      raw["session.previewExecutionSource"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { executionSource: input["executionSource"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointSessionSwitchExecutionSource =
+  (raw: RawClient["server.session"]) => (input: SessionSwitchExecutionSourceInput) =>
+    preserveEffect<SessionSwitchExecutionSourceOutput>()(
+      raw["session.switchExecutionSource"]({
+        params: { sessionID: input["sessionID"] },
+        payload: { executionSource: input["executionSource"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointSessionBindings = (raw: RawClient["server.session"]) => (input: SessionBindingsInput) =>
+  preserveEffect<SessionBindingsOutput>()(
+    raw["session.bindings"]({ params: { sessionID: input["sessionID"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
 const EndpointSessionUpdate = (raw: RawClient["server.session"]) => (input: SessionUpdateInput) =>
   preserveEffect<SessionUpdateOutput>()(
     raw["session.update"]({
@@ -1392,6 +1488,7 @@ const EndpointSessionPrompt = (raw: RawClient["server.session"]) => (input: Sess
           agents: input["agents"],
           skills: input["skills"],
           workWorkflow: input["workWorkflow"],
+          executionSource: input["executionSource"],
           metadata: input["metadata"],
           delivery: input["delivery"],
           resume: input["resume"],
@@ -1432,6 +1529,7 @@ const EndpointSessionCommand = (raw: RawClient["server.session"]) => (input: Ses
           agents: input["agents"],
           skills: input["skills"],
           workWorkflow: input["workWorkflow"],
+          executionSource: input["executionSource"],
           delivery: input["delivery"],
         },
         {
@@ -1716,6 +1814,9 @@ const adaptGroupSession = (raw: RawClient["server.session"]) => ({
   selectExecutor: EndpointSessionSelectExecutor(raw),
   switchAgent: EndpointSessionSwitchAgent(raw),
   switchModel: EndpointSessionSwitchModel(raw),
+  previewExecutionSource: EndpointSessionPreviewExecutionSource(raw),
+  switchExecutionSource: EndpointSessionSwitchExecutionSource(raw),
+  bindings: EndpointSessionBindings(raw),
   update: EndpointSessionUpdate(raw),
   move: EndpointSessionMove(raw),
   prompt: EndpointSessionPrompt(raw),
@@ -6626,6 +6727,7 @@ const adaptClient = (raw: RawClient) => ({
   server: adaptGroupServer(raw["server.server"]),
   location: adaptGroupLocation(raw["server.location"]),
   agent: adaptGroupAgent(raw["server.agent"]),
+  "server.executionSource": adaptGroupServerExecutionSource(raw["server.executionSource"]),
   "server.pathIdentity": adaptGroupServerPathIdentity(raw["server.pathIdentity"]),
   "server.grant": adaptGroupServerGrant(raw["server.grant"]),
   plugin: adaptGroupPlugin(raw["server.plugin"]),

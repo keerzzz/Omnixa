@@ -78,6 +78,7 @@ import { McpConnection } from "./mcp/connection.js"
 import { McpCredentialBindingStore } from "./mcp/binding/store.js"
 import { McpTool } from "./tool/mcp.js"
 import { ReadToolFileSystem } from "./tool/read-filesystem.js"
+import { ExecutionSourceRegistry } from "./execution-source/registry.js"
 import { Tool } from "./tool.js"
 import { ToolOutput } from "./tool-output.js"
 import { Vcs } from "./vcs.js"
@@ -94,6 +95,7 @@ const nodes = [
   CustomProfile.node,
   CustomProfileService.node,
   Agent.node,
+  ExecutionSourceRegistry.node,
   AgentAsset.node,
   AgentAssetService.node,
   MCPAsset.node,

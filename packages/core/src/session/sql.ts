@@ -32,6 +32,7 @@ import type { WorkPreset } from "@omnixa/schema/work-preset"
 import type { WorkReview } from "@omnixa/schema/work-review"
 import type { AssistantContract } from "@omnixa/schema/assistant-contract"
 import type { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import type { ExecutionSource } from "@omnixa/schema/execution-source"
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 type SessionMessageData = DistributiveOmit<(typeof SessionMessage.Info)["Encoded"], "type" | "id">
@@ -102,6 +103,7 @@ export const SessionTable = sqliteTable(
     controller: text({ mode: "json" }).$type<Session.Controller>(),
     executor_preference: text({ mode: "json" }).$type<Session.ExecutorPreference>(),
     model: text({ mode: "json" }).$type<typeof Model.Selection.Encoded>(),
+    execution_source: text({ mode: "json" }).$type<typeof ExecutionSource.Selection.Encoded>(),
     ...Timestamps,
     time_idle: integer(),
     time_viewed: integer(),
@@ -415,4 +417,135 @@ export const WorkArtifactIntentTable = sqliteTable(
       .$default(() => Date.now()),
   },
   (table) => [primaryKey({ columns: [table.session_id, table.client_intent_id] })],
+)
+
+export const SessionNativeBindingTable = sqliteTable(
+  "session_native_binding",
+  {
+    binding_id: text().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    generation: integer().notNull(),
+    source_id: text().notNull(),
+    contribution_id: text().notNull(),
+    producer: text({ mode: "json" }).$type<typeof ExecutionSource.Producer.Encoded>(),
+    location_directory: directoryColumn().notNull(),
+    location_workspace_id: text().$type<Workspace.ID>(),
+    connection_key: text().notNull(),
+    credential_id: text(),
+    native_id: text().notNull(),
+    protocol_identity: text({ mode: "json" }).$type<typeof ExecutionSource.ProtocolIdentity.Encoded>().notNull(),
+    resolved_runtime: text({ mode: "json" }).$type<typeof ExecutionSource.ResolvedRuntime.Encoded>(),
+    status: text().$type<ExecutionSource.NativeBindingStatus>().notNull(),
+    last_execution_id: text(),
+    last_turn_id: text(),
+    ...Timestamps,
+  },
+  (table) => [
+    index("session_native_binding_session_idx").on(table.session_id, table.generation),
+    index("session_native_binding_session_source_idx").on(table.session_id, table.source_id, table.status),
+    // Hard invariant: two active Sessions can never share the same writable native ID.
+    uniqueIndex("session_native_binding_active_native_idx")
+      .on(table.source_id, table.connection_key, table.native_id)
+      .where(sql`${table.status} = 'active'`),
+  ],
+)
+
+export const SessionHandoffReceiptTable = sqliteTable(
+  "session_handoff_receipt",
+  {
+    receipt_id: text().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    binding_id: text().notNull(),
+    generation: integer().notNull(),
+    execution_id: text().notNull(),
+    strategy: text().$type<ExecutionSource.HandoffStrategy>().notNull(),
+    status: text().$type<ExecutionSource.HandoffStatus>().notNull(),
+    from_message_seq: integer().notNull(),
+    through_message_seq: integer().notNull(),
+    instruction_epoch: integer().notNull(),
+    data: text({ mode: "json" }).$type<typeof ExecutionSource.HandoffReceipt.Encoded>().notNull(),
+    time_created: integer()
+      .notNull()
+      .$default(() => Date.now()),
+    time_settled: integer(),
+  },
+  (table) => [
+    index("session_handoff_receipt_session_binding_idx").on(
+      table.session_id,
+      table.binding_id,
+      table.generation,
+      table.through_message_seq,
+    ),
+    index("session_handoff_receipt_execution_idx").on(table.execution_id),
+  ],
+)
+
+export const SessionExternalExecutionTable = sqliteTable(
+  "session_external_execution",
+  {
+    execution_id: text().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    binding_id: text(),
+    generation: integer(),
+    input_id: text().$type<SessionMessage.ID>().notNull(),
+    source_id: text().notNull(),
+    contribution_id: text().notNull(),
+    producer: text({ mode: "json" }).$type<typeof ExecutionSource.Producer.Encoded>(),
+    requested_selection: text({ mode: "json" }).$type<typeof ExecutionSource.Selection.Encoded>().notNull(),
+    resolved_runtime: text({ mode: "json" }).$type<typeof ExecutionSource.ResolvedRuntime.Encoded>(),
+    phase: text().$type<ExecutionSource.ExecutionPhase>().notNull(),
+    native_id: text(),
+    native_turn_id: text(),
+    assistant_message_id: text().$type<SessionMessage.ID>(),
+    error_code: text(),
+    error_message: text(),
+    recovery_reason: text(),
+    ...Timestamps,
+  },
+  (table) => [
+    index("session_external_execution_session_idx").on(table.session_id, table.time_created),
+    index("session_external_execution_input_idx").on(table.session_id, table.input_id),
+  ],
+)
+
+export const SessionSourceAdoptionTable = sqliteTable(
+  "session_source_adoption",
+  {
+    id: text().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    plan_digest: text().notNull(),
+    execution_digest: text().notNull(),
+    location_directory: directoryColumn().notNull(),
+    location_workspace_id: text().$type<Workspace.ID>(),
+    selection_key: text().notNull(),
+    source_id: text().notNull(),
+    contribution_id: text().notNull(),
+    producer: text({ mode: "json" }).$type<typeof ExecutionSource.Producer.Encoded>().notNull(),
+    connection_key: text().notNull(),
+    capabilities: text({ mode: "json" }).$type<readonly string[]>().notNull(),
+    time_created: integer()
+      .notNull()
+      .$default(() => Date.now()),
+  },
+  (table) => [
+    index("session_source_adoption_session_idx").on(table.session_id, table.time_created),
+    uniqueIndex("session_source_adoption_unique_idx").on(
+      table.session_id,
+      table.execution_digest,
+      table.contribution_id,
+      table.connection_key,
+    ),
+  ],
 )

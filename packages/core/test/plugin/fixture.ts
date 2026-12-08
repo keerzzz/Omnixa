@@ -30,6 +30,7 @@ import { PersistentPty } from "@omnixa/core/persistent-pty"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Permission } from "@omnixa/core/permission"
+import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { Reference } from "@omnixa/core/reference"
 import { Rpc } from "@omnixa/core/rpc"
 import { Skill } from "@omnixa/core/skill"
@@ -106,6 +107,7 @@ export const makePluginTestLayerWith = <A, E>(roots: LayerNode.Graph<A, E>, perm
       PersistentPty.node,
       LocationServiceMap.node,
       Permission.node,
+      ExecutionSourceRegistry.node,
       PluginHooks.node,
       Reference.node,
       Rpc.node,

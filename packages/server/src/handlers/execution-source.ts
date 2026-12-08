@@ -1,0 +1,62 @@
+import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
+import { Plugin } from "@omnixa/core/plugin/service"
+import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { Effect } from "effect"
+import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
+import { Api } from "../api"
+import { response } from "../location"
+
+export const ExecutionSourceHandler = HttpApiBuilder.group(Api, "server.executionSource", (handlers) =>
+  handlers
+    .handle("executionSource.list", () =>
+      Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const registry = yield* ExecutionSourceRegistry.Service
+        return yield* response(registry.list())
+      }),
+    )
+    .handle("executionSource.setEnabled", (ctx) =>
+      Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const registry = yield* ExecutionSourceRegistry.Service
+        const existing = yield* registry.get(ctx.params.sourceID)
+        if (!existing) {
+          return yield* new InvalidRequestError({
+            message: `Execution source not found: ${ctx.params.sourceID}`,
+            field: "sourceID",
+          })
+        }
+        if (existing.kind === "builtin" && !ctx.payload.enabled) {
+          return yield* new InvalidRequestError({
+            message: "The built-in Omnixa execution source cannot be disabled",
+            field: "sourceID",
+          })
+        }
+        yield* registry.setEnabled(ctx.params.sourceID, ctx.payload.enabled)
+        return yield* response(registry.list())
+      }),
+    )
+    .handle("executionSource.upsertInstance", (ctx) =>
+      Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const registry = yield* ExecutionSourceRegistry.Service
+        const existing = yield* registry.get(ctx.params.sourceID)
+        if (!existing) {
+          return yield* new InvalidRequestError({
+            message: `Execution source not found: ${ctx.params.sourceID}`,
+            field: "sourceID",
+          })
+        }
+        yield* registry.upsertInstance(ctx.params.sourceID, ctx.payload)
+        return yield* response(registry.list())
+      }),
+    )
+    .handle("executionSource.removeInstance", (ctx) =>
+      Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const registry = yield* ExecutionSourceRegistry.Service
+        yield* registry.removeInstance(ctx.params.sourceID, ctx.params.instanceID)
+        return HttpApiSchema.NoContent.make()
+      }),
+    ),
+)

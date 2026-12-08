@@ -36,6 +36,11 @@ export function host(overrides: Overrides = {}): Plugin.Context {
         },
         { register: () => Effect.die("unused rpc.register") },
       ),
+    executionSource: overrides.executionSource ?? {
+      list: () => Effect.succeed([]),
+      get: () => Effect.succeed(undefined),
+      register: () => Effect.die("unused executionSource.register"),
+    },
     agent: overrides.agent ?? {
       get: () => Effect.die("unused agent.get"),
       list: () => Effect.die("unused agent.list"),

@@ -1,0 +1,283 @@
+import { describe, expect, test } from "bun:test"
+import { Deferred, Effect, Fiber, Redacted } from "effect"
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import {
+  CLAUDE_SDK_PINNED_VERSION,
+  executeMainSession,
+  readMainSessionHistory,
+  type ClaudeSdk,
+} from "@omnixa/core/tool/claude-code-sdk"
+import { awaitWithTimeout } from "./lib/effect"
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
+
+describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
+  test("persists session with isolated configDir, separates requested vs resolved model, and delivers multimodal attachments", async () => {
+    let capturedOptions: Parameters<ClaudeSdk["query"]>[0]["options"] | undefined
+    const capturedMessages: SDKUserMessage[] = []
+    const observedTools: string[] = []
+
+    const sdk: ClaudeSdk = {
+      query: (input) => {
+        capturedOptions = input.options
+        return (async function* () {
+          if (typeof input.prompt !== "string") {
+            for await (const msg of input.prompt) capturedMessages.push(msg)
+          }
+          yield {
+            type: "system",
+            subtype: "init",
+            session_id: "claude-main-1",
+            model: "claude-sonnet-4-6-actual",
+            claude_code_version: "2.1.300",
+            tools: ["Read", "Edit", "Bash"],
+          }
+          yield {
+            type: "assistant",
+            session_id: "claude-main-1",
+            message: {
+              role: "assistant",
+              model: "claude-sonnet-4-6-actual",
+              content: [
+                { type: "text", text: "Checking file..." },
+                { type: "tool_use", id: "tu-1", name: "Read", input: { file_path: "/project/a.ts" } },
+              ],
+            },
+          }
+          yield {
+            type: "user",
+            session_id: "claude-main-1",
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "tu-1", content: "export const a = 1", is_error: false }],
+            },
+          }
+          yield {
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: "claude-main-1",
+            uuid: "res-uuid-1",
+            result: "Verified file content",
+            usage: { input_tokens: 200, output_tokens: 80 },
+            total_cost_usd: 0.0042,
+          }
+        })()
+      },
+    }
+
+    const result = await run(
+      executeMainSession(sdk, {
+        prompt: "Inspect attachment and file",
+        attachments: [
+          { kind: "image_base64", mime: "image/png", data: "iVBORw0KGgo=", name: "screen.png" },
+          { kind: "text", text: "server path context", name: "notes.txt" },
+        ],
+        cwd: "/project",
+        configDir: "/tmp/omnixa-claude-profile-a",
+        model: "claude-sonnet-4-6",
+        readOnly: false,
+        settingSources: [],
+        onPermission: async () => "allow",
+        onToolUse: (ev) => Effect.sync(() => void observedTools.push(`use:${ev.name}`)),
+        onToolResult: (ev) => Effect.sync(() => void observedTools.push(`res:${ev.toolUseID}`)),
+      }),
+    )
+
+    expect(result.status).toBe("completed")
+    expect(result.sessionID).toBe("claude-main-1")
+    expect(result.messageID).toBe("res-uuid-1")
+    expect(result.sdkVersion).toBe(CLAUDE_SDK_PINNED_VERSION)
+    expect(result.cliVersion).toBe("2.1.300")
+    expect(result.resolvedModel).toBe("claude-sonnet-4-6-actual")
+    expect(result.costUSD).toBe(0.0042)
+    expect(result.text).toBe("Verified file content")
+    expect(observedTools).toEqual(["use:Read", "res:tu-1"])
+    expect(capturedOptions?.persistSession).toBe(true)
+    expect(capturedOptions?.settingSources).toEqual([])
+    expect(capturedOptions?.env?.CLAUDE_CONFIG_DIR).toBe("/tmp/omnixa-claude-profile-a")
+    expect(capturedMessages).toHaveLength(1)
+    const content = capturedMessages[0]?.message.content
+    expect(Array.isArray(content)).toBe(true)
+    if (!Array.isArray(content)) throw new Error("Expected structured content blocks")
+    expect(content.map((b) => b.type)).toEqual(["text", "image", "text"])
+  })
+
+  test("enforces readOnly policy via PreToolUse hook even when SDK skips canUseTool", async () => {
+    let preToolDecision: string | undefined
+    let permissionCalls = 0
+    const sdk: ClaudeSdk = {
+      query: (input) =>
+        (async function* () {
+          const hook = input.options?.hooks?.PreToolUse?.[0]?.hooks?.[0]
+          expect(hook).toBeDefined()
+          const hookOut = await hook!(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: "claude-plan-1",
+              transcript_path: "/tmp/t.jsonl",
+              cwd: "/project",
+              tool_name: "Write",
+              tool_use_id: "tu-write",
+              tool_input: { file_path: "/project/x.ts", content: "bad" },
+            },
+            "tu-write",
+            { signal: new AbortController().signal },
+          )
+          if (typeof hookOut === "object" && hookOut !== null && "hookSpecificOutput" in hookOut) {
+            const specific = hookOut.hookSpecificOutput
+            if (
+              typeof specific === "object" &&
+              specific !== null &&
+              "permissionDecision" in specific &&
+              typeof specific.permissionDecision === "string"
+            ) {
+              preToolDecision = specific.permissionDecision
+            }
+          }
+          yield { type: "result", is_error: false, session_id: "claude-plan-1", uuid: "u1", result: "Plan only" }
+        })(),
+    }
+
+    const result = await run(
+      executeMainSession(sdk, {
+        prompt: "Try writing in Plan mode",
+        cwd: "/project",
+        readOnly: true,
+        onPermission: async () => {
+          permissionCalls += 1
+          return "allow"
+        },
+      }),
+    )
+
+    expect(result.status).toBe("completed")
+    expect(preToolDecision).toBe("deny")
+    expect(permissionCalls).toBe(0)
+  })
+
+  test("redacts managedRoute API key in errors and results and isolates auth env", async () => {
+    const secret = "sk-ant-super-secret-value-999"
+    let capturedEnv: Record<string, string | undefined> | undefined
+    const sdk: ClaudeSdk = {
+      query: (input) => {
+        capturedEnv = input.options?.env
+        return (async function* () {
+          yield {
+            type: "result",
+            is_error: true,
+            session_id: "claude-managed-1",
+            uuid: "u-err",
+            errors: [`Auth failed with key ${secret}`],
+          }
+        })()
+      },
+    }
+
+    const result = await run(
+      executeMainSession(sdk, {
+        prompt: "Hello",
+        cwd: "/project",
+        readOnly: false,
+        configDir: "/tmp/omnixa-managed-claude",
+        managedRoute: {
+          baseURL: "https://proxy.example.test",
+          apiKey: Redacted.make(secret),
+          apiModelID: "claude-sonnet-4-6",
+        },
+      }),
+    )
+
+    expect(result.status).toBe("failed")
+    expect(result.errorMessage).not.toContain(secret)
+    expect(result.errorMessage).toContain("[redacted]")
+    expect(capturedEnv?.ANTHROPIC_BASE_URL).toBe("https://proxy.example.test")
+    expect(capturedEnv?.ANTHROPIC_API_KEY).toBe(secret)
+    expect(capturedEnv?.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  })
+
+  test("marks stream EOF without result frame as unknown and supports user interrupt", async () => {
+    const eofSdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          yield { type: "system", subtype: "init", session_id: "claude-eof-1", model: "claude-sonnet-4-6" }
+        })(),
+    }
+    const eofResult = await run(
+      executeMainSession(eofSdk, {
+        prompt: "EOF test",
+        cwd: "/project",
+        readOnly: true,
+      }),
+    )
+    expect(eofResult.status).toBe("unknown")
+    expect(eofResult.phase).toBe("unknown")
+    expect(eofResult.sessionID).toBe("claude-eof-1")
+
+    const result = await run(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>()
+        const interruptRef = yield* Deferred.make<() => Effect.Effect<void>>()
+        let closed = 0
+        const hangingSdk: ClaudeSdk = {
+          query: (input) => ({
+            close: () => {
+              closed += 1
+            },
+            [Symbol.asyncIterator]: () => ({
+              next: () =>
+                new Promise((resolve) => {
+                  const signal = input.options?.abortController?.signal
+                  if (signal?.aborted) {
+                    resolve({ done: true as const, value: undefined })
+                    return
+                  }
+                  signal?.addEventListener("abort", () => {
+                    resolve({ done: true as const, value: undefined })
+                  })
+                }),
+              return: async () => ({ done: true as const, value: undefined }),
+            }),
+          }),
+        }
+        const fiber = yield* executeMainSession(hangingSdk, {
+          prompt: "Wait forever",
+          cwd: "/project",
+          readOnly: true,
+          onActiveHandle: (handle) =>
+            Deferred.succeed(interruptRef, handle.interrupt).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.asVoid,
+            ),
+        }).pipe(Effect.forkChild)
+        yield* awaitWithTimeout(Deferred.await(started), "Handle was not registered")
+        const stop = yield* Deferred.await(interruptRef)
+        yield* stop()
+        const out = yield* Fiber.join(fiber)
+        return { out, closed }
+      }),
+    )
+    expect(result.out.status).toBe("interrupted")
+    expect(result.closed).toBeGreaterThanOrEqual(1)
+  })
+
+  test("reads session history via SDK 0.3.220 getSessionInfo/getSessionMessages and verifies real pinned package exports", async () => {
+    const sdk: ClaudeSdk = {
+      query: () => (async function* () {})(),
+      getSessionInfo: async (id) => ({ sessionId: id, summary: "Prev summary", cwd: "/project" }),
+      getSessionMessages: async () => [
+        { type: "user", text: "hi" },
+        { type: "assistant", text: "hello" },
+      ],
+    }
+    const history = await run(readMainSessionHistory(sdk, { sessionID: "claude-hist-1", dir: "/project" }))
+    expect(history.info?.sessionId).toBe("claude-hist-1")
+    expect(history.messages).toHaveLength(2)
+
+    const realPkg = await import("@anthropic-ai/claude-agent-sdk")
+    expect(typeof realPkg.query).toBe("function")
+    expect(typeof realPkg.getSessionInfo).toBe("function")
+    expect(typeof realPkg.getSessionMessages).toBe("function")
+    expect(typeof realPkg.listSessions).toBe("function")
+  })
+})

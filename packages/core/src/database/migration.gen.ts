@@ -71,6 +71,7 @@ import m68 from "./migration/20261129020114_notebook-ask-target.js"
 import m69 from "./migration/20261129085456_assistant-source-read.js"
 import m70 from "./migration/20261201045623_work-workspace-closure.js"
 import m71 from "./migration/20261206161509_assistant-preset-snapshot.js"
+import m72 from "./migration/20261208030533_execution-source-bindings.js"
 
 export const migrations = [
   m00,
@@ -145,4 +146,5 @@ export const migrations = [
   m69,
   m70,
   m71,
+  m72,
 ] satisfies DatabaseMigration.Migration[]

@@ -187,6 +187,31 @@ export const projectCompletion = Effect.fn("SessionInputResult.projectCompletion
     .pipe(Effect.orDie)
 })
 
+export const projectExternalCompletion = Effect.fn("SessionInputResult.projectExternalCompletion")(function* (
+  db: Database.Interface["db"],
+  event: typeof SessionEvent.ExternalMessageRecorded.Type,
+) {
+  const anchorInputID = event.data.inputMembership?.anchorInputID
+  if (!anchorInputID || event.data.error !== undefined || event.data.needsContinuation === true) return
+  yield* db
+    .update(SessionInputResultTable)
+    .set({
+      status: "completed",
+      assistant_message_id: event.data.messageID,
+      terminal_event_id: event.id,
+      terminal_event_seq: event.durable.seq,
+    })
+    .where(
+      and(
+        eq(SessionInputResultTable.session_id, event.data.sessionID),
+        eq(SessionInputResultTable.anchor_input_id, anchorInputID),
+        eq(SessionInputResultTable.status, "processing"),
+      ),
+    )
+    .run()
+    .pipe(Effect.orDie)
+})
+
 export const projectTerminal = Effect.fn("SessionInputResult.projectTerminal")(function* (
   db: Database.Interface["db"],
   event:

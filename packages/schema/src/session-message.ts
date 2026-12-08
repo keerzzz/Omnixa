@@ -1,6 +1,7 @@
 export * as SessionMessage from "./session-message.js"
 
 import { Schema } from "effect"
+import { ExecutionSource } from "./execution-source.js"
 import { SessionProviderContext } from "./session-provider-context.js"
 import { optional } from "./schema.js"
 import { Content } from "./tool.js"
@@ -85,6 +86,7 @@ export const User = Schema.Struct({
   files: Prompt.fields.files,
   agents: Prompt.fields.agents,
   skills: Prompt.fields.skills,
+  executionSource: ExecutionSource.Selection.pipe(optional),
   type: Schema.tag("user"),
 }).annotate({ identifier: "Session.Message.User" })
 
@@ -222,6 +224,7 @@ export const Assistant = Schema.Struct({
   type: Schema.tag("assistant"),
   agent: Agent.ID,
   model: Model.Ref,
+  executionMeta: ExecutionSource.AssistantExecutionMeta.pipe(optional),
   attempts: Schema.Array(SessionAttempt.Info).pipe(optional),
   unknownPriceAttempts: SessionAttempt.Accounting.fields.unknownPriceAttempts,
   missingUsageAttempts: SessionAttempt.Accounting.fields.missingUsageAttempts,

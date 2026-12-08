@@ -68,7 +68,7 @@ export function createNewSessionComposerAdapter(props: {
   onCleanup(() => {
     disposed = true
   })
-  const baseControls = createComposerControls({ model })
+  const baseControls = createComposerControls({ model, draftID: props.draftID })
 
   const controls = () => {
     const value = baseControls()
@@ -252,6 +252,7 @@ export function createNewSessionComposerAdapter(props: {
               },
             }),
         executorPreference: selection.executorPreference,
+        ...(selection.executionSource ? { executionSource: selection.executionSource } : {}),
         model: selectionModel,
         ...(adopted === undefined ? {} : { agentAdoption: adopted.input }),
         location: savedLocation ?? { directory: sessionDirectory },

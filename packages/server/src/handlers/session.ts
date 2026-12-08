@@ -546,6 +546,60 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.previewExecutionSource",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* session
+              .previewExecutionSource({
+                sessionID: ctx.params.sessionID,
+                executionSource: ctx.payload.executionSource,
+              })
+              .pipe(
+                locationErrors,
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
+              ),
+          }
+        }),
+      )
+      .handle(
+        "session.switchExecutionSource",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* session
+              .switchExecutionSource({
+                sessionID: ctx.params.sessionID,
+                executionSource: ctx.payload.executionSource,
+              })
+              .pipe(
+                locationErrors,
+                Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.ControllerConflictError", invalidController),
+                Effect.catchTag("ExecutionSource.AdoptionError", (error) =>
+                  Effect.fail(
+                    new InvalidRequestError({
+                      message: error.message,
+                      field: "executionSource",
+                      kind: error.code,
+                    }),
+                  ),
+                ),
+                Effect.catchTag("UnsupportedProductModeError", (error) => new UnsupportedProductModeError(error)),
+              ),
+          }
+        }),
+      )
+      .handle(
+        "session.bindings",
+        Effect.fn(function* (ctx) {
+          return {
+            data: yield* session
+              .bindings(ctx.params.sessionID)
+              .pipe(Effect.catchTag("Session.NotFoundError", missingSession)),
+          }
+        }),
+      )
+      .handle(
         "session.selectExecutor",
         Effect.fn(function* (ctx) {
           return {
@@ -622,6 +676,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 agents: ctx.payload.agents,
                 skills: ctx.payload.skills,
                 workWorkflow: ctx.payload.workWorkflow,
+                executionSource: ctx.payload.executionSource,
                 metadata: ctx.payload.metadata,
                 delivery: ctx.payload.delivery,
                 resume: ctx.payload.resume,

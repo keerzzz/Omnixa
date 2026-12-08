@@ -2,6 +2,7 @@
 import type { Effect, Stream } from "effect"
 import type { Location } from "@omnixa/schema/location"
 import type { Agent } from "@omnixa/schema/agent"
+import type { ExecutionSource } from "@omnixa/schema/execution-source"
 import type { AbsolutePath } from "@omnixa/schema/schema"
 import type { McpScope } from "@omnixa/schema/mcp-scope"
 import type { Session } from "@omnixa/schema/session"
@@ -130,6 +131,66 @@ export type AgentGetOperation<E = never> = (input: AgentGetInput) => Effect.Effe
 export interface AgentApi<E = never> {
   readonly list: AgentListOperation<E>
   readonly get: AgentGetOperation<E>
+}
+
+export type ServerExecutionSourceListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ServerExecutionSourceListOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<ExecutionSource.CatalogEntry>
+}
+export type ServerExecutionSourceListOperation<E = never> = (
+  input?: ServerExecutionSourceListInput,
+) => Effect.Effect<ServerExecutionSourceListOutput, E>
+
+export type ServerExecutionSourceSetEnabledInput = {
+  readonly sourceID: ExecutionSource.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly enabled: boolean
+}
+export type ServerExecutionSourceSetEnabledOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<ExecutionSource.CatalogEntry>
+}
+export type ServerExecutionSourceSetEnabledOperation<E = never> = (
+  input: ServerExecutionSourceSetEnabledInput,
+) => Effect.Effect<ServerExecutionSourceSetEnabledOutput, E>
+
+export type ServerExecutionSourceUpsertInstanceInput = {
+  readonly sourceID: ExecutionSource.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly label: string
+  readonly connection: ExecutionSource.Connection
+  readonly accountLabel?: string | undefined
+  readonly endpointLabel?: string | undefined
+  readonly available: boolean
+  readonly unavailableReason?: string | undefined
+}
+export type ServerExecutionSourceUpsertInstanceOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ReadonlyArray<ExecutionSource.CatalogEntry>
+}
+export type ServerExecutionSourceUpsertInstanceOperation<E = never> = (
+  input: ServerExecutionSourceUpsertInstanceInput,
+) => Effect.Effect<ServerExecutionSourceUpsertInstanceOutput, E>
+
+export type ServerExecutionSourceRemoveInstanceInput = {
+  readonly sourceID: ExecutionSource.ID
+  readonly instanceID: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ServerExecutionSourceRemoveInstanceOutput = void
+export type ServerExecutionSourceRemoveInstanceOperation<E = never> = (
+  input: ServerExecutionSourceRemoveInstanceInput,
+) => Effect.Effect<ServerExecutionSourceRemoveInstanceOutput, E>
+
+export interface ServerExecutionSourceApi<E = never> {
+  readonly list: ServerExecutionSourceListOperation<E>
+  readonly setEnabled: ServerExecutionSourceSetEnabledOperation<E>
+  readonly upsertInstance: ServerExecutionSourceUpsertInstanceOperation<E>
+  readonly removeInstance: ServerExecutionSourceRemoveInstanceOperation<E>
 }
 
 export type ServerPathIdentityCompareInput = {
@@ -381,6 +442,7 @@ export type SessionCreateConsultationInput = {
     readonly agents?: ReadonlyArray<AgentAttachment> | undefined
     readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
     readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
+    readonly executionSource?: ExecutionSource.Selection | undefined
     readonly metadata?: { readonly [x: string]: unknown } | undefined
     readonly delivery?: SessionInbox.Delivery | undefined
   }
@@ -470,6 +532,30 @@ export type SessionSwitchModelOperation<E = never> = (
   input: SessionSwitchModelInput,
 ) => Effect.Effect<SessionSwitchModelOutput, E>
 
+export type SessionPreviewExecutionSourceInput = {
+  readonly sessionID: Session.ID
+  readonly executionSource: ExecutionSource.Selection
+}
+export type SessionPreviewExecutionSourceOutput = ExecutionSource.SourceAdoptionPreview
+export type SessionPreviewExecutionSourceOperation<E = never> = (
+  input: SessionPreviewExecutionSourceInput,
+) => Effect.Effect<SessionPreviewExecutionSourceOutput, E>
+
+export type SessionSwitchExecutionSourceInput = {
+  readonly sessionID: Session.ID
+  readonly executionSource: ExecutionSource.Selection
+}
+export type SessionSwitchExecutionSourceOutput = Session.Info
+export type SessionSwitchExecutionSourceOperation<E = never> = (
+  input: SessionSwitchExecutionSourceInput,
+) => Effect.Effect<SessionSwitchExecutionSourceOutput, E>
+
+export type SessionBindingsInput = { readonly sessionID: Session.ID }
+export type SessionBindingsOutput = ExecutionSource.SessionBindingsSnapshot
+export type SessionBindingsOperation<E = never> = (
+  input: SessionBindingsInput,
+) => Effect.Effect<SessionBindingsOutput, E>
+
 export type SessionUpdateInput = {
   readonly sessionID: Session.ID
   readonly title?: string | undefined
@@ -495,6 +581,7 @@ export type SessionPromptInput = {
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
+  readonly executionSource?: ExecutionSource.Selection | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
@@ -510,6 +597,7 @@ export type SessionCommandInput = {
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
+  readonly executionSource?: ExecutionSource.Selection | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
 }
 export type SessionCommandOutput = void
@@ -756,6 +844,9 @@ export interface SessionApi<E = never> {
   readonly selectExecutor: SessionSelectExecutorOperation<E>
   readonly switchAgent: SessionSwitchAgentOperation<E>
   readonly switchModel: SessionSwitchModelOperation<E>
+  readonly previewExecutionSource: SessionPreviewExecutionSourceOperation<E>
+  readonly switchExecutionSource: SessionSwitchExecutionSourceOperation<E>
+  readonly bindings: SessionBindingsOperation<E>
   readonly update: SessionUpdateOperation<E>
   readonly move: SessionMoveOperation<E>
   readonly prompt: SessionPromptOperation<E>
@@ -6834,6 +6925,7 @@ export interface AppApi<E = never> {
   readonly server: ServerApi<E>
   readonly location: LocationApi<E>
   readonly agent: AgentApi<E>
+  readonly "server.executionSource": ServerExecutionSourceApi<E>
   readonly "server.pathIdentity": ServerPathIdentityApi<E>
   readonly "server.grant": ServerGrantApi<E>
   readonly plugin: PluginApi<E>

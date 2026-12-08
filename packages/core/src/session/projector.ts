@@ -25,7 +25,15 @@ import { SessionInbox } from "./inbox.js"
 import { Consultation } from "./consultation.js"
 import { Workspace } from "@omnixa/schema/workspace"
 import { InstructionState } from "./instruction-state.js"
-import { SessionInboxTable, SessionMessageTable, SessionTable } from "./sql.js"
+import {
+  SessionExternalExecutionTable,
+  SessionHandoffReceiptTable,
+  SessionInboxTable,
+  SessionMessageTable,
+  SessionNativeBindingTable,
+  SessionTable,
+} from "./sql.js"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { InstructionEntry } from "./instruction-entry.js"
 import { Slug } from "../util/slug.js"
 import { FSUtil } from "@omnixa/util/fs-util"
@@ -648,6 +656,7 @@ const layer = Layer.effectDiscard(
             controller: event.data.controller,
             executor_preference: event.data.executorPreference,
             model: event.data.model,
+            execution_source: event.data.executionSource,
             metadata: event.data.metadata,
             permission: event.data.permissions,
             version: event.data.version,
@@ -849,6 +858,236 @@ const layer = Layer.effectDiscard(
         .run()
         .pipe(Effect.orDie),
     )
+    yield* bus.project(SessionEvent.ExecutionSourceSelected, (event) =>
+      db
+        .update(SessionTable)
+        .set({
+          execution_source: Schema.encodeSync(ExecutionSource.Selection)(event.data.executionSource),
+          time_updated: event.created,
+        })
+        .where(eq(SessionTable.id, event.data.sessionID))
+        .run()
+        .pipe(Effect.orDie),
+    )
+    yield* bus.project(SessionEvent.NativeBindingRecorded, (event) =>
+      Effect.gen(function* () {
+        const exists = yield* db
+          .select({ id: SessionTable.id })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        if (!exists) return
+        const binding = event.data.binding
+        const encodedBinding = Schema.encodeSync(ExecutionSource.NativeBinding)(binding)
+        // Late events for an older generation cannot supersede or reactivate a newer binding.
+        const current = yield* db
+          .select()
+          .from(SessionNativeBindingTable)
+          .where(
+            and(
+              eq(SessionNativeBindingTable.session_id, event.data.sessionID),
+              eq(SessionNativeBindingTable.source_id, binding.sourceID),
+              eq(SessionNativeBindingTable.status, "active"),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
+        if (current && current.generation > binding.generation) return
+        if (binding.status === "active" && current && current.binding_id !== binding.bindingID) {
+          yield* db
+            .update(SessionNativeBindingTable)
+            .set({ status: "superseded", time_updated: event.created })
+            .where(eq(SessionNativeBindingTable.binding_id, current.binding_id))
+            .run()
+            .pipe(Effect.orDie)
+        }
+        yield* db
+          .insert(SessionNativeBindingTable)
+          .values({
+            binding_id: binding.bindingID,
+            session_id: event.data.sessionID,
+            generation: binding.generation,
+            source_id: binding.sourceID,
+            contribution_id: binding.contributionID,
+            producer: encodedBinding.producer ?? null,
+            location_directory: binding.location.directory,
+            location_workspace_id: binding.location.workspaceID
+              ? Workspace.ID.make(binding.location.workspaceID)
+              : null,
+            connection_key: binding.connectionKey,
+            credential_id: binding.credentialID ?? null,
+            native_id: binding.nativeID,
+            protocol_identity: encodedBinding.protocolIdentity,
+            resolved_runtime: encodedBinding.resolvedRuntime ?? null,
+            status: binding.status,
+            last_execution_id: binding.lastExecutionID ?? null,
+            last_turn_id: binding.lastTurnID ?? null,
+            time_created: binding.createdAt,
+            time_updated: binding.updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: SessionNativeBindingTable.binding_id,
+            set: {
+              resolved_runtime: encodedBinding.resolvedRuntime ?? null,
+              status: binding.status,
+              last_execution_id: binding.lastExecutionID ?? null,
+              last_turn_id: binding.lastTurnID ?? null,
+              time_updated: binding.updatedAt,
+            },
+          })
+          .run()
+          .pipe(Effect.orDie)
+      }),
+    )
+    yield* bus.project(SessionEvent.HandoffReceiptRecorded, (event) =>
+      Effect.gen(function* () {
+        const exists = yield* db
+          .select({ id: SessionTable.id })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        if (!exists) return
+        const receipt = event.data.receipt
+        const encoded = Schema.encodeSync(ExecutionSource.HandoffReceipt)(receipt)
+        yield* db
+          .insert(SessionHandoffReceiptTable)
+          .values({
+            receipt_id: receipt.receiptID,
+            session_id: event.data.sessionID,
+            binding_id: receipt.bindingID,
+            generation: receipt.generation,
+            execution_id: receipt.executionID,
+            strategy: receipt.strategy,
+            status: receipt.status,
+            from_message_seq: receipt.fromMessageSeq,
+            through_message_seq: receipt.throughMessageSeq,
+            instruction_epoch: receipt.instructionEpoch,
+            data: encoded,
+            time_created: receipt.createdAt,
+            time_settled: receipt.settledAt ?? null,
+          })
+          .onConflictDoUpdate({
+            target: SessionHandoffReceiptTable.receipt_id,
+            set: {
+              status: receipt.status,
+              data: encoded,
+              time_settled: receipt.settledAt ?? null,
+            },
+          })
+          .run()
+          .pipe(Effect.orDie)
+      }),
+    )
+    yield* bus.project(SessionEvent.ExternalExecutionUpdated, (event) =>
+      Effect.gen(function* () {
+        const exists = yield* db
+          .select({ id: SessionTable.id })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        if (!exists) return
+        const exec = event.data.execution
+        const encoded = Schema.encodeSync(ExecutionSource.ExternalExecutionRecord)(exec)
+        yield* db
+          .insert(SessionExternalExecutionTable)
+          .values({
+            execution_id: exec.executionID,
+            session_id: event.data.sessionID,
+            binding_id: exec.bindingID ?? null,
+            generation: exec.generation ?? null,
+            input_id: exec.inputID,
+            source_id: exec.sourceID,
+            contribution_id: exec.contributionID,
+            producer: encoded.producer ?? null,
+            requested_selection: encoded.requestedSelection,
+            resolved_runtime: encoded.resolvedRuntime ?? null,
+            phase: exec.phase,
+            native_id: exec.nativeID ?? null,
+            native_turn_id: exec.nativeTurnID ?? null,
+            assistant_message_id: exec.assistantMessageID ?? null,
+            error_code: exec.errorCode ?? null,
+            error_message: exec.errorMessage ?? null,
+            recovery_reason: exec.recoveryReason ?? null,
+            time_created: exec.createdAt,
+            time_updated: exec.updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: SessionExternalExecutionTable.execution_id,
+            set: {
+              binding_id: exec.bindingID ?? null,
+              generation: exec.generation ?? null,
+              resolved_runtime: encoded.resolvedRuntime ?? null,
+              phase: exec.phase,
+              native_id: exec.nativeID ?? null,
+              native_turn_id: exec.nativeTurnID ?? null,
+              assistant_message_id: exec.assistantMessageID ?? null,
+              error_code: exec.errorCode ?? null,
+              error_message: exec.errorMessage ?? null,
+              recovery_reason: exec.recoveryReason ?? null,
+              time_updated: exec.updatedAt,
+            },
+          })
+          .run()
+          .pipe(Effect.orDie)
+      }),
+    )
+    yield* bus.project(SessionEvent.ExternalMessageRecorded, (event) =>
+      Effect.gen(function* () {
+        const exists = yield* db
+          .select({ id: SessionTable.id })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        if (!exists) return
+        const decodedContent = Schema.decodeUnknownSync(Schema.Array(SessionMessage.AssistantContent))(
+          event.data.content,
+        )
+        const assistant: SessionMessage.Assistant = {
+          id: event.data.messageID,
+          type: "assistant",
+          origin: new SessionMessage.ProducedOrigin({
+            kind: "step",
+            sessionID: event.data.sessionID,
+            id: event.id,
+            seq: event.durable.seq,
+          }),
+          agent: event.data.agent,
+          model: event.data.model,
+          executionMeta: event.data.executionMeta,
+          content: decodedContent,
+          finish: event.data.error ? "error" : "stop",
+          needsContinuation: event.data.needsContinuation ?? false,
+          completion: event.data.error ? undefined : { id: event.id, seq: event.durable.seq },
+          cost: event.data.cost,
+          tokens: event.data.tokens,
+          error: event.data.error,
+          time: {
+            created: DateTime.makeUnsafe(event.created),
+            completed: DateTime.makeUnsafe(event.data.completed ?? event.created),
+          },
+        }
+        yield* insertMessage(db, event, assistant)
+        yield* SessionInputResult.projectExternalCompletion(db, event)
+        if (event.data.cost !== undefined && event.data.tokens !== undefined) {
+          yield* applyUsage(
+            db,
+            event.data.sessionID,
+            {
+              cost: event.data.cost,
+              tokens: event.data.tokens,
+            },
+            event.created,
+          )
+          yield* publishSessionUsage(db, bus, event.data.sessionID)
+          return
+        }
+        yield* touch(db, event)
+      }),
+    )
     yield* bus.project(SessionEvent.Renamed, (event) =>
       db
         .update(SessionTable)
@@ -920,6 +1159,7 @@ const layer = Layer.effectDiscard(
                 files: input.payload.files,
                 agents: input.payload.agents,
                 skills: input.payload.skills,
+                executionSource: input.payload.executionSource,
                 time: { created: DateTime.makeUnsafe(event.created) },
               }
             : {

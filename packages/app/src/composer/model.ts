@@ -35,6 +35,7 @@ import { useSessionContent } from "@/session/content-context"
 export type ComposerModel = ComposerEditorModel & {
   readonly model: ComposerControls["model"]
   readonly executor?: ComposerControls["executor"]
+  readonly executionSource?: ComposerControls["executionSource"]
 }
 
 const sendFailedTitle = {
@@ -612,6 +613,7 @@ export function createComposerModel(
 
   Object.defineProperty(controller, "model", { get: () => adapter.controls().model })
   Object.defineProperty(controller, "executor", { get: () => adapter.controls().executor })
+  Object.defineProperty(controller, "executionSource", { get: () => adapter.controls().executionSource })
 
   if (!content)
     command.register("composer-editor", () => [

@@ -400,6 +400,18 @@ const Root = Spec.make(typeof OMNIXA_CLI_NAME === "string" ? OMNIXA_CLI_NAME : "
           Flag.withDescription("Model to use in the format provider/model#variant"),
           Flag.optional,
         ),
+        source: Flag.String("source").pipe(
+          Flag.withDescription("Execution source ID (e.g. builtin, claude-code, codex)"),
+          Flag.optional,
+        ),
+        externalModel: Flag.String("external-model").pipe(
+          Flag.withDescription("External model ID for the selected execution source"),
+          Flag.optional,
+        ),
+        instance: Flag.String("instance").pipe(
+          Flag.withDescription("Connection instance ID for the selected execution source"),
+          Flag.optional,
+        ),
         agent: Flag.String("agent").pipe(Flag.withDescription("Agent to use"), Flag.optional),
         format: Flag.Literals("format", ["default", "json"]).pipe(
           Flag.withDescription("Output format"),
@@ -414,6 +426,35 @@ const Root = Spec.make(typeof OMNIXA_CLI_NAME === "string" ? OMNIXA_CLI_NAME : "
         thinking: Flag.Boolean("thinking").pipe(Flag.withDescription("Show thinking blocks"), Flag.withDefault(false)),
         ...PermissionParams,
       },
+    }),
+    Spec.make("execution-source", {
+      description: "Inspect and manage pluggable execution sources",
+      commands: [
+        Spec.make("list", {
+          description: "List registered execution sources and their availability",
+          params: {
+            ...ServerParams,
+            format: Flag.Literals("format", ["table", "json"]).pipe(
+              Flag.withDescription("Output format"),
+              Flag.withDefault("table"),
+            ),
+          },
+        }),
+        Spec.make("enable", {
+          description: "Enable an execution source",
+          params: {
+            ...ServerParams,
+            sourceID: Argument.String("sourceID").pipe(Argument.withDescription("Execution source ID to enable")),
+          },
+        }),
+        Spec.make("disable", {
+          description: "Disable an execution source",
+          params: {
+            ...ServerParams,
+            sourceID: Argument.String("sourceID").pipe(Argument.withDescription("Execution source ID to disable")),
+          },
+        }),
+      ],
     }),
     Spec.make("session", {
       description: "Manage sessions",

@@ -17,6 +17,7 @@ import { RpcGroup } from "./groups/rpc.js"
 import { EventGroup, makeEventGroup } from "./groups/event.js"
 import type { EventDefinition } from "./groups/event.js"
 import { AgentGroup } from "./groups/agent.js"
+import { ExecutionSourceGroup } from "./groups/execution-source.js"
 import { PluginGroup } from "./groups/plugin.js"
 import { ServerGroup } from "./groups/server.js"
 import { DebugGroup } from "./groups/debug.js"
@@ -74,6 +75,7 @@ import { SessionInstanceGroup } from "./groups/session-instance.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
   | HttpApiGroup.AddMiddleware<typeof AgentGroup, LocationId>
+  | HttpApiGroup.AddMiddleware<typeof ExecutionSourceGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof PluginGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ModelGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ProviderGroup, LocationId>
@@ -237,6 +239,7 @@ const makeApiFromGroup = <
     .add(ServerGroup)
     .add(makeLocationGroup(locationMiddleware))
     .add(AgentGroup.middleware(locationMiddleware))
+    .add(ExecutionSourceGroup.middleware(locationMiddleware))
     .add(PathIdentityGroup.middleware(locationMiddleware))
     .add(GrantGroup.middleware(locationMiddleware))
     .add(PluginGroup.middleware(locationMiddleware))
