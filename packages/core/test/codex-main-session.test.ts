@@ -492,6 +492,8 @@ describe("Codex 0.162.1 real isolated CLI handshake (no paid model call)", () =>
     Effect.gen(function* () {
       const codexPath = which("codex")
       if (!codexPath) return
+      const versionProbe = Bun.spawnSync([codexPath, "--version"], { stdout: "pipe", stderr: "pipe" })
+      if (versionProbe.exitCode !== 0 || !versionProbe.stdout.toString("utf8").includes("0.162.1")) return
       const isolatedHome = yield* Effect.acquireRelease(
         Effect.promise(() => mkdtemp(path.join(tmpdir(), "omnixa-codex-handshake-"))),
         (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
