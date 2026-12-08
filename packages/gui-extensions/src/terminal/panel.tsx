@@ -1,6 +1,5 @@
-import { For, Show, createMemo, onCleanup, onMount, untrack } from "solid-js"
+import { For, Show, createMemo, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
-import { makeEventListener } from "@solid-primitives/event-listener"
 import { DragDropProvider, PointerSensor } from "@dnd-kit/solid"
 import { isSortable } from "@dnd-kit/solid/sortable"
 import { Accessibility, AutoScroller, Feedback, PointerActivationConstraints } from "@dnd-kit/dom"
@@ -26,7 +25,6 @@ type CachedTerminalSurface = {
   workspace: string
   pty: LocalPTY
   ops: TerminalWorkspace
-  focus: boolean
 }
 
 type TerminalPanelState = {
@@ -51,14 +49,6 @@ export default function TerminalPanel(props: { model: TerminalModel; session: Mo
   const [store, setStore] = createStore<TerminalPanelState>({ recovered: {}, surfaces: [], workspaces: [] })
 
   const newTerminalKeybind = createMemo(() => [...keybinds.keybind("terminal.new")])
-
-  onMount(() => {
-    makeEventListener(document, "focusin", (event) => {
-      if (event.target instanceof Element && event.target.closest("#terminal-panel")) return
-
-      setStore("surfaces", (surface) => surface.focus, "focus", false)
-    })
-  })
 
   // While the dock shows, a workspace first observed empty gets its first terminal, once per workspace in a row.
   createKeyed(opened, () => {
@@ -164,7 +154,6 @@ export default function TerminalPanel(props: { model: TerminalModel; session: Mo
           workspace: current.workspace,
           pty,
           ops: terminal(),
-          focus: terminal().focusRequested(pty.id),
         })
       }
 
@@ -189,19 +178,6 @@ export default function TerminalPanel(props: { model: TerminalModel; session: Mo
     if (store.recovered[key]) return
     setStore("recovered", key, true)
     void clone(id)
-  }
-
-  const markTerminalConnected = (key: string, id: string, trim: (id: string) => void) => {
-    setStore("recovered", key, false)
-    trim(id)
-    const index = store.surfaces.findIndex((surface) => surface.key === key)
-
-    if (!store.surfaces[index]?.focus) return
-    setStore("surfaces", index, "focus", false)
-
-    if (!opened() || terminal().active() !== id) return
-    focusTerminalById(id)
-    terminal().consumeFocus(id)
   }
 
   const handleTerminalDragEnd = () => {
@@ -342,14 +318,12 @@ export default function TerminalPanel(props: { model: TerminalModel; session: Mo
                     directory={surface.ops.directory}
                     ghostty={props.model.ghostty}
                     autoFocus={terminal().focusRequested(surface.pty.id)}
-                    onAutoFocus={() => {
-                      focusTerminalById(surface.pty.id)
-                      terminal().consumeFocus(surface.pty.id)
-                    }}
+                    onAutoFocus={() => terminal().consumeFocus(surface.pty.id)}
                     class="!px-[14px]"
-                    onConnect={() =>
-                      markTerminalConnected(surface.key, surface.pty.id, (terminalID) => surface.ops.trim(terminalID))
-                    }
+                    onConnect={() => {
+                      setStore("recovered", surface.key, false)
+                      surface.ops.trim(surface.pty.id)
+                    }}
                     onCleanup={(terminal) => surface.ops.update(terminal)}
                     onConnectError={() =>
                       recoverTerminal(surface.key, surface.pty.id, (terminalID) => surface.ops.clone(terminalID))
