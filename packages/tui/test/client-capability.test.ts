@@ -23,6 +23,7 @@ test.each([undefined, "initial-secret"])(
           auth: request.headers.get("authorization"),
         })
         if (index === 1 && url.pathname === "/api/event") reconnected.resolve()
+        return undefined
       }, stream)
       return Bun.serve({ port: 0, idleTimeout: 0, fetch: (request) => calls.fetch(request) })
     })

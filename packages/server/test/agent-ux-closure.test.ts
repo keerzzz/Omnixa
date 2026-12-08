@@ -155,7 +155,7 @@ const saveProfile = Effect.fnUntraced(function* (
         expect(tool.messageID).toBe(claim.source.messageID)
         const actual = Schema.decodeUnknownSync(Shell.CommandResult)(tool.state.metadata?.commandResult)
         expect(actual.exit).toBe(claim.exit)
-        expect(actual.outputDigest).toBe(claim.outputDigest)
+        expect(claim.outputDigest).toBe(actual.outputDigest)
         expect(tool.state.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")).toContain(
           failure.diagnostic,
         )
@@ -696,7 +696,7 @@ it.live(
           transport: "stdio",
           command: [declaration.command, ...declaration.args],
           credentialRef,
-          ref: { relativePath: declaration.relativePath, revision: declaration.revision },
+          ref: { relativePath: declaration.relativePath, revision: Composition.Revision.make(declaration.revision) },
         })
         expect(declaration).toMatchObject(candidate)
         expect(yield* connections.facts()).toEqual([])
@@ -986,7 +986,9 @@ it.live(
         expect(reused.snapshot.digest).toBe(passed.snapshot.digest)
         const before = new Set((yield* test.sessions.list()).data.map((session) => session.id))
         const server = yield* Effect.acquireRelease(
-          Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: test.handler })),
+          Effect.sync(() =>
+            Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (request) => test.handler(request) }),
+          ),
           (listener) => Effect.sync(() => listener.stop(true)),
         )
         const home = yield* tmpdirScoped("omnixa-closure-cli-")

@@ -97,7 +97,7 @@ export function createFetch(override?: FetchHandler, events?: ReturnType<typeof 
       return json({ version: "test", pid: 0, urls: [], paths: { tmp: "/tmp" }, capabilities: { persistentPty: true } })
     if (url.pathname === "/api/location")
       return json({ directory, project: { id: "proj_test", directory: worktree, canonical: worktree } })
-    if (url.pathname === "/api/plugin")
+    if (request.method === "GET" && (url.pathname === "/api/plugin" || url.pathname === "/api/execution-source"))
       return json({
         location: { directory, project: { id: "proj_test", directory: worktree, canonical: worktree } },
         data: [],
