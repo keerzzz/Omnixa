@@ -6,7 +6,7 @@ import { ModelSource } from "./model-source.js"
 import { Provider } from "./provider.js"
 import { ProviderDefinition } from "./provider-definition.js"
 import { ephemeral, inventory } from "./event.js"
-import { optional } from "./schema.js"
+import { NonNegativeInt, optional } from "./schema.js"
 
 export interface Inventory extends Schema.Schema.Type<typeof Inventory> {}
 export const Inventory = Schema.Struct({
@@ -24,10 +24,12 @@ export const Status = Schema.Struct({
   phase: Schema.Literals(["idle", "fetching", "ready", "failed", "partial", "disabled"]),
   lastAttemptAt: Schema.Finite.pipe(optional),
   lastSuccessAt: Schema.Finite.pipe(optional),
+  latencyMs: NonNegativeInt.pipe(optional),
   cachePersisted: Schema.Boolean,
   error: Schema.Struct({
     kind: Schema.Literals(["auth", "network", "timeout", "invalid", "incomplete", "cache"]),
     message: Schema.String,
+    httpStatus: Schema.Int.pipe(optional),
   }).pipe(optional),
   generation: Schema.Int,
 }).annotate({ identifier: "ProviderDiscovery.Status" })

@@ -353,6 +353,7 @@ export const layer = Layer.effect(
           existing.status = {
             ...existing.status,
             phase: "idle",
+            latencyMs: undefined,
             generation: existing.status.generation + 1,
             error: undefined,
           }
@@ -504,7 +505,7 @@ export const layer = Layer.effect(
         status: {
           ...item.status,
           ...(request.definition.discovery?.enabled === false || suspended(request.identity.providerID)
-            ? { phase: "disabled" as const }
+            ? { phase: "disabled" as const, latencyMs: undefined, error: undefined }
             : {}),
         },
         inventory,
@@ -553,6 +554,7 @@ export const layer = Layer.effect(
           identity: request.identity,
           phase: "fetching",
           lastAttemptAt: (yield* DateTime.nowAsDate).getTime(),
+          latencyMs: undefined,
           error: undefined,
           generation,
         }
@@ -574,14 +576,24 @@ export const layer = Layer.effect(
             item.status = {
               ...item.status,
               phase: result.failure.kind === "incomplete" ? "partial" : "failed",
-              error: { kind: result.failure.kind, message: result.failure.message },
+              latencyMs: result.failure.latencyMs,
+              error: {
+                kind: result.failure.kind,
+                message: result.failure.message,
+                ...(result.failure.httpStatus === undefined ? {} : { httpStatus: result.failure.httpStatus }),
+              },
             }
             yield* notify(input.providerID, request.identity.connection)
             return yield* read(request, item)
           }
           const listing = result.success
           if (!listing.complete) {
-            item.status = { ...item.status, phase: "partial", error: listing.error }
+            item.status = {
+              ...item.status,
+              phase: "partial",
+              latencyMs: listing.latencyMs,
+              error: listing.error,
+            }
             yield* notify(input.providerID, request.identity.connection)
             return yield* read(request, item)
           }
@@ -616,6 +628,7 @@ export const layer = Layer.effect(
             ...item.status,
             phase: "ready",
             lastSuccessAt: inventory.observedAt,
+            latencyMs: listing.latencyMs,
             cachePersisted: persisted,
             error:
               persisted || !request.cacheEligible
@@ -680,7 +693,13 @@ export const layer = Layer.effect(
             }
             if (definition.discovery?.enabled === false || pending) {
               if (item.status.phase !== "disabled") {
-                item.status = { ...item.status, phase: "disabled", generation: item.status.generation + 1 }
+                item.status = {
+                  ...item.status,
+                  phase: "disabled",
+                  latencyMs: undefined,
+                  error: undefined,
+                  generation: item.status.generation + 1,
+                }
                 yield* notify(providerID, request.identity.connection)
               }
               continue
@@ -905,11 +924,16 @@ export const layer = Layer.effect(
                   : "partial",
             lastAttemptAt: observedAt,
             lastSuccessAt: listing._tag === "Success" && listing.success.complete ? observedAt : undefined,
+            latencyMs: listing._tag === "Failure" ? listing.failure.latencyMs : listing.success.latencyMs,
             cachePersisted: false,
             generation: 0,
             error:
               listing._tag === "Failure"
-                ? { kind: listing.failure.kind, message: listing.failure.message }
+                ? {
+                    kind: listing.failure.kind,
+                    message: listing.failure.message,
+                    ...(listing.failure.httpStatus === undefined ? {} : { httpStatus: listing.failure.httpStatus }),
+                  }
                 : listing.success.error,
           },
         }

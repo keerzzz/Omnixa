@@ -69388,6 +69388,10 @@
           "lastSuccessAt": {
             "type": "number"
           },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
           "cachePersisted": {
             "type": "boolean"
           },
@@ -69400,6 +69404,9 @@
               },
               "message": {
                 "type": "string"
+              },
+              "httpStatus": {
+                "type": "integer"
               }
             },
             "required": ["kind", "message"],

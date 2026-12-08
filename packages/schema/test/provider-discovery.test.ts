@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Model } from "../src/model.js"
 import { ModelSource } from "../src/model-source.js"
+import { Provider } from "../src/provider.js"
 import { ProviderDiscovery } from "../src/provider-discovery.js"
 import { ProviderDefinition } from "../src/provider-definition.js"
 import { ConfigProvider } from "../src/config/provider.js"
@@ -129,6 +130,91 @@ describe("ProviderDiscovery", () => {
     expect(() => Schema.decodeUnknownSync(ConfigProvider.Info)({ discovery: { intervalMs: 0 } })).toThrow()
     expect(() =>
       Schema.decodeUnknownSync(ProviderDefinition.UnsetPath)(["models", "chat", "seed", "identity"]),
+    ).toThrow()
+  })
+
+  test("encodes status latencyMs and error.httpStatus, rejects invalid values, and omits undefined keys", () => {
+    const failed = {
+      providerID: "relay",
+      identity,
+      phase: "failed",
+      lastAttemptAt: 100,
+      latencyMs: 42,
+      cachePersisted: false,
+      error: { kind: "auth", message: "Rejected", httpStatus: 401 },
+      generation: 1,
+    } as const
+    const decodedFailed = Schema.decodeUnknownSync(ProviderDiscovery.Status)(failed)
+    expect(decodedFailed.latencyMs).toBe(42)
+    expect(decodedFailed.error?.httpStatus).toBe(401)
+    expect(Schema.encodeSync(ProviderDiscovery.Status)(decodedFailed)).toEqual(failed)
+
+    const zeroLatency = {
+      providerID: "relay",
+      identity,
+      phase: "failed",
+      latencyMs: 0,
+      cachePersisted: false,
+      error: { kind: "network", message: "HTTP 404", httpStatus: 404 },
+      generation: 1,
+    } as const
+    expect(
+      Schema.encodeSync(ProviderDiscovery.Status)(Schema.decodeUnknownSync(ProviderDiscovery.Status)(zeroLatency)),
+    ).toEqual(zeroLatency)
+
+    const omitted = Schema.encodeSync(ProviderDiscovery.Status)({
+      providerID: Provider.ID.make("relay"),
+      phase: "failed",
+      latencyMs: undefined,
+      cachePersisted: false,
+      error: { kind: "timeout", message: "Timed out", httpStatus: undefined },
+      generation: 1,
+    })
+    expect("latencyMs" in omitted).toBe(false)
+    expect(omitted.error && "httpStatus" in omitted.error).toBe(false)
+    expect(omitted).toEqual({
+      providerID: "relay",
+      phase: "failed",
+      cachePersisted: false,
+      error: { kind: "timeout", message: "Timed out" },
+      generation: 1,
+    })
+
+    expect(() =>
+      Schema.decodeUnknownSync(ProviderDiscovery.Status)({
+        providerID: "relay",
+        phase: "ready",
+        latencyMs: -1,
+        cachePersisted: true,
+        generation: 1,
+      }),
+    ).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(ProviderDiscovery.Status)({
+        providerID: "relay",
+        phase: "ready",
+        latencyMs: 1.5,
+        cachePersisted: true,
+        generation: 1,
+      }),
+    ).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(ProviderDiscovery.Status)({
+        providerID: "relay",
+        phase: "failed",
+        cachePersisted: false,
+        error: { kind: "network", message: "Bad status", httpStatus: 404.5 },
+        generation: 1,
+      }),
+    ).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(ProviderDiscovery.Status)({
+        providerID: "relay",
+        phase: "failed",
+        cachePersisted: false,
+        error: { kind: "not-supported", message: "Not supported" },
+        generation: 1,
+      }),
     ).toThrow()
   })
 })
