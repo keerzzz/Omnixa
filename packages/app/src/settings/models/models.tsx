@@ -2,7 +2,6 @@ import { DelegatedModelSetting } from "@/settings/providers/delegated-model"
 import { useFilteredList } from "@omnixa/ui/hooks"
 import { Button } from "@omnixa/ui/button"
 import { useDialog } from "@omnixa/ui/context/dialog"
-import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@omnixa/ui/dialog"
 import { Switch } from "@omnixa/ui/switch"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { type Component, createEffect, For, onCleanup, Show, untrack } from "solid-js"
@@ -14,9 +13,9 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useModels } from "@/providers/models/models"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
-import { CustomProviderForm } from "@/providers/credentials/dialog"
+import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import { ModelTooltip } from "@/providers/models/tooltip"
-import { popularProviders } from "@/providers/catalog/providers"
+import { sortProviderGroups } from "@/providers/catalog/order"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -37,6 +36,7 @@ export const SettingsModels: Component<{
   active?: boolean
   provider?: string
   onReveal?: () => void
+  onOpenRouting?: () => void
 }> = (props) => {
   const language = useLanguage()
   const models = useModels()
@@ -80,20 +80,14 @@ export const SettingsModels: Component<{
 
     if (!definition) return
     void dialog.show(() => (
-      <Dialog size="large" preventBackdropDismiss>
-        <DialogHeader>
-          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <CustomProviderForm
-            providerID={item.provider.id}
-            modelID={item.id}
-            targetPath={definition.target?.path}
-            defaultLocation
-            autofocus={false}
-          />
-        </DialogBody>
-      </Dialog>
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={item.provider.id}
+        modelID={item.id}
+        modelName={item.name}
+        targetPath={definition.target?.path}
+        defaultLocation
+      />
     ))
   }
 
@@ -111,23 +105,7 @@ export const SettingsModels: Component<{
     filterKeys: ["provider.name", "name", "id"],
     sortBy: (a, b) => a.name.localeCompare(b.name),
     groupBy: (x) => x.provider.id,
-    sortGroupsBy: (a, b) => {
-      const aIndex = popularProviders.indexOf(a.category)
-      const bIndex = popularProviders.indexOf(b.category)
-      const aPopular = aIndex >= 0
-      const bPopular = bIndex >= 0
-
-      if (aPopular && !bPopular) return -1
-
-      if (!aPopular && bPopular) return 1
-
-      if (aPopular && bPopular) return aIndex - bIndex
-
-      const aName = a.items[0].provider.name
-      const bName = b.items[0].provider.name
-
-      return aName.localeCompare(bName)
-    },
+    sortGroupsBy: sortProviderGroups,
   })
 
   const searching = () => list.filter().length > 0
@@ -237,7 +215,7 @@ export const SettingsModels: Component<{
       </div>
 
       <div class="settings-tab-body settings-models">
-        <SettingsModelGroups active={props.active} search={list.filter()} />
+        <SettingsModelGroups active={props.active} search={list.filter()} onOpenRouting={props.onOpenRouting} />
         <Show when={read.error}>
           <p role="alert" class="text-13-regular text-text-base">
             {read.error}

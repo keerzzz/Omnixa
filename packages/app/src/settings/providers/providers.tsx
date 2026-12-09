@@ -9,7 +9,8 @@ import { Switch } from "@omnixa/ui/switch"
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@omnixa/ui/dialog"
 import type { ModelSourceConnectionRef, ProviderDefinitionInfo } from "@omnixa/client/promise"
 import { showToast } from "@/shell/notifications/toast"
-import { popularProviders, useProviders } from "@/providers/catalog/providers"
+import { useProviders } from "@/providers/catalog/providers"
+import { partitionProvidersByCategory, providerCategory, type ProviderCategory } from "@/providers/catalog/order"
 import { useIntegrations } from "@/providers/catalog/integrations"
 import { createEffect, createMemo, type Component, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -27,6 +28,8 @@ type ProviderSource = "env" | "api" | "account" | "config" | "custom"
 
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
 
+type ProviderCatalogTab = "featured" | ProviderCategory | "all"
+
 type ProviderSettingsState = {
   disconnecting: Record<string, "removing" | "removed" | "absent" | undefined>
   connecting: boolean
@@ -38,6 +41,7 @@ type ProviderSettingsState = {
   discoveryConnection?: ModelSourceConnectionRef
   discoveryBusy: boolean
   discoveryError?: string
+  catalogCategory: ProviderCatalogTab
 }
 
 type DiscoveryRequestState = {
@@ -83,6 +87,7 @@ export const SettingsProviders: Component<{
     definitionError: undefined,
     definitionAction: undefined,
     discoveryBusy: false,
+    catalogCategory: "featured",
   })
 
   onCleanup(() => {
@@ -409,6 +414,9 @@ export const SettingsProviders: Component<{
           {language.t(
             "provider.discovery.phase." + (state.discoveryBusy ? "fetching" : (list()?.status.phase ?? "idle")),
           )}
+          <Show when={!state.discoveryBusy && list()?.status.latencyMs !== undefined}>
+            <span> · {language.t("provider.discovery.latency", { ms: list()!.status.latencyMs! })}</span>
+          </Show>
         </p>
         <Show when={state.discoveryError}>
           <p role="alert" class="text-13-regular text-text-base">
@@ -420,9 +428,18 @@ export const SettingsProviders: Component<{
             <>
               <Show when={read().status.error}>
                 {(error) => (
-                  <p role="alert" class="text-13-regular text-text-base">
-                    {error().message}
-                  </p>
+                  <div role="alert" class="flex flex-col gap-1 text-13-regular text-text-base">
+                    <p>
+                      {error().httpStatus !== undefined &&
+                      error().httpStatus !== 404 &&
+                      !error().message.includes(String(error().httpStatus))
+                        ? `${error().message} (${language.t("provider.discovery.httpStatus", { status: error().httpStatus! })})`
+                        : error().message}
+                    </p>
+                    <Show when={error().httpStatus === 404}>
+                      <p class="text-12-regular text-text-weak">{language.t("provider.discovery.http404")}</p>
+                    </Show>
+                  </div>
                 )}
               </Show>
               <Show when={read().status.identity}>
@@ -534,18 +551,134 @@ export const SettingsProviders: Component<{
 
   const connected = createMemo(() => available().filter((item) => !state.disconnecting[item.id]))
 
-  const popular = createMemo(() => {
-    const connectedIDs = new Set(connected().map((p) => p.id))
+  const definitionsReady = () => definition.list(location()) !== undefined
 
-    const items = providers
+  const connectable = createMemo(() => {
+    const connectedProviderIDs = new Set(connected().map((p) => p.id))
+    const connectedIntegrationIDs = new Set(connected().map((p) => p.integrationID ?? p.id))
+    const ready = definitionsReady()
+    const suspendedDefinitionIDs = new Set(
+      savedDefinitions()
+        .filter(
+          (item) =>
+            Boolean(item.definition.disabled) ||
+            Boolean(item.definition.adoption && item.definition.adoption.phase !== "ready"),
+        )
+        .map((item) => item.providerID),
+    )
+
+    const integrationList = integrations.list()
+    const integrationIDs = new Set(integrationList.map((item) => item.id))
+    const fromIntegrations = integrationList
+      .filter(
+        (item) =>
+          !connectedIntegrationIDs.has(item.id) &&
+          !suspendedDefinitionIDs.has(item.id) &&
+          // Until provider definitions load, hold unclassified IDs so suspended custom drafts never flash as official cards.
+          (ready || providerCategory(item.id) !== "other") &&
+          !(item.connections.some((connection) => connection.type === "credential") && !state.disconnecting[item.id]),
+      )
+      .map((item) => ({ id: item.id, name: item.name }))
+    const fallbackPopular = providers
       .popular()
-      .filter((p) => !connectedIDs.has(p.id))
-      .slice()
-
-    items.sort((a, b) => popularProviders.indexOf(a.id) - popularProviders.indexOf(b.id))
-
-    return items
+      .filter(
+        (item) =>
+          !integrationIDs.has(item.id) &&
+          !connectedProviderIDs.has(item.id) &&
+          !connectedIntegrationIDs.has(item.id) &&
+          !suspendedDefinitionIDs.has(item.id),
+      )
+    return [...fromIntegrations, ...fallbackPopular]
   })
+
+  const catalogPartition = createMemo(() => partitionProvidersByCategory(connectable()))
+
+  const categoryLabel = (tab: ProviderCatalogTab) => {
+    if (tab === "featured") return language.t("settings.providers.category.featured")
+    if (tab === "all") return language.t("settings.providers.category.all")
+    return language.t(`settings.providers.category.${tab}`)
+  }
+
+  const categoryCount = (tab: ProviderCatalogTab) => {
+    const part = catalogPartition()
+    if (tab === "featured") return part.featured.length
+    if (tab === "all") return part.all.length
+    return part.categories.find((group) => group.id === tab)?.items.length ?? 0
+  }
+
+  const categoryTabIDs = createMemo<readonly ProviderCatalogTab[]>(
+    () => {
+      const part = catalogPartition()
+      const hasBeyondFeatured = part.all.length > part.featured.length
+      const multipleWithoutFeatured = part.featured.length === 0 && part.categories.length > 1
+      if (!hasBeyondFeatured && !multipleWithoutFeatured) return []
+      const tabs: ProviderCatalogTab[] = []
+      if (part.featured.length > 0) tabs.push("featured")
+      part.categories.forEach((group) => {
+        tabs.push(group.id)
+      })
+      tabs.push("all")
+      return tabs
+    },
+    [],
+    {
+      equals: (prev, next) => prev.length === next.length && prev.every((id, index) => id === next[index]),
+    },
+  )
+
+  createEffect(() => {
+    if (!integrations.ready()) return
+    const part = catalogPartition()
+    // Keep "featured" as the default when no connectable providers exist yet so the first populated catalog lands on Featured 6 instead of All.
+    if (part.all.length === 0) {
+      if (state.catalogCategory !== "featured") setState("catalogCategory", "featured")
+      return
+    }
+    const tabs = categoryTabIDs()
+    if (tabs.length === 0) {
+      const fallback: ProviderCatalogTab = part.featured.length > 0 ? "featured" : "all"
+      if (state.catalogCategory !== fallback) setState("catalogCategory", fallback)
+      return
+    }
+    if (!tabs.includes(state.catalogCategory)) setState("catalogCategory", tabs[0])
+  })
+
+  const activeCategory = createMemo<ProviderCatalogTab>(() => {
+    const tabs = categoryTabIDs()
+    if (tabs.length === 0) return catalogPartition().featured.length > 0 ? "featured" : "all"
+    if (tabs.includes(state.catalogCategory)) return state.catalogCategory
+    return tabs[0]
+  })
+
+  const visibleCatalog = createMemo(() => {
+    const part = catalogPartition()
+    const current = activeCategory()
+    if (current === "featured") return part.featured
+    if (current === "all") return part.all
+    return part.categories.find((group) => group.id === current)?.items ?? []
+  })
+
+  let categoryTablist: HTMLDivElement | undefined
+
+  const handleCategoryKeyDown = (event: KeyboardEvent, index: number) => {
+    const tabs = categoryTabIDs()
+    if (tabs.length <= 1) return
+    const nextIndex =
+      event.key === "ArrowRight"
+        ? (index + 1) % tabs.length
+        : event.key === "ArrowLeft"
+          ? (index - 1 + tabs.length) % tabs.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? tabs.length - 1
+              : -1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const targetTab = tabs[nextIndex]
+    setState("catalogCategory", targetTab)
+    categoryTablist?.querySelector<HTMLButtonElement>(`[data-provider-category="${targetTab}"]`)?.focus()
+  }
 
   // Connection state comes from the integration list like the TUI: credential
   // connections mean an API key or OAuth grant, env connections mean detected
@@ -938,10 +1071,64 @@ export const SettingsProviders: Component<{
           </SettingsList>
         </div>
 
-        <div class="settings-section">
-          <h3 class="settings-section-title">{language.t("settings.providers.section.popular")}</h3>
-          <SettingsList variant="catalog">
-            <For each={popular()}>
+        <section class="settings-section" aria-labelledby="settings-providers-popular-heading">
+          <h3 id="settings-providers-popular-heading" class="settings-section-title">
+            {language.t("settings.providers.section.popular")}
+          </h3>
+          <Show when={categoryTabIDs().length > 1}>
+            <div
+              ref={categoryTablist}
+              class="settings-providers-pills"
+              role="tablist"
+              aria-label={language.t("settings.providers.category.label")}
+            >
+              <For each={categoryTabIDs()}>
+                {(tab, index) => {
+                  const selected = () => activeCategory() === tab
+                  let buttonEl: HTMLButtonElement | undefined
+                  onCleanup(() => {
+                    if (document.activeElement !== buttonEl) return
+                    queueMicrotask(() => {
+                      if (!lifetime.active) return
+                      if (
+                        document.activeElement !== document.body &&
+                        !categoryTablist?.contains(document.activeElement)
+                      )
+                        return
+                      categoryTablist
+                        ?.querySelector<HTMLButtonElement>(`[data-provider-category="${activeCategory()}"]`)
+                        ?.focus()
+                    })
+                  })
+                  return (
+                    <button
+                      ref={buttonEl}
+                      type="button"
+                      role="tab"
+                      id={`provider-category-tab-${tab}`}
+                      data-provider-category={tab}
+                      class="settings-providers-pill"
+                      aria-selected={selected()}
+                      aria-controls="provider-category-panel"
+                      tabIndex={selected() ? 0 : -1}
+                      onClick={() => setState("catalogCategory", tab)}
+                      onKeyDown={(event) => handleCategoryKeyDown(event, index())}
+                    >
+                      <span>{categoryLabel(tab)}</span>
+                      <span class="settings-providers-pill-count">{categoryCount(tab)}</span>
+                    </button>
+                  )
+                }}
+              </For>
+            </div>
+          </Show>
+          <div
+            id="provider-category-panel"
+            class="settings-providers-grid"
+            role={categoryTabIDs().length > 1 ? "tabpanel" : undefined}
+            aria-labelledby={categoryTabIDs().length > 1 ? `provider-category-tab-${activeCategory()}` : undefined}
+          >
+            <For each={visibleCatalog()}>
               {(item) => (
                 <div class="settings-provider-row">
                   <div class="settings-provider-lead">
@@ -956,18 +1143,24 @@ export const SettingsProviders: Component<{
                       </Show>
                     </div>
                   </div>
-                  <Button size="normal" variant="neutral" icon="plus" onClick={() => connect(item.id)}>
+                  <Button
+                    size="normal"
+                    variant="neutral"
+                    icon="plus"
+                    disabled={!definitionsReady()}
+                    onClick={() => connect(item.id)}
+                  >
                     {language.t("common.connect")}
                   </Button>
                 </div>
               )}
             </For>
-          </SettingsList>
+          </div>
 
           <button type="button" class="settings-providers-view-all" onClick={() => connect()}>
             {language.t("dialog.provider.viewAll")}
           </button>
-        </div>
+        </section>
       </div>
     </>
   )

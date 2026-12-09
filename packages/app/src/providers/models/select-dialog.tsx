@@ -4,7 +4,7 @@ import { createStore } from "solid-js/store"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useLocal, type ModelSelection } from "@/providers/models/selection"
 import { useDialog } from "@omnixa/ui/context/dialog"
-import { popularProviders } from "@/providers/catalog/providers"
+import { sortProviderGroups } from "@/providers/catalog/order"
 import { Button } from "@omnixa/ui/button"
 import { Badge } from "@omnixa/ui/badge"
 import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
@@ -49,20 +49,8 @@ const groupKey = (group: Pick<ModelGroupCurrent, "groupID">) => selectionKey({ t
 
 const manageKey = "action:manage"
 
-const sortModelGroups = (a: { category: string; items: ModelItem[] }, b: { category: string; items: ModelItem[] }) => {
-  const aIndex = popularProviders.indexOf(a.category)
-  const bIndex = popularProviders.indexOf(b.category)
-  const aPopular = aIndex >= 0
-  const bPopular = bIndex >= 0
-
-  if (aPopular && !bPopular) return -1
-
-  if (!aPopular && bPopular) return 1
-
-  if (aPopular && bPopular) return aIndex - bIndex
-
-  return a.items[0].provider.name.localeCompare(b.items[0].provider.name)
-}
+const sortModelGroups = (a: { category: string; items: ModelItem[] }, b: { category: string; items: ModelItem[] }) =>
+  sortProviderGroups(a, b)
 
 const ModelList: Component<{
   mobile?: boolean

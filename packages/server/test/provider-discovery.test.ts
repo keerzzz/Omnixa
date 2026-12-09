@@ -984,3 +984,139 @@ it.live(
     }),
   30_000,
 )
+
+it.live(
+  "P2 exposes latencyMs and error.httpStatus on HTTP preview and refresh while omitting latencyMs on cache-only get",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped("omnixa-provider-discovery-diagnostics-")
+      const fixture = yield* recorder
+      const host = yield* boot(tmp.path)
+      const definition = {
+        canonical: Provider.ID.make("openai"),
+        package: chat.package,
+        settings: { baseURL: new URL(chat.prefix, fixture.server.url).href },
+        discovery: { enabled: true, autoSync: false, list: { protocol: "openai" as const } },
+      }
+      yield* host.save(
+        chat.id,
+        "save-diagnostics-directory",
+        { set: definition },
+        { type: "create", key: chat.key, label: "Diagnostics" },
+      )
+      const initial = (yield* host.client.provider.discovery.get({
+        location: host.location,
+        providerID: chat.id,
+      })).data
+      expect(initial.status.phase).toBe("idle")
+      expect(initial.status.latencyMs).toBeUndefined()
+      expect(initial.status.error).toBeUndefined()
+      expect(fixture.requests).toHaveLength(0)
+
+      const previewReady = (yield* host.client.provider.discovery.preview({
+        location: host.location,
+        ...ProviderDiscovery.decodePreview({
+          providerID: chat.id,
+          definition: { type: "new", definition },
+          credential: { type: "key", key: chat.key },
+        }),
+      })).data
+      expect(previewReady.status.phase).toBe("ready")
+      expect(Number.isInteger(previewReady.status.latencyMs) && (previewReady.status.latencyMs ?? -1) >= 0).toBe(true)
+      expect(previewReady.status.error).toBeUndefined()
+
+      const previewAuth = (yield* host.client.provider.discovery.preview({
+        location: host.location,
+        ...ProviderDiscovery.decodePreview({
+          providerID: chat.id,
+          definition: { type: "new", definition },
+          credential: { type: "key", key: "wrong-key" },
+        }),
+      })).data
+      expect(previewAuth.status.phase).toBe("failed")
+      expect(previewAuth.status.error?.kind).toBe("auth")
+      expect(previewAuth.status.error?.httpStatus).toBe(401)
+      expect(Number.isInteger(previewAuth.status.latencyMs) && (previewAuth.status.latencyMs ?? -1) >= 0).toBe(true)
+
+      const previewNotFound = (yield* host.client.provider.discovery.preview({
+        location: host.location,
+        ...ProviderDiscovery.decodePreview({
+          providerID: chat.id,
+          definition: {
+            type: "new",
+            definition: {
+              ...definition,
+              settings: { baseURL: new URL("/missing/v1", fixture.server.url).href },
+            },
+          },
+          credential: { type: "key", key: chat.key },
+        }),
+      })).data
+      expect(previewNotFound.status.phase).toBe("failed")
+      expect(previewNotFound.status.error?.kind).toBe("network")
+      expect(previewNotFound.status.error?.httpStatus).toBe(404)
+      expect(Number.isInteger(previewNotFound.status.latencyMs) && (previewNotFound.status.latencyMs ?? -1) >= 0).toBe(
+        true,
+      )
+
+      const refreshedReady = (yield* host.client.provider.discovery.refresh({
+        location: host.location,
+        providerID: chat.id,
+      })).data
+      expect(refreshedReady.status.phase).toBe("ready")
+      expect(refreshedReady.status.cachePersisted).toBe(true)
+      expect(Number.isInteger(refreshedReady.status.latencyMs) && (refreshedReady.status.latencyMs ?? -1) >= 0).toBe(
+        true,
+      )
+      expect(refreshedReady.status.error).toBeUndefined()
+
+      fixture.failed.add(chat.id)
+      const refreshedAuth = (yield* host.client.provider.discovery.refresh({
+        location: host.location,
+        providerID: chat.id,
+      })).data
+      expect(refreshedAuth.status.phase).toBe("failed")
+      expect(refreshedAuth.status.error?.kind).toBe("auth")
+      expect(refreshedAuth.status.error?.httpStatus).toBe(401)
+      expect(Number.isInteger(refreshedAuth.status.latencyMs) && (refreshedAuth.status.latencyMs ?? -1) >= 0).toBe(true)
+      fixture.failed.delete(chat.id)
+
+      yield* host.save(
+        chat.id,
+        "save-diagnostics-404",
+        { set: { discovery: { list: { url: new URL("/missing/v1/models", fixture.server.url).href } } } },
+        { type: "keep" },
+      )
+      const refreshedNotFound = (yield* host.client.provider.discovery.refresh({
+        location: host.location,
+        providerID: chat.id,
+      })).data
+      expect(refreshedNotFound.status.phase).toBe("failed")
+      expect(refreshedNotFound.status.error?.kind).toBe("network")
+      expect(refreshedNotFound.status.error?.httpStatus).toBe(404)
+      expect(
+        Number.isInteger(refreshedNotFound.status.latencyMs) && (refreshedNotFound.status.latencyMs ?? -1) >= 0,
+      ).toBe(true)
+
+      yield* host.save(
+        chat.id,
+        "restore-diagnostics-directory",
+        { unset: [["discovery", "list", "url"]] },
+        { type: "keep" },
+      )
+      yield* host.close
+      const requestCountBeforeRestart = fixture.requests.length
+      const restarted = yield* boot(tmp.path)
+      const cached = (yield* restarted.client.provider.discovery.get({
+        location: restarted.location,
+        providerID: chat.id,
+      })).data
+      expect(cached.status.phase).toBe("ready")
+      expect(cached.status.cachePersisted).toBe(true)
+      expect(cached.status.latencyMs).toBeUndefined()
+      expect(cached.status.error).toBeUndefined()
+      expect(fixture.requests).toHaveLength(requestCountBeforeRestart)
+      return undefined
+    }),
+  30_000,
+)

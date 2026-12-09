@@ -951,6 +951,96 @@
   }
 }
 
+.settings-providers-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.settings-providers-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 0.5px solid var(--v2-border-border-base);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.settings-providers-pill:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.settings-providers-pill:focus-visible {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.settings-providers-pill[aria-selected="true"] {
+  background: var(--v2-background-bg-layer-03);
+  border-color: var(--v2-border-border-strong);
+  color: var(--v2-text-text-base);
+}
+
+.settings-providers-pill-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-muted);
+}
+
+.settings-providers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.settings-providers-grid > .settings-provider-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.settings-providers-grid > .settings-provider-row:last-child {
+  border-bottom: 0.5px solid var(--v2-border-border-base);
+}
+
+.settings-providers-grid > .settings-provider-row > .settings-provider-lead {
+  width: 100%;
+}
+
+@media (max-width: 639px) {
+  .settings-providers-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container settings-panel (max-width: 520px) {
+  .settings-providers-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .settings-providers-view-all {
   margin-top: 20px;
   padding: 0;
@@ -1777,4 +1867,95 @@
   > [data-slot="tabs-v2-list"]
   [data-slot="tabs-v2-trigger"] {
   padding-inline: 8px;
+}
+
+.settings-routing {
+  gap: 20px;
+}
+
+.settings-routing-default {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.settings-routing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-routing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.settings-routing-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-routing-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-routing-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-base);
+}
+
+.settings-routing-arrow {
+  color: var(--v2-text-text-muted);
+}
+
+.settings-routing-note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-base);
+  font-size: 12px;
+  line-height: var(--line-height-base);
+  color: var(--v2-text-text-base);
+}
+
+.settings-routing-weight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.settings-routing-slider {
+  width: 112px;
+  height: 32px;
+  accent-color: var(--v2-border-border-focus);
+  cursor: pointer;
+}
+
+.settings-routing-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }

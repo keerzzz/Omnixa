@@ -1,14 +1,16 @@
 export * as ProviderDiscoveryHTTP from "./discovery-http.js"
 
-import { Effect, Option, Schema, Stream } from "effect"
+import { Clock, Effect, Option, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Model } from "@omnixa/schema/model"
 import { ModelSource } from "@omnixa/schema/model-source"
-import { optional } from "@omnixa/schema/schema"
+import { NonNegativeInt, optional } from "@omnixa/schema/schema"
 
 export class FetchError extends Schema.TaggedError<FetchError>()("ProviderDiscovery.Fetch", {
   kind: Schema.Literals(["auth", "network", "timeout", "invalid", "incomplete"]),
   message: Schema.String,
+  httpStatus: Schema.Int.pipe(optional),
+  latencyMs: NonNegativeInt.pipe(optional),
 }) {}
 
 interface Request {
@@ -22,8 +24,36 @@ interface Request {
 export interface Listing {
   readonly complete: boolean
   readonly models: readonly { readonly id: Model.ID; readonly metadata: ModelSource.Metadata }[]
+  readonly latencyMs: number
   readonly error?: { readonly kind: "incomplete"; readonly message: string }
 }
+
+const timed = <R>(
+  timeoutMs: number | undefined,
+  run: Effect.Effect<Omit<Listing, "latencyMs">, FetchError, R>,
+): Effect.Effect<Listing, FetchError, R> =>
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.monotonicTimeNanos
+    const result = yield* run.pipe(
+      Effect.timeoutOrElse({
+        duration: timeoutMs ?? 10_000,
+        orElse: () =>
+          Effect.fail(new FetchError({ kind: "timeout", message: "The model directory request timed out" })),
+      }),
+      Effect.result,
+    )
+    const elapsedNanos = (yield* Clock.monotonicTimeNanos) - startedAt
+    const latencyMs = elapsedNanos <= 0n ? 0 : Number((elapsedNanos + 500_000n) / 1_000_000n)
+    if (result._tag === "Failure") {
+      return yield* new FetchError({
+        kind: result.failure.kind,
+        message: result.failure.message,
+        ...(result.failure.httpStatus === undefined ? {} : { httpStatus: result.failure.httpStatus }),
+        latencyMs,
+      })
+    }
+    return { ...result.success, latencyMs } satisfies Listing
+  })
 
 const OpenAIPage = Schema.Struct({
   data: Schema.Array(
@@ -70,9 +100,14 @@ export const openai = Effect.fn("ProviderDiscoveryHTTP.openai")(
       return yield* new FetchError({
         kind: "auth",
         message: "The selected connection was rejected by the model directory",
+        httpStatus: response.status,
       })
     if (response.status < 200 || response.status >= 300)
-      return yield* new FetchError({ kind: "network", message: `The model directory returned HTTP ${response.status}` })
+      return yield* new FetchError({
+        kind: "network",
+        message: `The model directory returned HTTP ${response.status}`,
+        httpStatus: response.status,
+      })
     const body = yield* response.stream.pipe(
       Stream.mapError(
         () => new FetchError({ kind: "network", message: "The model directory response could not be read" }),
@@ -117,16 +152,9 @@ export const openai = Effect.fn("ProviderDiscoveryHTTP.openai")(
             },
           }
         : {}),
-    } satisfies Listing
+    } satisfies Omit<Listing, "latencyMs">
   },
-  (effect, input) =>
-    effect.pipe(
-      Effect.timeoutOrElse({
-        duration: input.timeoutMs ?? 10_000,
-        orElse: () =>
-          Effect.fail(new FetchError({ kind: "timeout", message: "The model directory request timed out" })),
-      }),
-    ),
+  (effect, input) => timed(input.timeoutMs, effect),
 )
 
 export const anthropic = Effect.fn("ProviderDiscoveryHTTP.anthropic")(
@@ -150,11 +178,13 @@ export const anthropic = Effect.fn("ProviderDiscoveryHTTP.anthropic")(
         return yield* new FetchError({
           kind: "auth",
           message: "The selected connection was rejected by the model directory",
+          httpStatus: response.status,
         })
       if (response.status < 200 || response.status >= 300)
         return yield* new FetchError({
           kind: "network",
           message: `The model directory returned HTTP ${response.status}`,
+          httpStatus: response.status,
         })
       const body = yield* response.stream.pipe(
         Stream.mapError(
@@ -218,14 +248,15 @@ export const anthropic = Effect.fn("ProviderDiscoveryHTTP.anthropic")(
           },
         })
       }
-      if (!page.value.has_more) return { complete: true, models: [...models.values()] } satisfies Listing
+      if (!page.value.has_more)
+        return { complete: true, models: [...models.values()] } satisfies Omit<Listing, "latencyMs">
       const next = page.value.last_id
       if (!next || cursors.has(next))
         return {
           complete: false,
           models: [...models.values()],
           error: { kind: "incomplete", message: "The model directory did not advance its pagination cursor" },
-        } satisfies Listing
+        } satisfies Omit<Listing, "latencyMs">
       cursor = next
       cursors.add(next)
     }
@@ -233,14 +264,7 @@ export const anthropic = Effect.fn("ProviderDiscoveryHTTP.anthropic")(
       complete: false,
       models: [...models.values()],
       error: { kind: "incomplete", message: "The model directory exceeded the page limit" },
-    } satisfies Listing
+    } satisfies Omit<Listing, "latencyMs">
   },
-  (effect, input) =>
-    effect.pipe(
-      Effect.timeoutOrElse({
-        duration: input.timeoutMs ?? 10_000,
-        orElse: () =>
-          Effect.fail(new FetchError({ kind: "timeout", message: "The model directory request timed out" })),
-      }),
-    ),
+  (effect, input) => timed(input.timeoutMs, effect),
 )

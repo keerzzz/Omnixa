@@ -1,5 +1,5 @@
 import { Button } from "@omnixa/ui/button"
-import { Dialog, DialogBody, DialogHeader, DialogTitle, DialogTitleGroup } from "@omnixa/ui/dialog"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@omnixa/ui/dialog"
 import { Switch } from "@omnixa/ui/switch"
 import { TextInput } from "@omnixa/ui/text-input"
 import { Tooltip } from "@omnixa/ui/tooltip"
@@ -7,11 +7,11 @@ import { useFilteredList } from "@omnixa/ui/hooks"
 import { createEffect, For, onCleanup, Show, type Component, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLocal } from "@/providers/models/selection"
-import { popularProviders } from "@/providers/catalog/providers"
+import { sortProviderGroups } from "@/providers/catalog/order"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { DialogConnectProvider } from "@/providers/connect/dialog"
-import { CustomProviderForm } from "@/providers/credentials/dialog"
+import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import { ModelTooltip } from "@/providers/models/tooltip"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
@@ -73,21 +73,15 @@ export const DialogManageModels: Component = () => {
     const definition = editable(item)
 
     if (!definition) return
-    void dialog.show(() => (
-      <Dialog size="large" preventBackdropDismiss>
-        <DialogHeader>
-          <DialogTitle>{language.t("provider.model.edit", { model: item.name })}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <CustomProviderForm
-            directory={directory()}
-            providerID={item.provider.id}
-            modelID={item.id}
-            targetPath={definition.target?.path}
-            autofocus={false}
-          />
-        </DialogBody>
-      </Dialog>
+    void dialog.push(() => (
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={item.provider.id}
+        modelID={item.id}
+        modelName={item.name}
+        targetPath={definition.target?.path}
+        directory={directory()}
+      />
     ))
   }
 
@@ -116,20 +110,7 @@ export const DialogManageModels: Component = () => {
     filterKeys: ["provider.name", "name", "id"],
     sortBy: (a, b) => a.name.localeCompare(b.name),
     groupBy: (x) => x.provider.id,
-    sortGroupsBy: (a, b) => {
-      const aRank = popularProviders.indexOf(a.category)
-      const bRank = popularProviders.indexOf(b.category)
-      const aPopular = aRank >= 0
-      const bPopular = bRank >= 0
-
-      if (aPopular && !bPopular) return -1
-
-      if (!aPopular && bPopular) return 1
-
-      if (aPopular && bPopular) return aRank - bRank
-
-      return a.items[0].provider.name.localeCompare(b.items[0].provider.name)
-    },
+    sortGroupsBy: sortProviderGroups,
   })
 
   const searching = () => list.filter().length > 0

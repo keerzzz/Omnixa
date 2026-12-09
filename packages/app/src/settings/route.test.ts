@@ -120,4 +120,30 @@ describe("settings route", () => {
       subtab: undefined,
     })
   })
+
+  test("round trips routing for root and server views and rejects project-scoped routing", () => {
+    const rootRouting: SettingsView = { type: "root", tab: "routing" }
+    const serverRouting: SettingsView = { type: "server", server: "wsl:Debian", tab: "routing" }
+    const local = { key: "local", connected: true, starting: false }
+
+    expect(parseSettingsView(new URL(settingsViewUrl(rootRouting), "http://localhost").search, false)).toEqual({
+      ...rootRouting,
+      subtab: undefined,
+    })
+    expect(parseSettingsView(new URL(settingsViewUrl(serverRouting), "http://localhost").search, true)).toEqual({
+      ...serverRouting,
+      subtab: undefined,
+    })
+    expect(
+      settingsViewRedirect({
+        view: { type: "server", server: "local", tab: "routing" },
+        loaded: true,
+        servers: [local],
+      }),
+    ).toEqual({ type: "root", tab: "routing" })
+    expect(parseSettingsView("?server=local&project=%2Fwork&tab=routing", false)).toEqual({
+      type: "root",
+      tab: "general",
+    })
+  })
 })

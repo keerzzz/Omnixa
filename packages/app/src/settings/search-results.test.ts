@@ -37,6 +37,17 @@ describe("settings search index", () => {
     const single = rankSettings("models", index({ servers: [servers[0]] }), root).find((item) => item.topLevel)!
     expect(single.server).toBe("local")
     expect(single.view).toEqual({ type: "root", tab: "models", target: undefined, subtab: undefined })
+
+    const multiRouting = rankSettings("routing", index(), root).filter((item) => item.topLevel)
+    expect(multiRouting.map((item) => item.view)).toEqual([
+      { type: "server", server: "local", tab: "routing", target: undefined, subtab: undefined },
+      { type: "server", server: "remote", tab: "routing", target: undefined, subtab: undefined },
+    ])
+    const singleRouting = rankSettings("model group", index({ servers: [servers[0]] }), root).find(
+      (item) => item.topLevel,
+    )!
+    expect(singleRouting.server).toBe("local")
+    expect(singleRouting.view).toEqual({ type: "root", tab: "routing", target: undefined, subtab: undefined })
   })
 
   test("keeps unavailable servers discoverable without advertising unloaded settings", () => {

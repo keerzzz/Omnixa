@@ -5,13 +5,11 @@ import { Iterable, pipe } from "effect"
 import { createEffect, createMemo, type Accessor } from "solid-js"
 import type { ProviderListResponse } from "@/runtime/server/types"
 import { useIntegrations } from "./integrations"
-import { popularProviders } from "./order"
+import { isPopularProvider, sortProviders } from "./order"
 
 export { popularProviders } from "./order"
 
 const emptyProviderCatalog: ProviderListResponse = { all: new Map(), connected: [], default: {} }
-
-const popularProviderSet = new Set(popularProviders)
 
 export function useProviders(directory: Accessor<string | undefined>) {
   const data = useData()
@@ -59,7 +57,7 @@ export function useProviders(directory: Accessor<string | undefined>) {
     popular: () => {
       const catalog = integrations
         .list()
-        .filter((integration) => popularProviderSet.has(integration.id))
+        .filter((integration) => isPopularProvider(integration.id))
         .map((integration) => ({ id: integration.id, name: integration.name }))
 
       const seen = new Set(catalog.map((integration) => integration.id))
@@ -67,9 +65,9 @@ export function useProviders(directory: Accessor<string | undefined>) {
       return pipe(
         providers().all,
         Iterable.map(([, p]) => p),
-        Iterable.filter((p) => popularProviderSet.has(p.id) && !seen.has(p.id)),
+        Iterable.filter((p) => isPopularProvider(p.id) && !seen.has(p.id)),
         Iterable.map((p) => ({ id: p.id, name: p.name })),
-        (v) => [...catalog, ...v],
+        (v) => sortProviders([...catalog, ...v]),
       )
     },
     connected: () => {

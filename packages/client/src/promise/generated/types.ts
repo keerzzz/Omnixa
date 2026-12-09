@@ -6856,8 +6856,13 @@ export type ProviderDiscoveryStatus = {
   phase: "idle" | "fetching" | "ready" | "failed" | "partial" | "disabled"
   lastAttemptAt?: number
   lastSuccessAt?: number
+  latencyMs?: number
   cachePersisted: boolean
-  error?: { kind: "auth" | "network" | "timeout" | "invalid" | "incomplete" | "cache"; message: string }
+  error?: {
+    kind: "auth" | "network" | "timeout" | "invalid" | "incomplete" | "cache"
+    message: string
+    httpStatus?: number
+  }
   generation: number
 }
 

@@ -28,6 +28,7 @@ import { useData } from "@/runtime/server/current"
 import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useProviders } from "@/providers/catalog/providers"
+import { compareProviders, isPopularProvider } from "@/providers/catalog/order"
 import { useIntegrations } from "@/providers/catalog/integrations"
 import { CustomProviderForm } from "@/providers/credentials/dialog"
 import { ProviderModelIcon } from "@/providers/models/provider-group"
@@ -110,6 +111,7 @@ export const DialogConnectProvider: Component<{
             directory={props.directory}
             defaultLocation={props.defaultLocation}
             onSaved={props.onConnected}
+            onSelectBuiltin={select}
           />
         </Match>
         <Match
@@ -142,13 +144,17 @@ export const DialogConnectProvider: Component<{
     )
   }
 
+  const isCustom = () => controller.selected() === CUSTOM_ID
+
   return (
     <Dialog
       preventBackdropDismiss={state.authorization}
       containerClass={
-        state.modelProvider
-          ? "!h-[min(calc(100vh_-_16px),560px)] !w-[min(calc(100vw_-_16px),640px)]"
-          : "!h-[min(calc(100vh_-_16px),512px)] !w-[min(calc(100vw_-_16px),640px)]"
+        isCustom()
+          ? "!h-[min(calc(100vh_-_32px),720px)] !w-[min(calc(100vw_-_32px),820px)]"
+          : state.modelProvider
+            ? "!h-[min(calc(100vh_-_16px),560px)] !w-[min(calc(100vw_-_16px),640px)]"
+            : "!h-[min(calc(100vh_-_16px),512px)] !w-[min(calc(100vw_-_16px),640px)]"
       }
       onCloseAutoFocus={(event) => {
         if (state.completed && props.onDone) {
@@ -179,14 +185,19 @@ export const DialogConnectProvider: Component<{
             )}
           </Match>
           <Match when={controller.selected()}>
-            <button
-              type="button"
-              class="flex size-5 items-center justify-center rounded-sm text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
-              onClick={() => back.current()}
-              aria-label={language.t("common.goBack")}
-            >
-              <Icon name="arrow-left" size="small" />
-            </button>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                class="flex size-5 items-center justify-center rounded-sm text-v2-icon-icon-muted hover:bg-v2-overlay-simple-overlay-hover focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
+                onClick={() => back.current()}
+                aria-label={language.t("common.goBack")}
+              >
+                <Icon name="arrow-left" size="small" />
+              </button>
+              <Show when={isCustom()}>
+                <DialogTitle>{language.t("provider.custom.title")}</DialogTitle>
+              </Show>
+            </div>
           </Match>
           <Match when={true}>
             <DialogTitle>{language.t("command.provider.connect")}</DialogTitle>
@@ -214,7 +225,6 @@ function ProviderPicker(props: { directory?: string; onSelect: (provider: string
     filter: "",
   })
 
-  const featured = ["anthropic", "openai", "google", "openrouter", "vercel"]
   const custom = () => ({ id: CUSTOM_ID, name: language.t("dialog.provider.custom.label") })
 
   // Only a stored credential hides a provider: environment and config connections can still be
@@ -237,19 +247,19 @@ function ProviderPicker(props: { directory?: string; onSelect: (provider: string
 
   const popular = createMemo(() =>
     all()
-      .filter((provider) => featured.includes(provider.id))
-      .sort((a, b) => featured.indexOf(a.id) - featured.indexOf(b.id)),
+      .filter((provider) => isPopularProvider(provider.id))
+      .sort(compareProviders),
   )
 
   const other = createMemo(() =>
     all()
-      .filter((provider) => !featured.includes(provider.id))
+      .filter((provider) => !isPopularProvider(provider.id))
       .sort((a, b) => {
         if (a.id === CUSTOM_ID) return -1
 
         if (b.id === CUSTOM_ID) return 1
 
-        return a.name.localeCompare(b.name)
+        return compareProviders(a, b)
       }),
   )
 

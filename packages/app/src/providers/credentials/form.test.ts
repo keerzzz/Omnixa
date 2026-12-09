@@ -1,5 +1,25 @@
 import { describe, expect, test } from "bun:test"
-import { suggestProviderID, validateCustomProvider } from "./form"
+import {
+  detectBuiltinProviderMatch,
+  suggestBaseURLNormalization,
+  suggestProviderID,
+  validateCustomProvider,
+} from "./form"
+import {
+  buildSingleModelOverridePatch,
+  countModelOverrides,
+  createModelOverrideDraft,
+  createPriceTierRow,
+  emptyModelOverrideDraft,
+  modelOverridesFromDefinition,
+  parseCompatibility,
+  parseCostTiers,
+  serializeCompatibility,
+  serializeCostTiers,
+  toggleModality,
+  validateModelOverrideDraft,
+  validatePriceTiers,
+} from "./model-override"
 
 const t = (key: string) => key
 
@@ -570,4 +590,266 @@ test("new provider IDs use the display name or host and do not collide with an e
   expect(suggestProviderID("Team gateway", "", new Set(["team-gateway", "team-gateway-2"]))).toBe("team-gateway-3")
   expect(suggestProviderID("网关", "https://example.test/v1", new Set())).toBe("example-test")
   expect(suggestProviderID("网关", "not an address", new Set())).toBe("")
+})
+
+describe("suggestBaseURLNormalization", () => {
+  test.each([
+    {
+      url: "https://relay.example.com/v1/chat/completions",
+      protocol: "chat" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "endpoint-suffix" },
+    },
+    {
+      url: "https://relay.example.com/v1/responses/",
+      protocol: "responses" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "endpoint-suffix" },
+    },
+    {
+      url: "https://relay.example.com/v1/messages",
+      protocol: "messages" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "endpoint-suffix" },
+    },
+    {
+      url: "https://relay.example.com/v1/models",
+      protocol: "chat" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "endpoint-suffix" },
+    },
+    {
+      url: "https://relay.example.com/v1/",
+      protocol: "chat" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "trailing-slash" },
+    },
+    {
+      url: "https://relay.example.com",
+      protocol: "chat" as const,
+      expected: { suggested: "https://relay.example.com/v1", reason: "missing-v1" },
+    },
+    {
+      url: "https://relay.example.com/v1",
+      protocol: "chat" as const,
+      expected: undefined,
+    },
+    {
+      url: "https://relay.example.com/v1?api-version=2024",
+      protocol: "chat" as const,
+      expected: undefined,
+    },
+    {
+      url: "not-a-url",
+      protocol: "chat" as const,
+      expected: undefined,
+    },
+  ])("suggests normalization without mutating input: $url", ({ url, protocol, expected }) => {
+    expect(suggestBaseURLNormalization(url, protocol)).toEqual(expected)
+  })
+})
+
+describe("detectBuiltinProviderMatch", () => {
+  const available = [
+    { id: "openai", name: "OpenAI" },
+    { id: "anthropic", name: "Anthropic" },
+    { id: "openrouter", name: "OpenRouter" },
+  ]
+
+  test("matches known built-in hosts only when available", () => {
+    expect(detectBuiltinProviderMatch("https://api.openai.com/v1", available)).toEqual({
+      id: "openai",
+      name: "OpenAI",
+    })
+    expect(detectBuiltinProviderMatch("https://api.anthropic.com/v1", available)).toEqual({
+      id: "anthropic",
+      name: "Anthropic",
+    })
+    expect(detectBuiltinProviderMatch("https://api.deepseek.com/v1", available)).toBeUndefined()
+    expect(detectBuiltinProviderMatch("https://relay.example.com/v1", available)).toBeUndefined()
+  })
+})
+
+describe("structured zero-JSON model overrides", () => {
+  test("round-trips compatibility fields including custom reasoning field without JSON editing", () => {
+    const raw = JSON.stringify({
+      reasoningField: "custom_thought",
+      maxTokensField: "max_tokens",
+      requireReasoning: false,
+      requireFinishReason: true,
+      supportsPromptCacheKey: true,
+    })
+    const parsed = parseCompatibility(raw)
+    expect(parsed).toMatchObject({
+      reasoningFieldMode: "custom",
+      reasoningFieldCustom: "custom_thought",
+      maxTokensField: "max_tokens",
+      requireReasoning: "false",
+      requireFinishReason: "true",
+      requireAssistantAfterTool: "auto",
+      supportsPromptCacheKey: "true",
+      supportsThinkingBlockBinding: "auto",
+      supportsEffortUpdates: "auto",
+    })
+    expect(JSON.parse(serializeCompatibility(parsed))).toEqual({
+      reasoningField: "custom_thought",
+      maxTokensField: "max_tokens",
+      requireReasoning: false,
+      requireFinishReason: true,
+      supportsPromptCacheKey: true,
+    })
+  })
+
+  test("round-trips single, tiered, and empty pricing structures and validates numeric inputs", () => {
+    const single = parseCostTiers('{"input":2,"output":8,"cache":{"read":0.5}}')
+    expect(single.tiers).toHaveLength(1)
+    expect(single.asArray).toBe(false)
+    expect(JSON.parse(serializeCostTiers(single))).toEqual({ input: 2, output: 8, cache: { read: 0.5 } })
+
+    const tiered = parseCostTiers(
+      '[{"input":2,"output":8},{"tier":{"type":"context","size":200000},"input":4,"output":16}]',
+    )
+    expect(tiered.tiers).toHaveLength(2)
+    expect(JSON.parse(serializeCostTiers(tiered))).toEqual([
+      { input: 2, output: 8 },
+      { tier: { type: "context", size: 200000 }, input: 4, output: 16 },
+    ])
+
+    const emptyArr = parseCostTiers("[]")
+    expect(emptyArr.explicitEmpty).toBe(true)
+    expect(serializeCostTiers(emptyArr)).toBe("[]")
+
+    const invalid = validatePriceTiers([createPriceTierRow({ input: "-1", output: "abc", tierSize: "1.5" })], t)
+    expect(invalid.valid).toBe(false)
+    expect(invalid.errors[0]?.input).toBe("provider.model.override.pricing.invalidNumber")
+    expect(invalid.errors[0]?.output).toBe("provider.model.override.pricing.invalidNumber")
+    expect(invalid.errors[0]?.tierSize).toBe("provider.model.override.pricing.invalidTierSize")
+  })
+
+  test("toggles modalities and builds single-model override patches preserving seed on Restore Auto", () => {
+    expect(toggleModality("text, image", "pdf")).toBe("text, image, pdf")
+    expect(toggleModality("text, image", "image")).toBe("text")
+
+    const seed = {
+      identity: {
+        providerID: "relay",
+        listURL: "https://relay.example.com/v1/models",
+        protocol: "openai" as const,
+        auth: "bearer" as const,
+        configurationDigest: "digest-1",
+      },
+      inventoryDigest: "inv-1",
+      observedAt: 100,
+      metadata: { name: "Listed Model" },
+    }
+    const info = {
+      providerID: "relay",
+      source: { scope: "global" as const, path: "/home/test/omnixa.jsonc" },
+      target: {
+        scope: "global" as const,
+        path: "/home/test/omnixa.jsonc",
+        digest: "rev-1",
+        preferred: true,
+        writable: true,
+      },
+      definition: {
+        name: "Relay",
+        models: {
+          "model-b": {
+            modelID: "model-b",
+            name: "Personal Model B",
+            limit: { context: 128000 },
+            seed,
+          },
+        },
+      },
+      redactedPaths: [],
+      inherited: [],
+      connections: [],
+    }
+    const overrides = modelOverridesFromDefinition(info.definition.models["model-b"])
+    expect(countModelOverrides("Personal Model B", overrides)).toBe(2)
+
+    const updatedDraft = createModelOverrideDraft("Renamed Model B", overrides)
+    updatedDraft.compatibility.requireReasoning = "false"
+    const updated = buildSingleModelOverridePatch({ info, modelID: "model-b", draft: updatedDraft, t })
+    expect(updated.patch?.set?.models?.["model-b"]).toMatchObject({
+      modelID: "model-b",
+      name: "Renamed Model B",
+      limit: { context: 128000 },
+      compatibility: { requireReasoning: false },
+      seed,
+    })
+
+    const restored = buildSingleModelOverridePatch({
+      info,
+      modelID: "model-b",
+      draft: emptyModelOverrideDraft(),
+      t,
+    })
+    expect(restored.patch?.unset).toContainEqual(["models", "model-b", "name"])
+    expect(restored.patch?.unset).toContainEqual(["models", "model-b", "limit", "context"])
+    expect(restored.patch?.set?.models?.["model-b"]?.seed).toEqual(seed)
+  })
+
+  test("emits leaf unsets for cleared compatibility flags and replaces single-object cost when subfields are removed", () => {
+    const info = {
+      providerID: "relay",
+      source: { scope: "global" as const, path: "/home/test/omnixa.jsonc" },
+      target: {
+        scope: "global" as const,
+        path: "/home/test/omnixa.jsonc",
+        digest: "rev-1",
+        preferred: true,
+        writable: true,
+      },
+      definition: {
+        name: "Relay",
+        models: {
+          "model-b": {
+            compatibility: { requireReasoning: true, requireFinishReason: false },
+            cost: { input: 2, output: 8, cache: { read: 5, write: 9 } },
+          },
+        },
+      },
+      redactedPaths: [],
+      inherited: [],
+      connections: [],
+    }
+    const baseOverrides = modelOverridesFromDefinition(info.definition.models["model-b"])
+    const draft = createModelOverrideDraft("", baseOverrides)
+    draft.compatibility.requireReasoning = "auto"
+    draft.pricing.tiers[0].cacheRead = ""
+
+    const built = buildSingleModelOverridePatch({ info, modelID: "model-b", draft, t })
+    expect(built.patch?.set?.models?.["model-b"]?.compatibility).toEqual({ requireFinishReason: false })
+    expect(built.patch?.unset).toContainEqual(["models", "model-b", "compatibility", "requireReasoning"])
+    expect(built.patch?.set?.models?.["model-b"]?.cost).toEqual([{ input: 2, output: 8, cache: { write: 9 } }])
+  })
+
+  test("allows date-only quote edits in draft validation when imported seed provides known prices and rejects missing prices otherwise", () => {
+    const seed = {
+      identity: {
+        providerID: "relay",
+        listURL: "https://relay.example.com/v1/models",
+        protocol: "openai" as const,
+        auth: "none" as const,
+        configurationDigest: "digest-1",
+      },
+      inventoryDigest: "inv-1",
+      observedAt: 1,
+      metadata: {
+        quote: {
+          status: "known" as const,
+          prices: [{ input: 2, output: 8, cache: { read: 0, write: 0 } }],
+        },
+      },
+    }
+    const date = "2026-12-01T00:00:00.000Z"
+    const seededDraft = createModelOverrideDraft("", undefined)
+    seededDraft.quoteValidFrom = date
+
+    const withSeed = validateModelOverrideDraft({ modelID: "m", draft: seededDraft, seed, t })
+    expect(withSeed.valid).toBe(true)
+    expect(withSeed.fieldErrors.quoteValidFrom).toBeUndefined()
+
+    const withoutSeed = validateModelOverrideDraft({ modelID: "m", draft: seededDraft, t })
+    expect(withoutSeed.valid).toBe(false)
+    expect(withoutSeed.fieldErrors.quoteValidFrom).toBe("provider.model.override.quoteNeedsPrice")
+  })
 })

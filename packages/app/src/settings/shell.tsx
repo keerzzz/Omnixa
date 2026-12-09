@@ -31,6 +31,7 @@ import { SettingsKeybinds } from "./keybinds/keybinds"
 import { SettingsNotifications } from "./notifications/notifications"
 import { SettingsProviders } from "./providers/providers"
 import { SettingsModels } from "./models/models"
+import { SettingsRouting } from "./routing/routing"
 import { SettingsServerGeneral } from "./servers/servers"
 import { useSettingsServers, useSettingsServersLoaded, type SettingsServer } from "./servers/inventory"
 import { SettingsWorkspaces } from "./workspaces/workspaces"
@@ -65,6 +66,7 @@ const serverTabs = [
   { value: "workspaces", icon: pageIcons.workspaces, label: "settings.tab.workspaces" },
   { value: "providers", icon: pageIcons.providers, label: "settings.providers.title" },
   { value: "models", icon: pageIcons.models, label: "settings.models.title" },
+  { value: "routing", icon: pageIcons.routing, label: "settings.routing.title" },
   { value: "extensions", icon: pageIcons.extensions, label: "settings.tab.extensions" },
 ] as const
 
@@ -323,7 +325,7 @@ function RootSettings() {
 
     if (view.type !== "root" || !loaded() || !multiple()) return
 
-    if (["projects", "workspaces", "providers", "models", "extensions", "servers"].includes(view.tab))
+    if (["projects", "workspaces", "providers", "models", "routing", "extensions", "servers"].includes(view.tab))
       surface.open("general")
   })
 
@@ -406,7 +408,11 @@ function RootSettings() {
                 active={surface.view().tab === "models"}
                 provider={state.modelProvider}
                 onReveal={() => setState("modelProvider", undefined)}
+                onOpenRouting={() => surface.select("routing")}
               />
+            </Tabs.Content>
+            <Tabs.Content value="routing" class="settings-panel">
+              <SettingsRouting active={surface.view().tab === "routing"} />
             </Tabs.Content>
             <Tabs.Content value="extensions" class="settings-panel">
               <SettingsExtensions subtab={surface.view().subtab} onSubtab={(value) => surface.subtab(value)} />
@@ -506,7 +512,11 @@ function ServerSettings(props: { entry: SettingsServer }) {
                 active={surface.view().tab === "models"}
                 provider={state.modelProvider}
                 onReveal={() => setState("modelProvider", undefined)}
+                onOpenRouting={() => surface.select("routing")}
               />
+            </Tabs.Content>
+            <Tabs.Content value="routing" class="settings-panel">
+              <SettingsRouting active={surface.view().tab === "routing"} />
             </Tabs.Content>
             <Tabs.Content value="extensions" class="settings-panel">
               <SettingsExtensions subtab={surface.view().subtab} onSubtab={(value) => surface.subtab(value)} />

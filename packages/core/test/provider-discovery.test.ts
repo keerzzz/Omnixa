@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { Cause, Clock, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { SqlError, ConnectionError } from "effect/sql/SqlError"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
 import { AIClient, LLM, ModelID } from "@omnixa/ai"
 import { Config } from "@omnixa/core/config"
 import { Bus } from "@omnixa/core/bus"
@@ -190,16 +191,31 @@ describe("ProviderDiscovery HTTP adapters", () => {
       })
       const input = { url: `${running.url}prefix/v1/models`, headers: { authorization: "Bearer fixture-key" } }
       const result = yield* ProviderDiscoveryHTTP.openai(input)
-      expect(result).toEqual({ complete: true, models: [{ id: Model.ID.make("api-model"), metadata: {} }] })
+      expect(result).toEqual({
+        complete: true,
+        models: [{ id: Model.ID.make("api-model"), metadata: {} }],
+        latencyMs: expect.any(Number),
+      })
+      expect(Number.isInteger(result.latencyMs) && result.latencyMs >= 0).toBe(true)
       expect(new URL(requests[0].url).pathname).toBe("/prefix/v1/models")
       expect(requests[0].headers.get("authorization")).toBe("Bearer fixture-key")
       response = { data: [], has_more: true }
-      expect((yield* ProviderDiscoveryHTTP.openai(input)).complete).toBe(false)
+      const partial = yield* ProviderDiscoveryHTTP.openai(input)
+      expect(partial.complete).toBe(false)
+      expect(Number.isInteger(partial.latencyMs) && partial.latencyMs >= 0).toBe(true)
       response = { data: [{ id: 7 }] }
-      expect((yield* ProviderDiscoveryHTTP.openai(input).pipe(Effect.flip)).kind).toBe("invalid")
+      const invalid = yield* ProviderDiscoveryHTTP.openai(input).pipe(Effect.flip)
+      expect(invalid.kind).toBe("invalid")
+      expect(invalid.httpStatus).toBeUndefined()
+      expect(Number.isInteger(invalid.latencyMs) && (invalid.latencyMs ?? -1) >= 0).toBe(true)
       response = { data: [] }
-      expect(yield* ProviderDiscoveryHTTP.openai(input)).toEqual({ complete: true, models: [] })
-      expect((yield* ProviderDiscoveryHTTP.openai({ ...input, maxBytes: 1 }).pipe(Effect.flip)).kind).toBe("incomplete")
+      const empty = yield* ProviderDiscoveryHTTP.openai(input)
+      expect(empty).toEqual({ complete: true, models: [], latencyMs: expect.any(Number) })
+      expect(Number.isInteger(empty.latencyMs) && empty.latencyMs >= 0).toBe(true)
+      const oversized = yield* ProviderDiscoveryHTTP.openai({ ...input, maxBytes: 1 }).pipe(Effect.flip)
+      expect(oversized.kind).toBe("incomplete")
+      expect(oversized.httpStatus).toBeUndefined()
+      expect(Number.isInteger(oversized.latencyMs) && (oversized.latencyMs ?? -1) >= 0).toBe(true)
     }),
   )
 
@@ -236,6 +252,7 @@ describe("ProviderDiscovery HTTP adapters", () => {
       }
       const result = yield* ProviderDiscoveryHTTP.anthropic(input)
       expect(result.complete).toBe(true)
+      expect(Number.isInteger(result.latencyMs) && result.latencyMs >= 0).toBe(true)
       expect(result.models.map((model) => model.id)).toEqual([Model.ID.make("first"), Model.ID.make("second")])
       expect(result.models[0].metadata.capabilities).toEqual({ input: ["text", "pdf"], tools: false })
       expect(result.models[1].metadata.limit).toEqual({ context: 12_000, input: 12_000, output: 2_000 })
@@ -243,11 +260,16 @@ describe("ProviderDiscovery HTTP adapters", () => {
       expect(new URL(requests[1].url).searchParams.get("after_id")).toBe("first")
       expect(requests[1].headers.get("x-api-key")).toBe("fixture-key")
       repeat = true
-      expect((yield* ProviderDiscoveryHTTP.anthropic(input)).error?.kind).toBe("incomplete")
-      expect((yield* ProviderDiscoveryHTTP.anthropic({ ...input, maxPages: 1 })).complete).toBe(false)
-      expect((yield* ProviderDiscoveryHTTP.anthropic({ ...input, maxBytes: 2 }).pipe(Effect.flip)).kind).toBe(
-        "incomplete",
-      )
+      const stalled = yield* ProviderDiscoveryHTTP.anthropic(input)
+      expect(stalled.error?.kind).toBe("incomplete")
+      expect(Number.isInteger(stalled.latencyMs) && stalled.latencyMs >= 0).toBe(true)
+      const capped = yield* ProviderDiscoveryHTTP.anthropic({ ...input, maxPages: 1 })
+      expect(capped.complete).toBe(false)
+      expect(Number.isInteger(capped.latencyMs) && capped.latencyMs >= 0).toBe(true)
+      const oversized = yield* ProviderDiscoveryHTTP.anthropic({ ...input, maxBytes: 2 }).pipe(Effect.flip)
+      expect(oversized.kind).toBe("incomplete")
+      expect(oversized.httpStatus).toBeUndefined()
+      expect(Number.isInteger(oversized.latencyMs) && (oversized.latencyMs ?? -1) >= 0).toBe(true)
     }),
   )
 
@@ -262,6 +284,218 @@ describe("ProviderDiscovery HTTP adapters", () => {
       }).pipe(Effect.flip)
       release.resolve(Response.json({ data: [] }))
       expect(error.kind).toBe("timeout")
+      expect(error.httpStatus).toBeUndefined()
+      expect(Number.isInteger(error.latencyMs) && (error.latencyMs ?? -1) >= 0).toBe(true)
+    }),
+  )
+
+  http.effect("records TestClock latencyMs and httpStatus across complete, paginated, error, and timeout paths", () =>
+    Effect.gen(function* () {
+      const runWithDelay = <A, E>(delayMs: number, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(effect)
+          yield* TestClock.adjust(`${delayMs} millis`)
+          return yield* Fiber.join(fiber)
+        })
+
+      const openaiClient = HttpClient.make((request) =>
+        Effect.sleep("125 millis").pipe(
+          Effect.as(HttpClientResponse.fromWeb(request, Response.json({ data: [{ id: "m1" }] }))),
+        ),
+      )
+      const openaiResult = yield* runWithDelay(
+        125,
+        ProviderDiscoveryHTTP.openai({ url: "https://relay.example/v1/models", headers: {} }).pipe(
+          Effect.provideService(HttpClient.HttpClient, openaiClient),
+        ),
+      )
+      expect(openaiResult.complete).toBe(true)
+      expect(openaiResult.latencyMs).toBe(125)
+
+      let anthropicMode: "complete" | "stalled" = "complete"
+      const anthropicClient = HttpClient.make((request) => {
+        const after = new URL(request.url).searchParams.get("after_id")
+        if (!after) {
+          return Effect.sleep("40 millis").pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ data: [{ id: "first" }], has_more: true, last_id: "first" }),
+              ),
+            ),
+          )
+        }
+        if (anthropicMode === "stalled") {
+          return Effect.sleep("60 millis").pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ data: [{ id: "first" }], has_more: true, last_id: "first" }),
+              ),
+            ),
+          )
+        }
+        return Effect.sleep("85 millis").pipe(
+          Effect.as(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ data: [{ id: "second" }], has_more: false, last_id: "second" }),
+            ),
+          ),
+        )
+      })
+      const anthropicFiber = yield* Effect.forkChild(
+        ProviderDiscoveryHTTP.anthropic({ url: "https://relay.example/v1/models", headers: {} }).pipe(
+          Effect.provideService(HttpClient.HttpClient, anthropicClient),
+        ),
+      )
+      yield* TestClock.adjust("40 millis")
+      yield* TestClock.adjust("85 millis")
+      const anthropicResult = yield* Fiber.join(anthropicFiber)
+      expect(anthropicResult.complete).toBe(true)
+      expect(anthropicResult.latencyMs).toBe(125)
+
+      anthropicMode = "stalled"
+      const partialFiber = yield* Effect.forkChild(
+        ProviderDiscoveryHTTP.anthropic({ url: "https://relay.example/v1/models", headers: {} }).pipe(
+          Effect.provideService(HttpClient.HttpClient, anthropicClient),
+        ),
+      )
+      yield* TestClock.adjust("40 millis")
+      yield* TestClock.adjust("60 millis")
+      const partialResult = yield* Fiber.join(partialFiber)
+      expect(partialResult.complete).toBe(false)
+      expect(partialResult.error?.kind).toBe("incomplete")
+      expect(partialResult.latencyMs).toBe(100)
+
+      const authClient = HttpClient.make((request) =>
+        Effect.sleep("35 millis").pipe(
+          Effect.as(HttpClientResponse.fromWeb(request, Response.json({ error: "unauthorized" }, { status: 401 }))),
+        ),
+      )
+      const authError = yield* runWithDelay(
+        35,
+        ProviderDiscoveryHTTP.openai({ url: "https://relay.example/v1/models", headers: {} }).pipe(
+          Effect.provideService(HttpClient.HttpClient, authClient),
+          Effect.flip,
+        ),
+      )
+      expect(authError.kind).toBe("auth")
+      expect(authError.httpStatus).toBe(401)
+      expect(authError.latencyMs).toBe(35)
+
+      const notFoundClient = HttpClient.make((request) =>
+        Effect.sleep("50 millis").pipe(
+          Effect.as(HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 }))),
+        ),
+      )
+      const notFoundError = yield* runWithDelay(
+        50,
+        ProviderDiscoveryHTTP.openai({ url: "https://relay.example/v1/models", headers: {} }).pipe(
+          Effect.provideService(HttpClient.HttpClient, notFoundClient),
+          Effect.flip,
+        ),
+      )
+      expect(notFoundError.kind).toBe("network")
+      expect(notFoundError.httpStatus).toBe(404)
+      expect(notFoundError.latencyMs).toBe(50)
+
+      const hungClient = HttpClient.make(() => Effect.never)
+      const timeoutError = yield* runWithDelay(
+        300,
+        ProviderDiscoveryHTTP.openai({ url: "https://relay.example/v1/models", headers: {}, timeoutMs: 300 }).pipe(
+          Effect.provideService(HttpClient.HttpClient, hungClient),
+          Effect.flip,
+        ),
+      )
+      expect(timeoutError.kind).toBe("timeout")
+      expect(timeoutError.httpStatus).toBeUndefined()
+      expect(timeoutError.latencyMs).toBe(300)
+    }),
+  )
+
+  http.effect("measures monotonic latencyMs regardless of wall-clock jumps across OpenAI and Anthropic", () =>
+    Effect.gen(function* () {
+      const baseClock = yield* Clock.Clock
+      const jumps = [0, -3_600_000, 3_600_000]
+      for (const wallJumpMs of jumps) {
+        let wallMs = 1_700_000_000_000
+        let monotonicNanos = 10_000_000_000n
+        const controlledClock: Clock.Clock = {
+          currentTimeMillisUnsafe: () => wallMs,
+          currentTimeMillis: Effect.sync(() => wallMs),
+          currentTimeNanosUnsafe: () => BigInt(wallMs) * 1_000_000n,
+          currentTimeNanos: Effect.sync(() => BigInt(wallMs) * 1_000_000n),
+          monotonicTimeNanosUnsafe: () => monotonicNanos,
+          monotonicTimeNanos: Effect.sync(() => monotonicNanos),
+          sleep: (duration) => baseClock.sleep(duration),
+        }
+        const advance = () =>
+          Effect.sync(() => {
+            monotonicNanos += 125_000_000n
+            wallMs += 125 + wallJumpMs
+          })
+        const openaiOK = HttpClient.make((request) =>
+          advance().pipe(Effect.as(HttpClientResponse.fromWeb(request, Response.json({ data: [{ id: "m1" }] })))),
+        )
+        const openaiRes = yield* ProviderDiscoveryHTTP.openai({
+          url: "https://relay.example/v1/models",
+          headers: {},
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, openaiOK),
+          Effect.provideService(Clock.Clock, controlledClock),
+        )
+        expect(openaiRes.latencyMs).toBe(125)
+
+        const anthropicOK = HttpClient.make((request) =>
+          advance().pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ data: [{ id: "m1" }], has_more: false, last_id: "m1" }),
+              ),
+            ),
+          ),
+        )
+        const anthropicRes = yield* ProviderDiscoveryHTTP.anthropic({
+          url: "https://relay.example/v1/models",
+          headers: {},
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, anthropicOK),
+          Effect.provideService(Clock.Clock, controlledClock),
+        )
+        expect(anthropicRes.latencyMs).toBe(125)
+
+        const openai404 = HttpClient.make((request) =>
+          advance().pipe(Effect.as(HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })))),
+        )
+        const openaiErr = yield* ProviderDiscoveryHTTP.openai({
+          url: "https://relay.example/v1/models",
+          headers: {},
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, openai404),
+          Effect.provideService(Clock.Clock, controlledClock),
+          Effect.flip,
+        )
+        expect(openaiErr.httpStatus).toBe(404)
+        expect(openaiErr.latencyMs).toBe(125)
+
+        const anthropic401 = HttpClient.make((request) =>
+          advance().pipe(
+            Effect.as(HttpClientResponse.fromWeb(request, Response.json({ error: "unauthorized" }, { status: 401 }))),
+          ),
+        )
+        const anthropicErr = yield* ProviderDiscoveryHTTP.anthropic({
+          url: "https://relay.example/v1/models",
+          headers: {},
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, anthropic401),
+          Effect.provideService(Clock.Clock, controlledClock),
+          Effect.flip,
+        )
+        expect(anthropicErr.httpStatus).toBe(401)
+        expect(anthropicErr.latencyMs).toBe(125)
+      }
     }),
   )
 })
@@ -765,6 +999,8 @@ describe("ProviderDiscovery connection ownership", () => {
       expect(read.status.phase).toBe("ready")
       expect(read.status.cachePersisted).toBe(false)
       expect(read.status.error?.kind).toBe("cache")
+      expect(read.status.error?.httpStatus).toBeUndefined()
+      expect(Number.isInteger(read.status.latencyMs) && (read.status.latencyMs ?? -1) >= 0).toBe(true)
       expect(read.inventory?.models[0].id).toBe(Model.ID.make("api-model"))
       const sentinel = new Error("undeclared cache defect")
       const broken = Context.get(
@@ -918,6 +1154,105 @@ describe("ProviderDiscovery connection ownership", () => {
       expect((yield* (yield* Credential.Service).get(account.id))?.value).toEqual(original)
       expect((yield* ctx.discovery.get({ providerID })).status.phase).toBe("disabled")
     }),
+  )
+
+  it.live(
+    "propagates latencyMs and httpStatus across refresh/preview outcomes and clears them on fetching, cache read, disabled, and header reset",
+    () =>
+      Effect.gen(function* () {
+        let mode: "ready" | "404" | "401" | "hold" = "ready"
+        const entered = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<Response>()
+        const running = yield* server(() => {
+          if (mode === "404") return new Response("Not Found", { status: 404 })
+          if (mode === "401") return Response.json({ error: "Unauthorized" }, { status: 401 })
+          if (mode === "hold") {
+            entered.resolve()
+            return release.promise
+          }
+          return Response.json({ data: [{ id: "api-model" }] })
+        })
+        const ctx = yield* setup(definition(`${running.url}v1`))
+        const initial = yield* ctx.discovery.get({ providerID })
+        expect(initial.status.phase).toBe("idle")
+        expect(initial.status.latencyMs).toBeUndefined()
+        expect(initial.status.error).toBeUndefined()
+
+        const ready = yield* ctx.discovery.refresh({ providerID })
+        expect(ready.status.phase).toBe("ready")
+        expect(Number.isInteger(ready.status.latencyMs) && (ready.status.latencyMs ?? -1) >= 0).toBe(true)
+        expect(ready.status.error).toBeUndefined()
+
+        mode = "404"
+        const notFound = yield* ctx.discovery.refresh({ providerID })
+        expect(notFound.status.phase).toBe("failed")
+        expect(notFound.status.error?.kind).toBe("network")
+        expect(notFound.status.error?.httpStatus).toBe(404)
+        expect(Number.isInteger(notFound.status.latencyMs) && (notFound.status.latencyMs ?? -1) >= 0).toBe(true)
+
+        const notFoundPreview = yield* ctx.discovery.preview({
+          providerID,
+          definition: { type: "new", definition: definition(`${running.url}v1`) },
+          credential: { type: "key", key: "account-a" },
+        })
+        expect(notFoundPreview.status.phase).toBe("failed")
+        expect(notFoundPreview.status.error?.kind).toBe("network")
+        expect(notFoundPreview.status.error?.httpStatus).toBe(404)
+        expect(
+          Number.isInteger(notFoundPreview.status.latencyMs) && (notFoundPreview.status.latencyMs ?? -1) >= 0,
+        ).toBe(true)
+
+        mode = "401"
+        const unauthorized = yield* ctx.discovery.refresh({ providerID })
+        expect(unauthorized.status.phase).toBe("failed")
+        expect(unauthorized.status.error?.kind).toBe("auth")
+        expect(unauthorized.status.error?.httpStatus).toBe(401)
+        expect(Number.isInteger(unauthorized.status.latencyMs) && (unauthorized.status.latencyMs ?? -1) >= 0).toBe(true)
+
+        mode = "hold"
+        const inflight = yield* ctx.discovery.refresh({ providerID }).pipe(Effect.forkScoped)
+        yield* awaitWithTimeout(
+          Effect.promise(() => entered.promise),
+          "Held directory refresh did not start",
+        )
+        const fetching = yield* ctx.discovery.get({ providerID })
+        expect(fetching.status.phase).toBe("fetching")
+        expect(fetching.status.latencyMs).toBeUndefined()
+        expect(fetching.status.error).toBeUndefined()
+
+        release.resolve(Response.json({ data: [{ id: "api-model" }] }))
+        const recovered = yield* Fiber.join(inflight)
+        expect(recovered.status.phase).toBe("ready")
+        expect(Number.isInteger(recovered.status.latencyMs) && (recovered.status.latencyMs ?? -1) >= 0).toBe(true)
+        expect(recovered.status.error).toBeUndefined()
+
+        const cold = Context.get(yield* Layer.build(Layer.fresh(ProviderDiscovery.layer)), ProviderDiscovery.Service)
+        const cached = yield* cold.get({ providerID })
+        expect(cached.status.phase).toBe("ready")
+        expect(cached.status.cachePersisted).toBe(true)
+        expect(cached.status.latencyMs).toBeUndefined()
+        expect(cached.status.error).toBeUndefined()
+
+        const credentials = yield* Credential.Service
+        yield* credentials.update(ctx.credential.id, {
+          value: Credential.Key.make({ type: "key", key: "account-rotated" }),
+        })
+        const reset = yield* ctx.discovery.get({ providerID })
+        expect(reset.status.phase).toBe("idle")
+        expect(reset.status.latencyMs).toBeUndefined()
+        expect(reset.status.error).toBeUndefined()
+
+        mode = "ready"
+        const afterReset = yield* ctx.discovery.refresh({ providerID })
+        expect(afterReset.status.phase).toBe("ready")
+        expect(Number.isInteger(afterReset.status.latencyMs) && (afterReset.status.latencyMs ?? -1) >= 0).toBe(true)
+
+        yield* configure(definition(`${running.url}v1`, { discovery: { enabled: false } }))
+        const disabled = yield* ctx.discovery.get({ providerID })
+        expect(disabled.status.phase).toBe("disabled")
+        expect(disabled.status.latencyMs).toBeUndefined()
+        expect(disabled.status.error).toBeUndefined()
+      }),
   )
 })
 

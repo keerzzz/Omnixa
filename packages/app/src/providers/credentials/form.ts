@@ -14,6 +14,90 @@ export const providerPackages = {
   messages: "@omnixa/ai/providers/anthropic-compatible",
 } as const
 
+export type BaseURLSuggestion = {
+  readonly suggested: string
+  readonly reason: "endpoint-suffix" | "trailing-slash" | "missing-v1"
+}
+
+export type BuiltinProviderMatch = {
+  readonly id: string
+  readonly name: string
+}
+
+const protocolEndpointSuffixes: Record<ProviderProtocol, readonly string[]> = {
+  chat: ["/chat/completions", "/models"],
+  responses: ["/responses", "/chat/completions", "/models"],
+  messages: ["/messages", "/models"],
+}
+
+const builtinProviderHosts: Readonly<Record<string, string>> = {
+  "api.openai.com": "openai",
+  "api.anthropic.com": "anthropic",
+  "generativelanguage.googleapis.com": "google",
+  "openrouter.ai": "openrouter",
+  "api.deepseek.com": "deepseek",
+  "api.groq.com": "groq",
+  "api.mistral.ai": "mistral",
+  "api.x.ai": "xai",
+  "api.perplexity.ai": "perplexity",
+  "api.together.xyz": "togetherai",
+  "api.fireworks.ai": "fireworks-ai",
+  "ai-gateway.vercel.sh": "vercel",
+  "api.moonshot.ai": "moonshotai",
+  "api.moonshot.cn": "moonshotai",
+  "dashscope.aliyuncs.com": "alibaba",
+  "open.bigmodel.cn": "zhipuai",
+}
+
+/** Suggests a cleaner Base URL without mutating user input automatically. */
+export function suggestBaseURLNormalization(
+  rawURL: string,
+  protocol: ProviderProtocol | undefined,
+): BaseURLSuggestion | undefined {
+  const trimmed = rawURL.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed) || !URL.canParse(trimmed)) return undefined
+  const parsed = new URL(trimmed)
+  if (parsed.search || parsed.hash) return undefined
+
+  const pathname = parsed.pathname
+  const withoutTrailing = pathname.replace(/\/+$/, "")
+  const suffixes = protocol
+    ? protocolEndpointSuffixes[protocol]
+    : ["/chat/completions", "/responses", "/messages", "/models"]
+  const matchedSuffix = suffixes.find((suffix) => withoutTrailing.toLowerCase().endsWith(suffix))
+  if (matchedSuffix) {
+    const stripped = withoutTrailing.slice(0, withoutTrailing.length - matchedSuffix.length) || "/v1"
+    const suggested = parsed.origin + stripped
+    return suggested !== trimmed ? { suggested, reason: "endpoint-suffix" } : undefined
+  }
+
+  if (pathname === "" || pathname === "/") {
+    return { suggested: parsed.origin + "/v1", reason: "missing-v1" }
+  }
+
+  if (pathname.endsWith("/")) {
+    const suggested = parsed.origin + withoutTrailing
+    return suggested !== trimmed ? { suggested, reason: "trailing-slash" } : undefined
+  }
+
+  return undefined
+}
+
+/** Detects whether a Base URL matches an available built-in provider without silently rewriting. */
+export function detectBuiltinProviderMatch(
+  rawURL: string,
+  available: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+): BuiltinProviderMatch | undefined {
+  const trimmed = rawURL.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed) || !URL.canParse(trimmed)) return undefined
+  const hostname = new URL(trimmed).hostname.toLowerCase()
+  const providerID = builtinProviderHosts[hostname]
+  if (!providerID) return undefined
+  const match = available.find((item) => item.id === providerID)
+  if (!match) return undefined
+  return { id: match.id, name: match.name }
+}
+
 type Translator = (key: string, vars?: Record<string, string | number | boolean>) => string
 
 type ModelErr = {
@@ -353,6 +437,19 @@ export function validateCustomProvider(input: ValidateArgs) {
           })
     }
 
+    // Core's leaf patch merges plain objects recursively; promote single-object cost to an array
+    // when removing optional subfields so the entire cost value is replaced atomically.
+    const nextCost = definition.cost
+    const prevCost = original?.cost
+    if (nextCost && "input" in nextCost && prevCost && "input" in prevCost) {
+      const removedCostSubfield =
+        (prevCost.tier !== undefined && nextCost.tier === undefined) ||
+        (prevCost.cache !== undefined && nextCost.cache === undefined) ||
+        (prevCost.cache?.read !== undefined && nextCost.cache?.read === undefined) ||
+        (prevCost.cache?.write !== undefined && nextCost.cache?.write === undefined)
+      if (removedCostSubfield) definition.cost = [nextCost]
+    }
+
     const unset: NonNullable<ProviderDefinitionSaveInput["patch"]["unset"]> = [
       ...(!m.name.trim() && original?.name !== undefined ? [["models", catalogID, "name"] as const] : []),
       ...(overrides?.family !== undefined && !overrides.family.trim() && original?.family !== undefined
@@ -376,6 +473,11 @@ export function validateCustomProvider(input: ValidateArgs) {
           ? [["models", catalogID, key] as const]
           : [],
       ),
+      ...(definition.compatibility && original?.compatibility
+        ? Object.keys(original.compatibility).flatMap((key) =>
+            key in (definition.compatibility ?? {}) ? [] : [["models", catalogID, "compatibility", key] as const],
+          )
+        : []),
       ...(clearQuote && original?.quote !== undefined ? [["models", catalogID, "quote"] as const] : []),
       ...(definition.quote && original?.cost !== undefined ? [["models", catalogID, "cost"] as const] : []),
       ...(!clearQuote

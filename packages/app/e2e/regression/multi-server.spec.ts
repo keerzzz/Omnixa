@@ -113,6 +113,7 @@ test("settings opened from a remote session sweep every server and keep the remo
     "Worktrees",
     "Providers",
     "Models",
+    "Routing",
     "Extensions",
   ])
   await settings.getByRole("tab", { name: "Models" }).click()

@@ -160,6 +160,11 @@ export const serverSettings: Entry<SettingsServerTab>[] = [
   { tab: "workspaces", label: "settings.tab.workspaces", keywords: "workspaces disk usage cleanup delete" },
   { tab: "providers", label: "settings.providers.title", keywords: "connect api key credentials" },
   { tab: "models", label: "settings.models.title", keywords: "model picker visibility" },
+  {
+    tab: "routing",
+    label: "settings.routing.title",
+    keywords: "model group groups fallback weight strategy affinity quota",
+  },
   { tab: "extensions", label: "settings.tab.extensions" },
   {
     tab: "extensions",

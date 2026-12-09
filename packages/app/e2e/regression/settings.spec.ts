@@ -9,6 +9,7 @@ import type {
 import type { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import type { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import { Schema } from "effect"
+import { ServiceUnavailableError } from "@omnixa/protocol/errors"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { ModelSource } from "@omnixa/schema/model-source"
 import { NO_PROVIDER, REMOTE_SERVER, SERVER, holdRoute, project, seed, session, sessionHref } from "../utils/app"
@@ -570,6 +571,7 @@ test("model groups preserve dynamic strategies, connection facts and draft weigh
       quota: {
         status: "known",
         source: "older-account-usage",
+        connection: { type: "credential", id: "account-active" },
         observedAt: observedAt - 120_000,
         freshUntil: observedAt - 60_000,
         windows: [{ id: "requests", scope: "account", unit: "requests", usedRatio: 0.8, remaining: 20, total: 100 }],
@@ -939,6 +941,8 @@ test("provider definitions discover and import models, resume saves, and preserv
     previews: PreviewInput[]
     refreshes: RefreshInput[]
     discovery?: DiscoveryRead
+    dropNextOverrideSave: boolean
+    overrideWriteCount: number
   }
 
   const target = {
@@ -949,7 +953,14 @@ test("provider definitions discover and import models, resume saves, and preserv
     writable: true,
   }
 
-  const state: DefinitionState = { saves: [], removed: false, previews: [], refreshes: [] }
+  const state: DefinitionState = {
+    saves: [],
+    removed: false,
+    previews: [],
+    refreshes: [],
+    dropNextOverrideSave: false,
+    overrideWriteCount: 0,
+  }
 
   const metadata: DiscoveryRead["candidates"][number]["metadata"] = {
     name: "Listed Model B",
@@ -1065,12 +1076,35 @@ test("provider definitions discover and import models, resume saves, and preserv
 
       if (state.previews.length === 3)
         return {
+          status: {
+            providerID: "custom-provider",
+            identity,
+            phase: "failed",
+            latencyMs: 42,
+            cachePersisted: false,
+            generation: 1,
+            lastAttemptAt: 1_794_701_000_000,
+            error: {
+              kind: "network",
+              message: "The model directory returned HTTP 404",
+              httpStatus: 404,
+            },
+          },
+          candidates: [],
+          managed: [],
+        }
+
+      if (state.previews.length === 4)
+        return {
           ...listing,
-          status: { ...listing.status, phase: "partial", lastSuccessAt: undefined },
+          status: { ...listing.status, phase: "partial", latencyMs: 68, lastSuccessAt: undefined },
           inventory: { ...listing.inventory!, complete: false, digest: "partial-list" },
         }
 
-      return listing
+      return {
+        ...listing,
+        status: { ...listing.status, latencyMs: 35 },
+      }
     },
     onProviderDiscoveryRefresh: (input) => {
       state.refreshes.push(input)
@@ -1109,13 +1143,46 @@ test("provider definitions discover and import models, resume saves, and preserv
     onProviderDefinitionSave: (input) => {
       state.saves.push(input)
       const partial = state.saves.length === 1
+      const isRetry =
+        state.info?.definition.adoption?.submissionID === input.submissionID &&
+        state.info.definition.adoption.phase === "ready"
+      if (isRetry && state.info) {
+        return {
+          providerID: input.providerID,
+          submissionID: input.submissionID,
+          definition: { status: "unchanged" as const, target: { ...target } },
+          credential: { status: "kept" as const },
+          catalog: { status: "ready" as const },
+          info: state.info,
+          addedModelIDs: [],
+        }
+      }
+      if (!partial && state.saves.length !== 2 && input.expectedDigest !== target.digest && state.info) {
+        return {
+          providerID: input.providerID,
+          submissionID: input.submissionID,
+          definition: {
+            status: "conflict",
+            target: { ...target },
+            message: "The configuration changed since it was read",
+          },
+          credential: { status: "skipped" },
+          catalog: { status: "pending" },
+          info: state.info,
+          addedModelIDs: [],
+        }
+      }
       const definition = { ...(state.info?.definition ?? input.patch.set ?? {}) }
 
       if (state.saves.length === 3 && state.info)
         return {
           providerID: input.providerID,
           submissionID: input.submissionID,
-          definition: { status: "conflict", target, message: "The configuration changed since it was read" },
+          definition: {
+            status: "conflict",
+            target: { ...target },
+            message: "The configuration changed since it was read",
+          },
           credential: { status: "skipped" },
           catalog: { status: "pending" },
           info: state.info,
@@ -1151,10 +1218,17 @@ test("provider definitions discover and import models, resume saves, and preserv
           "model-b": { modelID: "model-b", seed: definition.models?.["model-b"]?.seed },
         }
 
+      const dropAfterWrite = state.dropNextOverrideSave
+      if (dropAfterWrite) {
+        state.dropNextOverrideSave = false
+        state.overrideWriteCount++
+        target.digest = "after-override-write"
+      }
+
       state.info = {
         providerID: input.providerID,
         source: { scope: "global", path: target.path },
-        target,
+        target: { ...target },
         definition: {
           ...definition,
           adoption: {
@@ -1175,10 +1249,12 @@ test("provider definitions discover and import models, resume saves, and preserv
           : [{ type: "credential", id: "credential-provider-test", label: "Saved account", method: "key" }],
       }
 
+      if (dropAfterWrite) throw new Error("Simulated lost save response")
+
       return {
         providerID: input.providerID,
         submissionID: input.submissionID,
-        definition: { status: "saved" as const, target },
+        definition: { status: "saved" as const, target: { ...target } },
         credential: {
           status: partial ? ("pending" as const) : ("created" as const),
           message: partial ? "Credential write failed" : undefined,
@@ -1206,12 +1282,21 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^Provider ID/ })
     .click()
   await form.getByRole("textbox", { name: "Provider ID", exact: true }).fill("custom-provider")
-  await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1")
+  // Verify Base URL normalization is advisory only and never silently rewrites input.
+  await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1/chat/completions")
+  await expect(form.getByRole("textbox", { name: "Base URL", exact: true })).toHaveValue(
+    "https://api.example.com/v1/chat/completions",
+  )
+  await expect(form.getByRole("button", { name: "Use suggested URL", exact: true })).toBeVisible()
+  await form.getByRole("button", { name: "Use suggested URL", exact: true }).click()
+  await expect(form.getByRole("textbox", { name: "Base URL", exact: true })).toHaveValue("https://api.example.com/v1")
   const authentication = form.getByRole("radiogroup", { name: "Authentication", exact: true })
   const keepAuth = authentication.getByRole("radio", { name: /Keep current authentication/ })
   const useAuth = authentication.getByRole("radio", { name: /Use an existing account/ })
   const createAuth = authentication.getByRole("radio", { name: /Add an API key/ })
   const account = form.getByRole("group", { name: "Choose an account", exact: true }).getByRole("button")
+  const stepConnection = form.getByRole("tab", { name: "1. Connection", exact: true })
+  const stepModels = form.getByRole("tab", { name: "2. Models", exact: true })
   await useAuth.click()
   await expect(useAuth).toBeChecked()
   await expect(account).toBeEnabled()
@@ -1229,21 +1314,36 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(account).toHaveCount(0)
   await form.getByLabel("API key", { exact: true }).fill("test-only-key")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
+  // Wizard step 2 still exposes the Save to scope selector.
+  await expect(form.getByRole("group", { name: "Save to", exact: true }).getByRole("button")).toBeEnabled()
   await expect(form.getByRole("button", { name: "Cancel fetch", exact: true })).toBeVisible()
   await expect.poll(() => state.previews.length).toBe(1)
   expect(state.previews[0]?.credential).toEqual({ type: "key", key: "test-only-key" })
   expect(state.previews[0]?.definition.type).toBe("new")
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v2")
+  await stepModels.click()
   await expect(form.getByRole("button", { name: "Cancel fetch", exact: true })).toBeHidden()
   changed.resolve(stale)
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://api.example.com/v1")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
   await expect.poll(() => state.previews.length).toBe(2)
   await form.getByRole("button", { name: "Cancel fetch", exact: true }).click()
   canceled.resolve(stale)
   await expect(form.getByText("Stale Model", { exact: true })).toBeHidden()
+  // Verify objective HTTP 404 hint and latency display.
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("The model list was not fetched completely", { exact: true })).toBeVisible()
+  await expect(form.getByText(/42 ms/)).toBeVisible()
+  await expect(
+    form.getByText(
+      "The endpoint returned HTTP 404. Check the Base URL or custom model list URL, or add models manually.",
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await form.getByRole("button", { name: "Fetch models", exact: true }).click()
+  await expect(form.getByText(/The model list was not fetched completely/)).toBeVisible()
+  await expect(form.getByText(/68 ms/)).toBeVisible()
   await expect(form.getByText(/Showing the last successful model list from/)).toHaveCount(0)
   await form.getByRole("searchbox", { name: "Search discovered models", exact: true }).fill("model-b")
   const candidate = form.getByRole("checkbox", { name: /Listed Model B/ })
@@ -1256,22 +1356,36 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("")
   expect(state.saves).toHaveLength(0)
   await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Draft override")
-  await form.getByText("Model overrides", { exact: true }).click()
-  await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("12345")
+  await form.getByRole("button", { name: "Model overrides", exact: true }).first().click()
+  const overrideDialog = page.getByRole("dialog", { name: "Edit Draft override", exact: true })
+  await expect(overrideDialog).toBeVisible()
+  await overrideDialog.getByRole("textbox", { name: "Context window override", exact: true }).fill("12345")
+  await overrideDialog.getByRole("button", { name: "Apply overrides", exact: true }).click()
+  await expect(overrideDialog).toBeHidden()
+  await expect(form.getByText("1 override", { exact: true })).toBeVisible()
+  await stepConnection.click()
   await form.getByLabel("API key", { exact: true }).fill("fresh-draft-key")
+  await stepModels.click()
   await expect(form.getByRole("textbox", { name: "ID", exact: true }).first()).toHaveValue("model-b")
   await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Draft override")
-  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("12345")
-  await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("")
-  await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("")
+  await form.getByRole("button", { name: "Model overrides", exact: true }).first().click()
+  await expect(overrideDialog.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue(
+    "12345",
+  )
+  await overrideDialog.getByRole("button", { name: "Restore Auto", exact: true }).click()
+  await overrideDialog.getByRole("button", { name: "Apply overrides", exact: true }).click()
+  await expect(overrideDialog).toBeHidden()
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({ type: "key", key: "fresh-draft-key" })
   await candidate.focus()
   await candidate.press("Space")
   await form.getByRole("button", { name: "Add selected models", exact: true }).click()
   await expect(form.getByRole("textbox", { name: "ID", exact: true })).toHaveCount(1)
+  await stepConnection.click()
   await form.getByRole("textbox", { name: "Display name", exact: true }).fill("Custom Provider")
+  await form.getByRole("button", { name: "Next: Models", exact: true }).click()
   await form.getByRole("button", { name: "Add model", exact: true }).click()
   await form.getByRole("textbox", { name: "ID", exact: true }).nth(1).fill("model-a")
   await form.getByRole("textbox", { name: "Name", exact: true }).nth(1).fill("Model A")
@@ -1364,11 +1478,103 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(visibility).toBeChecked({ checked: false })
   await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
   await expect(settings.getByRole("switch", { name: "Candidate C", exact: true })).toHaveCount(0)
+  // Inject a dropped response after server write to verify idempotent retry reuses the same submissionID.
+  state.dropNextOverrideSave = true
+  const savesBeforeOverride = state.saves.length
   await settings.getByRole("button", { name: "Edit Listed Model B", exact: true }).click()
   await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Personal Model B")
   await form.getByRole("textbox", { name: "Context window override", exact: true }).fill("128000")
-  await form.getByText("Provider connection", { exact: true }).click()
-  await form.locator("details > summary").filter({ hasText: "Model list" }).click()
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByRole("button", { name: "Continue save", exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Check saved result", exact: true })).toBeVisible()
+  const firstOverrideSubmissionID = state.saves[savesBeforeOverride]?.submissionID
+  expect(firstOverrideSubmissionID).toBeTruthy()
+  expect(state.overrideWriteCount).toBe(1)
+  await form.getByRole("button", { name: "Continue save", exact: true }).click()
+  await expect(form).toBeHidden()
+  expect(state.saves).toHaveLength(savesBeforeOverride + 2)
+  expect(state.saves.at(-1)?.submissionID).toBe(firstOverrideSubmissionID)
+  expect(state.overrideWriteCount).toBe(1)
+  await expect(settings.getByRole("button", { name: "Edit Personal Model B", exact: true })).toBeVisible()
+  // Verify conflict shows explicit discard-and-reload action and preserves reload intent across a failed read.
+  await settings.getByRole("button", { name: "Edit Personal Model B", exact: true }).click()
+  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("128000")
+  await form.getByRole("textbox", { name: "Name", exact: true }).first().fill("Pending conflict name")
+  target.digest = "digest-external"
+  if (state.info?.definition.models?.["model-b"]) {
+    state.info = {
+      ...state.info,
+      target: { ...target },
+      definition: {
+        ...state.info.definition,
+        models: {
+          ...state.info.definition.models,
+          "model-b": {
+            ...state.info.definition.models["model-b"],
+            limit: { context: 256000 },
+          },
+        },
+      },
+    }
+  }
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByText("The configuration changed since it was read", { exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Discard edits and reload", exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0)
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Pending conflict name")
+  let failDefinitionReloadOnce = true
+  await page.route("**/api/provider/definition*", async (route) => {
+    if (failDefinitionReloadOnce && route.request().method() === "GET") {
+      failDefinitionReloadOnce = false
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Temporary read failure" }),
+      })
+      return
+    }
+    await route.fallback()
+  })
+  await form.getByRole("button", { name: "Discard edits and reload", exact: true }).click()
+  await expect(form.getByRole("alert")).toBeVisible()
+  await expect(form.getByRole("button", { name: "Discard edits and reload", exact: true })).toBeVisible()
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Pending conflict name")
+  await form.getByRole("button", { name: "Discard edits and reload", exact: true }).click()
+  await page.unroute("**/api/provider/definition*")
+  await expect(form.getByRole("alert")).toHaveCount(0)
+  await expect(form.getByRole("textbox", { name: "Context window override", exact: true })).toHaveValue("256000")
+  await expect(form.getByRole("textbox", { name: "Name", exact: true }).first()).toHaveValue("Personal Model B")
+  // Inject a post-save catalog sync failure once to verify recovery completes without re-submitting save.
+  let failModelSyncOnce = true
+  await page.route("**/api/model*", async (route) => {
+    if (failModelSyncOnce && route.request().method() === "GET") {
+      failModelSyncOnce = false
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Sync unavailable" }),
+      })
+      return
+    }
+    await route.fallback()
+  })
+  const savesBeforeRestore = state.saves.length
+  await form.getByRole("button", { name: "Restore Auto", exact: true }).click()
+  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(form.getByText("The saved result was confirmed.", { exact: true })).toBeVisible()
+  await expect(form.getByRole("button", { name: "Refresh model list", exact: true })).toBeVisible()
+  await form.getByRole("button", { name: "Refresh model list", exact: true }).click()
+  await expect(form).toBeHidden()
+  await page.unroute("**/api/model*")
+  expect(state.saves).toHaveLength(savesBeforeRestore + 1)
+  expect(state.saves.at(-1)?.expectedDigest).toBe("digest-external")
+  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "name"])
+  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "limit", "context"])
+  expect(state.saves.at(-1)?.patch.set?.models?.["model-b"]?.seed).toEqual(savedSeed)
+  await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
+  await expect(visibility).toBeChecked({ checked: false })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await settings.getByRole("button", { name: "Edit Edited Provider", exact: true }).click()
   await useAuth.click()
   await expect(useAuth).toBeChecked()
   await account.click()
@@ -1389,7 +1595,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(account).toHaveText("Saved account")
   await expect(form.getByLabel("API key", { exact: true })).toHaveCount(0)
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({
     type: "connection",
     connection: { type: "credential", id: "credential-provider-test" },
@@ -1398,7 +1604,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(form.getByLabel("API key", { exact: true })).toHaveValue("")
   await form.getByLabel("API key", { exact: true }).fill(" fresh-preview-key ")
   await form.getByRole("button", { name: "Fetch models", exact: true }).click()
-  await expect(form.getByText("Model list ready", { exact: true })).toBeVisible()
+  await expect(form.getByText(/Model list ready/)).toBeVisible()
   expect(state.previews.at(-1)?.credential).toEqual({ type: "key", key: "fresh-preview-key" })
   expect(state.previews.at(-1)?.definition).toMatchObject({
     type: "stored",
@@ -1406,19 +1612,8 @@ test("provider definitions discover and import models, resume saves, and preserv
     expectedDigest: target.digest,
   })
   await keepAuth.click()
-  await form.getByRole("button", { name: "Save", exact: true }).click()
+  await form.getByRole("button", { name: "Done", exact: true }).click()
   await expect(form).toBeHidden()
-  await expect(settings.getByRole("button", { name: "Edit Personal Model B", exact: true })).toBeVisible()
-  await settings.getByRole("button", { name: "Edit Personal Model B", exact: true }).click()
-  await form.getByRole("button", { name: "Restore Auto", exact: true }).click()
-  await form.getByRole("button", { name: "Save", exact: true }).click()
-  await expect(form).toBeHidden()
-  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "name"])
-  expect(state.saves.at(-1)?.patch.unset).toContainEqual(["models", "model-b", "limit", "context"])
-  expect(state.saves.at(-1)?.patch.set?.models?.["model-b"]?.seed).toEqual(savedSeed)
-  await expect(settings.getByRole("switch", { name: "Listed Model B", exact: true })).toBeChecked()
-  await expect(visibility).toBeChecked({ checked: false })
-  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
   await settings.getByRole("button", { name: "Disable execution", exact: true }).click()
   await expect(settings.getByText("Execution disabled", { exact: true })).toBeVisible()
   await settings.getByRole("button", { name: "Allow execution", exact: true }).click()
@@ -1432,6 +1627,7 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^Provider ID/ })
     .click()
   await expect(form.getByRole("textbox", { name: "Provider ID", exact: true })).toBeEditable()
+  await stepModels.click()
   await form.getByRole("button", { name: "List options", exact: true }).click()
   await expect(form.getByRole("group", { name: "Model list protocol", exact: true }).getByRole("button")).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath("provider-form-en.png") })
@@ -1448,11 +1644,6 @@ test("provider definitions discover and import models, resume saves, and preserv
     .filter({ hasText: /^提供商 ID/ })
     .click()
   await expect(localizedForm.getByRole("textbox", { name: "提供商 ID", exact: true })).toBeEditable()
-  await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
-  await expect(
-    localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),
-  ).toBeEnabled()
-  await expect(localizedForm.getByRole("textbox", { name: "自定义模型列表 URL（可选）", exact: true })).toBeEditable()
   await expect(localizedForm.getByRole("radiogroup", { name: "认证", exact: true }).getByRole("radio")).toHaveCount(3)
   await localizedForm.locator("summary").filter({ hasText: "请求头（可选）" }).click()
   const titlePreset = localizedForm.getByRole("group", { name: "常用预设", exact: true }).getByRole("button", {
@@ -1462,6 +1653,12 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(titlePreset).toHaveAttribute("aria-pressed", "true")
   await expect(localizedForm.getByRole("textbox", { name: "请求头", exact: true }).first()).toHaveValue("X-Title")
   await expect(localizedForm.getByRole("textbox", { name: "值", exact: true }).first()).toHaveValue("omnixa")
+  await localizedForm.getByRole("tab", { name: "2. Models", exact: true }).click()
+  await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
+  await expect(
+    localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),
+  ).toBeEnabled()
+  await expect(localizedForm.getByRole("textbox", { name: "自定义模型列表 URL（可选）", exact: true })).toBeEditable()
   await page.screenshot({ path: testInfo.outputPath("provider-form-zh-narrow.png") })
 })
 
@@ -2149,7 +2346,9 @@ for (const row of [
       "Local omnixa-go gateway",
     ])
     await expect(connected.locator(".settings-provider-main").getByText(row.tag, { exact: true })).toHaveCount(2)
-    await expect(settings.getByText("Anthropic", { exact: true })).toBeVisible()
+    const popularSection = settings.getByRole("region", { name: "Popular providers", exact: true })
+    await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Anthropic"])
+    await expect(popularSection.getByRole("tablist", { name: "Provider categories", exact: true })).toHaveCount(0)
   })
 }
 
@@ -2564,6 +2763,413 @@ test("providers: terminal manual-code failure cannot connect through a repeated 
   ).toBeVisible()
 })
 
+test("providers: official catalog groups into 6 featured cards with category pills and widens custom dialog", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 860 })
+  const integrations: Array<{
+    id: string
+    name: string
+    methods: Array<{ type: "key" }>
+    connections: Array<{ type: "credential"; id: string; label: string; method: "key" }>
+  }> = [
+    { id: "archived-relay", name: "Archived relay", methods: [{ type: "key" }], connections: [] },
+    { id: "pending-relay", name: "Pending relay", methods: [{ type: "key" }], connections: [] },
+    { id: "acme-official", name: "Acme Official", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama-cloud", name: "Ollama Cloud", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] },
+    { id: "groq", name: "Groq", methods: [{ type: "key" }], connections: [] },
+    { id: "amazon-bedrock", name: "Amazon Bedrock", methods: [{ type: "key" }], connections: [] },
+    { id: "deepseek", name: "DeepSeek", methods: [{ type: "key" }], connections: [] },
+    { id: "vercel", name: "Vercel", methods: [{ type: "key" }], connections: [] },
+    { id: "openrouter", name: "OpenRouter", methods: [{ type: "key" }], connections: [] },
+    { id: "google", name: "Google", methods: [{ type: "key" }], connections: [] },
+    { id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] },
+    { id: "github-copilot", name: "GitHub Copilot", methods: [{ type: "key" }], connections: [] },
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" }], connections: [] },
+  ]
+  const { settings, push } = await open(page, {
+    provider: {
+      all: [],
+      connected: [],
+      default: {},
+    },
+    providerDefinitions: {
+      targets: [],
+      definitions: [
+        {
+          providerID: "archived-relay",
+          source: { scope: "global", path: "/home/test/omnixa.jsonc" },
+          definition: { name: "Archived relay", disabled: true },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+        {
+          providerID: "pending-relay",
+          source: { scope: "global", path: "/home/test/omnixa.jsonc" },
+          definition: {
+            name: "Pending relay",
+            adoption: {
+              phase: "draft",
+              submissionID: "sub_pending_1",
+              targetDefinitionDigest: "digest_1",
+              stage: "credential",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+      ],
+    },
+    integrations,
+  })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  const popularSection = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = popularSection.getByRole("tablist", { name: "Provider categories", exact: true })
+  await expect(tablist).toBeVisible()
+
+  // Defaults to the 6 featured cards in canonical order.
+  const featuredTab = tablist.getByRole("tab", { name: /Featured/ })
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "Anthropic",
+    "GitHub Copilot",
+    "OpenAI",
+    "Google",
+    "OpenRouter",
+    "Vercel",
+  ])
+
+  // Keyboard navigation switches to Direct models in unified tiered order.
+  await featuredTab.focus()
+  await featuredTab.press("ArrowRight")
+  const directTab = tablist.getByRole("tab", { name: /Direct models/ })
+  await expect(directTab).toHaveAttribute("aria-selected", "true")
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "Anthropic",
+    "OpenAI",
+    "Google",
+    "DeepSeek",
+  ])
+
+  // Cloud includes hosted Ollama Cloud; Local keeps only local Ollama.
+  await tablist.getByRole("tab", { name: /Cloud/ }).click()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText([
+    "GitHub Copilot",
+    "Amazon Bedrock",
+    "Ollama Cloud",
+  ])
+
+  // Disabled and pending-adoption custom definitions stay out of official cards while unknown official integrations remain in More.
+  await tablist.getByRole("tab", { name: /More/ }).click()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Acme Official"])
+  await tablist.getByRole("tab", { name: /All/ }).click()
+  await expect(popularSection.getByText("Archived relay", { exact: true })).toHaveCount(0)
+  await expect(popularSection.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  // Live catalog refresh preserves focus on an unchanged tab and restores focus to the fallback tab on removal.
+  const localTab = tablist.getByRole("tab", { name: /Local/ })
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  await expect(popularSection.locator(".settings-provider-name")).toHaveText(["Ollama"])
+  integrations.push({ id: "xai", name: "xAI", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_catalog_add", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(directTab).toContainText("5")
+  await expect(localTab).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(tablist.getByRole("tab", { name: /All/ })).toHaveAttribute("aria-selected", "true")
+
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  await popularSection.locator(".settings-provider-row").filter({ hasText: "Ollama" }).getByRole("button").click()
+  await expect(page.getByRole("dialog", { name: "Connect Ollama", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+
+  await localTab.click()
+  await expect(localTab).toBeFocused()
+  integrations.splice(
+    integrations.findIndex((item) => item.id === "ollama"),
+    1,
+  )
+  await push([
+    { id: "evt_catalog_remove", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(localTab).toHaveCount(0)
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(featuredTab).toBeFocused()
+
+  // Re-adding the removed category must keep the fallback tab selected and focused instead of snapping back.
+  integrations.push({ id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_catalog_readd", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(localTab).toBeVisible()
+  await expect(featuredTab).toHaveAttribute("aria-selected", "true")
+  await expect(featuredTab).toBeFocused()
+
+  // A popular integration with a stored credential must stay excluded rather than re-entering via fallbackPopular.
+  const openaiEntry = integrations.find((item) => item.id === "openai")
+  if (openaiEntry) {
+    openaiEntry.connections = [{ type: "credential", id: "cred_openai", label: "OpenAI key", method: "key" }]
+  }
+  await push([
+    { id: "evt_openai_cred", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(popularSection.getByText("OpenAI", { exact: true })).toHaveCount(0)
+  await tablist.getByRole("tab", { name: /All/ }).click()
+  await expect(popularSection.getByText("OpenAI", { exact: true })).toHaveCount(0)
+
+  // Show more providers uses the same unified catalog ordering and widens the _custom container.
+  await popularSection.getByRole("button", { name: "Show more providers", exact: true }).click()
+  const picker = page.getByRole("dialog", { name: "Connect provider", exact: true })
+  await expect(picker).toBeVisible()
+  const pickerButtons = picker.locator("[data-provider-id]")
+  await expect(pickerButtons).toHaveCount(15)
+  const orderedIDs = await pickerButtons.evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute("data-provider-id")),
+  )
+  expect(orderedIDs).toEqual([
+    "anthropic",
+    "github-copilot",
+    "google",
+    "openrouter",
+    "vercel",
+    "_custom",
+    "deepseek",
+    "xai",
+    "amazon-bedrock",
+    "ollama-cloud",
+    "groq",
+    "ollama",
+    "acme-official",
+    "archived-relay",
+    "pending-relay",
+  ])
+
+  const pickerBox = await picker.boundingBox()
+  expect(pickerBox?.width ?? 0).toBeLessThanOrEqual(650)
+
+  await picker.locator('[data-provider-id="_custom"]').click()
+  const customDialog = page.getByRole("dialog", { name: "Custom provider", exact: true })
+  await expect(customDialog).toBeVisible()
+  await expect(customDialog.getByRole("tab", { name: "1. Connection", exact: true })).toBeVisible()
+  const customBox = await customDialog.boundingBox()
+  expect(customBox?.width ?? 0).toBeGreaterThan(700)
+  expect(customBox?.height ?? 0).toBeGreaterThan(560)
+})
+
+test("providers: collapsing the entire category bar commits Featured fallback and cold definition reads withhold unclassified drafts", async ({
+  page,
+}) => {
+  const path = "/home/test/.config/omnixa/omnixa.jsonc"
+  const target = { scope: "global" as const, path, digest: "fixture", preferred: true, writable: true }
+  const integrations = [
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" as const }], connections: [] },
+    { id: "openai", name: "Work relay", methods: [{ type: "key" as const }], connections: [] },
+    { id: "pending-relay", name: "Pending relay", methods: [{ type: "key" as const }], connections: [] },
+    { id: "fixture-official", name: "Unknown official", methods: [{ type: "key" as const }], connections: [] },
+  ]
+  const { settings, push } = await open(page, {
+    provider: { all: [], connected: [], default: {} },
+    integrations,
+    providerDefinitions: () => ({
+      targets: [target],
+      definitions: [
+        {
+          providerID: "openai",
+          source: { scope: "global", path },
+          target,
+          definition: {
+            name: "Work relay",
+            adoption: {
+              phase: "draft",
+              stage: "credential",
+              submissionID: "draft-openai-1",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+              targetDefinitionDigest: "fixture",
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+        {
+          providerID: "pending-relay",
+          source: { scope: "global", path },
+          target,
+          definition: {
+            name: "Pending relay",
+            adoption: {
+              phase: "draft",
+              stage: "credential",
+              submissionID: "draft-cold-1",
+              credentialAction: "create",
+              activate: true,
+              addedModelIDs: [],
+              targetDefinitionDigest: "fixture",
+            },
+          },
+          redactedPaths: [],
+          inherited: [],
+          connections: [],
+        },
+      ],
+    }),
+  })
+  let failDefinitions = true
+  const definitionStatuses: number[] = []
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/provider/definition" && response.request().method() === "GET") {
+      definitionStatuses.push(response.status())
+    }
+  })
+  await page.route("**/api/provider/definition*", async (route) => {
+    if (!failDefinitions || route.request().method() !== "GET") return route.fallback()
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify(
+        Schema.encodeSync(ServiceUnavailableError)(
+          new ServiceUnavailableError({ message: "Temporary read failure", service: "provider.definition" }),
+        ),
+      ),
+    })
+  })
+  const hold = await holdRoute(page, (url) => url.pathname === "/api/provider/definition", { method: "GET" })
+  const region = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = region.getByRole("tablist", { name: "Provider categories", exact: true })
+  const cards = region.locator(".settings-provider-name")
+  const workRelayConnect = region
+    .locator(".settings-provider-row")
+    .filter({ hasText: "Work relay" })
+    .getByRole("button")
+  const anthropicConnect = region.locator(".settings-provider-row").filter({ hasText: "Anthropic" }).getByRole("button")
+  try {
+    await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+    await hold.arrived
+    // Known built-in cards render while Connect stays disabled until definitions determine suspended drafts.
+    await expect(cards).toHaveText(["Anthropic", "Work relay"])
+    await expect(workRelayConnect).toBeDisabled()
+    await expect(anthropicConnect).toBeDisabled()
+    await expect(tablist).toHaveCount(0)
+    await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+  } finally {
+    hold.release()
+  }
+
+  // A 503 failure must keep ordinary Connect disabled and preserve Refresh definitions until a usable list loads.
+  await expect(settings.getByRole("alert")).toBeVisible()
+  await expect(workRelayConnect).toBeDisabled()
+  await expect(anthropicConnect).toBeDisabled()
+  await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  failDefinitions = false
+  await settings.getByRole("button", { name: "Refresh definitions", exact: true }).click()
+
+  // Once definitions resolve, both drafts stay in Saved provider definitions and normal Connect buttons enable.
+  await expect(settings.getByRole("button", { name: "Edit Work relay", exact: true })).toBeVisible()
+  await expect(settings.getByRole("button", { name: "Edit Pending relay", exact: true })).toBeVisible()
+  await expect(settings.getByRole("alert")).toHaveCount(0)
+  expect(definitionStatuses).toEqual([503, 200])
+  await page.unroute("**/api/provider/definition*")
+  await expect(region.getByText("Work relay", { exact: true })).toHaveCount(0)
+  await expect(anthropicConnect).toBeEnabled()
+  const moreTab = tablist.getByRole("tab", { name: /^More/ })
+  await moreTab.click()
+  await expect(cards).toHaveText(["Unknown official"])
+  await expect(region.getByText("Pending relay", { exact: true })).toHaveCount(0)
+
+  // Removing the last non-featured provider hides the entire tablist and commits Featured so its return does not snap away.
+  const showMore = region.getByRole("button", { name: "Show more providers", exact: true })
+  await showMore.focus()
+  await expect(showMore).toBeFocused()
+  integrations.splice(
+    integrations.findIndex((item) => item.id === "fixture-official"),
+    1,
+  )
+  await push([
+    {
+      id: "evt_collapse_all_tabs",
+      created: Date.now(),
+      type: "integration.updated",
+      location: { directory },
+      data: {},
+    },
+  ])
+  await expect(tablist).toHaveCount(0)
+  await expect(cards).toHaveText(["Anthropic"])
+
+  integrations.push({ id: "fixture-official", name: "Unknown official", methods: [{ type: "key" }], connections: [] })
+  await push([
+    { id: "evt_restore_tabs", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(moreTab).toBeVisible()
+  await expect(showMore).toBeFocused()
+  await expect(tablist.getByRole("tab", { name: /^Featured/ })).toHaveAttribute("aria-selected", "true")
+  await expect(cards).toHaveText(["Anthropic"])
+})
+
+test("providers: an initially empty connectable catalog lands on Featured 6 when official providers arrive", async ({
+  page,
+}) => {
+  const integrations: Array<{
+    id: string
+    name: string
+    methods: Array<{ type: "key" }>
+    connections: Array<{ type: "credential"; id: string; label: string; method: "key" }>
+  }> = [
+    {
+      id: "existing-only",
+      name: "Existing",
+      methods: [{ type: "key" }],
+      connections: [{ type: "credential", id: "cred_existing", label: "Key", method: "key" }],
+    },
+  ]
+  const { settings, push } = await open(page, {
+    provider: {
+      all: [{ id: "existing-only", name: "Existing", models: { m: { id: "m", name: "Model" } } }],
+      connected: ["existing-only"],
+      default: {},
+    },
+    integrations,
+  })
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  // Wait for the initial integration snapshot to finish loading before checking the empty connectable catalog.
+  await expect(settings.getByRole("button", { name: "Manage Existing accounts", exact: true })).toBeVisible()
+  const region = settings.getByRole("region", { name: "Popular providers", exact: true })
+  const tablist = region.getByRole("tablist", { name: "Provider categories", exact: true })
+  const cards = region.locator(".settings-provider-name")
+  await expect(cards).toHaveCount(0)
+  await expect(tablist).toHaveCount(0)
+
+  integrations.push(
+    { id: "anthropic", name: "Anthropic", methods: [{ type: "key" }], connections: [] },
+    { id: "github-copilot", name: "GitHub Copilot", methods: [{ type: "key" }], connections: [] },
+    { id: "openai", name: "OpenAI", methods: [{ type: "key" }], connections: [] },
+    { id: "google", name: "Google", methods: [{ type: "key" }], connections: [] },
+    { id: "openrouter", name: "OpenRouter", methods: [{ type: "key" }], connections: [] },
+    { id: "vercel", name: "Vercel", methods: [{ type: "key" }], connections: [] },
+    { id: "deepseek", name: "DeepSeek", methods: [{ type: "key" }], connections: [] },
+    { id: "ollama", name: "Ollama", methods: [{ type: "key" }], connections: [] },
+  )
+  await push([
+    { id: "evt_first_catalog", created: Date.now(), type: "integration.updated", location: { directory }, data: {} },
+  ])
+  await expect(tablist.getByRole("tab", { name: /^Featured/ })).toHaveAttribute("aria-selected", "true")
+  await expect(cards).toHaveText(["Anthropic", "GitHub Copilot", "OpenAI", "Google", "OpenRouter", "Vercel"])
+})
+
 test("the add server dialog keeps focus above fullscreen settings", async ({ page }) => {
   await mockRemoteServer(page, { directory: "/remote/settings-demo" })
   const { settings } = await open(page)
@@ -2771,4 +3377,842 @@ test("extension center on web honors persisted localStorage enable state", async
   await expect(panel.locator('[data-component="settings-row"]').filter({ hasText: "assistant-memory" })).toContainText(
     "Active",
   )
+})
+
+test("routing: dedicated tab renders read-only default selection, visual orchestration cards, positive weight sliders, non-blocking quota hints, drain RateLimit notice, and empty candidates", async ({
+  page,
+}) => {
+  const target = {
+    scope: "global" as const,
+    path: "/home/test/.config/omnixa/omnixa.jsonc",
+    digest: "routing-0",
+    preferred: true,
+    writable: true,
+  }
+
+  const definitions: Record<string, ModelGroupDefinition> = {
+    primary: {
+      name: "Primary route",
+      enabled: true,
+      strategy: "weight",
+      affinity: "session",
+      members: [
+        { id: "alpha", providerID: "provider", weight: 2.5 },
+        { id: "beta", providerID: "provider", weight: 1.25, connections: [] },
+      ],
+    },
+    drain: {
+      name: "Drain route",
+      enabled: true,
+      strategy: "drain",
+      affinity: "turn",
+      members: [{ id: "alpha", providerID: "provider" }],
+    },
+  }
+
+  const saves: Array<typeof ModelGroup.SaveInput.Type> = []
+
+  const read = (): ModelGroupRead => ({
+    targets: [target],
+    defaultSelection: { type: "group", groupID: "primary" },
+    definitions: Object.entries(definitions).map(([groupID, definition]) => ({
+      groupID,
+      definition,
+      source: { scope: "global", path: target.path },
+      target,
+      inherited: [],
+    })),
+    effective: Object.entries(definitions).map(([groupID, definition]) => ({
+      groupID,
+      definition,
+      source: { scope: "global", path: target.path },
+    })),
+  })
+
+  await open(page, {
+    provider: {
+      all: [
+        {
+          id: "provider",
+          name: "Provider",
+          integrationID: "shared-provider",
+          models: {
+            alpha: { id: "alpha", name: "Alpha" },
+            beta: { id: "beta", name: "Beta" },
+          },
+        },
+      ],
+      connected: ["provider"],
+      default: { providerID: "provider", modelID: "alpha" },
+    },
+    integrations: [
+      {
+        id: "shared-provider",
+        name: "Shared provider",
+        methods: [],
+        connections: [{ type: "credential", id: "acct-1", label: "Primary key", method: "key" }],
+      },
+    ],
+    modelGroups: read,
+    onModelGroupSave: (input) => {
+      saves.push(input)
+      definitions[input.groupID] = mutableGroupDefinition(
+        Schema.encodeSync(ModelGroup.Definition)(Schema.decodeUnknownSync(ModelGroup.Definition)(input.patch.set)),
+      )
+      target.digest = `routing-${saves.length}`
+
+      return { groupID: input.groupID, definition: { status: "saved", target }, readback: read() }
+    },
+  })
+
+  // Direct URL opens the dedicated Routing tab.
+  await page.goto("/settings?tab=routing")
+  const settings = page.getByTestId("settings-screen")
+  await expect(settings.getByRole("tab", { name: "Routing", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(settings.getByRole("heading", { name: "Routing", exact: true })).toBeVisible()
+
+  // Read-only defaultSelection card with no write button.
+  const defaultRegion = settings.getByRole("region", { name: "Default selection", exact: true })
+  await expect(defaultRegion).toContainText("Group · Primary route")
+  await expect(defaultRegion.getByText("Read-only", { exact: true })).toBeVisible()
+  await expect(settings.getByRole("button", { name: /set as default/i })).toHaveCount(0)
+
+  // Visual orchestration cards display shares, explicit empty candidates, and drain RateLimit note.
+  const groupsRegion = settings.getByRole("region", { name: "Model groups", exact: true })
+  await expect(groupsRegion.getByText("67% weight share", { exact: true })).toBeVisible()
+  await expect(groupsRegion.getByText("33% weight share", { exact: true })).toBeVisible()
+  await expect(groupsRegion.getByText("No candidates", { exact: true })).toBeVisible()
+  await expect(
+    groupsRegion.getByText(
+      "Drain quota does not automatically switch candidates when a provider returns a RateLimit error.",
+      { exact: true },
+    ),
+  ).toBeVisible()
+
+  // Mobile navigation menu exposes Routing and Models provides a direct bridge to Routing.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await settings.getByRole("button", { name: "Routing", exact: true }).click()
+  await page.getByRole("menuitemradio", { name: "Models", exact: true }).click()
+  await expect(settings.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
+  await settings.getByRole("button", { name: "Open routing", exact: true }).click()
+  await expect(settings.getByRole("heading", { name: "Routing", exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 900 })
+
+  // Weight slider enforces strictly positive min > 0 and preserves connections: [] verbatim on save.
+  await groupsRegion.getByRole("button", { name: "Edit Primary route", exact: true }).click()
+  const primaryDialog = page.getByRole("dialog", { name: "Edit Primary route", exact: true })
+  const alphaSlider = primaryDialog.getByRole("slider", { name: "Weight slider for Alpha", exact: true })
+  expect(Number(await alphaSlider.getAttribute("min"))).toBeGreaterThan(0)
+  await alphaSlider.fill("3.75")
+  await expect(primaryDialog.getByLabel("Weight for Alpha", { exact: true })).toHaveValue("3.75")
+  await expect(primaryDialog.getByText("75% weight share", { exact: true })).toBeVisible()
+  await primaryDialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(primaryDialog.getByRole("status")).toHaveText("Model group saved.")
+  expect(saves[0].patch.set?.members).toEqual([
+    { id: "alpha", providerID: "provider", weight: 3.75 },
+    { id: "beta", providerID: "provider", weight: 1.25, connections: [] },
+  ])
+  await primaryDialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+
+  // Missing quota observations under drain show a non-blocking note and still allow saving.
+  await groupsRegion.getByRole("button", { name: "Edit Drain route", exact: true }).click()
+  const drainDialog = page.getByRole("dialog", { name: "Edit Drain route", exact: true })
+  await expect(
+    drainDialog.getByText(
+      "Drain quota does not automatically switch candidates when a provider returns a RateLimit error.",
+      { exact: true },
+    ),
+  ).toBeVisible()
+  await expect(drainDialog.getByRole("note")).toContainText("You can still save this group")
+  await drainDialog.getByLabel("Name", { exact: true }).fill("Drain route updated")
+  await expect(drainDialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
+  await drainDialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(drainDialog.getByRole("status")).toHaveText("Model group saved.")
+  expect(saves[1].patch.set?.name).toBe("Drain route updated")
+  expect(saves[1].patch.set?.strategy).toBe("drain")
+  await drainDialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+})
+
+test("routing: multi-server settings routes server-scoped routing and guards root routing URL", async ({ page }) => {
+  const remoteTarget = {
+    scope: "global" as const,
+    path: "/remote/.config/omnixa/omnixa.jsonc",
+    digest: "remote-routing-0",
+    preferred: true,
+    writable: true,
+  }
+
+  await mockOmnixaServer(page, {
+    server: REMOTE_SERVER,
+    directory: "/remote/settings-demo",
+    project: project({ id: "proj_remote_routing", directory: "/remote/settings-demo", name: "Remote demo" }),
+    provider: {
+      all: [
+        {
+          id: "remote-provider",
+          name: "Remote provider",
+          models: { "remote-model": { id: "remote-model", name: "Remote Model" } },
+        },
+      ],
+      connected: ["remote-provider"],
+      default: { providerID: "remote-provider", modelID: "remote-model" },
+    },
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+    modelGroups: {
+      targets: [remoteTarget],
+      defaultSelection: { providerID: "remote-provider", id: "remote-model", variant: "fast" },
+      definitions: [
+        {
+          groupID: "build",
+          definition: {
+            name: "Build route",
+            enabled: true,
+            strategy: "order",
+            affinity: "turn",
+            members: [{ id: "remote-model", providerID: "remote-provider" }],
+          },
+          source: { scope: "global", path: remoteTarget.path },
+          target: remoteTarget,
+          inherited: [],
+        },
+      ],
+      effective: [
+        {
+          groupID: "build",
+          definition: {
+            name: "Build route",
+            enabled: true,
+            strategy: "order",
+            affinity: "turn",
+            members: [{ id: "remote-model", providerID: "remote-provider" }],
+          },
+          source: { scope: "global", path: remoteTarget.path },
+        },
+      ],
+    },
+  })
+
+  await open(page, {
+    seed: {
+      servers: [{ url: REMOTE_SERVER, name: "Build server" }],
+      projects: {
+        local: [{ worktree: directory, expanded: true }],
+        [REMOTE_SERVER]: [{ worktree: "/remote/settings-demo", expanded: true }],
+      },
+    },
+  })
+
+  // In multi-server mode, root /settings?tab=routing redirects back to Preferences.
+  await page.goto("/settings?tab=routing")
+  const settings = page.getByTestId("settings-screen")
+  await expect(settings.getByRole("heading", { name: "Preferences", exact: true })).toBeVisible()
+
+  // Settings search navigates directly to the remote server's Routing page.
+  const search = settings.getByRole("combobox", { name: "Search", exact: true })
+  await search.fill("routing")
+  const results = settings.getByRole("listbox", { name: "Settings results", exact: true })
+  await expect(results.getByRole("option")).toHaveCount(2)
+  await results.getByRole("option", { name: "Routing, Build server", exact: true }).click()
+  await expect(settings.getByRole("tab", { name: "Routing", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(settings.getByRole("region", { name: "Default selection", exact: true })).toContainText(
+    "Remote Model (remote-provider) · fast",
+  )
+  await expect(settings.getByRole("region", { name: "Model groups", exact: true })).toContainText("Build route")
+
+  // Direct server-scoped URL restores the remote Routing page on reload.
+  await page.reload()
+  await expect(settings.getByRole("tab", { name: "Routing", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(settings.getByRole("region", { name: "Model groups", exact: true })).toContainText("Build route")
+})
+
+test("routing: preserves small positive weights, marks only effective default layer, validates quota connection and clock expiry, and shows connection weight shares", async ({
+  page,
+}) => {
+  await page.clock.install()
+  const now = await page.evaluate(() => Date.now())
+
+  const globalTarget = {
+    scope: "global" as const,
+    path: "/home/test/.config/omnixa/omnixa.jsonc",
+    digest: "routing-global-0",
+    preferred: false,
+    writable: true,
+  }
+  const projectTarget = {
+    scope: "project" as const,
+    path: `${directory}/omnixa.jsonc`,
+    digest: "routing-project-0",
+    preferred: true,
+    writable: true,
+  }
+
+  let projectDefinition: ModelGroupDefinition = {
+    name: "Project tiny weights",
+    enabled: true,
+    strategy: "weight",
+    affinity: "turn",
+    members: [
+      {
+        id: "alpha",
+        providerID: "provider",
+        weight: 0.005,
+        connections: [
+          { ref: { type: "credential", id: "acct-a" }, weight: 0.002 },
+          { ref: { type: "credential", id: "acct-b" }, weight: 0.006 },
+        ],
+      },
+    ],
+  }
+  const quotaGroup: ModelGroupDefinition = {
+    name: "Quota check",
+    enabled: true,
+    strategy: "usage",
+    affinity: "turn",
+    members: [
+      { id: "other-account", providerID: "provider" },
+      {
+        id: "future-obs",
+        providerID: "provider",
+        connections: [{ ref: { type: "credential", id: "acct-a" } }],
+      },
+    ],
+  }
+  const expiringGroup: ModelGroupDefinition = {
+    name: "Expiring only",
+    enabled: true,
+    strategy: "usage",
+    affinity: "turn",
+    members: [
+      {
+        id: "expiring-obs",
+        providerID: "provider",
+        connections: [{ ref: { type: "credential", id: "acct-a" } }],
+      },
+    ],
+  }
+
+  const saves: Array<typeof ModelGroup.SaveInput.Type> = []
+
+  const read = (): ModelGroupRead => ({
+    targets: [globalTarget, projectTarget],
+    defaultSelection: { type: "group", groupID: "shared" },
+    definitions: [
+      {
+        groupID: "shared",
+        source: { scope: "global", path: globalTarget.path },
+        target: globalTarget,
+        inherited: [],
+        definition: {
+          name: "Global overridden",
+          enabled: false,
+          strategy: "order",
+          affinity: "turn",
+          members: [{ id: "alpha", providerID: "provider" }],
+        },
+      },
+      {
+        groupID: "shared",
+        source: { scope: "project", path: projectTarget.path },
+        target: projectTarget,
+        inherited: [{ scope: "global", path: globalTarget.path }],
+        definition: projectDefinition,
+      },
+      {
+        groupID: "quota-check",
+        source: { scope: "project", path: projectTarget.path },
+        target: projectTarget,
+        inherited: [],
+        definition: quotaGroup,
+      },
+      {
+        groupID: "expiring-only",
+        source: { scope: "project", path: projectTarget.path },
+        target: projectTarget,
+        inherited: [],
+        definition: expiringGroup,
+      },
+    ],
+    effective: [
+      {
+        groupID: "shared",
+        source: { scope: "project", path: projectTarget.path },
+        definition: projectDefinition,
+      },
+      {
+        groupID: "quota-check",
+        source: { scope: "project", path: projectTarget.path },
+        definition: quotaGroup,
+      },
+      {
+        groupID: "expiring-only",
+        source: { scope: "project", path: projectTarget.path },
+        definition: expiringGroup,
+      },
+    ],
+  })
+
+  await open(page, {
+    provider: {
+      all: [
+        {
+          id: "provider",
+          name: "Provider",
+          integrationID: "shared-provider",
+          models: {
+            alpha: { id: "alpha", name: "Alpha" },
+            "other-account": {
+              id: "other-account",
+              name: "Other Account Model",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "acct-b-api",
+                  connection: { type: "credential", id: "acct-b" },
+                  observedAt: now - 5_000,
+                  freshUntil: now + 3_600_000,
+                  windows: [],
+                },
+              },
+            },
+            "future-obs": {
+              id: "future-obs",
+              name: "Future Model",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "acct-a-api",
+                  connection: { type: "credential", id: "acct-a" },
+                  observedAt: now + 600_000,
+                  freshUntil: now + 3_600_000,
+                  windows: [],
+                },
+              },
+            },
+            "expiring-obs": {
+              id: "expiring-obs",
+              name: "Expiring Model",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "acct-a-api",
+                  connection: { type: "credential", id: "acct-a" },
+                  observedAt: now - 5_000,
+                  freshUntil: now + 60_000,
+                  windows: [],
+                },
+              },
+            },
+          },
+        },
+      ],
+      connected: ["provider"],
+      default: { providerID: "provider", modelID: "alpha" },
+    },
+    integrations: [
+      {
+        id: "shared-provider",
+        name: "Shared provider",
+        methods: [],
+        connections: [
+          { type: "credential", id: "acct-a", label: "Account A", method: "key" },
+          { type: "credential", id: "acct-b", label: "Account B", method: "key" },
+        ],
+      },
+    ],
+    modelGroups: read,
+    onModelGroupSave: (input) => {
+      saves.push(input)
+      if (input.groupID === "shared") {
+        projectDefinition = mutableGroupDefinition(
+          Schema.encodeSync(ModelGroup.Definition)(Schema.decodeUnknownSync(ModelGroup.Definition)(input.patch.set)),
+        )
+      }
+      projectTarget.digest = `routing-project-${saves.length}`
+
+      return { groupID: input.groupID, definition: { status: "saved", target: projectTarget }, readback: read() }
+    },
+  })
+
+  await page.goto("/settings?tab=routing")
+  const settings = page.getByTestId("settings-screen")
+  const defaultRegion = settings.getByRole("region", { name: "Default selection", exact: true })
+  await expect(defaultRegion).toContainText("Group · Project tiny weights")
+  await expect(defaultRegion).toContainText("Change the default in configuration")
+
+  // Both global and project definitions remain manageable, but only the effective project card carries Default.
+  const groupsRegion = settings.getByRole("region", { name: "Model groups", exact: true })
+  const globalCard = groupsRegion.locator("article").filter({ hasText: "Global overridden" })
+  const projectCard = groupsRegion.locator("article").filter({ hasText: "Project tiny weights" })
+  await expect(globalCard).toBeVisible()
+  await expect(projectCard).toBeVisible()
+  await expect(globalCard.getByText("Default", { exact: true })).toHaveCount(0)
+  await expect(projectCard.getByText("Default", { exact: true })).toBeVisible()
+
+  // Renaming a group with existing tiny positive weights (0.005 / 0.002) saves cleanly without rangeUnderflow.
+  await projectCard.getByRole("button", { name: "Edit Project tiny weights", exact: true }).click()
+  const tinyDialog = page.getByRole("dialog", { name: "Edit Project tiny weights", exact: true })
+  await expect(tinyDialog.getByText("25% connection weight share", { exact: true })).toBeVisible()
+  await expect(tinyDialog.getByText("75% connection weight share", { exact: true })).toBeVisible()
+  await tinyDialog.getByLabel("Name", { exact: true }).fill("Project tiny renamed")
+  await tinyDialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(tinyDialog.getByRole("status")).toHaveText("Model group saved.")
+  expect(saves).toHaveLength(1)
+  expect(saves[0].patch.set?.members).toEqual([
+    {
+      id: "alpha",
+      providerID: "provider",
+      weight: 0.005,
+      connections: [
+        { ref: { type: "credential", id: "acct-a" }, weight: 0.002 },
+        { ref: { type: "credential", id: "acct-b" }, weight: 0.006 },
+      ],
+    },
+  ])
+
+  // Adjusting connection sliders updates connection weight shares (1:3 -> 1:4 = 20% / 80%).
+  await tinyDialog
+    .getByRole("slider", { name: "Connection weight slider for Account A in Alpha", exact: true })
+    .fill("1")
+  await tinyDialog
+    .getByRole("slider", { name: "Connection weight slider for Account B in Alpha", exact: true })
+    .fill("4")
+  await expect(tinyDialog.getByText("20% connection weight share", { exact: true })).toBeVisible()
+  await expect(tinyDialog.getByText("80% connection weight share", { exact: true })).toBeVisible()
+  await tinyDialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+
+  // Quota check: mismatched active account B and future observedAt show Quota unknown + non-blocking hint.
+  await groupsRegion.getByRole("button", { name: "Edit Quota check", exact: true }).click()
+  const quotaDialog = page.getByRole("dialog", { name: "Edit Quota check", exact: true })
+  await expect(quotaDialog.getByRole("note")).toContainText("You can still save this group")
+  await expect(
+    quotaDialog
+      .getByLabel("Quota for Other Account Model · Current active connection", { exact: true })
+      .getByText("Quota unknown", { exact: true }),
+  ).toBeVisible()
+  await expect(
+    quotaDialog
+      .getByLabel("Quota for Future Model · Account A", { exact: true })
+      .getByText("Quota unknown", { exact: true }),
+  ).toBeVisible()
+  await quotaDialog.getByLabel("Name", { exact: true }).fill("Quota check saved")
+  await quotaDialog.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(quotaDialog.getByRole("status")).toHaveText("Model group saved.")
+  expect(saves).toHaveLength(2)
+  await quotaDialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+
+  // Fresh quota starts with Quota known and no missing hint; advancing browser clock 180s past freshUntil
+  // updates both the detail and missing-quota hint without any model.updated event.
+  await groupsRegion.getByRole("button", { name: "Edit Expiring only", exact: true }).click()
+  const expiringDialog = page.getByRole("dialog", { name: "Edit Expiring only", exact: true })
+  const expiringQuota = expiringDialog.getByLabel("Quota for Expiring Model · Account A", { exact: true })
+  await expect(expiringQuota.getByText("Quota known", { exact: true })).toBeVisible()
+  await expect(expiringDialog.getByRole("note")).toHaveCount(0)
+
+  await page.clock.fastForward(180_000)
+  await expect(expiringQuota.getByText("Quota data expired", { exact: true })).toBeVisible()
+  await expect(expiringDialog.getByRole("note")).toContainText("You can still save this group")
+  await expiringDialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+})
+
+test("routing: rejects untagged quota for an identified active account, badges only the winning virtual layer, and never borrows overridden names", async ({
+  page,
+}) => {
+  const now = Date.now()
+  const globalTarget = {
+    scope: "global" as const,
+    path: "/home/test/.config/omnixa/omnixa.jsonc",
+    digest: "identity-global-0",
+    preferred: true,
+    writable: true,
+  }
+  const projectTarget = {
+    scope: "project" as const,
+    path: `${directory}/omnixa.jsonc`,
+    digest: "identity-project-0",
+    preferred: true,
+    writable: true,
+  }
+
+  // Case 1 & 2: Two pathless virtual layers + untagged fresh quota on an identified active account.
+  const virtualSource = { scope: "virtual" as const }
+  const retiredVirtualDef: ModelGroupDefinition = {
+    name: "Retired virtual",
+    enabled: false,
+    strategy: "usage",
+    affinity: "turn",
+    members: [{ id: "alpha", providerID: "provider" }],
+  }
+  const winningVirtualDef: ModelGroupDefinition = {
+    name: "Winning virtual",
+    enabled: true,
+    strategy: "usage",
+    affinity: "turn",
+    members: [{ id: "alpha", providerID: "provider", connections: [{ ref: { type: "credential", id: "acct-a" } }] }],
+  }
+
+  let scenario: "virtual" | "unnamed" = "virtual"
+  const unnamedProjectDef: ModelGroupDefinition = {
+    name: "",
+    enabled: true,
+    strategy: "order",
+    affinity: "turn",
+    members: [{ id: "alpha", providerID: "provider" }],
+  }
+
+  const read = (): ModelGroupRead => {
+    if (scenario === "virtual") {
+      return {
+        targets: [globalTarget],
+        defaultSelection: { type: "group", groupID: "route" },
+        definitions: [
+          { groupID: "route", source: virtualSource, inherited: [], definition: retiredVirtualDef },
+          {
+            groupID: "route",
+            source: { ...virtualSource },
+            target: globalTarget,
+            inherited: [virtualSource],
+            definition: winningVirtualDef,
+          },
+        ],
+        effective: [{ groupID: "route", source: { ...virtualSource }, definition: winningVirtualDef }],
+      }
+    }
+
+    return {
+      targets: [globalTarget, projectTarget],
+      defaultSelection: { type: "group", groupID: "route" },
+      definitions: [
+        {
+          groupID: "route",
+          source: { scope: "global", path: globalTarget.path },
+          target: globalTarget,
+          inherited: [],
+          definition: { ...retiredVirtualDef, name: "Retired global" },
+        },
+        {
+          groupID: "route",
+          source: { scope: "project", path: projectTarget.path },
+          target: projectTarget,
+          inherited: [{ scope: "global", path: globalTarget.path }],
+          definition: unnamedProjectDef,
+        },
+      ],
+      effective: [
+        { groupID: "route", source: { scope: "project", path: projectTarget.path }, definition: unnamedProjectDef },
+      ],
+    }
+  }
+
+  await open(page, {
+    provider: {
+      all: [
+        {
+          id: "provider",
+          name: "Provider",
+          integrationID: "shared-provider",
+          models: {
+            alpha: {
+              id: "alpha",
+              name: "Alpha",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "unscoped-account-observation",
+                  observedAt: now - 1_000,
+                  freshUntil: now + 3_600_000,
+                  windows: [{ id: "wallet", scope: "account", unit: "requests", remaining: 45, total: 50 }],
+                },
+              },
+            },
+          },
+        },
+      ],
+      connected: ["provider"],
+      default: { providerID: "provider", modelID: "alpha" },
+    },
+    integrations: [
+      {
+        id: "shared-provider",
+        name: "Shared provider",
+        methods: [],
+        connections: [
+          { type: "credential", id: "acct-a", label: "Account A", method: "key" },
+          { type: "credential", id: "acct-b", label: "Account B", method: "key" },
+        ],
+      },
+    ],
+    modelGroups: read,
+  })
+
+  await page.goto("/settings?tab=routing")
+  const settings = page.getByTestId("settings-screen")
+  const groupsRegion = settings.getByRole("region", { name: "Model groups", exact: true })
+  const retiredCard = groupsRegion.locator("article").filter({ hasText: "Retired virtual" })
+  const winningCard = groupsRegion.locator("article").filter({ hasText: "Winning virtual" })
+  await expect(retiredCard).toBeVisible()
+  await expect(winningCard).toBeVisible()
+  await expect(retiredCard.getByText("Default", { exact: true })).toHaveCount(0)
+  await expect(winningCard.getByText("Default", { exact: true })).toBeVisible()
+
+  // Filtering down to the retired virtual layer still never promotes it to Default.
+  const search = settings.getByRole("searchbox", { name: "Search model groups", exact: true })
+  await search.fill("Retired virtual")
+  await expect(retiredCard).toBeVisible()
+  await expect(winningCard).toHaveCount(0)
+  await expect(retiredCard.getByText("Default", { exact: true })).toHaveCount(0)
+  await search.clear()
+
+  // Untagged quota remains Quota unknown with missing hint both for explicit Account A and implicit active connection (Account A).
+  await winningCard.getByRole("button", { name: "Edit Winning virtual", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit Winning virtual", exact: true })
+  await expect(
+    dialog.getByLabel("Quota for Alpha · Account A", { exact: true }).getByText("Quota unknown", { exact: true }),
+  ).toBeVisible()
+  await expect(dialog.getByRole("note")).toBeVisible()
+  await dialog.getByText("Use current active connection", { exact: true }).click()
+  const activeQuota = dialog.getByLabel("Quota for Alpha · Current active connection", { exact: true })
+  await expect(activeQuota.getByText("Quota unknown", { exact: true })).toBeVisible()
+  await expect(activeQuota.getByText("Quota known", { exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole("note")).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
+  await dialog.locator("form").getByRole("button", { name: "Close", exact: true }).click()
+
+  // Case 3: Unnamed effective project layer falls back to groupID ("route") instead of borrowing "Retired global".
+  scenario = "unnamed"
+  await page.reload()
+  const defaultRegion = settings.getByRole("region", { name: "Default selection", exact: true })
+  await expect(defaultRegion).toContainText("Group · route")
+  await expect(defaultRegion).not.toContainText("Retired global")
+  const globalCard = groupsRegion.locator("article").filter({ hasText: "Retired global" })
+  const projectCard = groupsRegion.locator("article").filter({ hasText: "Default" })
+  await expect(globalCard.getByText("Default", { exact: true })).toHaveCount(0)
+  await expect(projectCard.locator("h4")).toHaveText("route")
+})
+
+test("routing: pending integrations and expiry never assign untagged quota details to the active account", async ({
+  page,
+}) => {
+  const start = Date.now()
+  await page.clock.install({ time: new Date(start) })
+  const target = {
+    scope: "global" as const,
+    path: "/home/test/.config/omnixa/omnixa.jsonc",
+    digest: "ownership-0",
+    preferred: true,
+    writable: true,
+  }
+  const groupDef: ModelGroupDefinition = {
+    name: "Ownership check",
+    enabled: true,
+    strategy: "usage",
+    affinity: "turn",
+    members: [
+      { id: "alpha", providerID: "provider" },
+      { id: "beta", providerID: "provider", connections: [{ ref: { type: "credential", id: "acct-a" } }] },
+    ],
+  }
+  const read = (): ModelGroupRead => ({
+    targets: [target],
+    defaultSelection: { type: "group", groupID: "ownership" },
+    definitions: [
+      {
+        groupID: "ownership",
+        source: { scope: "global", path: target.path },
+        target,
+        inherited: [],
+        definition: groupDef,
+      },
+    ],
+    effective: [{ groupID: "ownership", source: { scope: "global", path: target.path }, definition: groupDef }],
+  })
+
+  await mockWorkspace(page, {
+    name: "Quota ownership",
+    directory,
+    sessions: [],
+    seed: { tabs: [] },
+    provider: {
+      all: [
+        {
+          id: "provider",
+          name: "Provider",
+          integrationID: "shared-provider",
+          models: {
+            alpha: {
+              id: "alpha",
+              name: "Alpha",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "UNATTRIBUTED-SOURCE",
+                  observedAt: start - 1_000,
+                  freshUntil: start + 120_000,
+                  windows: [{ id: "wallet", scope: "account", unit: "requests", remaining: 45, total: 50 }],
+                },
+              },
+            },
+            beta: {
+              id: "beta",
+              name: "Beta",
+              metadata: {
+                quota: {
+                  status: "known",
+                  source: "TAGGED-SOURCE",
+                  connection: { type: "credential", id: "acct-a" },
+                  observedAt: start - 1_000,
+                  freshUntil: start + 3_600_000,
+                  windows: [{ id: "wallet", scope: "account", unit: "requests", remaining: 10, total: 50 }],
+                },
+              },
+            },
+          },
+        },
+      ],
+      connected: ["provider"],
+      default: { providerID: "provider", modelID: "alpha" },
+    },
+    integrations: [
+      {
+        id: "shared-provider",
+        name: "Shared provider",
+        methods: [{ type: "key" }],
+        connections: [{ type: "credential", id: "acct-a", label: "Account A", method: "key" }],
+      },
+    ],
+    modelGroups: read,
+  })
+
+  const hold = await holdRoute(page, (url) => url.pathname === "/api/integration", { method: "GET" })
+  try {
+    await page.goto("/settings?tab=routing")
+    const settings = page.getByTestId("settings-screen")
+    const groupsRegion = settings.getByRole("region", { name: "Model groups", exact: true })
+    await groupsRegion.getByRole("button", { name: "Edit Ownership check", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Edit Ownership check", exact: true })
+    await hold.arrived
+
+    // While /api/integration is pending, Beta's tagged quota already renders, but Alpha's untagged quota stays unknown.
+    await expect(dialog.getByLabel(/^Quota for Beta · /).getByText("TAGGED-SOURCE", { exact: true })).toBeVisible()
+    const activeQuota = dialog.getByLabel("Quota for Alpha · Current active connection", { exact: true })
+    await expect(activeQuota.getByText("Quota unknown", { exact: true })).toBeVisible()
+    await expect(activeQuota.getByText("Quota known", { exact: true })).toHaveCount(0)
+    await expect(activeQuota).not.toContainText("UNATTRIBUTED-SOURCE")
+    await expect(dialog.getByRole("note")).toBeVisible()
+
+    hold.release()
+    await expect(dialog.getByLabel("Quota for Beta · Account A", { exact: true })).toBeVisible()
+    await expect(activeQuota.getByText("Quota unknown", { exact: true })).toBeVisible()
+    await expect(activeQuota).not.toContainText("UNATTRIBUTED-SOURCE")
+
+    // Advancing clock past freshUntil never assigns untagged details to Account A.
+    await page.clock.fastForward(180_000)
+    await expect(activeQuota.getByText("Quota unknown", { exact: true })).toBeVisible()
+    await expect(activeQuota).not.toContainText("UNATTRIBUTED-SOURCE")
+    await expect(activeQuota).not.toContainText("Remaining: 45 requests")
+    await expect(dialog.getByRole("note")).toBeVisible()
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
+  } finally {
+    hold.release()
+  }
 })

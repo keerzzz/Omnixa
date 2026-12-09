@@ -6,6 +6,7 @@ import type {
   ModelGroupSaveResult,
   ModelSourceConnectionRef,
 } from "@omnixa/client/promise"
+import { Badge } from "@omnixa/ui/badge"
 import { Button } from "@omnixa/ui/button"
 import { Checkbox } from "@omnixa/ui/checkbox"
 import { useDialog } from "@omnixa/ui/context/dialog"
@@ -14,7 +15,7 @@ import { Field } from "@omnixa/ui/field"
 import { Select } from "@omnixa/ui/select"
 import { Switch } from "@omnixa/ui/switch"
 import { TextInput } from "@omnixa/ui/text-input"
-import { createEffect, For, onCleanup, Show, untrack } from "solid-js"
+import { createEffect, createMemo, For, onCleanup, Show, untrack } from "solid-js"
 import { createStore, unwrap } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
@@ -25,12 +26,33 @@ import { useIntegrations } from "@/providers/catalog/integrations"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { providerAccounts } from "@/settings/providers/accounts"
+import {
+  activeConnectionRef,
+  clampWeightSlider,
+  computeWeightShares,
+  connectionRefKey,
+  effectiveDefaultGroup,
+  hasMissingQuotaObservations,
+  isQuotaStrategy,
+  nextObservationBoundary,
+  quotaObservationStatus,
+  resolveQuotaObservation,
+  WEIGHT_SLIDER_MAX,
+  WEIGHT_SLIDER_MIN,
+  WEIGHT_SLIDER_STEP,
+} from "@/settings/routing/helpers"
 import { errorMessage } from "@/shell/layout/helpers"
 
-export function SettingsModelGroups(props: { active?: boolean; search: string }) {
+export function SettingsModelGroups(props: {
+  active?: boolean
+  search: string
+  variant?: "compact" | "routing"
+  onOpenRouting?: () => void
+}) {
   const language = useLanguage()
   const sdk = useServerSDK()
   const data = useData()
+  const models = useModels()
   const dialog = useDialog()
   const definition = data.location.model.group.definition
   const lifetime = { active: true, generation: 0 }
@@ -59,6 +81,8 @@ export function SettingsModelGroups(props: { active?: boolean; search: string })
     untrack(() => void load())
   })
 
+  const defaultGroup = createMemo(() => effectiveDefaultGroup(definition.list()))
+
   const groups = () =>
     definition
       .list()
@@ -66,7 +90,13 @@ export function SettingsModelGroups(props: { active?: boolean; search: string })
         matchesModelSearch(props.search, [
           group.definition.name,
           group.groupID,
+          language.t(`model.group.strategy.${group.definition.strategy}`),
           group.source.path ?? group.source.scope,
+          ...group.definition.members.flatMap((member) => [
+            member.id,
+            member.providerID,
+            models.find({ providerID: member.providerID, modelID: member.id })?.name ?? "",
+          ]),
         ]),
       ) ?? []
 
@@ -91,18 +121,30 @@ export function SettingsModelGroups(props: { active?: boolean; search: string })
     ))
   }
 
+  const memberName = (member: ModelGroupDefinition["members"][number]) =>
+    models.find({ providerID: member.providerID, modelID: member.id })?.name ?? member.id
+
   return (
     <section class="mb-6 flex min-w-0 flex-col gap-3" aria-label={language.t("model.group.title")}>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-13-medium">{language.t("model.group.title")}</h3>
-        <Button
-          size="small"
-          variant="neutral"
-          disabled={state.loading || !definition.list()?.targets.some((target) => target.writable)}
-          onClick={() => edit()}
-        >
-          {language.t("model.group.create")}
-        </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <Show when={props.onOpenRouting}>
+            {(openRouting) => (
+              <Button size="small" variant="ghost" onClick={() => openRouting()()}>
+                {language.t("settings.routing.open")}
+              </Button>
+            )}
+          </Show>
+          <Button
+            size="small"
+            variant="neutral"
+            disabled={state.loading || !definition.list()?.targets.some((target) => target.writable)}
+            onClick={() => edit()}
+          >
+            {language.t("model.group.create")}
+          </Button>
+        </div>
       </div>
       <Show when={state.error}>
         <p role="alert" class="text-13-regular text-text-base">
@@ -120,38 +162,153 @@ export function SettingsModelGroups(props: { active?: boolean; search: string })
           </p>
         }
       >
-        <SettingsList variant="catalog">
-          <For each={groups()}>
-            {(group) => (
-              <SettingsRow
-                title={group.definition.name || group.groupID}
-                description={
-                  <span class="flex flex-col gap-1">
-                    <span>
-                      {language.plural("model.group.members", group.definition.members.length)} ·{" "}
-                      {language.t(
-                        group.definition.enabled ? "model.group.enabled.status" : "model.group.disabled.status",
-                      )}
-                    </span>
-                    <span class="break-all">
+        <Show
+          when={props.variant === "routing"}
+          fallback={
+            <SettingsList variant="catalog">
+              <For each={groups()}>
+                {(group) => (
+                  <SettingsRow
+                    title={group.definition.name || group.groupID}
+                    description={
+                      <span class="flex flex-col gap-1">
+                        <span>
+                          {language.plural("model.group.members", group.definition.members.length)} ·{" "}
+                          {language.t(
+                            group.definition.enabled ? "model.group.enabled.status" : "model.group.disabled.status",
+                          )}
+                        </span>
+                        <span class="break-all">
+                          {group.source.path ?? language.t(`provider.custom.scope.${group.source.scope}`)}
+                        </span>
+                      </span>
+                    }
+                  >
+                    <Button
+                      size="small"
+                      variant="ghost"
+                      disabled={!group.target?.writable}
+                      aria-label={language.t("model.group.edit", { name: group.definition.name || group.groupID })}
+                      onClick={() => edit(group)}
+                    >
+                      {language.t("common.edit")}
+                    </Button>
+                  </SettingsRow>
+                )}
+              </For>
+            </SettingsList>
+          }
+        >
+          <div class="settings-routing-list">
+            <For each={groups()}>
+              {(group) => {
+                const shares = () => computeWeightShares(group.definition.members.map((member) => member.weight))
+                const showWeights = () =>
+                  group.definition.strategy === "weight" ||
+                  group.definition.members.some((member) => member.weight !== undefined)
+
+                return (
+                  <article class="settings-routing-card">
+                    <div class="settings-routing-card-header">
+                      <div class="flex min-w-0 flex-1 flex-col gap-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <h4 class="text-14-medium text-v2-text-text-base break-words">
+                            {group.definition.name || group.groupID}
+                          </h4>
+                          <Badge>{group.groupID}</Badge>
+                          <Badge>
+                            {language.t(
+                              group.definition.enabled ? "model.group.enabled.status" : "model.group.disabled.status",
+                            )}
+                          </Badge>
+                          <Show when={group === defaultGroup()}>
+                            <Badge>{language.t("settings.routing.group.default")}</Badge>
+                          </Show>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 text-12-regular text-v2-text-text-muted">
+                          <span>{language.t(`model.group.strategy.${group.definition.strategy}`)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{language.t(`model.group.affinity.${group.definition.affinity}`)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{language.plural("model.group.members", group.definition.members.length)}</span>
+                        </div>
+                      </div>
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        disabled={!group.target?.writable}
+                        aria-label={language.t("model.group.edit", { name: group.definition.name || group.groupID })}
+                        onClick={() => edit(group)}
+                      >
+                        {language.t("common.edit")}
+                      </Button>
+                    </div>
+
+                    <Show when={group.definition.members.length > 0}>
+                      <ol class="settings-routing-flow">
+                        <For each={group.definition.members}>
+                          {(member, index) => (
+                            <li class="settings-routing-node">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-11-medium text-v2-text-text-muted tabular-nums">#{index() + 1}</span>
+                                <span class="text-13-medium text-v2-text-text-base break-words">
+                                  {memberName(member)}
+                                </span>
+                                <span class="text-12-regular text-v2-text-text-muted">({member.providerID})</span>
+                                <Show when={member.variant}>{(variant) => <Badge>{variant()}</Badge>}</Show>
+                                <Show when={showWeights() && shares()[index()] !== undefined}>
+                                  <Badge>
+                                    {language.t("settings.routing.member.share", { percent: shares()[index()]! })}
+                                  </Badge>
+                                </Show>
+                              </div>
+                              <div class="flex flex-wrap items-center gap-2 text-12-regular text-v2-text-text-muted">
+                                <Show
+                                  when={member.connections !== undefined}
+                                  fallback={<span>{language.t("settings.routing.member.activeConnection")}</span>}
+                                >
+                                  <Show
+                                    when={member.connections!.length > 0}
+                                    fallback={<Badge>{language.t("settings.routing.member.noCandidates")}</Badge>}
+                                  >
+                                    <span>
+                                      {language.plural(
+                                        "settings.routing.member.connections",
+                                        member.connections!.length,
+                                      )}
+                                    </span>
+                                  </Show>
+                                </Show>
+                                <Show
+                                  when={
+                                    group.definition.strategy === "order" &&
+                                    index() < group.definition.members.length - 1
+                                  }
+                                >
+                                  <span class="settings-routing-arrow" aria-hidden="true">
+                                    →
+                                  </span>
+                                </Show>
+                              </div>
+                            </li>
+                          )}
+                        </For>
+                      </ol>
+                    </Show>
+
+                    <Show when={group.definition.strategy === "drain"}>
+                      <p class="settings-routing-note">{language.t("model.group.strategy.drain.rateLimitNote")}</p>
+                    </Show>
+
+                    <p class="text-12-regular text-v2-text-text-muted break-all">
                       {group.source.path ?? language.t(`provider.custom.scope.${group.source.scope}`)}
-                    </span>
-                  </span>
-                }
-              >
-                <Button
-                  size="small"
-                  variant="ghost"
-                  disabled={!group.target?.writable}
-                  aria-label={language.t("model.group.edit", { name: group.definition.name || group.groupID })}
-                  onClick={() => edit(group)}
-                >
-                  {language.t("common.edit")}
-                </Button>
-              </SettingsRow>
-            )}
-          </For>
-        </SettingsList>
+                    </p>
+                  </article>
+                )
+              }}
+            </For>
+          </div>
+        </Show>
       </Show>
     </section>
   )
@@ -182,6 +339,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
     removed: boolean
     error: string
     result?: ModelGroupSaveResult["definition"]
+    clock: number
   }>({
     read: structuredClone(unwrap(props.read)),
     groupID: props.source?.groupID ?? "",
@@ -198,11 +356,13 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
     saved: false,
     removed: false,
     error: "",
+    clock: Date.now(),
   })
 
   onCleanup(() => {
     lifetime.active = false
   })
+  const now = () => Math.max(state.clock, Date.now())
   const target = () => state.read.targets.find((target) => target.path === state.targetPath)
   const locked = () => state.saving || state.removed
 
@@ -212,13 +372,52 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
   const memberLabel = (member: ModelGroupDefinition["members"][number]) =>
     models.find({ providerID: member.providerID, modelID: member.id })?.name ?? member.id
 
-  const usesQuota = () => ["smart", "usage", "pace", "free", "expiring", "drain"].includes(state.strategy)
+  const usesQuota = () => isQuotaStrategy(state.strategy)
+
+  const memberWeightShares = createMemo(() => computeWeightShares(state.members.map((member) => member.weight)))
+
+  const modelMetadata = (member: ModelGroupDefinition["members"][number]) =>
+    data.location.model.list()?.find((model) => model.providerID === member.providerID && model.id === member.id)
+      ?.metadata
 
   function integration(member: ModelGroupDefinition["members"][number]) {
     const provider = data.location.provider.list()?.find((provider) => provider.id === member.providerID)
 
     return integrations.list().find((entry) => entry.id === (provider?.integrationID ?? member.providerID))
   }
+
+  function activeConnection(member: ModelGroupDefinition["members"][number]) {
+    if (!integrations.ready() || data.location.provider.list() === undefined) {
+      return { resolved: false, connection: undefined }
+    }
+    return { resolved: true, connection: activeConnectionRef(integration(member)) }
+  }
+
+  const missingQuotaHint = createMemo(() =>
+    hasMissingQuotaObservations({
+      strategy: state.strategy,
+      members: state.members,
+      quotaFor: (member) => modelMetadata(member)?.quota,
+      activeConnectionFor: (member) => activeConnection(member),
+      now: now(),
+    }),
+  )
+
+  // Schedule a single timer for the next freshness or validity boundary so open dialogs reflect expiration without polling.
+  createEffect(() => {
+    const current = now()
+    const nextAt = nextObservationBoundary({
+      members: state.members,
+      quotaFor: (member) => modelMetadata(member)?.quota,
+      quoteFor: (member) => modelMetadata(member)?.quote,
+      now: current,
+    })
+
+    if (nextAt === undefined) return
+    const delay = Math.min(2_147_483_647, Math.max(0, nextAt - current) + 1)
+    const timer = window.setTimeout(() => setState("clock", (previous) => Math.max(Date.now(), previous + 1)), delay)
+    onCleanup(() => window.clearTimeout(timer))
+  })
 
   function connections(member: ModelGroupDefinition["members"][number]) {
     const current = integration(member)
@@ -467,6 +666,14 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
       <div class="flex flex-col gap-2 text-13-regular text-text-weak">
         <p>{language.t(`model.group.strategy.inputs.${state.strategy}`)}</p>
         <p>{language.t("model.group.weights")}</p>
+        <Show when={state.strategy === "drain"}>
+          <p class="settings-routing-note">{language.t("model.group.strategy.drain.rateLimitNote")}</p>
+        </Show>
+        <Show when={missingQuotaHint()}>
+          <p role="note" class="settings-routing-note">
+            {language.t("model.group.quota.missingHint")}
+          </p>
+        </Show>
       </div>
       <section class="flex min-w-0 flex-col gap-4" aria-label={language.t("model.group.member.model")}>
         <ol class="flex min-w-0 flex-col gap-4">
@@ -487,15 +694,20 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
 
               const quoteStatus = () => {
                 const observation = quote()
+                const current = now()
 
                 if (!observation) return "unknown"
 
-                if (observation.validFrom !== undefined && observation.validFrom > Date.now()) return "future"
+                if (observation.validFrom !== undefined && observation.validFrom > current) return "future"
 
-                if (observation.validUntil !== undefined && observation.validUntil <= Date.now()) return "expired"
+                if (observation.validUntil !== undefined && observation.validUntil <= current) return "expired"
 
                 return observation.status
               }
+
+              const connectionWeightShares = createMemo(() =>
+                computeWeightShares(member.connections?.map((connection) => connection.weight) ?? []),
+              )
 
               const choices = () => {
                 const selected = member.connections?.map((connection) => connectionKey(connection.ref)) ?? []
@@ -508,12 +720,19 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                 ]
               }
 
+              let memberWeightInput: HTMLInputElement | undefined
+
               return (
                 <li class="flex min-w-0 flex-wrap items-center gap-3 border-b border-border-weak-base pb-4">
                   <span class="text-13-regular text-text-weak tabular-nums">{index() + 1}.</span>
                   <span class="min-w-0 flex-1 break-words text-13-regular">
                     {memberLabel(member)} <span class="text-text-weak">({member.providerID})</span>
                   </span>
+                  <Show when={memberWeightShares()[index()] !== undefined}>
+                    <Badge>
+                      {language.t("settings.routing.member.share", { percent: memberWeightShares()[index()]! })}
+                    </Badge>
+                  </Show>
                   <Select
                     modal
                     aria-label={language.t("model.group.member.variant", { model: memberLabel(member) })}
@@ -574,29 +793,51 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                   >
                     {language.t("model.group.member.removeButton")}
                   </Button>
-                  <Field>
-                    <Field.Label>{language.t("model.group.member.weight", { model: memberLabel(member) })}</Field.Label>
-                    <TextInput
-                      appearance="large"
-                      type="number"
-                      step="any"
-                      min="0"
-                      numeric
-                      class="w-24"
-                      value={member.weight ?? ""}
-                      placeholder={language.t("model.group.weight.default")}
+                  <div class="settings-routing-weight">
+                    <Field>
+                      <Field.Label>
+                        {language.t("model.group.member.weight", { model: memberLabel(member) })}
+                      </Field.Label>
+                      <TextInput
+                        ref={(element) => {
+                          memberWeightInput = element
+                        }}
+                        appearance="large"
+                        type="number"
+                        step="any"
+                        min="0"
+                        numeric
+                        class="w-24"
+                        value={member.weight ?? ""}
+                        placeholder={language.t("model.group.weight.default")}
+                        disabled={locked()}
+                        onInput={(event) => {
+                          setState(
+                            "members",
+                            index(),
+                            "weight",
+                            readWeight(event.currentTarget, language.t("model.group.weight.invalid")),
+                          )
+                          setState({ saved: false, result: undefined, error: "" })
+                        }}
+                      />
+                    </Field>
+                    <input
+                      type="range"
+                      class="settings-routing-slider"
+                      min={WEIGHT_SLIDER_MIN}
+                      max={WEIGHT_SLIDER_MAX}
+                      step={WEIGHT_SLIDER_STEP}
+                      aria-label={language.t("model.group.member.weightSlider", { model: memberLabel(member) })}
+                      value={clampWeightSlider(member.weight)}
                       disabled={locked()}
                       onInput={(event) => {
-                        setState(
-                          "members",
-                          index(),
-                          "weight",
-                          readWeight(event.currentTarget, language.t("model.group.weight.invalid")),
-                        )
+                        memberWeightInput?.setCustomValidity("")
+                        setState("members", index(), "weight", event.currentTarget.valueAsNumber)
                         setState({ saved: false, result: undefined, error: "" })
                       }}
                     />
-                  </Field>
+                  </div>
                   <Show when={state.strategy === "cheap"}>
                     <dl
                       class="flex w-full min-w-0 flex-col gap-1 text-13-regular text-text-weak"
@@ -763,41 +1004,91 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                                 </span>
                               </Show>
                               <Show when={configured()}>
-                                <Field class="!w-auto min-w-0 flex-1">
-                                  <Field.Label>
-                                    {language.t("model.group.connection.weight", {
-                                      connection: label(),
-                                      model: memberLabel(member),
-                                    })}
-                                  </Field.Label>
-                                  <TextInput
-                                    appearance="large"
-                                    type="number"
-                                    step="any"
-                                    min="0"
-                                    numeric
-                                    class="w-24"
-                                    value={configured()?.weight ?? ""}
-                                    placeholder={language.t("model.group.weight.default")}
-                                    disabled={locked()}
-                                    onInput={(event) => {
-                                      const weight = readWeight(
-                                        event.currentTarget,
-                                        language.t("model.group.weight.invalid"),
-                                      )
-
-                                      setState(
-                                        "members",
-                                        index(),
-                                        "connections",
+                                {(() => {
+                                  let connectionWeightInput: HTMLInputElement | undefined
+                                  const connectionShare = () => {
+                                    const position =
+                                      member.connections?.findIndex(
                                         (connection) => connectionKey(connection.ref) === key,
-                                        "weight",
-                                        weight,
-                                      )
-                                      setState({ saved: false, result: undefined, error: "" })
-                                    }}
-                                  />
-                                </Field>
+                                      ) ?? -1
+                                    return position >= 0 ? connectionWeightShares()[position] : undefined
+                                  }
+
+                                  return (
+                                    <div class="settings-routing-weight min-w-0 flex-1">
+                                      <Field class="!w-auto min-w-0">
+                                        <Field.Label>
+                                          {language.t("model.group.connection.weight", {
+                                            connection: label(),
+                                            model: memberLabel(member),
+                                          })}
+                                        </Field.Label>
+                                        <TextInput
+                                          ref={(element) => {
+                                            connectionWeightInput = element
+                                          }}
+                                          appearance="large"
+                                          type="number"
+                                          step="any"
+                                          min="0"
+                                          numeric
+                                          class="w-24"
+                                          value={configured()?.weight ?? ""}
+                                          placeholder={language.t("model.group.weight.default")}
+                                          disabled={locked()}
+                                          onInput={(event) => {
+                                            const weight = readWeight(
+                                              event.currentTarget,
+                                              language.t("model.group.weight.invalid"),
+                                            )
+
+                                            setState(
+                                              "members",
+                                              index(),
+                                              "connections",
+                                              (connection) => connectionKey(connection.ref) === key,
+                                              "weight",
+                                              weight,
+                                            )
+                                            setState({ saved: false, result: undefined, error: "" })
+                                          }}
+                                        />
+                                      </Field>
+                                      <input
+                                        type="range"
+                                        class="settings-routing-slider"
+                                        min={WEIGHT_SLIDER_MIN}
+                                        max={WEIGHT_SLIDER_MAX}
+                                        step={WEIGHT_SLIDER_STEP}
+                                        aria-label={language.t("model.group.connection.weightSlider", {
+                                          connection: label(),
+                                          model: memberLabel(member),
+                                        })}
+                                        value={clampWeightSlider(configured()?.weight)}
+                                        disabled={locked()}
+                                        onInput={(event) => {
+                                          connectionWeightInput?.setCustomValidity("")
+                                          setState(
+                                            "members",
+                                            index(),
+                                            "connections",
+                                            (connection) => connectionKey(connection.ref) === key,
+                                            "weight",
+                                            event.currentTarget.valueAsNumber,
+                                          )
+                                          setState({ saved: false, result: undefined, error: "" })
+                                        }}
+                                      />
+                                      <Show when={connectionShare() !== undefined}>
+                                        <Badge>
+                                          {language.t("settings.routing.connection.share", {
+                                            percent: connectionShare()!,
+                                          })}
+                                        </Badge>
+                                      </Show>
+                                    </div>
+                                  )
+                                })()}
                               </Show>
                               <Show when={known()?.status?.message}>
                                 <p class="w-full break-words text-13-regular text-text-weak">
@@ -834,31 +1125,16 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
                           }
 
                           const quota = () => {
-                            const observation = model()?.metadata?.quota
-                            const connection = ref()
-
-                            if (
-                              connection &&
-                              (!observation?.connection ||
-                                connectionKey(observation.connection) !== connectionKey(connection))
-                            )
-                              return
-
-                            return observation
+                            const target =
+                              key === "active" ? activeConnection(member) : { resolved: true, connection: ref() }
+                            return resolveQuotaObservation({
+                              observation: model()?.metadata?.quota,
+                              targetConnection: target.connection,
+                              targetResolved: target.resolved,
+                            })
                           }
 
-                          const status = () => {
-                            const observation = quota()
-
-                            if (!observation) return "unknown"
-
-                            if (observation.status !== "known") return observation.status
-
-                            if (observation.freshUntil !== undefined && observation.freshUntil <= Date.now())
-                              return "stale"
-
-                            return "known"
-                          }
+                          const status = () => quotaObservationStatus(quota(), now())
 
                           return (
                             <dl
@@ -1102,7 +1378,7 @@ function ModelGroupForm(props: { read: ModelGroupRead; source?: ModelGroupAuthor
 }
 
 function connectionKey(connection: ModelSourceConnectionRef) {
-  return connection.type === "credential" ? `credential:${connection.id}` : `env:${connection.name}`
+  return connectionRefKey(connection)
 }
 
 function connectionLabel(connection: ConnectionInfo | ModelSourceConnectionRef) {
