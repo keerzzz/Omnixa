@@ -44,6 +44,10 @@
     "@omnixa/httpapi-codegen#test": {
       "outputs": []
     },
+    "@omnixa/protocol#test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
     "@omnixa/script#test": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/script/lint-changed.ts"],
       "outputs": []

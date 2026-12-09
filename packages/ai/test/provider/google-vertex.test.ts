@@ -65,6 +65,101 @@ describe("Google Vertex providers", () => {
     }
   })
 
+  test("retries Vertex ADC initialization on the same oauth instance after an initial failure and reuses the client after success", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vertex-adc-retry-"))
+    let requests = 0
+    const responses: Array<() => Response> = [
+      () => Response.json({ access_token: "token-recovered", expires_in: 1 }),
+      () => Response.json({ error: "invalid_grant", error_description: "transient refresh failure" }, { status: 400 }),
+      () => Response.json({ access_token: "token-after-refresh-error", expires_in: 3600 }),
+    ]
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        const next = responses[requests++]
+        return next ? next() : new Response("unexpected token request", { status: 500 })
+      },
+    })
+    try {
+      const credentialsFile = join(directory, "application_default_credentials.json")
+      const credentialsPayload = JSON.stringify({
+        type: "external_account_authorized_user",
+        client_id: "fixture-client",
+        client_secret: "fixture-secret",
+        refresh_token: "fixture-refresh-token",
+        token_url: `http://127.0.0.1:${server.port}/token`,
+      })
+      const script = `
+        import { Effect } from "effect";
+        import { Headers } from "effect/http";
+        import { rm } from "node:fs/promises";
+        import { GoogleVertexShared } from ${JSON.stringify(join(import.meta.dir, "../../src/providers/google-vertex-shared.ts"))};
+
+        const auth = GoogleVertexShared.oauth({}, "fixture-project");
+        const apply = () =>
+          Effect.runPromise(
+            Effect.match(
+              auth.apply({
+                request: {},
+                method: "POST",
+                url: "https://aiplatform.googleapis.com/v1/test",
+                body: "",
+                headers: Headers.empty,
+              }),
+              {
+                onFailure: (error) => ({ ok: false, tag: error._tag, source: error.source }),
+                onSuccess: (headers) => ({ ok: true, authorization: headers.authorization }),
+              },
+            ),
+          );
+
+        const first = await apply();
+        await Bun.write(${JSON.stringify(credentialsFile)}, ${JSON.stringify(credentialsPayload)});
+        const second = await apply();
+        // Remove the credential file after initialization succeeds to prove subsequent calls reuse the client.
+        await rm(${JSON.stringify(credentialsFile)}, { force: true });
+        const third = await apply();
+        const fourth = await apply();
+        console.log(JSON.stringify({ first, second, third, fourth }));
+      `
+      const child = Bun.spawn([process.execPath, "-e", script], {
+        env: {
+          ...process.env,
+          HOME: directory,
+          APPDATA: directory,
+          CLOUDSDK_CONFIG: directory,
+          GOOGLE_APPLICATION_CREDENTIALS: undefined,
+          google_application_credentials: undefined,
+          METADATA_SERVER_DETECTION: "none",
+          HTTP_PROXY: undefined,
+          http_proxy: undefined,
+          HTTPS_PROXY: undefined,
+          https_proxy: undefined,
+          ALL_PROXY: undefined,
+          all_proxy: undefined,
+          NO_PROXY: "127.0.0.1",
+          no_proxy: "127.0.0.1",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const stdout = await new Response(child.stdout).text()
+      const stderr = await new Response(child.stderr).text()
+      expect({ exitCode: await child.exited, stderr }).toEqual({ exitCode: 0, stderr: "" })
+      expect(JSON.parse(stdout)).toEqual({
+        first: { ok: false, tag: "MissingCredentialError", source: "Google Application Default Credentials" },
+        second: { ok: true, authorization: "Bearer token-recovered" },
+        third: { ok: false, tag: "MissingCredentialError", source: "Google Application Default Credentials" },
+        fourth: { ok: true, authorization: "Bearer token-after-refresh-error" },
+      })
+      expect(requests).toBe(3)
+    } finally {
+      await server.stop(true)
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it.effect("sends Gemini requests to the global Vertex endpoint", () =>
     Effect.gen(function* () {
       const response = yield* LLMClient.generate(
