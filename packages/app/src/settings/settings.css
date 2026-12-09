@@ -1868,3 +1868,94 @@
   [data-slot="tabs-v2-trigger"] {
   padding-inline: 8px;
 }
+
+.settings-routing {
+  gap: 20px;
+}
+
+.settings-routing-default {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.settings-routing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-routing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
+}
+
+.settings-routing-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-routing-flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-routing-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-base);
+}
+
+.settings-routing-arrow {
+  color: var(--v2-text-text-muted);
+}
+
+.settings-routing-note {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-base);
+  font-size: 12px;
+  line-height: var(--line-height-base);
+  color: var(--v2-text-text-base);
+}
+
+.settings-routing-weight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.settings-routing-slider {
+  width: 112px;
+  height: 32px;
+  accent-color: var(--v2-border-border-focus);
+  cursor: pointer;
+}
+
+.settings-routing-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

@@ -36,6 +36,7 @@ export const SettingsModels: Component<{
   active?: boolean
   provider?: string
   onReveal?: () => void
+  onOpenRouting?: () => void
 }> = (props) => {
   const language = useLanguage()
   const models = useModels()
@@ -214,7 +215,7 @@ export const SettingsModels: Component<{
       </div>
 
       <div class="settings-tab-body settings-models">
-        <SettingsModelGroups active={props.active} search={list.filter()} />
+        <SettingsModelGroups active={props.active} search={list.filter()} onOpenRouting={props.onOpenRouting} />
         <Show when={read.error}>
           <p role="alert" class="text-13-regular text-text-base">
             {read.error}
