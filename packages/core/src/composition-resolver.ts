@@ -1,5 +1,6 @@
 import { Context, DateTime, Effect, Layer, Option, Result, Schema } from "effect"
 import { Composition } from "@omnixa/schema/composition"
+import { Revision } from "@omnixa/schema/custom-profile"
 import { CredentialScan } from "@omnixa/schema/credential-scan"
 import { computeMaxConcurrency, validateGraph } from "@omnixa/schema/workflow-asset"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
@@ -12,6 +13,8 @@ import { CommandAsset } from "./command-asset"
 import { CompositionDigest } from "./composition/digest"
 import { CompositionReference } from "./composition/reference"
 import { CustomProfile } from "./custom-profile"
+import { CustomProfileService } from "./custom-profile-service"
+import { Hash } from "@omnixa/util/hash"
 import { MCPAsset } from "./mcp-asset"
 import { MCPAssetPath } from "./mcp-asset/path"
 import { McpConnection } from "./mcp/connection"
@@ -29,6 +32,9 @@ import { capture } from "./composition/provider-sdk-source.js"
 
 export interface Interface {
   readonly resolve: (input: Composition.CompositionInput) => Effect.Effect<Composition.Plan, Composition.ResolveError>
+  readonly previewProfile: (
+    candidate: Parameters<CustomProfileService.Interface["propose"]>[0],
+  ) => Effect.Effect<Composition.Plan, Composition.ResolveError>
   readonly freeze: (
     input: Composition.FreezeInput,
     options?: { readonly managed?: boolean; readonly model?: Model.Selection },
@@ -126,6 +132,7 @@ export const layer = Layer.effect(
       // captured once per selected scope below; owners do not share a transaction.
       const catalogs = {
         agents: yield* agentAssets.list(),
+        invalidAgents: yield* agentAssets.listInvalid(),
         workflows: yield* workflowAssets.list(),
         mcp: yield* mcpAssets.list(),
       }
@@ -169,12 +176,23 @@ export const layer = Layer.effect(
           (candidate) => CompositionReference.key(ref.kind, candidate.relativePath, target) === assetKey,
         )
         if (!asset) {
-          const code = ref.kind === "mcp" ? "mcp_asset_not_found" : `${ref.kind}_not_found`
+          const invalidAgent =
+            ref.kind === "agent" &&
+            catalogs.invalidAgents.some(
+              (entry) => entry.relativePath === normalized.success && entry.errorTag === "bad_frontmatter",
+            )
+          const code = invalidAgent
+            ? "invalid_agent_config"
+            : ref.kind === "mcp"
+              ? "mcp_asset_not_found"
+              : `${ref.kind}_not_found`
           report(
             new Composition.Diagnostic({
               severity: ref.kind === "agent" || ref.kind === "workflow" ? "blocking" : "error",
               code,
-              message: `${ref.kind} asset not found: ${normalized.success}`,
+              message: invalidAgent
+                ? `Invalid agent frontmatter: ${normalized.success}`
+                : `${ref.kind} asset not found: ${normalized.success}`,
               path: ref.relativePath,
               asset: ref,
             }),
@@ -1042,6 +1060,24 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      previewProfile: Effect.fn("CompositionResolver.previewProfile")(function* (candidate) {
+        const revision = Revision.make(Hash.sha256(CustomProfileService.render(candidate)))
+        const resolved = yield* resolveInternal(
+          new Composition.ProfileInput({
+            source: "profile",
+            profilePath: candidate.relativePath,
+            profileRevision: Composition.Revision.make(revision),
+          }),
+          {
+            ...candidate.profile,
+            kind: "custom-profile",
+            relativePath: candidate.relativePath,
+            revision,
+            profile: candidate.profile,
+          },
+        )
+        return resolved.plan
+      }),
       resolve: Effect.fn("CompositionResolver.resolve")(function* (input) {
         const resolved = yield* resolveInternal(input)
         if (!resolved.plan.valid || resolved.orchestrator === undefined) return resolved.plan

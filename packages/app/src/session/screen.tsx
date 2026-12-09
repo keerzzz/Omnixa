@@ -7,7 +7,6 @@ import type { SessionModel } from "@/session/model"
 import { SESSION_PANEL_WIDTH_MIN } from "@/session/session-panel-width"
 import { SessionPanelFrame } from "@/session/session-frame"
 import { useExtensionHost } from "@/runtime/extension/host"
-import { pilotComposerProfile } from "@/runtime/extension/pilot"
 import { ExtensionLinks } from "@/runtime/extension/render"
 import { createPanelSidebar, createRegion, DockRegion, MobilePanel } from "@/runtime/extension/panels"
 import { createMobileViews, MobileViewTabs } from "@/runtime/extension/mobile"
@@ -211,7 +210,6 @@ function SessionScreenContent(props: {
     view: props.view,
     screen: props.screen,
     region,
-    pilotProfile: () => pilotComposerProfile,
     visible: conversationVisible,
     boundary: () => elements.conversation,
     centered: screen.centered,
@@ -318,6 +316,7 @@ function SessionScreenContent(props: {
                 </SessionPanelFrame>
                 <div onPointerDown={() => screen.size.start()}>
                   <ResizeHandle
+                    aria-label={language.t("ui.resize.projects")}
                     class="-end-1"
                     direction="horizontal"
                     size={layout.sidebar.width()}
@@ -381,6 +380,7 @@ function SessionScreenContent(props: {
               <Show when={screen.panel.resizable()}>
                 <div onPointerDown={() => screen.size.start()}>
                   <ResizeHandle
+                    aria-label={language.t("ui.resize.conversation")}
                     class="-end-1"
                     direction="horizontal"
                     size={screen.panel.resizedWidth()}
@@ -473,6 +473,7 @@ function SessionScreenContent(props: {
                     >
                       <Show when={screen.side.layout().stacked}>
                         <ResizeHandle
+                          aria-label={language.t("ui.resize.dock")}
                           class="!relative !inset-auto !h-full !w-full !transform-none"
                           direction="vertical"
                           size={session.layout.view().dock.height()}
@@ -537,6 +538,7 @@ function SessionScreenContent(props: {
               <Show when={isDesktop()}>
                 <div class="absolute z-10 -top-1 left-0 right-0 h-2" onPointerDown={() => screen.size.start()}>
                   <ResizeHandle
+                    aria-label={language.t("ui.resize.dock")}
                     class="!relative !inset-auto !h-full !w-full !transform-none"
                     direction="vertical"
                     size={session.layout.view().dock.height()}

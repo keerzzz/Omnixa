@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
-import { Context, DateTime, Effect, Exit, Layer, Scope, Stream } from "effect"
+import { Context, DateTime, Effect, Exit, Layer, Schema, Scope, Stream } from "effect"
 import { LLMClient, LanguageModel } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols"
 import { TestLLM } from "@omnixa/ai/testing"
@@ -361,6 +361,66 @@ const queuedLegacy = Effect.fnUntraced(function* () {
 })
 
 describe("Schedule execution consumes original owners", () => {
+  it.live("carries frozen scheduled acceptance through the canonical root result and runtime recovery", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const target = yield* createLegacySession({
+        location: fixture.parent.location,
+        mode: ProductMode.ID.make("chat"),
+        agent: Agent.defaultID,
+        model,
+      })
+      const acceptance = [
+        { kind: "command", claim: "Scheduled command must execute", command: "bun check.ts", cwd: "." },
+      ] as const
+      const rule = yield* fixture.schedules.createRule(
+        new Schedule.Create({
+          sessionID: fixture.parent.id,
+          kind: "prompt",
+          content: "Check the saved output",
+          dueAt: Date.now() + 60_000,
+          timezone: "UTC",
+          target: new Schedule.ExistingTarget({ policy: "existing", sessionID: target.id }),
+          executionPolicy: Schema.decodeUnknownSync(Schedule.ExecutionPolicy)({
+            delivery: "queue",
+            missed: "catch_up",
+            acceptance,
+          }),
+        }),
+        Agent.ID.make("meta"),
+      )
+      yield* fixture.llm.push(TestLLM.text("Claimed done without running a command", "scheduled-acceptance"))
+      const run = yield* fixture.runtime.runOnce(rule.id, rule.revision)
+      const ref = { sessionID: fixture.parent.id, operationID: run.operationID }
+      const settled = yield* awaitWithTimeout(
+        fixture.sessions.waitTaskOperation(ref),
+        "Scheduled acceptance did not settle",
+        "15 seconds",
+      )
+      expect(settled.request.acceptance).toEqual(acceptance)
+      expect(settled.source).toMatchObject({ type: "schedule_occurrence", scheduleID: rule.id, occurrenceID: run.id })
+      expect(settled.result?.verification).toMatchObject({
+        status: "missing_evidence",
+        claims: [{ status: "missing_evidence" }],
+      })
+      expect((yield* fixture.runtime.reconcile(run.id))?.result).toEqual(settled.result)
+      yield* fixture.sessions.wait(target.id)
+      yield* fixture.sessions.wait(fixture.parent.id)
+      const requests = yield* fixture.llm.requests()
+      const context = yield* Effect.context<Layer.Success<typeof testLayer>>()
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const reopened = yield* Layer.buildWithScope(
+        Layer.fresh(ScheduleExecution.layer).pipe(Layer.provide(Layer.succeedContext(context))),
+        scope,
+      )
+      yield* Context.get(reopened, ScheduleExecution.Service).recover()
+      expect((yield* fixture.schedules.occurrence(run.id))?.result).toEqual(settled.result)
+      expect(yield* fixture.schedules.runs(rule.id)).toHaveLength(1)
+      expect(yield* fixture.llm.requests()).toEqual(requests)
+    }),
+  )
+
   it.live("runOnce admits the original scheduled child and observes its receipt without another model runner", () =>
     Effect.gen(function* () {
       const fixture = yield* setup(true)

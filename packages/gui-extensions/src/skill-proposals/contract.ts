@@ -6,9 +6,11 @@ import { PluginAsset } from "@omnixa/schema/plugin-asset"
 import { PromptAsset } from "@omnixa/schema/prompt-asset"
 import { SkillAsset } from "@omnixa/schema/skill-asset"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { Schema } from "effect"
 
 const DISALLOWED_SEGMENT_CHARS = /[<>:"/\\|?*\x00-\x1F\x7F]/
+
 const WINDOWS_RESERVED_SEGMENT = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
 
 function isValidSegment(segment: string): boolean {
@@ -160,5 +162,90 @@ export class WorkflowFacts extends Schema.Class<WorkflowFacts>("WorkflowProposal
   relativePath: relativePathSchema(".yaml"),
   revision: WorkflowAsset.BaseRevision,
 }) {}
+
+const storedProposal = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("skill"),
+    candidate: SkillAsset.Candidate,
+    facts: Facts,
+    target: Schema.optional(AssetPlacement.Target),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("prompt"),
+    candidate: PromptAsset.Candidate,
+    facts: PromptFacts,
+    target: Schema.optional(AssetPlacement.Target),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("command"),
+    candidate: CommandAsset.Candidate,
+    facts: CommandFacts,
+    target: Schema.optional(AssetPlacement.Target),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("agent"),
+    candidate: AgentAsset.Candidate,
+    facts: AgentFacts,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("mcp"),
+    candidate: MCPAsset.Candidate,
+    facts: MCPFacts,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("plugin"),
+    candidate: Schema.Struct({ ...PluginAsset.Candidate.fields, relativePath: Schema.String }),
+    facts: PluginFacts,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ready"),
+    assetKind: Schema.Literal("workflow"),
+    candidate: Schema.Struct({ ...WorkflowAsset.Candidate.fields, relativePath: Schema.String }),
+    facts: WorkflowFacts,
+  }),
+])
+
+/** One approved write, retained until catalog and full content readback prove its result. */
+export const WriteIntent = Schema.Struct({
+  proposal: storedProposal,
+  directory: Schema.String,
+  workspace: Schema.optional(Schema.String),
+  serverID: Schema.String,
+  sessionID: Schema.String,
+  overwrite: Schema.Boolean,
+  baseRevision: Schema.optional(Schema.String),
+  revision: Schema.optional(Schema.String),
+  skillReplacement: Schema.optional(
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("valid"),
+        triggers: Schema.Array(Schema.String),
+        tags: Schema.Array(Schema.String),
+      }),
+      Schema.Struct({ kind: Schema.Literal("invalid") }),
+    ]),
+  ),
+})
+
+export type WriteIntent = typeof WriteIntent.Type
+
+export const ProfileWriteIntent = Schema.Struct({
+  candidate: CustomProfile.Candidate,
+  directory: Schema.String,
+  workspace: Schema.optional(Schema.String),
+  serverID: Schema.String,
+  sessionID: Schema.String,
+  overwrite: Schema.Boolean,
+  baseRevision: Schema.optional(Schema.String),
+  revision: Schema.optional(Schema.String),
+})
+
+export type ProfileWriteIntent = typeof ProfileWriteIntent.Type
 
 export * as SkillProposalContract from "./contract"

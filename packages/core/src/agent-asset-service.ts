@@ -15,6 +15,14 @@ import { PermissionEffective } from "./permission/effective"
 import { parseAgentAssetConfig } from "./agent/asset-bridge"
 import { yamlEscape } from "./util/yaml-escape"
 
+export function render(candidate: SchemaAgentAsset.Candidate) {
+  const configLine = candidate.config ? `config: ${yamlEscape(candidate.config)}\n` : ""
+  return (
+    `---\nkind: agent\nname: ${yamlEscape(candidate.name)}\ndescription: ${yamlEscape(candidate.description)}\n${configLine}---\n` +
+    candidate.source
+  )
+}
+
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -185,6 +193,8 @@ export const locationLayer = Layer.effect(
     const resolveCandidatePath = (input: SchemaAgentAsset.Candidate) =>
       Effect.try({
         try: () => {
+          if (input.config.trim() !== "" && parseAgentAssetConfig(input.config) === undefined)
+            throw new Error("Agent config must be valid Agent configuration YAML")
           const derived = (() => {
             try {
               const relPath = AgentAssetPath.nameToRelativePath(input.name)
@@ -275,9 +285,7 @@ export const locationLayer = Layer.effect(
               return yield* new OverwriteRequiredError({ relativePath })
             }
 
-            const configLine = input.candidate.config ? `config: ${yamlEscape(input.candidate.config)}\n` : ""
-            const frontmatter = `---\nkind: agent\nname: ${yamlEscape(input.candidate.name)}\ndescription: ${yamlEscape(input.candidate.description)}\n${configLine}---\n`
-            const content = frontmatter + input.candidate.source
+            const content = render(input.candidate)
 
             yield* fileMutation
               .writeAtomic({ target, content })

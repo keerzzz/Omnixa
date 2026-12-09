@@ -125,6 +125,9 @@ export type Target = typeof Target.Type
 export class ExecutionPolicy extends Schema.Class<ExecutionPolicy>("Schedule.ExecutionPolicy")({
   delivery: Schema.Literals(["queue", "steer"]),
   missed: Schema.Literals(["catch_up", "skip"]),
+  acceptance: optional(SessionTask.Acceptance).annotate({
+    description: "Mechanical expectations frozen with each prompt occurrence and settled by its root Operation.",
+  }),
 }) {}
 
 export class ErrorInfo extends Schema.Class<ErrorInfo>("Schedule.ErrorInfo")({

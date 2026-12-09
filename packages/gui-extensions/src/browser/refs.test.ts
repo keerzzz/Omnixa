@@ -20,6 +20,7 @@ test("element refs stay unique when the pane's main entry reloads over the same 
         return read()
       },
       ready: () => true,
+      flush: () => Promise.resolve(),
       update: (mutate: (draft: number) => void) => mutate(read()),
       set: (next: number) => void (values.stored = Schema.encodeUnknownSync(declared.schema)(next)),
     }

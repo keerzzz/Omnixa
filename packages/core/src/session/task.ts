@@ -41,6 +41,7 @@ export {
   OperationPrepared,
   OperationChange,
   OperationResultRef,
+  OperationVerification,
   OperationError,
   OperationReadonlyRef,
   OperationNewRootTarget,

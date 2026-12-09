@@ -3,7 +3,7 @@
 The changes most likely to be accepted are:
 
 - Bug fixes
-- Additional LSPs and formatters
+- Tool and integration improvements
 - LLM performance improvements
 - Environment-specific fixes
 - Missing standard behavior
@@ -22,14 +22,14 @@ New providers should rarely require Omnixa changes. Add the provider to [models.
 
 ## Development
 
-Omnixa requires Bun 1.3 or newer. From the repository root:
+Use Bun 1.4.2, as pinned by the root `packageManager`. The [script/bun](script/bun) launcher selects that version for repository checks. Desktop development also requires Node.js for Electron tooling. From the repository root:
 
 ```bash
 bun install
-bun dev [directory]
+bun run dev [directory]
 ```
 
-`bun dev` runs the V2 CLI and TUI. Pass a directory to open another project, or `.` to open this repository.
+`bun run dev` runs the source V2 CLI and TUI. Pass a directory to open another project, or `.` to open this repository.
 
 To test a development TUI against your installed Omnixa V2 background service and live sessions:
 
@@ -37,13 +37,25 @@ To test a development TUI against your installed Omnixa V2 background service an
 bun run dev:live [directory]
 ```
 
-For web development, run the backend and app in separate terminals. Other interfaces have root scripts:
+This discovers the elected installed server, reads its credential privately, and connects with an explicit `--server` and the `dev` TUI storage channel. `OMNIXA_STORY=<story-id>` is passed through. See the [CLI development guide](packages/cli/dev/README.md).
+
+For Web development, run the backend and app in separate terminals:
 
 ```bash
-bun dev serve --port 4096
-bun run dev:web
+# Terminal 1
+bun run --cwd packages/cli dev serve --port 4196
+
+# Terminal 2
+VITE_OMNIXA_SERVER_PORT=4196 bun run dev:web
+```
+
+Configure authentication and a provider/default model in the app after connecting. Custom remains opt-in: set `OMNIXA_CUSTOM_MODE=true` on the server process.
+
+Other interfaces have root scripts:
+
+```bash
 bun run dev:desktop
-bun run dev:www
+bun run dev:storybook
 ```
 
 ### Packages
@@ -61,12 +73,11 @@ bun run dev:www
 
 ### Verification
 
-Run typechecks, and tests where defined, from the affected package rather than the repository root:
+Read the [local verification protocol](docs/testing.md#本机智能体验证) before running tests, lint, types, generation, or builds. It defines the shared verification slot and CPU, memory, swap, and time limits. Run the affected package's scripts through the repository launcher:
 
 ```bash
-cd packages/core
-bun run test
-bun typecheck
+./script/bun run --cwd=packages/core test test/permission-effective-custom.test.ts --max-concurrency=1
+./script/bun run --cwd=packages/core typecheck
 ```
 
 Follow package-specific instructions in nearby `AGENTS.md` files. After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`; never edit generated client files directly.

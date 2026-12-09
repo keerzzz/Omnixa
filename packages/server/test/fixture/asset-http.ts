@@ -5,21 +5,26 @@ import { OpenAIChat } from "@omnixa/ai/protocols"
 import { Auth } from "@omnixa/ai/route"
 import { TestLLM } from "@omnixa/ai/testing"
 import { Bus } from "@omnixa/core/bus"
+import { Credential } from "@omnixa/core/credential"
 import { Database } from "@omnixa/core/database/database"
 import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
 import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { Model } from "@omnixa/core/model"
+import { ApprovalPresence } from "@omnixa/core/permission/approval-presence"
 import { Plugin } from "@omnixa/core/plugin"
 import { SessionShareV2 } from "@omnixa/core/session/share-v2"
 import { SessionComposition } from "@omnixa/core/session/composition"
 import { SessionInbox } from "@omnixa/core/session/inbox"
+import { SessionTask } from "@omnixa/core/session/task"
+import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
+import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { Session } from "@omnixa/core/session"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { Global } from "@omnixa/util/global"
-import { Context, Effect, Layer, Option, Stream } from "effect"
-import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer } from "effect/http"
+import { Cause, Context, Effect, Layer, Option, Stream } from "effect"
+import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerRequest } from "effect/http"
 import { tempGlobalLayer } from "../../../core/test/fixture/global"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { isAllowedCorsOrigin } from "../../src/cors"
@@ -118,7 +123,19 @@ export const setup = Effect.fnUntraced(function* (input: {
       ],
     ).pipe(Layer.provide(HttpServer.layerServices)),
   )
-  const router = Context.get(context, HttpRouter.HttpRouter).asHttpEffect()
+  const router = Context.get(context, HttpRouter.HttpRouter)
+    .asHttpEffect()
+    .pipe(
+      Effect.tapCause((cause) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          console.error(
+            "ASSET_HTTP_HANDLER_CAUSE " +
+              JSON.stringify({ method: request.method, url: request.url, cause: Cause.pretty(cause) }),
+          )
+        }),
+      ),
+    )
   // A browser-facing listener adds the product's CORS policy in the same pipeline position the Fetch entry uses, so
   // the fixture and the product answer a preflight request the same way. The router keeps this fixture's own context,
   // which is what lets a test read the same Sessions the listener writes.
@@ -142,22 +159,32 @@ export const setup = Effect.fnUntraced(function* (input: {
       method?: "GET" | "POST" | "PATCH" | "DELETE"
     } = {},
   ) =>
-    Effect.promise(() => {
+    Effect.promise(async () => {
       const url = new URL(route, "http://omnixa.local")
       url.searchParams.set(
         route.startsWith("/api/") ? "location[directory]" : "directory",
         options.directory ?? directory,
       )
-      return handler(
-        new Request(url, {
-          method: options.method ?? (options.body === undefined ? "GET" : "POST"),
-          headers: {
-            "content-type": "application/json",
-            ...(options.authenticated === false ? {} : { authorization: `Basic ${btoa("omnixa:secret")}` }),
-          },
-          body: options.body === undefined ? undefined : JSON.stringify(options.body),
-        }),
-      )
+      const request = new Request(url, {
+        method: options.method ?? (options.body === undefined ? "GET" : "POST"),
+        headers: {
+          "content-type": "application/json",
+          ...(options.authenticated === false ? {} : { authorization: `Basic ${btoa("omnixa:secret")}` }),
+        },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      })
+      const response = await handler(request)
+      if (response.status >= 500)
+        console.error(
+          "ASSET_HTTP_FAILURE " +
+            JSON.stringify({
+              method: request.method,
+              url: request.url,
+              status: response.status,
+              body: await response.clone().text(),
+            }),
+        )
+      return response
     })
   return {
     directory,
@@ -168,9 +195,14 @@ export const setup = Effect.fnUntraced(function* (input: {
     handler,
     request,
     global: Context.get(context, Global.Service),
+    approvalPresence: Context.get(context, ApprovalPresence.Service),
+    credentials: Context.get(context, Credential.Service),
     sessions: Context.get(context, Session.Service),
     compositions: Context.get(context, SessionComposition.Service),
     inbox: Context.get(context, SessionInbox.Service),
+    tasks: Context.get(context, SessionTask.Service),
+    schedules: Context.get(context, ScheduleService.Service),
+    scheduleExecution: Context.get(context, ScheduleExecution.Service),
     share: Context.get(context, SessionShareV2.Service),
     bus: Context.get(context, Bus.Service),
     database: Context.get(context, Database.Service),

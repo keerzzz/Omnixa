@@ -17,7 +17,13 @@ import { Schedule } from "@omnixa/schema/schedule"
 import { Notebook } from "@omnixa/schema/notebook"
 import { KBNote } from "@omnixa/schema/kb-note"
 import { Worktree } from "@omnixa/schema/worktree"
-import { ApiNotFoundError, CompositionResolveError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import {
+  ApiNotFoundError,
+  CompositionResolveError,
+  ConflictError,
+  InvalidRequestError,
+  ServiceUnavailableError,
+} from "@omnixa/protocol/errors"
 import {
   SessionInstanceTaskWriteInfo,
   SessionPaths,
@@ -116,6 +122,7 @@ const MemoryEditPayload = MemoryGroup.endpoints["memory.edit"].payload.get("appl
   .schemas[0] as HttpApiEndpoint.Payload<(typeof MemoryGroup.endpoints)["memory.edit"]>
 
 const Query = Schema.Struct({
+  project: Schema.optional(Schema.String),
   directory: Schema.optional(Schema.String),
   workspace: Schema.optional(Schema.String),
   parentID: Schema.optional(Schema.String),
@@ -186,6 +193,14 @@ const Unsupported = MockUnsupported.pipe(HttpApiSchema.status(501))
 const PtyMissing = [MockNotFound.pipe(HttpApiSchema.status(404)), MockPtyNotFound.pipe(HttpApiSchema.status(404))]
 
 const Group = HttpApiGroup.make("mock")
+  .add(
+    HttpApiEndpoint.get("profileProposal", "/session/:sessionID/custom-profile/proposal", {
+      params: SessionParams,
+      query: Schema.Struct({ ...WorkspaceRoutingQuery.fields, messageID: Schema.String, id: Schema.String }),
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
   .add(
     HttpApiEndpoint.get("profileList", "/custom-profile", {
       query: CustomProfileListQuery,
@@ -929,7 +944,13 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.post("vcsInit", "/api/vcs/init", { success: NoContent, error: Unsupported }))
   .add(HttpApiEndpoint.get("vcsStatus", "/api/vcs/status", { success: Json }))
   .add(HttpApiEndpoint.get("vcsBranches", "/api/vcs/branch", { success: Json }))
-  .add(HttpApiEndpoint.get("vcsDiff", "/api/vcs/diff", { query: Query, success: Json }))
+  .add(
+    HttpApiEndpoint.get("vcsDiff", "/api/vcs/diff", {
+      query: Query,
+      success: Json,
+      error: ServiceUnavailableError,
+    }),
+  )
   .add(HttpApiEndpoint.get("fsList", "/api/fs/list", { query: Query, success: Json }))
   .add(
     HttpApiEndpoint.get("fsRead", "/api/fs/read/*", {
@@ -1004,7 +1025,7 @@ const Group = HttpApiGroup.make("mock")
     HttpApiEndpoint.get("sessionList", "/api/session", {
       query: Query,
       success: Json,
-      error: MockBadRequest.pipe(HttpApiSchema.status(400)),
+      error: [MockBadRequest.pipe(HttpApiSchema.status(400)), InvalidRequestError],
     }),
   )
   .add(HttpApiEndpoint.post("sessionCreate", "/api/session", { payload: JsonPayload, success: Json }))

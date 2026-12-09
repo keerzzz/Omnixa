@@ -9,7 +9,7 @@ type SessionComposerRegionState = Pick<
   SessionComposerRegionController["state"],
   "questionRequest" | "websearch" | "permissionRequest" | "permissionResponding" | "decide" | "blocked"
 > &
-  Partial<Pick<SessionComposerRegionController["state"], "ownsResponse" | "openResponseOwner">>
+  Partial<Pick<SessionComposerRegionController["state"], "ownsResponse" | "openResponseOwner" | "permissionProject">>
 
 export type SessionComposerRegionViewController = Pick<
   SessionComposerRegionController,
@@ -93,6 +93,7 @@ export function SessionComposerRegion(props: {
             <div>
               <SessionPermissionDock
                 request={request}
+                projectName={controller.state.permissionProject?.()}
                 responding={controller.state.permissionResponding()}
                 onDecide={(response) => {
                   controller.onResponseSubmit()

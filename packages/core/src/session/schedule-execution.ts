@@ -430,6 +430,7 @@ const make = Effect.fn("ScheduleExecution.make")(function* () {
         description: current.snapshot.content,
         prompt: current.snapshot.content,
         delivery: current.snapshot.executionPolicy.delivery,
+        acceptance: current.snapshot.executionPolicy.acceptance,
         resume: true,
       })
     const actor = current.snapshot.sourceAgent ?? (yield* metas.assertCoordination(current.sessionID)).selection.agent
@@ -496,7 +497,11 @@ const make = Effect.fn("ScheduleExecution.make")(function* () {
             : undefined,
       }),
     )
-    if (!terminal(admitted.status)) yield* observe(admitted)
+    if (terminal(admitted.status)) {
+      yield* reconcile(admitted.id)
+      return state
+    }
+    yield* observe(admitted)
     return state
   })
 

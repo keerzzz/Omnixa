@@ -3,6 +3,13 @@ import { Contract, type SessionRef, type SessionScreen } from "../sdk"
 
 export type ChangeKind = "add" | "del" | "mix"
 
+export type ChangeLoad = {
+  readonly data: readonly FileDiffInfo[] | undefined
+  readonly error: string | undefined
+  readonly loading: boolean
+  retry(): Promise<void>
+}
+
 /** The routed session's changes as the review panel shows them. Empty for other sessions. */
 export interface Changes {
   /** The current review mode's diffs, empty until they load. Reactive. */
@@ -15,9 +22,9 @@ export interface Changes {
   active(session: SessionRef): string | undefined
   /**
    * The session directory's uncommitted changes, independent of the review mode (the session details' changes row).
-   * Loads only while a `details` watch holds; undefined until loaded, empty when the load fails.
+   * Loads only while a `details` watch holds. Cached data survives a refresh failure; error and retry are explicit.
    */
-  details(session: SessionRef): readonly FileDiffInfo[] | undefined
+  details(session: SessionRef): ChangeLoad | undefined
   /** Opens the side region and shows `path` in the review panel. */
   focus(session: SessionRef, path: string): void
   /** Shows the changes: opens the side region, or on narrow screens switches to the Changes view. */

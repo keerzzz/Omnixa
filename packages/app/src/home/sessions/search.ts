@@ -11,6 +11,7 @@ import type { HomeController } from "../model"
 import { homeSessionSearchKey, type HomeSessionRecord, type HomeSessionsController } from "./controller"
 import { looksLikeSessionID } from "@/session/search"
 import { matchesHomeSessionMode } from "./index"
+import { errorMessage } from "@/shell/layout/helpers"
 
 type HomeSessionSearchSource = Pick<HomeSessionsController, "data" | "session" | "scope">
 
@@ -25,12 +26,20 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     highlighted: string
     exact: HomeSessionRecord | undefined
     lookingUp: boolean
+    history: HomeSessionRecord[]
+    historyLoading: boolean
+    historyError: string
+    historySearched: boolean
   }>({
     value: "",
     focused: false,
     highlighted: "",
     exact: undefined,
     lookingUp: false,
+    history: [],
+    historyLoading: false,
+    historyError: "",
+    historySearched: false,
   })
 
   // Keep the real owner outside the store so proxy wrapping cannot change its identity.
@@ -54,7 +63,11 @@ export function createHomeSessionSearchController(home: HomeController, sessions
   // Read current ownership here as well as in the cleanup trigger. The API getter
   // is imperative, so a previously memoized exact result is not proof of its owner.
   const results = () => {
-    const matching = records()
+    const recent = records()
+    const history = state.history
+    const matching = sessions.scope.matches(scope)
+      ? [...recent, ...history.filter((record) => !recent.some((item) => item.session.id === record.session.id))]
+      : recent
 
     const exact =
       state.exact && sessions.scope.matches(scope) && matchesHomeSessionMode(state.exact.session, home.mode.current())
@@ -128,14 +141,33 @@ export function createHomeSessionSearchController(home: HomeController, sessions
   function close() {
     lookup++
     scope = undefined
-    setState({ value: "", focused: false, exact: undefined, lookingUp: false })
+    setState({
+      value: "",
+      focused: false,
+      exact: undefined,
+      lookingUp: false,
+      history: [],
+      historyLoading: false,
+      historyError: "",
+      historySearched: false,
+    })
   }
 
   function update(value: string) {
     const current = ++lookup
     const sessionID = value.trim()
     scope = undefined
-    setState({ value, focused: document.activeElement === input, highlighted: "", exact: undefined, lookingUp: false })
+    setState({
+      value,
+      focused: document.activeElement === input,
+      highlighted: "",
+      exact: undefined,
+      lookingUp: false,
+      history: [],
+      historyLoading: false,
+      historyError: "",
+      historySearched: false,
+    })
 
     if (!looksLikeSessionID(sessionID)) return
     const owner = sessions.scope.current()
@@ -153,9 +185,25 @@ export function createHomeSessionSearchController(home: HomeController, sessions
     )
   }
 
+  async function searchHistory() {
+    if (!query() || state.historyLoading) return
+    const current = ++lookup
+    const owner = sessions.scope.current()
+    scope = owner
+    setState({ lookingUp: false, historyLoading: true, historyError: "", historySearched: true })
+    try {
+      const history = await sessions.session.history(query(), owner)
+      if (current !== lookup || !sessions.scope.matches(owner)) return
+      setState({ history, historyLoading: false })
+    } catch (error) {
+      if (current !== lookup || !sessions.scope.matches(owner)) return
+      setState({ historyLoading: false, historyError: errorMessage(error, language.t("common.requestFailed")) })
+    }
+  }
+
   function select(record: HomeSessionRecord, options?: { background?: boolean }) {
     if (!results().includes(record)) return
-    const owner = record === state.exact ? scope : sessions.scope.current()
+    const owner = record === state.exact || state.history.includes(record) ? scope : sessions.scope.current()
 
     if (!sessions.scope.matches(owner)) return
     sessions.session.open(record.session, options, owner)
@@ -192,6 +240,21 @@ export function createHomeSessionSearchController(home: HomeController, sessions
         const record = results().find((item) => homeSessionSearchKey(item) === active())
 
         if (record) select(record)
+      },
+    },
+    history: {
+      loading: () => state.historyLoading,
+      error: () => state.historyError,
+      searched: () => state.historySearched,
+      search: () => void searchHistory(),
+      scope: () => {
+        const connection = home.server.focused()
+        const owner = sessions.scope.current()
+        return language.t("home.sessions.search.historyScope", {
+          server: connection ? serverName(connection) : "",
+          mode: owner.mode ? language.t(`newSession.mode.${owner.mode}`) : language.t("home.sessions.mode.all"),
+          project: owner.directory ?? language.t("home.sessions.search.allProjects"),
+        })
       },
     },
     element: {

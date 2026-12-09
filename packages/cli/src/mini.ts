@@ -1,6 +1,7 @@
 import { Service, type Endpoint } from "@omnixa/client/effect/service"
 import { ClientError, Omnixa, type OmnixaClient } from "@omnixa/client/promise"
 import type { MiniFrontendInput } from "@omnixa/tui/mini"
+import { ProductMode } from "@omnixa/schema/product-mode"
 import { setTimeout } from "node:timers/promises"
 import { readStdin } from "./util/io"
 import { createMiniHost, INTERACTIVE_INPUT_ERROR, usingInteractiveStdin } from "./mini-host"
@@ -152,7 +153,10 @@ export function createMiniConnection(input: MiniCommandInput["server"]) {
   const make = (endpoint: Endpoint) =>
     Omnixa.make({
       baseUrl: endpoint.url,
-      headers: Service.headers(endpoint),
+      headers: {
+        ...Service.headers(endpoint),
+        [ProductMode.CAPABILITIES_HEADER]: ProductMode.CAPABILITY_CUSTOM_V1,
+      },
     })
   const reconnect = input.reconnect
   return {

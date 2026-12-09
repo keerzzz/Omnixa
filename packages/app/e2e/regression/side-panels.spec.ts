@@ -16,11 +16,15 @@ import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/pr
 import { SessionCommunication } from "@omnixa/schema/session-communication"
 import { SessionGoal } from "@omnixa/schema/session-goal"
 import { SessionTask } from "@omnixa/schema/session-task"
+import { Agent } from "@omnixa/schema/agent"
+import { Composition } from "@omnixa/schema/composition"
+import { McpScope } from "@omnixa/schema/mcp-scope"
 import { base64Encode } from "@omnixa/util/encode"
 import { Match, Schema } from "effect"
 import { AgentAssets } from "../utils/agent-asset"
 import { CommandAssets } from "../utils/command-asset"
 import { CustomProfileFixture } from "../utils/custom-profile"
+import { CustomCompositionFixture } from "../utils/custom-composition"
 import { McpAssets } from "../utils/mcp-asset"
 import { PluginAssets } from "../utils/plugin-asset"
 import { PromptAssets } from "../utils/prompt-asset"
@@ -38,6 +42,7 @@ import {
   session,
   sessionHref,
   tabKey,
+  workspaceKey,
 } from "../utils/app"
 import { installSseTransport } from "../utils/sse-transport"
 import { fileDiff, fileNode, mockRemoteServer, mockWorkspace, openSession, switchMetaToBuild } from "../utils/workspace"
@@ -1133,10 +1138,13 @@ test("management panels keep singleton tabs, drafts, order, and selection throug
   await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
 })
 
-test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions and evidence", async ({ page }) => {
+test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions and evidence", async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   const sessionID = "ses_mp03_goal"
   const directory = "C:/Omnixa/MP03Goals"
+  const storageKey = `omnixa.global.dat:extension.session-management.goals.${SERVER}\n${sessionID}`
   const count = { steps: 0, attempts: 0, recordedTokens: 0, sharedTokens: 0, unknownAttempts: 0, pendingAttempts: 0 }
 
   const initial: SessionGoalInfo = {
@@ -1221,6 +1229,7 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
   }
 
   const mutations: MockGoalMutation[] = []
+  const submittedIntents: (string | null)[] = []
   const fault = { edit: true }
 
   const identities: NonNullable<WorkspaceInput["identities"]> = {
@@ -1247,6 +1256,25 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
     directory,
     goals,
     identities,
+    workArtifactStatus: {
+      [sessionID]: {
+        requireReview: false,
+        artifact: {
+          id: "artifact_mp03_saved",
+          sessionID,
+          messageID: "msg_mp03_saved_document",
+          contentDigest: "c".repeat(64),
+          fileDigest: "d".repeat(64),
+          kind: "document",
+          title: "Saved release brief",
+          mediaType: "text/markdown",
+          relativePath: "reports/release.md",
+          status: "available",
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      },
+    },
     sessions: [
       {
         id: sessionID,
@@ -1256,13 +1284,15 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
         controller: { kind: "root", metaAgentID: "mag_mp03_goal", rootSessionID: sessionID },
       },
     ],
-    onGoalMutation(input) {
+    async onGoalMutation(input) {
       mutations.push(input)
 
       if (input.action === "edit" && fault.edit)
         return new ConflictError({ resource: input.goalID, message: "Goal revision changed" })
 
       if (input.action === "set") {
+        submittedIntents.push(await page.evaluate((key) => localStorage.getItem(key), storageKey))
+
         const body = Schema.encodeSync(SessionGoal.CreateInput)(input.body)
 
         const goal: SessionGoalInfo = {
@@ -1314,10 +1344,73 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
   await expect(panel.getByRole("button", { name: "Finish the saved Goal", exact: true })).toBeVisible()
   await panel.getByRole("button", { name: "New Goal", exact: true }).click()
   await panel.getByRole("textbox", { name: "Objective", exact: true }).fill("Unsent Goal draft")
+  await panel.getByRole("button", { name: /^Condition type(?: |$)/ }).click()
+  await page.getByRole("option", { name: "Artifact revision", exact: true }).click()
+  const artifactPicker = panel.getByRole("button", { name: /^Prefill from this session's saved artifact/ })
+  await expect(artifactPicker).toBeEnabled()
+  await artifactPicker.click()
+  await page
+    .getByRole("option", { name: "Saved release brief · reports/release.md · cccccccccccc", exact: true })
+    .click()
+  await expect(panel.getByRole("textbox", { name: "Artifact Session ID", exact: true })).toHaveValue(sessionID)
+  await expect(panel.getByRole("textbox", { name: "Artifact ID", exact: true })).toHaveValue("artifact_mp03_saved")
+  await expect(panel.getByRole("textbox", { name: "Artifact revision", exact: true })).toHaveValue("c".repeat(64))
+  await expect(panel.getByRole("textbox", { name: "Artifact relative path", exact: true })).toHaveValue(
+    "reports/release.md",
+  )
+  await testInfo.attach("closure-visual-goal-artifact-prefill.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-goal-artifact-prefill.json", {
+    body: JSON.stringify(
+      await panel.evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  await panel.getByRole("textbox", { name: "Artifact Session ID", exact: true }).fill("ses_future_artifact")
+  await panel.getByRole("textbox", { name: "Artifact ID", exact: true }).fill("artifact_future")
+  await panel.getByRole("textbox", { name: "Artifact revision", exact: true }).fill("e".repeat(64))
+  await panel.getByRole("textbox", { name: "Artifact relative path", exact: true }).fill("reports/future.md")
   const tab = side.getByRole("tab", { name: "Task delegation", exact: true })
   await tab.locator("..").getByRole("button", { name: "Close tab", exact: true }).click()
   await openCollaborationSection(page, "Automation")
   await expect(panel.getByRole("textbox", { name: "Objective", exact: true })).toHaveValue("Unsent Goal draft")
+  await expect(panel.getByRole("textbox", { name: "Artifact Session ID", exact: true })).toHaveValue(
+    "ses_future_artifact",
+  )
+  await expect(panel.getByRole("textbox", { name: "Artifact ID", exact: true })).toHaveValue("artifact_future")
+  await expect(panel.getByRole("textbox", { name: "Artifact revision", exact: true })).toHaveValue("e".repeat(64))
+  await expect(panel.getByRole("textbox", { name: "Artifact relative path", exact: true })).toHaveValue(
+    "reports/future.md",
+  )
   expect(mutations).toEqual([])
   await panel.getByRole("button", { name: "Cancel", exact: true }).click()
   await panel.getByRole("button", { name: "Edit Goal", exact: true }).click()
@@ -1347,13 +1440,81 @@ test("MP03 Goals keep drafts in the Meta right panel and submit exact revisions 
   await panel.getByRole("button", { name: "New Goal", exact: true }).click()
   await panel.getByRole("textbox", { name: "Objective", exact: true }).fill("Start the next Goal")
   await panel.getByRole("textbox", { name: "What you will accept", exact: true }).fill("Accept the next saved result")
+  const storageFailure = await page.evaluateHandle((key) => {
+    // oxlint-disable-next-line typescript/unbound-method -- Preserve the original for restoration; .call(this) below supplies its receiver.
+    const setItem = Storage.prototype.setItem
+    const failedWrites: string[] = []
+
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key) {
+        failedWrites.push(value)
+
+        throw new Error("Goal storage ACK unavailable")
+      }
+
+      setItem.call(this, name, value)
+    }
+
+    return {
+      failedWrites,
+      restore: () => {
+        Storage.prototype.setItem = setItem
+      },
+    }
+  }, storageKey)
   await panel.getByRole("button", { name: "Save and start Goal", exact: true }).click()
-  await expect(panel.getByRole("button", { name: "Start the next Goal", exact: true })).toBeVisible()
-  expect(mutations.at(-1)).toMatchObject({
-    action: "set",
-    sessionID,
-    body: { goalID: expect.stringMatching(/^gol_/), objective: "Start the next Goal" },
+  await expect(panel.getByRole("alert")).toContainText("Goal storage ACK unavailable")
+  const savedRequest = panel.locator('form[data-slot="meta-coordination-form"] [data-slot="meta-request"]')
+  await expect(savedRequest.getByRole("button", { name: "Saved Goal request", exact: true })).toBeVisible()
+  await expect(savedRequest.getByText("Start the next Goal", { exact: true })).toBeVisible()
+  await expect(panel.getByRole("textbox", { name: "Objective", exact: true })).toHaveCount(0)
+  await expect(panel.getByRole("textbox", { name: "What you will accept", exact: true })).toHaveCount(0)
+  const retry = panel.getByRole("button", { name: "Retry the saved request", exact: true })
+  await expect(retry).toBeEnabled()
+  expect(mutations.filter((input) => input.action === "set")).toEqual([])
+  const intent = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.toCodecJson(Schema.Struct({ request: Schema.toEncoded(SessionGoal.CreateInput) }))),
+  )(await storageFailure.evaluate((failure) => failure.failedWrites.at(-1)))
+  expect(intent.request).toMatchObject({
+    goalID: expect.stringMatching(/^gol_/),
+    objective: "Start the next Goal",
+    conditions: [{ kind: "human_acceptance", description: "Accept the next saved result" }],
   })
+  await expect.poll(() => savedRequest.locator("code").textContent()).toBe(intent.request.goalID)
+  await storageFailure.evaluate((failure) => failure.restore())
+  await storageFailure.dispose()
+  await retry.click()
+  await expect(panel.getByRole("button", { name: "Start the next Goal", exact: true })).toBeVisible()
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  expect(mutations.filter((input) => input.action === "set")).toEqual([
+    {
+      action: "set",
+      sessionID,
+      body: Schema.decodeUnknownSync(SessionGoal.CreateInput)(intent.request),
+    },
+  ])
+  expect(submittedIntents).toHaveLength(1)
+  expect(
+    Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.toCodecJson(Schema.Struct({ request: Schema.toEncoded(SessionGoal.CreateInput) }))),
+    )(submittedIntents[0]).request,
+  ).toEqual(intent.request)
+  await expect
+    .poll(async () =>
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.toCodecJson(
+            Schema.Struct({
+              selected: Schema.String,
+              open: Schema.Boolean,
+              request: Schema.optional(Schema.toEncoded(SessionGoal.CreateInput)),
+              editing: Schema.optional(Schema.Struct({ id: Schema.String, revision: Schema.Number })),
+            }),
+          ),
+        ),
+      )(await page.evaluate((key) => localStorage.getItem(key), storageKey)),
+    )
+    .toEqual({ selected: intent.request.goalID, open: false })
   await switchMetaToBuild(workspace, identities, 2)
   await expect(panel.getByRole("button", { name: "New Goal", exact: true })).toHaveCount(0)
   await expect(panel.getByRole("button", { name: "Revised Goal objective", exact: true })).toBeVisible()
@@ -2690,13 +2851,18 @@ test("review and terminal follow the session tab and stay mounted", async ({ pag
   await expect(tree.getByRole("button", { name: "generated-2739.ts" })).toBeVisible()
 })
 
-test("the selected side panel owns the resize limit and preserves the requested width", async ({ page }) => {
+test("the selected side panel owns the resize limit and preserves the requested width", async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
   await page.setViewportSize({ width: 1440, height: 800 })
   await openSession(page, {
     name: "ActivePanelWidth",
     sessions: [{ id: "ses_active_panel_width", title: "Active panel width", mode: "chat" }],
+    pty: {},
     vcsDiff: [fileDiff("changed.ts")],
-    seed: { panes: { ses_active_panel_width: { sessionWidth: 450 } } },
+    seed: {
+      panes: { ses_active_panel_width: { sessionWidth: 450, terminalHeight: 250 } },
+      settings: { general: { terminalPlacement: "side", showFileTree: true } },
+    },
   })
 
   const chat = page.locator('[data-slot="session-chat-panel"]')
@@ -2704,6 +2870,76 @@ test("the selected side panel owns the resize limit and preserves the requested 
   const review = page.locator("#session-side-panel-review-tab")
   const prompt = page.locator('[data-component="prompt-proposals-panel"]')
   const promptTab = page.locator("#session-side-panel-prompt-proposals-tab")
+  const keyboardReachable = async (owner: string, separator: Locator) => {
+    await expect(separator).toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await expect(separator).not.toBeFocused()
+    const away = await separator.evaluate((element) => ({
+      focused: document.activeElement === element,
+      focusVisible: element.matches(":focus-visible"),
+      outline: {
+        width: getComputedStyle(element).outlineWidth,
+        style: getComputedStyle(element).outlineStyle,
+        color: getComputedStyle(element).outlineColor,
+      },
+    }))
+    if (owner === "conversation") {
+      await testInfo.attach("closure-visual-separator-conversation-tab-away.png", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      })
+    }
+    await page.keyboard.press("Tab")
+    await expect(separator).toBeFocused()
+    await expect.poll(() => separator.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
+    await testInfo.attach(`closure-visual-separator-${owner}-tab-return.png`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    })
+    await testInfo.attach(`closure-visual-separator-${owner}-tab-return.json`, {
+      body: JSON.stringify({
+        owner,
+        away,
+        returned: await separator.evaluate((element) => {
+          const bounds = element.getBoundingClientRect()
+          const style = getComputedStyle(element)
+          const after = getComputedStyle(element, "::after")
+          const backgrounds = []
+          for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+            backgrounds.push({
+              element: parent.tagName,
+              id: parent.id,
+              component: parent.getAttribute("data-component"),
+              slot: parent.getAttribute("data-slot"),
+              color: getComputedStyle(parent).backgroundColor,
+            })
+          }
+          return {
+            viewport: { width: innerWidth, height: innerHeight },
+            direction: document.documentElement.dir,
+            focused: document.activeElement === element,
+            focusVisible: element.matches(":focus-visible"),
+            element: element.tagName,
+            role: element.getAttribute("role"),
+            label: element.getAttribute("aria-label"),
+            component: element.getAttribute("data-component"),
+            orientation: element.getAttribute("aria-orientation"),
+            value: element.getAttribute("aria-valuenow"),
+            bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+            outline: {
+              width: style.outlineWidth,
+              style: style.outlineStyle,
+              color: style.outlineColor,
+              offset: style.outlineOffset,
+            },
+            after: { opacity: after.opacity, background: after.backgroundColor },
+            backgrounds,
+          }
+        }),
+      }),
+      contentType: "application/json",
+    })
+  }
 
   await openSidePanel(page, "Review")
   await openSidePanel(page, "Prompt proposals")
@@ -2723,6 +2959,65 @@ test("the selected side panel owns the resize limit and preserves the requested 
   await expect(page.locator("body")).toHaveCSS("user-select", "none")
   await page.mouse.move(bounds.x + bounds.width / 2 + 150, bounds.y + bounds.height / 2)
   await page.mouse.up()
+  await expect(chat).toHaveCSS("width", "600px")
+  await expect(handle).toHaveAttribute("role", "separator")
+  await expect(handle).toHaveAttribute("tabindex", "0")
+  await expect(handle).toHaveAttribute("aria-orientation", "vertical")
+  await expect(handle).toHaveAttribute("aria-valuemin", "450")
+  await expect(handle).toHaveAccessibleName("Resize conversation")
+  await handle.focus()
+  await expect(handle).toBeFocused()
+  await keyboardReachable("conversation", handle)
+  await page.keyboard.press("ArrowLeft")
+  await expect(chat).toHaveCSS("width", "590px")
+  await expect(handle).toHaveAttribute("aria-valuenow", "590")
+  await page.keyboard.press("Shift+ArrowRight")
+  await expect(chat).toHaveCSS("width", "640px")
+  await page.locator("html").evaluate((element) => element.setAttribute("dir", "rtl"))
+  await page.keyboard.press("ArrowLeft")
+  await expect(chat).toHaveCSS("width", "650px")
+  await page.keyboard.press("ArrowRight")
+  await expect(chat).toHaveCSS("width", "640px")
+  await testInfo.attach("closure-visual-separator-rtl-focused.png", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+  await testInfo.attach("closure-visual-separator-rtl-focused.json", {
+    body: JSON.stringify(
+      await prompt.evaluate((element) => {
+        const root = document.documentElement
+        const style = getComputedStyle(element)
+        const focus = document.activeElement
+        return {
+          viewport: { width: innerWidth, height: innerHeight },
+          locale: root.lang,
+          direction: root.dir,
+          theme: {
+            name: root.getAttribute("data-theme"),
+            scheme: root.getAttribute("data-color-scheme"),
+            computed: getComputedStyle(root).colorScheme,
+          },
+          text: element.textContent?.trim().slice(0, 160),
+          sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+          backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+            item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+          ),
+          focus: focus
+            ? {
+                element: focus.tagName,
+                id: focus.id,
+                role: focus.getAttribute("role"),
+                label: focus.getAttribute("aria-label"),
+              }
+            : null,
+        }
+      }),
+    ),
+    contentType: "application/json",
+  })
+  await page.locator("html").evaluate((element) => element.setAttribute("dir", "ltr"))
+  await page.keyboard.press("Shift+ArrowLeft")
+  await page.keyboard.press("ArrowRight")
   await expect(chat).toHaveCSS("width", "600px")
 
   await review.click()
@@ -2759,6 +3054,184 @@ test("the selected side panel owns the resize limit and preserves the requested 
   await page.getByRole("button", { name: "Toggle review", exact: true }).click()
   await expect(prompt).toBeVisible()
   await expect(chat).toHaveCSS("width", "600px")
+
+  const terminal = page.locator("#terminal-panel")
+  const dock = page.locator('[data-slot="session-side-terminal-region"]')
+  const vertical = page
+    .locator('[data-slot="session-side-panel-gap"]')
+    .getByRole("separator", { name: "Resize bottom panel", exact: true })
+
+  await page.keyboard.press("Control+Backquote")
+  await expect(terminal.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(vertical).toHaveAttribute("tabindex", "0")
+  await expect(vertical).toHaveAttribute("data-direction", "vertical")
+  await expect(vertical).toHaveAttribute("aria-orientation", "horizontal")
+  await expect(vertical).toHaveAttribute("aria-valuemin", "100")
+  await expect(vertical).toHaveAttribute("aria-valuemax", "480")
+  await expect(vertical).toHaveAttribute("aria-valuenow", "250")
+  await expect(dock).toHaveCSS("height", "250px")
+  await vertical.focus()
+  await expect(vertical).toBeFocused()
+  await keyboardReachable("side-dock", vertical)
+
+  for (const step of [
+    { key: "ArrowUp", height: 260 },
+    { key: "Shift+ArrowDown", height: 210 },
+    { key: "Home", height: 100 },
+    { key: "ArrowUp", height: 110 },
+    { key: "Shift+ArrowDown", height: 100 },
+    { key: "End", height: 480 },
+    { key: "Shift+ArrowUp", height: 480 },
+    { key: "ArrowDown", height: 470 },
+    { key: "Home", height: 100 },
+  ]) {
+    await vertical.press(step.key)
+    await expect(vertical).toBeFocused()
+    await expect(vertical).toHaveCSS("outline-width", "2px")
+    await expect(vertical).toHaveAttribute("aria-valuenow", String(step.height))
+    await expect(dock).toHaveCSS("height", `${step.height}px`)
+    await expect(terminal).toBeVisible()
+  }
+
+  await vertical.press("Enter")
+  await expect(terminal).toHaveAttribute("aria-hidden", "true")
+  await expect(terminal).toBeHidden()
+  await expect(dock).toHaveCSS("height", "0px")
+  await expect(vertical).toBeHidden()
+  await page.keyboard.press("Control+Backquote")
+  await expect(terminal).toHaveAttribute("aria-hidden", "false")
+  await expect(terminal.getByRole("tab")).toHaveCount(1)
+  await expect(terminal.getByRole("tab", { name: "Terminal 1", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect(vertical).toHaveAttribute("aria-valuenow", "100")
+  await expect(dock).toHaveCSS("height", "100px")
+  await vertical.focus()
+  await vertical.press("ArrowUp")
+  await expect(vertical).toBeFocused()
+  await expect(vertical).toHaveAttribute("aria-valuenow", "110")
+  await expect(dock).toHaveCSS("height", "110px")
+
+  const hiddenSideHandle = terminal.getByRole("separator", {
+    name: "Resize panel",
+    exact: true,
+    includeHidden: true,
+  })
+  await expect(hiddenSideHandle).toHaveCount(1)
+  await expect(hiddenSideHandle).toBeHidden()
+  expect(
+    await hiddenSideHandle.evaluate((element) => {
+      element.focus()
+      return document.activeElement === element
+    }),
+  ).toBe(false)
+  await expect(terminal.getByRole("separator", { name: "Resize panel", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Control+Backquote")
+  await expect(terminal).toBeHidden()
+  await page.setViewportSize({ width: 1920, height: 800 })
+
+  const projects = page.locator("#shell-project-sidebar")
+  const projectsToggle = page.getByRole("button", { name: "Projects", exact: true })
+  await projectsToggle.click()
+  const projectHandle = projects.getByRole("separator", { name: "Resize projects", exact: true })
+  await expect(projectHandle).toBeVisible()
+  const projectWidth = Number(await projectHandle.getAttribute("aria-valuenow"))
+  await projectHandle.focus()
+  await keyboardReachable("projects", projectHandle)
+  await projectHandle.press("ArrowRight")
+  await expect(projectHandle).toBeFocused()
+  await expect(projectHandle).toHaveAttribute("aria-valuenow", String(projectWidth + 10))
+  await expect(projects).toHaveCSS("width", `${projectWidth + 18}px`)
+  await projectsToggle.click()
+  await expect(projects).toBeHidden()
+
+  await review.click()
+  const reviewTree = side.locator('[data-slot="session-review-v2-sidebar"]')
+  const reviewTreeToggle = side.getByRole("button", { name: "Toggle file tree", exact: true })
+  if ((await reviewTreeToggle.getAttribute("aria-expanded")) !== "true") await reviewTreeToggle.click()
+  const reviewHandle = side
+    .locator('[data-slot="session-review-v2-sidebar-resize"]')
+    .getByRole("separator", { name: "Resize files sidebar", exact: true })
+  await expect(reviewHandle).toBeVisible()
+  const reviewWidth = Number(await reviewHandle.getAttribute("aria-valuenow"))
+  await reviewHandle.focus()
+  await keyboardReachable("review-files", reviewHandle)
+  await reviewHandle.press("ArrowRight")
+  await expect(reviewHandle).toBeFocused()
+  await expect(reviewHandle).toHaveAttribute("aria-valuenow", String(reviewWidth + 10))
+  await expect(reviewTree).toHaveCSS("width", `${reviewWidth + 10}px`)
+
+  await page.keyboard.press("Control+Backslash")
+  const files = page.locator("#file-tree-panel")
+  const fileHandle = files.getByRole("separator", { name: "Resize files sidebar", exact: true })
+  await expect(fileHandle).toBeVisible()
+  const fileWidth = Number(await fileHandle.getAttribute("aria-valuenow"))
+  await fileHandle.focus()
+  await keyboardReachable("outer-files", fileHandle)
+  await fileHandle.press("ArrowLeft")
+  await expect(fileHandle).toBeFocused()
+  await expect(fileHandle).toHaveAttribute("aria-valuenow", String(fileWidth + 10))
+  await expect(files).toHaveCSS("width", `${fileWidth + 10}px`)
+  await page.keyboard.press("Control+Backslash")
+  await expect(files).toBeHidden()
+
+  await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem("settings.v3") ?? "{}")
+    localStorage.setItem(
+      "settings.v3",
+      JSON.stringify({ ...settings, general: { ...settings.general, terminalPlacement: "bottom" } }),
+    )
+  })
+  await page.reload()
+  await expect(side).toBeVisible()
+  await page.keyboard.press("Control+Backquote")
+  const bottom = page.locator('[data-slot="terminal-panel-presence"]')
+  const bottomHandle = bottom.getByRole("separator", { name: "Resize bottom panel", exact: true })
+  await expect(bottomHandle).toBeVisible()
+  const bottomHeight = Number(await bottomHandle.getAttribute("aria-valuenow"))
+  await bottomHandle.focus()
+  await keyboardReachable("bottom-dock", bottomHandle)
+  await bottomHandle.press("ArrowUp")
+  await expect(bottomHandle).toBeFocused()
+  await expect(bottomHandle).toHaveAttribute("aria-valuenow", String(bottomHeight + 10))
+  await expect(bottom.locator("#terminal-panel")).toHaveCSS("height", `${bottomHeight + 10}px`)
+  const hiddenBottomHandle = bottom.getByRole("separator", {
+    name: "Resize panel",
+    exact: true,
+    includeHidden: true,
+  })
+  await expect(hiddenBottomHandle).toHaveCount(1)
+  await expect(hiddenBottomHandle).toBeHidden()
+  expect(
+    await hiddenBottomHandle.evaluate((element) => {
+      element.focus()
+      return document.activeElement === element
+    }),
+  ).toBe(false)
+  await expect(bottom.getByRole("separator", { name: "Resize panel", exact: true })).toHaveCount(0)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page
+    .getByRole("tablist", { name: "Session view", exact: true })
+    .getByRole("tab", { name: "More...", exact: true })
+    .click()
+  await page
+    .getByRole("dialog", { name: "More options", exact: true })
+    .getByRole("button", { name: "Terminal", exact: true })
+    .click()
+  await expect(terminal).toBeVisible()
+  const hiddenMobileHandle = terminal.getByRole("separator", {
+    name: "Resize panel",
+    exact: true,
+    includeHidden: true,
+  })
+  await expect(hiddenMobileHandle).toHaveCount(1)
+  await expect(hiddenMobileHandle).toBeHidden()
+  expect(
+    await hiddenMobileHandle.evaluate((element) => {
+      element.focus()
+      return document.activeElement === element
+    }),
+  ).toBe(false)
+  await expect(terminal.getByRole("separator", { name: "Resize panel", exact: true })).toHaveCount(0)
 })
 
 test("long file and management tabs keep close buttons reachable while the side panel narrows", async ({
@@ -3303,6 +3776,118 @@ for (const item of [
   { kind: "plugin", name: "Plugin", assets: PluginAssets, shortcut: "Control+Alt+Shift+E" },
   { kind: "workflow", name: "Workflow", assets: WorkflowAssets, shortcut: "Control+Alt+Shift+W" },
 ] as const) {
+  test(
+    "F6 " + item.name + " save reads the exact persisted declaration after a lost reply and reopen",
+    async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      const sessionID = "ses_asset_reopen_" + item.kind
+      const directory = "/asset-reopen/" + item.kind
+      const target = { scope: "location" as const, root: directory + "/.omnixa/" + item.kind + "s" }
+      const saved = { ...item.assets.info("a"), target }
+      const available = { content: false }
+      const api = await SkillAssets.mock(page, {
+        kind: item.kind,
+        agentMode: "subagent",
+        inspect: () => ({ status: 200, json: { ...SkillAssets.facts(saved.relativePath), target } }),
+        apply: () => ({
+          status: 200,
+          json: item.kind === "agent" ? { asset: saved, warnings: AgentAssets.warnings() } : saved,
+          disconnect: true,
+        }),
+        content: () =>
+          available.content
+            ? { status: 200, json: saved }
+            : { status: 503, json: { message: "Saved content is temporarily unavailable" } },
+      })
+      await openSession(page, {
+        name: "AssetReopen" + item.name,
+        directory,
+        sessions: [{ id: sessionID, title: item.name + " recovery", mode: "coding" }],
+        pageMessages: pageMessagesFrom({
+          [sessionID]: SkillAssets.history(
+            "reopen_" + item.kind,
+            item.assets.body(),
+            {
+              ...SkillAssets.facts(saved.relativePath),
+              target,
+              ...(item.kind === "agent" ? { warnings: AgentAssets.warnings() } : {}),
+            },
+            item.kind,
+          ),
+        }),
+      })
+      await openSidePanel(page, item.name + " proposals")
+      const panel = page.locator('[data-component="' + item.kind + '-proposals-panel"]')
+      await panel.getByRole("button", { name: "Review save", exact: true }).click()
+      const saveLabel = {
+        skill: "Save skill",
+        command: "Save command",
+        prompt: "Save prompt",
+        agent: "Save agent",
+        mcp: "Save MCP file",
+        plugin: "Save declaration",
+        workflow: "Save declaration",
+      }[item.kind]
+      await panel.getByRole("button", { name: saveLabel, exact: true }).click()
+      await expect(panel.getByRole("button", { name: "Retry reading saved asset", exact: true })).toBeEnabled()
+      if (item.kind === "agent") {
+        await testInfo.attach("closure-visual-agent-proposal-retry.png", {
+          body: await page.screenshot(),
+          contentType: "image/png",
+        })
+        await testInfo.attach("closure-visual-agent-proposal-retry.json", {
+          body: JSON.stringify(
+            await panel.evaluate((element) => {
+              const root = document.documentElement
+              const style = getComputedStyle(element)
+              const focus = document.activeElement
+              return {
+                viewport: { width: innerWidth, height: innerHeight },
+                locale: root.lang,
+                direction: root.dir,
+                theme: {
+                  name: root.getAttribute("data-theme"),
+                  scheme: root.getAttribute("data-color-scheme"),
+                  computed: getComputedStyle(root).colorScheme,
+                },
+                text: element.textContent?.trim().slice(0, 160),
+                sample: { color: style.color, background: style.backgroundColor, fontSize: style.fontSize },
+                backgrounds: [element, element.parentElement, document.body, root].flatMap((item) =>
+                  item ? [{ element: item.tagName, color: getComputedStyle(item).backgroundColor }] : [],
+                ),
+                focus: focus
+                  ? {
+                      element: focus.tagName,
+                      id: focus.id,
+                      role: focus.getAttribute("role"),
+                      label: focus.getAttribute("aria-label"),
+                    }
+                  : null,
+              }
+            }),
+          ),
+          contentType: "application/json",
+        })
+      }
+      expect(api.calls).toHaveLength(1)
+      available.content = true
+      await page.reload()
+      await openSidePanel(page, item.name + " proposals")
+      await expect(panel.locator('[data-component="skill-save-result"]')).toBeVisible()
+      await expect(panel).toContainText(saved.relativePath)
+      expect(api.calls).toHaveLength(1)
+      expect(api.deletes).toEqual([])
+      expect(
+        api.reads
+          .filter((url) => url.pathname.endsWith("/content"))
+          .every(
+            (url) =>
+              url.searchParams.get("path") === saved.relativePath && url.searchParams.get("directory") === directory,
+          ),
+      ).toBe(true)
+    },
+  )
+
   test(`${item.name} proposal menu follows the session and reopens one tab`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const a = { id: "ses_menu_" + item.kind + "_a", title: item.name + " Alpha", mode: "coding" }
@@ -3826,7 +4411,7 @@ test.describe("basic Skill proposal panel", () => {
     await expect(
       panel.locator('[data-component="skill-candidate"] > [data-slot="proposal-preview-card"] > pre'),
     ).toHaveText(body.content)
-    await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeVisible()
+    await expect(saved).toBeVisible()
     await expect(panel.locator('[data-component="skill-save-confirm"]')).toHaveCount(0)
     expect(api.calls).toHaveLength(1)
   })
@@ -3852,8 +4437,10 @@ test.describe("basic Skill proposal panel", () => {
           nameConflict: attempt >= 7,
         },
       }),
-      catalog: () => ({ assets: [current], invalid: [], target: moved }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [], target: moved }),
+        content: () => ({ status: 200, json: current }),
+      },
       apply: (_call, attempt) =>
         attempt === 1
           ? {
@@ -3918,10 +4505,10 @@ test.describe("basic Skill proposal panel", () => {
       "Saved. This version is not yet visible in the current session.",
     )
     await panel.getByRole("button", { name: "Recheck target", exact: true }).click()
-    await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
-    expect(api.inspections).toHaveLength(6)
+    await expect.poll(() => api.inspections.length).toBe(6)
+    await expect(panel.locator('[data-component="skill-save-result"]')).toBeVisible()
     expect(api.calls).toHaveLength(2)
-    await panel.getByRole("button", { name: "Review save", exact: true }).click()
+    await panel.getByRole("button", { name: "Recheck target", exact: true }).click()
     await expect(panel).toContainText("Another file uses this skill name. Ask for a new proposal with another name.")
     await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
     await expect(confirmation).toHaveCount(0)
@@ -3950,7 +4537,14 @@ test.describe("basic Skill proposal panel", () => {
           url.searchParams.get("scope") === "global",
       ),
     ).toBe(true)
-    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/skill-asset", "/skill-asset/content"])
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual([
+      "/skill-asset",
+      "/skill-asset",
+      "/skill-asset",
+      "/skill-asset/content",
+      "/skill-asset/content",
+      "/skill-asset/content",
+    ])
     expect(api.reads.find((url) => url.pathname === "/skill-asset/content")?.searchParams.get("path")).toBe("Review.md")
   })
 
@@ -4082,8 +4676,11 @@ test.describe("basic Skill proposal panel", () => {
           status: 200,
           json: { ...SkillAssets.facts(), target: attempt <= 2 ? project : shared },
         }),
-        catalog: () => (scenario === "catalog" ? catalog.promise : { assets: [current], invalid: [], target: project }),
-        content: () => (scenario === "content" ? reply.promise : { status: 200, json: current }),
+        initial: {
+          catalog: () =>
+            scenario === "catalog" ? catalog.promise : { assets: [current], invalid: [], target: project },
+          content: () => (scenario === "content" ? reply.promise : { status: 200, json: current }),
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: SkillAssets.info("c", undefined, shared) }
 
@@ -4157,12 +4754,12 @@ test.describe("basic Skill proposal panel", () => {
             !call.url.searchParams.has("workspace"),
         ),
       ).toBe(true)
-      expect(
-        api.reads.every(
-          (url) =>
-            url.searchParams.get("directory") === "/skill/late/nested" && url.searchParams.get("scope") === "project",
-        ),
-      ).toBe(true)
+      expect(api.reads.every((url) => url.searchParams.get("directory") === "/skill/late/nested")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...(scenario === "apply" ? [] : ["project", "project"]),
+        "global",
+        "global",
+      ])
     })
   }
 
@@ -4443,7 +5040,7 @@ test.describe("basic Skill proposal panel", () => {
         overwrite: false,
       })),
     )
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/skill-asset", "/skill-asset/content"])
     expect(
       [...api.inspections, ...api.calls].every(
         (call) =>
@@ -4470,8 +5067,10 @@ test.describe("basic Skill proposal panel", () => {
         status: 200,
         json: { ...SkillAssets.facts(), exists: true, revision: "a".repeat(64), target },
       }),
-      catalog: () => ({ assets: [current.value], invalid: [], target }),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => ({ assets: [current.value], invalid: [], target }),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = SkillAssets.info("c", "Peer content C", target)
 
@@ -4866,8 +5465,10 @@ test.describe("Command proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: CommandAssets.info("c", undefined, target) },
-      catalog: () => CommandAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -4893,7 +5494,7 @@ test.describe("Command proposal panel", () => {
       baseRevision: current.revision,
       overwrite: true,
     })
-    expect(api.reads).toHaveLength(2)
+    expect(api.reads).toHaveLength(4)
     expect(api.reads.every((url) => url.searchParams.get("scope") === "location")).toBe(true)
   })
 
@@ -4965,8 +5566,10 @@ test.describe("Command proposal panel", () => {
           nameConflict: attempt >= 7,
         },
       }),
-      catalog: () => CommandAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
       apply: (_call, attempt) =>
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: "Review.md", message: "Global target changed" }) }
@@ -5073,7 +5676,12 @@ test.describe("Command proposal panel", () => {
           call.url.searchParams.get("workspace") === location.workspaceID,
       ),
     ).toBe(true)
-    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/command-asset", "/command-asset/content"])
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual([
+      "/command-asset",
+      "/command-asset",
+      "/command-asset/content",
+      "/command-asset/content",
+    ])
     expect(
       api.reads.every(
         (url) =>
@@ -5214,8 +5822,10 @@ test.describe("Command proposal panel", () => {
 
       const api = await CommandAssets.mock(page, {
         inspect: (call, attempt) => CommandAssets.inspection(call, attempt <= 2 ? project : shared),
-        catalog: () => (scenario === "catalog" ? catalog.promise : CommandAssets.catalog(current)),
-        content: () => (scenario === "content" ? late.promise : { status: 200, json: current }),
+        initial: {
+          catalog: () => (scenario === "catalog" ? catalog.promise : CommandAssets.catalog(current)),
+          content: () => (scenario === "content" ? late.promise : { status: 200, json: current }),
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: CommandAssets.info("c", undefined, shared) }
 
@@ -5303,7 +5913,7 @@ test.describe("Command proposal panel", () => {
       }
 
       await expect.poll(() => api.replies.length).toBe(1)
-      await expect.poll(() => api.readReplies.length).toBe(scenario === "catalog" || scenario === "content" ? 2 : 0)
+      await expect.poll(() => api.readReplies.length).toBe(scenario === "apply" ? 0 : 2)
       await expect.poll(() => api.deleteReplies.length).toBe(scenario === "delete" ? 1 : 0)
 
       if (refreshed) expect((await refreshed).status()).toBe(200)
@@ -5334,7 +5944,11 @@ test.describe("Command proposal panel", () => {
             call.url.searchParams.get("workspace") === location.workspaceID,
         ),
       ).toBe(true)
-      expect(api.reads.every((url) => url.searchParams.get("scope") === "project")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...(scenario === "apply" ? [] : ["project", "project"]),
+        "global",
+        "global",
+      ])
 
       if (scenario === "delete")
         expect(api.deletes[0]?.body).toEqual({
@@ -5630,7 +6244,7 @@ test.describe("Command proposal panel", () => {
         overwrite: false,
       })),
     )
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/command-asset", "/command-asset/content"])
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === "/command/mismatch/nested")).toBe(
       true,
     )
@@ -5650,8 +6264,10 @@ test.describe("Command proposal panel", () => {
 
         return { status: 200, json: { ...CommandAssets.facts(), exists: true, revision: "a".repeat(64), target } }
       },
-      catalog: () => CommandAssets.catalog(current.value),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => CommandAssets.catalog(current.value),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = CommandAssets.info("c", "Peer source C\r\n$ARGUMENTS", target)
 
@@ -5705,7 +6321,7 @@ test.describe("Command proposal panel", () => {
       { candidate, target, baseRevision: "c".repeat(64), overwrite: true },
       { candidate, target, baseRevision: "d".repeat(64), overwrite: true },
     ])
-    expect(api.reads).toHaveLength(6)
+    expect(api.reads).toHaveLength(8)
     expect(
       api.reads.every(
         (url) =>
@@ -5934,12 +6550,13 @@ test.describe("Prompt proposal panel", () => {
     const used: { sessionID: string; body: unknown }[] = []
     const commands: unknown[] = []
     const writes: { path: string; directory: string; body: string }[] = []
+    let holdInsertion = false
     const content = Promise.withResolvers<SkillAssets.Reply>()
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: result }),
-      content: () => content.promise,
+      content: () => (holdInsertion ? content.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -6016,6 +6633,8 @@ test.describe("Prompt proposal panel", () => {
     )
     await expect.poll(() => workspace.editor.innerText()).toBe("@src/keep.ts Before  After")
     expect(used).toHaveLength(0)
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
@@ -6032,10 +6651,10 @@ test.describe("Prompt proposal panel", () => {
     await workspace.editor.pressSequentially("!")
     const text = "@src/keep.ts Before During " + body.template + "! After"
     await expect.poll(() => workspace.editor.innerText()).toBe(text)
-    expect(api.reads).toHaveLength(1)
-    expect(api.reads[0]?.searchParams.get("directory")).toBe(workspace.directory)
-    expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
-    expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
+    expect(api.reads).toHaveLength(3)
+    expect(api.reads.at(-1)?.searchParams.get("directory")).toBe(workspace.directory)
+    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
+    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === workspace.directory)).toBe(true)
     expect([...api.inspections, ...api.calls].every((call) => !call.url.searchParams.has("workspace"))).toBe(true)
     await expect(panel.getByRole("button", { name: /delete/i })).toHaveCount(0)
@@ -6068,12 +6687,13 @@ test.describe("Prompt proposal panel", () => {
     const target = PromptAssets.target("project", "/prompt/inactive/.omnixa/prompts")
     const result = PromptAssets.info("a", undefined, target)
     const used: unknown[] = []
+    let holdInsertion = false
     const content = Promise.withResolvers<SkillAssets.Reply>()
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: result }),
-      content: () => content.promise,
+      content: () => (holdInsertion ? content.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -6096,6 +6716,8 @@ test.describe("Prompt proposal panel", () => {
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
     await expect(panel).toContainText("Saved. Insert the template into your message when you are ready.")
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
@@ -6109,7 +6731,7 @@ test.describe("Prompt proposal panel", () => {
     await expect.poll(() => workspace.editor.innerText()).toBe("Before " + body.template + " After")
     await expect(workspace.editor).not.toBeFocused()
     expect(api.calls).toHaveLength(1)
-    expect(api.reads).toHaveLength(1)
+    expect(api.reads).toHaveLength(3)
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
     await workspace.editor.focus()
@@ -6132,8 +6754,10 @@ test.describe("Prompt proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: PromptAssets.info("c", undefined, target) },
-      catalog: () => PromptAssets.catalog(current),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => PromptAssets.catalog(current),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     const workspace = await openSession(page, {
@@ -6178,7 +6802,7 @@ test.describe("Prompt proposal panel", () => {
       target,
     })
     expect(api.inspections.every((call) => call.url.searchParams.get("directory") === workspace.directory)).toBe(true)
-    expect(api.reads).toHaveLength(2)
+    expect(api.reads).toHaveLength(4)
     expect(api.reads.every((url) => url.searchParams.get("scope") === "location")).toBe(true)
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
@@ -6202,8 +6826,10 @@ test.describe("Prompt proposal panel", () => {
           attempt <= 2 ? project : target,
           attempt <= 2 ? undefined : PromptAssets.info("a", undefined, target),
         ),
-      catalog: () => PromptAssets.catalog(current.value),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => PromptAssets.catalog(current.value),
+        content: () => ({ status: 200, json: current.value }),
+      },
       apply: (_call, attempt) => {
         if (attempt === 2) current.value = PromptAssets.info("c", "Peer template C\r\n$ARGUMENTS", target)
 
@@ -6281,10 +6907,10 @@ test.describe("Prompt proposal panel", () => {
     expect(used).toHaveLength(0)
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
     await expect.poll(() => workspace.editor.innerText()).toBe("Keep global draft: " + saved.template)
-    expect(api.reads).toHaveLength(7)
+    expect(api.reads).toHaveLength(9)
     expect(
       api.reads.filter((url) => url.pathname === "/prompt-asset/content").map((url) => url.searchParams.get("path")),
-    ).toEqual(Array.from({ length: 4 }, () => "Review.md"))
+    ).toEqual(Array.from({ length: 5 }, () => "Review.md"))
     expect(
       api.reads.every(
         (url) =>
@@ -6384,7 +7010,7 @@ test.describe("Prompt proposal panel", () => {
       })),
     )
     await expect(workspace.editor).toHaveText("Keep mismatch draft")
-    expect(api.reads).toHaveLength(0)
+    expect(api.reads.map((url) => url.pathname).sort()).toEqual(["/prompt-asset", "/prompt-asset/content"])
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })
@@ -6460,31 +7086,34 @@ test.describe("Prompt proposal panel", () => {
       const target = PromptAssets.target("project", "/prompt/readback/.omnixa/prompts")
       const used: unknown[] = []
 
+      let changed = false
       const api = await PromptAssets.mock(page, {
         inspect: (call) => PromptAssets.inspection(call, target),
         apply: () => ({ status: 200, json: PromptAssets.info("a", undefined, target) }),
         content: () =>
-          Match.value(scenario).pipe(
-            Match.when("unavailable", () => ({
-              status: 404,
-              json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "Gone" } }),
-            })),
-            Match.when("changed", () => ({ status: 200, json: PromptAssets.info("b", undefined, target) })),
-            Match.when("same-sha-wrong-root", () => ({
-              status: 200,
-              json: PromptAssets.info("a", undefined, PromptAssets.target("project", "/other/.omnixa/prompts")),
-            })),
-            Match.when("same-sha-wrong-scope", () => ({
-              status: 200,
-              json: PromptAssets.info("a", undefined, PromptAssets.target("global", target.root)),
-            })),
-            Match.when("missing-target", () => ({ status: 200, json: PromptAssets.info("a") })),
-            Match.when("wrong-template", () => ({
-              status: 200,
-              json: PromptAssets.info("a", "Unreviewed template", target),
-            })),
-            Match.exhaustive,
-          ),
+          !changed
+            ? undefined
+            : Match.value(scenario).pipe(
+                Match.when("unavailable", () => ({
+                  status: 404,
+                  json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "Gone" } }),
+                })),
+                Match.when("changed", () => ({ status: 200, json: PromptAssets.info("b", undefined, target) })),
+                Match.when("same-sha-wrong-root", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", undefined, PromptAssets.target("project", "/other/.omnixa/prompts")),
+                })),
+                Match.when("same-sha-wrong-scope", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", undefined, PromptAssets.target("global", target.root)),
+                })),
+                Match.when("missing-target", () => ({ status: 200, json: PromptAssets.info("a") })),
+                Match.when("wrong-template", () => ({
+                  status: 200,
+                  json: PromptAssets.info("a", "Unreviewed template", target),
+                })),
+                Match.exhaustive,
+              ),
       })
 
       const workspace = await openSession(page, {
@@ -6502,6 +7131,8 @@ test.describe("Prompt proposal panel", () => {
       const panel = page.locator('[data-component="prompt-proposals-panel"]')
       await panel.getByRole("button", { name: "Review save", exact: true }).click()
       await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
+      await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+      changed = true
       await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
       await expect(panel).toContainText(
         scenario === "unavailable"
@@ -6509,10 +7140,10 @@ test.describe("Prompt proposal panel", () => {
           : "The saved template changed. Review the current file before replacing or inserting it.",
       )
       await expect(workspace.editor).toHaveText("Keep this draft")
-      expect(api.reads).toHaveLength(1)
-      expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
-      expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
-      expect(api.reads[0]?.searchParams.get("directory")).toBe(workspace.directory)
+      expect(api.reads).toHaveLength(3)
+      expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
+      expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
+      expect(api.reads.at(-1)?.searchParams.get("directory")).toBe(workspace.directory)
       expect(api.deletes).toHaveLength(0)
       expect(used).toHaveLength(0)
     })
@@ -6619,6 +7250,119 @@ test.describe("Prompt proposal panel", () => {
     })
   }
 
+  for (const change of ["scope", "root"] as const) {
+    test(
+      "F6 Prompt recovery keeps the saved placement isolated after changing " + change,
+      async ({ page }, testInfo) => {
+        await page.setViewportSize({ width: 1440, height: 900 })
+        const sessionID = "ses_prompt_recovery_placement_" + change
+        const location = { directory: "/prompt/recovery-placement/" + change, workspaceID: "wrk_prompt_placement" }
+        const original = PromptAssets.target("project", "/prompt/recovery-placement/original/prompts")
+        const next = PromptAssets.target(
+          change === "scope" ? "global" : "project",
+          "/prompt/recovery-placement/selected/prompts",
+        )
+        const saved = PromptAssets.info("a", undefined, original)
+        const current = { target: original, saved: false }
+        const used: unknown[] = []
+        const api = await PromptAssets.mock(page, {
+          inspect: (call) =>
+            PromptAssets.inspection(
+              call,
+              current.target,
+              current.saved && current.target === original ? saved : undefined,
+            ),
+          apply: () => {
+            current.saved = true
+            return { status: 200, json: saved }
+          },
+        })
+        const workspace = await openSession(page, {
+          name: "PromptRecoveryPlacement" + change,
+          directory: location.directory,
+          sessions: [{ id: sessionID, title: "Prompt recovery placement", location }],
+          pageMessages: pageMessagesFrom({
+            [sessionID]: PromptAssets.history("placement_" + change, PromptAssets.body(), {
+              ...SkillAssets.facts(),
+              target: original,
+            }),
+          }),
+          onPrompt: (request) => void used.push(request),
+          onCommand: (request) => void used.push(request),
+        })
+        await workspace.editor.fill("Keep the placement draft")
+        await openSidePanel(page, "Prompt proposals")
+        const panel = page.locator('[data-component="prompt-proposals-panel"]')
+        const result = panel.locator('[data-component="skill-save-result"]')
+        const confirmation = panel.getByRole("group", { name: "Confirm prompt save", exact: true })
+        await panel.getByRole("button", { name: "Review save", exact: true }).click()
+        await confirmation.getByRole("button", { name: "Save prompt", exact: true }).click()
+        await expect(result).toContainText("Saved. Insert the template into your message when you are ready.")
+        await expect.poll(() => api.readReplies.length).toBe(2)
+        expect(api.calls).toHaveLength(1)
+
+        current.target = next
+        await panel.getByRole("button", { name: change === "scope" ? "Global" : "Recheck target", exact: true }).click()
+        await expect(panel.getByText(next.root, { exact: true })).toBeVisible()
+        try {
+          await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
+          await expect(result).toHaveCount(0)
+          await panel.getByRole("button", { name: "Review save", exact: true }).click()
+          await expect(confirmation.getByRole("button", { name: "Save prompt", exact: true })).toBeEnabled()
+          await confirmation.getByRole("button", { name: "Cancel", exact: true }).click()
+          expect(api.calls).toHaveLength(1)
+
+          current.target = original
+          await panel
+            .getByRole("button", { name: change === "scope" ? "Project" : "Recheck target", exact: true })
+            .click()
+          await expect(panel.getByText(original.root, { exact: true })).toBeVisible()
+          await expect(result).toContainText("Saved. Insert the template into your message when you are ready.")
+          await expect(confirmation).toHaveCount(0)
+          await expect(workspace.editor).toHaveText("Keep the placement draft")
+          expect(api.calls.map((call) => call.body)).toEqual([
+            {
+              candidate: { ...PromptAssets.body(), relativePath: saved.relativePath },
+              target: original,
+              overwrite: false,
+            },
+          ])
+          expect(
+            api.reads.every(
+              (url) =>
+                url.origin === new URL(SERVER).origin &&
+                url.searchParams.get("directory") === location.directory &&
+                url.searchParams.get("workspace") === location.workspaceID &&
+                url.searchParams.get("scope") === original.scope &&
+                (!url.pathname.endsWith("/content") || url.searchParams.get("path") === saved.relativePath),
+            ),
+          ).toBe(true)
+          expect(api.deletes).toEqual([])
+          expect(used).toEqual([])
+        } finally {
+          await testInfo.attach("placement-recovery", {
+            body: JSON.stringify(
+              {
+                change,
+                original,
+                next,
+                selected: current.target,
+                panel: await panel.innerText(),
+                applies: api.calls.map((call) => ({ sessionID: call.sessionID, url: call.url.href, body: call.body })),
+                reads: api.reads.map((url) => url.href),
+                replies: api.readReplies.map((url) => url.href),
+                used,
+              },
+              null,
+              2,
+            ),
+            contentType: "application/json",
+          })
+        }
+      },
+    )
+  }
+
   for (const scenario of ["apply", "catalog", "content", "insert"] as const) {
     test("ignores a late Prompt " + scenario + " reply after changing target", async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
@@ -6630,12 +7374,21 @@ test.describe("Prompt proposal panel", () => {
       const late = Promise.withResolvers<SkillAssets.Reply>()
       const catalog = Promise.withResolvers<PromptAssetListOutput>()
       const used: unknown[] = []
+      let inserting = false
 
       const api = await PromptAssets.mock(page, {
         inspect: (call, attempt) => PromptAssets.inspection(call, attempt <= 2 ? project : shared),
-        catalog: () => (scenario === "catalog" ? catalog.promise : PromptAssets.catalog(current)),
-        content: () =>
-          scenario === "content" || scenario === "insert" ? late.promise : { status: 200, json: current },
+        catalog: (url) =>
+          url.searchParams.get("scope") !== "project" || scenario === "insert"
+            ? undefined
+            : scenario === "catalog"
+              ? catalog.promise
+              : PromptAssets.catalog(current),
+        content: (url) => {
+          if (url.searchParams.get("scope") !== "project") return undefined
+          if (scenario === "insert") return inserting ? late.promise : undefined
+          return scenario === "content" ? late.promise : { status: 200, json: current }
+        },
         apply: (_call, attempt) => {
           if (attempt > 1) return { status: 200, json: PromptAssets.info("c", undefined, shared) }
 
@@ -6676,8 +7429,11 @@ test.describe("Prompt proposal panel", () => {
         }
 
         if (scenario === "insert") {
-          await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
-          await expect.poll(() => api.reads.length).toBe(1)
+          const insert = panel.getByRole("button", { name: "Insert into message", exact: true })
+          await expect(insert).toBeEnabled()
+          inserting = true
+          await insert.click()
+          await expect.poll(() => api.reads.length).toBe(3)
           await expect(panel.getByRole("button", { name: "Reading saved template…", exact: true })).toBeDisabled()
         }
 
@@ -6697,7 +7453,7 @@ test.describe("Prompt proposal panel", () => {
       await expect.poll(() => api.replies.length).toBe(1)
       await expect
         .poll(() => api.readReplies.length)
-        .toBe(scenario === "catalog" || scenario === "content" ? 2 : scenario === "insert" ? 1 : 0)
+        .toBe(scenario === "catalog" || scenario === "content" ? 2 : scenario === "insert" ? 3 : 0)
       await expect(panel.getByText(shared.root, { exact: true })).toBeVisible()
       await expect(panel.getByText(project.root, { exact: true })).toHaveCount(0)
       await expect(panel.locator('[data-component="skill-save-result"]')).toHaveCount(0)
@@ -6722,7 +7478,11 @@ test.describe("Prompt proposal panel", () => {
             call.url.searchParams.get("workspace") === location.workspaceID,
         ),
       ).toBe(true)
-      expect(api.reads.every((url) => url.searchParams.get("scope") === "project")).toBe(true)
+      expect(api.reads.map((url) => url.searchParams.get("scope"))).toEqual([
+        ...Array.from({ length: scenario === "apply" ? 0 : scenario === "insert" ? 3 : 2 }, () => "project"),
+        "global",
+        "global",
+      ])
       expect(api.deletes).toHaveLength(0)
       expect(used).toHaveLength(0)
     })
@@ -6934,13 +7694,14 @@ test.describe("Prompt proposal panel", () => {
     const a = "ses_prompt_pending_a"
     const b = "ses_prompt_pending_b"
     const target = PromptAssets.target("project", "/prompt/pending/.omnixa/prompts")
+    let holdInsertion = false
     const reply = Promise.withResolvers<SkillAssets.Reply>()
     const used: unknown[] = []
 
     const api = await PromptAssets.mock(page, {
       inspect: (call) => PromptAssets.inspection(call, target),
       apply: () => ({ status: 200, json: PromptAssets.info("a", undefined, target) }),
-      content: () => reply.promise,
+      content: () => (holdInsertion ? reply.promise : undefined),
     })
 
     const workspace = await openSession(page, {
@@ -6961,10 +7722,12 @@ test.describe("Prompt proposal panel", () => {
     const panel = page.locator('[data-component="prompt-proposals-panel"]')
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await panel.getByRole("button", { name: "Save prompt", exact: true }).click()
+    await expect(panel.getByRole("button", { name: "Insert into message", exact: true })).toBeEnabled()
+    holdInsertion = true
     await panel.getByRole("button", { name: "Insert into message", exact: true }).click()
 
     try {
-      await expect.poll(() => api.reads.length).toBe(1)
+      await expect.poll(() => api.reads.length).toBe(3)
       await expect(panel.getByRole("button", { name: "Reading saved template…", exact: true })).toBeDisabled()
       await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Beta" }).click()
       await expectSessionTitle(page, "Prompt Beta")
@@ -6973,19 +7736,363 @@ test.describe("Prompt proposal panel", () => {
       reply.resolve({ status: 200, json: PromptAssets.info("a", undefined, target) })
     }
 
-    await expect.poll(() => api.readReplies.length).toBe(1)
+    await expect.poll(() => api.readReplies.length).toBe(3)
     await expect(workspace.editor).toHaveText("Beta draft")
     await page.locator("[data-titlebar-tab-slot]", { hasText: "Prompt Alpha" }).click()
     await expectSessionTitle(page, "Prompt Alpha")
     await expect(workspace.editor).toHaveText("Alpha draft")
-    expect(api.reads[0]?.searchParams.get("scope")).toBe("project")
-    expect(api.reads[0]?.searchParams.get("path")).toBe("Review.md")
+    expect(api.reads.at(-1)?.searchParams.get("scope")).toBe("project")
+    expect(api.reads.at(-1)?.searchParams.get("path")).toBe("Review.md")
     expect(api.deletes).toHaveLength(0)
     expect(used).toHaveLength(0)
   })
 })
 
 test.describe("Agent proposal panel", () => {
+  for (const change of ["SSE reconnect", "route change"] as const) {
+    test("F6 formal Agent draft handoff discards held draft hydration after " + change, async ({ page }, testInfo) => {
+      await page.clock.install()
+      const suffix = change.replace(" ", "_")
+      const sessionID = "ses_agent_hydration_" + suffix
+      const otherID = sessionID + "_other"
+      const body = {
+        ...AgentAssets.body(),
+        config: AgentAssets.body().config.replace("mode: subagent", "mode: primary"),
+      }
+      const saved = AgentAssets.info("a", body.config)
+      const received = Promise.withResolvers<string>()
+      const release = Promise.withResolvers<void>()
+      const resumed = Promise.withResolvers<string>()
+      const mutations: unknown[] = []
+      await page.exposeBinding("__holdAgentDraftHydration", async (_source, key: string) => {
+        received.resolve(key)
+        await release.promise
+      })
+      await page.exposeBinding("__agentDraftHydrationResumed", (_source, key: string) => {
+        resumed.resolve(key)
+      })
+      await page.addInitScript(() => {
+        const bindings: Window & {
+          __holdAgentDraftHydration?: (key: string) => Promise<void>
+          __agentDraftHydrationResumed?: (key: string) => Promise<void>
+        } = window
+        const hold = bindings.__holdAgentDraftHydration
+        const notifyResumed = bindings.__agentDraftHydrationResumed
+        if (!hold || !notifyResumed) throw new Error("Agent draft hydration bindings must be installed")
+        // oxlint-disable-next-line typescript/unbound-method -- get.call below supplies the native receiver.
+        const get = IDBObjectStore.prototype.get
+        IDBObjectStore.prototype.get = function (key) {
+          const request = get.call(this, key)
+          if (this.name !== "documents" || typeof key !== "string" || !/^omnixa\.draft\..+:draft:prompt$/.test(key))
+            return request
+          const add = request.addEventListener.bind(request)
+          Object.defineProperty(request, "addEventListener", {
+            value(
+              type: string,
+              listener: EventListenerOrEventListenerObject | null,
+              options?: boolean | AddEventListenerOptions,
+            ) {
+              if (listener === null) return
+              if (type !== "success") return add(type, listener, options)
+              return add(
+                type,
+                (event: Event) => {
+                  void hold(key).then(() => {
+                    if (typeof listener === "function") listener.call(request, event)
+                    else listener.handleEvent(event)
+                    void notifyResumed(key)
+                  })
+                },
+                options,
+              )
+            },
+          })
+          return request
+        }
+      })
+      const transport = await installSseTransport(page, { server: SERVER })
+      const workspace = await openSession(page, {
+        name: "AgentHydration" + suffix,
+        directory: "/agent-handoff/hydration-" + suffix,
+        sessions: [
+          { id: sessionID, title: "Original hydration Session", mode: "coding" },
+          { id: otherID, title: "Other hydration Session", mode: "coding" },
+        ],
+        pageMessages: pageMessagesFrom({ [sessionID]: AgentAssets.history("hydration_" + suffix, body) }),
+        onSessionCreate: (input) => void mutations.push(input),
+        onPrompt: (input) => void mutations.push(input),
+      })
+      const api = await AgentAssets.mock(page, {
+        agentMode: "primary",
+        apply: () => ({ status: 200, json: { asset: saved, warnings: AgentAssets.warnings() } }),
+      })
+      await workspace.editor.fill("Keep the original hydration draft")
+      await openSidePanel(page, "Agent proposals")
+      const panel = page.locator('[data-component="agent-proposals-panel"]')
+      await panel.getByRole("button", { name: "Review save", exact: true }).click()
+      await panel.getByRole("button", { name: "Save agent", exact: true }).click()
+      await expect(panel.getByRole("button", { name: "Open Coding draft", exact: true })).toBeEnabled()
+      await expect.poll(() => api.readReplies.length === api.reads.length).toBe(true)
+      const tabs = page.locator("[data-titlebar-tab-slot]")
+      const titles = await tabs.allTextContents()
+      const connection = await transport.waitForConnection()
+      const hydration = received.promise
+      const offset = { reads: api.reads.length, replies: api.readReplies.length }
+      try {
+        await panel.getByRole("button", { name: "Open Coding draft", exact: true }).click()
+        expect(await hydration).toMatch(/^omnixa\.draft\..+:draft:prompt$/)
+        await expectPath(page, sessionHref(sessionID))
+        await expect.poll(() => api.readReplies.length - offset.replies).toBe(2)
+        const reads = [api.reads.slice(offset.reads), api.readReplies.slice(offset.replies)].map((items) =>
+          items
+            .map((url) => ({
+              origin: url.origin,
+              pathname: url.pathname,
+              directory: url.searchParams.get("directory"),
+              workspace: url.searchParams.get("workspace"),
+              path: url.searchParams.get("path"),
+            }))
+            .sort((a, b) => a.pathname.localeCompare(b.pathname)),
+        )
+        const expected = ["/agent-asset", "/agent-asset/content"].map((pathname) => ({
+          origin: new URL(SERVER).origin,
+          pathname,
+          directory: workspace.directory,
+          workspace: null,
+          path: pathname === "/agent-asset/content" ? saved.relativePath : null,
+        }))
+        expect(reads).toEqual([expected, expected])
+        await testInfo.attach("hydration-boundary", {
+          body: JSON.stringify({ change, key: await hydration, route: page.url(), reads }, null, 2),
+          contentType: "application/json",
+        })
+        if (change === "SSE reconnect") {
+          await transport.disconnect()
+          await transport.waitForConnection({ after: connection.id })
+          await expect(panel.getByRole("button", { name: "Open Coding draft", exact: true })).toBeEnabled()
+        }
+        if (change === "route change") {
+          await page.locator("[data-titlebar-tab-slot]", { hasText: "Other hydration Session" }).click()
+          await expectSessionTitle(page, "Other hydration Session")
+          await workspace.editor.fill("Keep the other hydration draft")
+        }
+      } finally {
+        release.resolve()
+      }
+      expect(await resumed.promise).toBe(await hydration)
+      // A real task drains the hydration promise chain before inspecting cancelled side effects.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel()
+            channel.port1.onmessage = () => {
+              channel.port1.close()
+              channel.port2.close()
+              resolve()
+            }
+            channel.port2.postMessage(null)
+          }),
+      )
+      const requestFailed = page.locator(".toast-v2 [data-title]").filter({ hasText: /^Request failed$/ })
+      const newSession = page.locator('[data-component="new-session"]')
+      await page.clock.fastForward(500)
+      const documents = await page.evaluate(
+        async (key) => {
+          const database = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open("omnixa-drafts", 1)
+            request.addEventListener("success", () => resolve(request.result))
+            request.addEventListener("error", () => reject(request.error))
+          })
+          try {
+            return await new Promise<unknown>((resolve, reject) => {
+              const request = database.transaction("documents").objectStore("documents").getAll(IDBKeyRange.only(key))
+              request.addEventListener("success", () => resolve(request.result))
+              request.addEventListener("error", () => reject(request.error))
+            })
+          } finally {
+            database.close()
+          }
+        },
+        await hydration,
+      )
+      const outcome = {
+        hydrationResumed: await resumed.promise,
+        route: page.url(),
+        tabs: await tabs.allTextContents(),
+        newSessionCount: await newSession.count(),
+        documents,
+        requestFailed: await requestFailed.isVisible(),
+        applies: api.calls.length,
+        mutations,
+      }
+      await testInfo.attach("hydration-release", {
+        body: JSON.stringify({ change, key: await hydration, ...outcome }, null, 2),
+        contentType: "application/json",
+      })
+      expect(outcome.tabs).toEqual(titles)
+      expect(outcome.documents).toEqual([])
+      await expectPath(page, sessionHref(change === "route change" ? otherID : sessionID))
+      await expect(workspace.editor).toHaveText(
+        change === "route change" ? "Keep the other hydration draft" : "Keep the original hydration draft",
+      )
+      await expect(newSession).toHaveCount(0)
+      expect(api.calls).toHaveLength(1)
+      expect(mutations).toEqual([])
+      await expect(requestFailed).toBeVisible()
+    })
+  }
+
+  for (const handoff of ["Coding draft", "Compose"] as const) {
+    test(
+      "F6 formal Agent " + handoff + " handoff discards a saved-content read from before SSE reconnect",
+      async ({ page }) => {
+        const directory = "/agent-handoff/reconnect-" + handoff.replace(" ", "-")
+        const sessionID = "ses_agent_handoff_reconnect_" + handoff.replace(" ", "_")
+        const body = {
+          ...AgentAssets.body(),
+          config: AgentAssets.body().config.replace("mode: subagent", "mode: primary"),
+        }
+        const saved = AgentAssets.info("a", body.config)
+        const received = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const gate = { hold: false, held: false }
+        const mutations: unknown[] = []
+        const transport = await installSseTransport(page, { server: SERVER })
+        const workspace = await openSession(page, {
+          name: "AgentReconnect",
+          directory,
+          sessions: [{ id: sessionID, title: "Original Agent handoff Session", mode: "coding" }],
+          pageMessages: pageMessagesFrom({
+            [sessionID]: AgentAssets.history("reconnect_" + handoff.replace(" ", "_"), body),
+          }),
+          onSessionCreate: (input) => void mutations.push(input),
+          onPrompt: (input) => void mutations.push(input),
+        })
+        const api = await AgentAssets.mock(page, {
+          agentMode: "primary",
+          apply: () => ({ status: 200, json: { asset: saved, warnings: AgentAssets.warnings() } }),
+          async content() {
+            if (gate.hold && !gate.held) {
+              gate.held = true
+              received.resolve()
+              await release.promise
+            }
+            return { status: 200, json: saved }
+          },
+        })
+        await workspace.editor.fill("Keep the original Session draft")
+        await openSidePanel(page, "Agent proposals")
+        const panel = page.locator('[data-component="agent-proposals-panel"]')
+        await panel.getByRole("button", { name: "Review save", exact: true }).click()
+        await panel.getByRole("button", { name: "Save agent", exact: true }).click()
+        const label = handoff === "Compose" ? "Open in Compose" : "Open Coding draft"
+        await expect(panel.getByRole("button", { name: label, exact: true })).toBeEnabled()
+        const connection = await transport.waitForConnection()
+        gate.hold = true
+        try {
+          await panel.getByRole("button", { name: label, exact: true }).click()
+          await received.promise
+          await transport.disconnect()
+          await transport.waitForConnection({ after: connection.id })
+          await expect(panel.getByRole("button", { name: label, exact: true })).toBeEnabled()
+        } finally {
+          release.resolve()
+        }
+        await expect(page.locator(".toast-v2 [data-title]").filter({ hasText: /^Request failed$/ })).toBeVisible()
+        await expectPath(page, sessionHref(sessionID))
+        await expect(workspace.editor).toHaveText("Keep the original Session draft")
+        await expect(panel.getByRole("button", { name: label, exact: true })).toBeEnabled()
+        expect(api.calls).toHaveLength(1)
+        expect(mutations).toEqual([])
+      },
+    )
+  }
+
+  for (const mode of ["primary", "all"] as const) {
+    test(
+      "formal " + mode + " Agent handoff opens a Coding draft and requires preview and adoption",
+      async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 1000 })
+        const sessionID = "ses_agent_handoff_" + mode
+        const body = {
+          ...AgentAssets.body(),
+          config: AgentAssets.body().config.replace("mode: subagent", "mode: " + mode),
+        }
+        const saved = AgentAssets.info("a", body.config)
+        const plans: Schema.JsonObject[] = []
+        const creates: Schema.JsonObject[] = []
+        await openSession(page, {
+          name: "AgentHandoff" + mode,
+          directory: "/agent-handoff/" + mode,
+          sessions: [{ id: sessionID, title: "Saved " + mode + " Agent", mode: "coding" }],
+          agentAssets: [{ ...saved, mode, hidden: false, disabled: false }],
+          pageMessages: pageMessagesFrom({ [sessionID]: AgentAssets.history("handoff_" + mode, body) }),
+          onSessionPlanAgent(input) {
+            plans.push(input)
+            const root = Schema.decodeUnknownSync(Composition.AssetRoot)(input.root)
+            const plan = new Composition.Plan({
+              ...CustomCompositionFixture.plan("build"),
+              input: new Composition.TemporaryInput({
+                source: "temporary",
+                root,
+                agents: [],
+                bindings: {},
+                presentation: "native",
+                requestedCapabilities: [],
+              }),
+              orchestrator: Agent.Info.make({
+                ...Agent.Info.empty(root.id),
+                originKind: "user",
+                originRelativePath: root.relativePath,
+                originRevision: root.revision,
+              }),
+              adoption: new Composition.AdoptionGrant({ token: "saved-agent-handoff-confirmation" }),
+            })
+            return { status: 200, body: { data: Schema.encodeSync(Schema.toCodecJson(Composition.Plan))(plan) } }
+          },
+          onSessionCreate: (input) => void creates.push(input),
+        })
+        const api = await AgentAssets.mock(page, {
+          agentMode: mode,
+          apply: () => ({ status: 200, json: { asset: saved, warnings: AgentAssets.warnings() } }),
+        })
+        await openSidePanel(page, "Agent proposals")
+        const panel = page.locator('[data-component="agent-proposals-panel"]')
+        await panel.getByRole("button", { name: "Review save", exact: true }).click()
+        await panel.getByRole("button", { name: "Save agent", exact: true }).click()
+        await expect(panel.getByRole("button", { name: "Open Coding draft", exact: true })).toBeEnabled()
+        await panel.getByRole("button", { name: "Open Coding draft", exact: true }).click()
+        const draft = page.locator('[data-component="new-session"]')
+        const adoption = draft.getByRole("region", { name: "Saved Coding agents", exact: true })
+        await expect(adoption.getByRole("button", { name: /^Saved Agent(?: |$)/ })).toHaveText(saved.name)
+        await expect(draft.getByRole("button", { name: /^Session mode(?: |$)/ })).toHaveText("Coding")
+        expect(plans).toEqual([])
+        expect(creates).toEqual([])
+        await draft.locator('[data-component="composer-editor"]').fill("Review the release")
+        await page.locator('[data-action="composer-submit"]').click()
+        await expect(
+          page.getByText("Preview and confirm the saved Agent before starting this session.", { exact: true }),
+        ).toBeVisible()
+        expect(creates).toEqual([])
+        await adoption.getByRole("button", { name: "Preview Agent", exact: true }).click()
+        await expect(adoption.getByRole("button", { name: "Confirm and use this Agent", exact: true })).toBeEnabled()
+        await adoption.getByRole("button", { name: "Confirm and use this Agent", exact: true }).click()
+        expect(creates).toEqual([])
+        await page.locator('[data-action="composer-submit"]').click()
+        await expect.poll(() => creates.length).toBe(1)
+        expect(creates[0]).toMatchObject({
+          mode: "coding",
+          agent: saved.name,
+          agentAdoption: {
+            root: { relativePath: saved.relativePath, revision: saved.revision },
+            adoption: { token: "saved-agent-handoff-confirmation" },
+          },
+        })
+        expect(api.calls).toHaveLength(1)
+      },
+    )
+  }
+
   test("reviews full configuration, instructions and warnings before saving without submitting the draft", async ({
     page,
   }) => {
@@ -7032,7 +8139,8 @@ test.describe("Agent proposal panel", () => {
     expect(api.calls[0]?.body).toEqual({ candidate: { ...body, relativePath: "Review.md" }, overwrite: false })
     await expect(workspace.editor).toHaveText("Keep this draft")
     expect(used).toHaveLength(0)
-    await expect(saved.getByRole("button")).toHaveCount(0)
+    await expect(saved.getByRole("button", { name: "Open in Compose", exact: true })).toBeEnabled()
+    await expect(saved.getByRole("button", { name: "Open Coding draft", exact: true })).toHaveCount(0)
   })
 
   test("replaces only the displayed Agent revision through the narrow keyboard flow", async ({ page }) => {
@@ -7052,8 +8160,10 @@ test.describe("Agent proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: { asset: AgentAssets.info("c"), warnings: AgentAssets.warnings() } },
-      catalog: () => ({ assets: [current], invalid: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await page
@@ -7129,7 +8239,7 @@ test.describe("Agent proposal panel", () => {
 })
 
 test.describe("MCP proposal panel", () => {
-  test("reviews complete configuration and restores its tab without sending or connecting", async ({
+  test("reviews complete configuration and opens the saved asset in Compose without sending or connecting", async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -7137,16 +8247,21 @@ test.describe("MCP proposal panel", () => {
     const body = McpAssets.body()
     const used: unknown[] = []
     const connections: string[] = []
+    const runtimeWrites: string[] = []
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname
 
+      if (["GET", "HEAD", "OPTIONS"].includes(request.method())) return
+      if (/(?:\/api\/experimental\/mcp|\/mcp)(?:\/|$)/.test(path)) connections.push(path)
       if (
-        !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-        /(?:\/api\/experimental\/mcp|\/mcp)(?:\/|$)/.test(path)
+        path === "/api/session" ||
+        /\/session\/[^/]+\/(?:prompt|workflow|fork)(?:\/|$)/.test(path) ||
+        /\/custom-composition\/(?:start|adopt)(?:\/|$)/.test(path)
       )
-        connections.push(path)
+        runtimeWrites.push(path)
     })
-    const api = await McpAssets.mock(page, { apply: () => ({ status: 200, json: McpAssets.info("a") }) })
+    const savedAsset = McpAssets.info("a")
+    const api = await McpAssets.mock(page, { apply: () => ({ status: 200, json: savedAsset }) })
 
     const workspace = await openSession(page, {
       name: "McpGui",
@@ -7181,15 +8296,56 @@ test.describe("MCP proposal panel", () => {
     await panel.getByRole("button", { name: "Review save", exact: true }).click()
     await panel.getByRole("button", { name: "Save MCP file", exact: true }).click()
     const saved = panel.locator('[data-component="skill-save-result"]')
-    await expect(saved).toHaveText("MCP file saved.")
-    await expect(saved.getByRole("button")).toHaveCount(0)
+    await expect(saved.getByText("MCP file saved.", { exact: true })).toBeVisible()
+    await expect(saved.getByRole("button", { name: "Open in Compose", exact: true })).toBeEnabled()
+    await saved.getByRole("button", { name: "Open in Compose", exact: true }).click()
+    await expectPath(page, "/mode/custom")
+    const composition = page.getByRole("region", { name: "Custom composition", exact: true })
+    const mcp = page.getByRole("region", { name: "External capabilities (MCP)", exact: true })
+    await expect(mcp.getByText(savedAsset.name, { exact: true })).toBeVisible()
+    await expect(mcp.getByText(savedAsset.relativePath, { exact: true })).toBeVisible()
+    await expect(composition.getByRole("button", { name: "Preview composition", exact: true })).toBeVisible()
+    await page
+      .getByRole("contentinfo")
+      .getByRole("button", { name: /^New session location/ })
+      .click()
+    await expect(page.getByRole("dialog", { name: "New session location", exact: true }).locator("code")).toHaveText(
+      workspace.directory,
+    )
+    await page.keyboard.press("Escape")
+    await expect
+      .poll(async () => {
+        const stored = await page.evaluate(
+          (key) => localStorage.getItem(key),
+          workspaceKey(workspace.directory, "custom.workspace.v1"),
+        )
+        if (stored === null) return undefined
+        return Schema.decodeUnknownSync(
+          Schema.fromJsonString(
+            Schema.Struct({
+              compose: Schema.Struct({ mcpBindings: Schema.Array(Schema.toEncoded(McpScope.McpServerBinding)) }),
+            }),
+          ),
+        )(stored).compose.mcpBindings
+      })
+      .toEqual([
+        {
+          serverName: savedAsset.name,
+          ref: { relativePath: savedAsset.relativePath, revision: savedAsset.revision },
+          transport: "stdio",
+          command: [savedAsset.command, ...savedAsset.args],
+        },
+      ])
     expect(api.calls).toHaveLength(1)
     expect(api.calls[0]?.sessionID).toBe(sessionID)
     expect(api.calls[0]?.url.searchParams.get("directory")).toBe(workspace.directory)
     expect(api.calls[0]?.body).toEqual({ candidate: { ...body, relativePath: "Review.md" }, overwrite: false })
+    await page.goBack()
+    await expectPath(page, `/session/${sessionID}`)
     await expect(workspace.editor).toHaveText("Keep this MCP draft")
     expect(used).toHaveLength(0)
     expect(connections).toHaveLength(0)
+    expect(runtimeWrites).toHaveLength(0)
   })
 
   test("reviews the current MCP fields and replaces its revision through the narrow keyboard flow", async ({
@@ -7211,8 +8367,10 @@ test.describe("MCP proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: McpAssets.info("c") },
-      catalog: () => ({ assets: [current], invalid: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [current], invalid: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -7350,8 +8508,10 @@ test.describe("Plugin proposal panel", () => {
         attempt === 1
           ? { status: 409, json: new ConflictError({ resource: current.relativePath, message: "File exists" }) }
           : { status: 200, json: PluginAssets.info("c") },
-      catalog: () => ({ assets: [{ ...current, source: "mcp", toolCount: 0 }], invalid: [], bridged: [] }),
-      content: () => ({ status: 200, json: current }),
+      initial: {
+        catalog: () => ({ assets: [{ ...current, source: "mcp", toolCount: 0 }], invalid: [], bridged: [] }),
+        content: () => ({ status: 200, json: current }),
+      },
     })
 
     await openSession(page, {
@@ -7416,9 +8576,7 @@ test.describe("Plugin proposal panel", () => {
 })
 
 test.describe("Workflow proposal panel", () => {
-  test("reviews original YAML, resets confirmation on reload and saves only the Workflow declaration", async ({
-    page,
-  }, testInfo) => {
+  test("reviews original YAML, saves it, and opens the exact Workflow in Compose", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const sessionID = "ses_workflow_gui"
     const body = WorkflowAssets.body()
@@ -7443,7 +8601,9 @@ test.describe("Workflow proposal panel", () => {
 
       if (
         !["GET", "HEAD", "OPTIONS"].includes(request.method()) &&
-        (path === "/api/session" || /\/session\/[^/]+\/(?:prompt|workflow|fork)(?:\/|$)/.test(path))
+        (path === "/api/session" ||
+          /\/session\/[^/]+\/(?:prompt|workflow|fork)(?:\/|$)/.test(path) ||
+          /\/custom-composition\/(?:start|adopt)(?:\/|$)/.test(path))
       )
         runtimeWrites.push(path)
     })
@@ -7481,7 +8641,7 @@ test.describe("Workflow proposal panel", () => {
     await confirm.getByRole("button", { name: "Save declaration", exact: true }).click()
     const saved = panel.locator('[data-component="skill-save-result"]')
     await expect(saved.getByText("Workflow declaration file saved.", { exact: true })).toBeVisible()
-    await expect(saved.getByRole("button")).toHaveCount(0)
+    await expect(saved.getByRole("button", { name: "Open in Compose", exact: true })).toBeEnabled()
     const declaration = saved.locator("dl").filter({ has: page.getByText("Version", { exact: true }) })
     await expect(declaration).toContainText("Version")
     await expect(declaration.getByText(result.version, { exact: true })).toBeVisible()
@@ -7491,6 +8651,38 @@ test.describe("Workflow proposal panel", () => {
     await expect(
       declaration.getByText("Steps", { exact: true }).locator("xpath=following-sibling::dd[1]/pre"),
     ).toHaveJSProperty("textContent", JSON.stringify(result.steps, null, 2))
+    await saved.getByRole("button", { name: "Open in Compose", exact: true }).click()
+    await expectPath(page, "/mode/custom")
+    const composition = page.getByRole("region", { name: "Custom composition", exact: true })
+    const workflow = page.getByRole("region", { name: "Workflow", exact: true })
+    const workflowDetail = workflow.locator("p").filter({ hasText: result.relativePath })
+    await expect(workflowDetail).toContainText(result.name)
+    await expect(workflowDetail.locator("code")).toHaveText(result.relativePath)
+    await expect(composition.getByRole("button", { name: "Preview composition", exact: true })).toBeVisible()
+    await page
+      .getByRole("contentinfo")
+      .getByRole("button", { name: /^New session location/ })
+      .click()
+    await expect(page.getByRole("dialog", { name: "New session location", exact: true }).locator("code")).toHaveText(
+      workspace.directory,
+    )
+    await page.keyboard.press("Escape")
+    await expect
+      .poll(async () => {
+        const stored = await page.evaluate(
+          (key) => localStorage.getItem(key),
+          workspaceKey(workspace.directory, "custom.workspace.v1"),
+        )
+        if (stored === null) return undefined
+        return Schema.decodeUnknownSync(
+          Schema.fromJsonString(
+            Schema.Struct({
+              compose: Schema.Struct({ workflow: Schema.optional(Schema.toEncoded(Composition.WorkflowRef)) }),
+            }),
+          ),
+        )(stored).compose.workflow
+      })
+      .toEqual({ kind: "workflow", relativePath: result.relativePath, revision: result.revision })
     expect(api.calls).toHaveLength(1)
     expect(api.calls[0]?.sessionID).toBe(sessionID)
     expect(api.calls[0]?.url.searchParams.get("directory")).toBe(workspace.directory)
@@ -7498,6 +8690,8 @@ test.describe("Workflow proposal panel", () => {
     expect(plugins.calls).toHaveLength(0)
     expect(prompts).toHaveLength(0)
     expect(runtimeWrites).toHaveLength(0)
+    await page.goBack()
+    await expectPath(page, `/session/${sessionID}`)
     await expect(workspace.editor).toHaveText("Keep this workflow draft")
   })
 
@@ -7535,8 +8729,10 @@ test.describe("Workflow proposal panel", () => {
           }),
         }
       },
-      catalog: () => ({ assets: [current.value], invalid: [] }),
-      content: () => ({ status: 200, json: current.value }),
+      initial: {
+        catalog: () => ({ assets: [current.value], invalid: [] }),
+        content: () => ({ status: 200, json: current.value }),
+      },
     })
 
     await page
@@ -7582,7 +8778,7 @@ test.describe("Workflow proposal panel", () => {
       baseRevision: "c".repeat(64),
       overwrite: true,
     })
-    expect(api.reads.filter((url) => url.pathname === "/workflow-asset/content")).toHaveLength(2)
+    expect(api.reads.filter((url) => url.pathname === "/workflow-asset/content")).toHaveLength(3)
   })
 
   for (const failure of ["changed original YAML", "wrong asset kind"]) {

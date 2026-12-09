@@ -240,6 +240,16 @@ export const transportFingerprint = (binding: McpServerBinding): Composition.Dig
       : { transport: binding.transport, url: binding.url },
   )
 
+const sameBinding = (left: McpServerBinding | undefined, right: McpServerBinding | undefined) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.serverName === right.serverName &&
+    left.ref.relativePath === right.ref.relativePath &&
+    left.ref.revision === right.ref.revision &&
+    transportFingerprint(left) === transportFingerprint(right) &&
+    left.credentialRef === right.credentialRef)
+
 type ConnectError =
   | InvalidConfigError
   | ProcessStartError
@@ -317,8 +327,11 @@ export interface Interface {
   readonly disconnect: (serverName: string) => Effect.Effect<void, NotConnectedError>
   /** Runtime projection of every owned connection. */
   readonly connections: () => Effect.Effect<readonly ConnInfo[]>
-  /** Last observed health for one server, including failed admissions. */
-  readonly health: (serverName: string) => Effect.Effect<McpScope.McpConnectionHealth | undefined>
+  /** Last observed health, optionally restricted to the exact binding that produced it. */
+  readonly health: (
+    serverName: string,
+    binding?: McpServerBinding,
+  ) => Effect.Effect<McpScope.McpConnectionHealth | undefined>
   /** Successful registrations with current credential admission facts; does not mutate observed health. */
   readonly facts: () => Effect.Effect<readonly Fact[]>
   /** Execute a tool by canonical name through the owning connection. */
@@ -452,7 +465,7 @@ const credentialHeadersFor = (value: Credential.OAuth): Record<string, string> =
  * feedback than refusing the connection. ADR-21 §4.1 keeps refresh out of this
  * owner, so the only outcome either way is a typed failure into `auth-required`.
  */
-const isCredentialExpired = (value: Credential.Value, nowMs: number) =>
+export const isCredentialExpired = (value: Credential.Value, nowMs: number) =>
   value.type === "oauth" && value.expires <= nowMs / 1000
 
 export const redactRemoteResponse = (
@@ -480,7 +493,10 @@ export const layer = Layer.effect(
     const http = yield* HttpClient.HttpClient
 
     const conns = new Map<string, Wire>()
-    const health = new Map<string, McpScope.McpConnectionHealth>()
+    const health = new Map<
+      string,
+      { readonly binding?: McpServerBinding; readonly value: McpScope.McpConnectionHealth }
+    >()
     const routes = new Map<string, { readonly server: string; readonly tool: string }>()
 
     // One connect at a time per server name. Two concurrent connects for the same
@@ -501,21 +517,22 @@ export const layer = Layer.effect(
 
     const setHealth = (input: {
       readonly serverName: string
+      readonly binding?: McpServerBinding
       readonly to: McpScope.McpConnectionHealth
       readonly rebound?: boolean
     }) =>
       Effect.gen(function* () {
-        const current = health.get(input.serverName)
-        if (current === undefined || current === input.to) {
-          health.set(input.serverName, input.to)
-          const wire = conns.get(input.serverName)
-          if (wire !== undefined) wire.health = input.to
-          return input.to
-        }
-        const next = yield* transitionHealth({ from: current, to: input.to, rebound: input.rebound })
-        health.set(input.serverName, next)
+        const binding = input.binding ?? conns.get(input.serverName)?.binding
+        const previous = health.get(input.serverName)
+        const current = sameBinding(previous?.binding, binding) ? previous?.value : undefined
+        const next =
+          current === undefined || current === input.to
+            ? input.to
+            : yield* transitionHealth({ from: current, to: input.to, rebound: input.rebound })
+        health.set(input.serverName, { binding, value: next })
         const wire = conns.get(input.serverName)
-        if (wire !== undefined) wire.health = next
+        // A failed admission for another binding does not change the live wire's health.
+        if (wire !== undefined && sameBinding(wire.binding, binding)) wire.health = next
         return next
       })
 
@@ -794,9 +811,11 @@ export const layer = Layer.effect(
           yield* bindingStore.resolve({ serverName: server, credentialRef: wire.binding.credentialRef }).pipe(
             Effect.catch((error): Effect.Effect<void, CallToolError> => {
               if (error instanceof McpCredentialBindingStore.RevokedRefError)
-                return setHealth({ serverName: server, to: "revoked" }).pipe(Effect.andThen(Effect.fail(error)))
+                return setHealth({ serverName: server, binding: wire.binding, to: "revoked" }).pipe(
+                  Effect.andThen(Effect.fail(error)),
+                )
               if (error instanceof McpCredentialBindingStore.DanglingRefError)
-                return setHealth({ serverName: server, to: "auth-required" }).pipe(
+                return setHealth({ serverName: server, binding: wire.binding, to: "auth-required" }).pipe(
                   Effect.andThen(
                     Effect.fail(new CredentialMissingError({ serverName: server, credentialRef: error.credentialRef })),
                   ),
@@ -811,11 +830,11 @@ export const layer = Layer.effect(
           const credentialRef = wire.binding.credentialRef
           const cred = yield* credentialService.get(Credential.ID.make(credentialRef)).pipe(Effect.orDie)
           if (!cred) {
-            yield* setHealth({ serverName: server, to: "auth-required" })
+            yield* setHealth({ serverName: server, binding: wire.binding, to: "auth-required" })
             return yield* new CredentialMissingError({ serverName: server, credentialRef })
           }
           if (isCredentialExpired(cred.value, Date.now())) {
-            yield* setHealth({ serverName: server, to: "auth-required" })
+            yield* setHealth({ serverName: server, binding: wire.binding, to: "auth-required" })
             return yield* new CredentialExpiredError({ serverName: server, credentialRef })
           }
         }
@@ -823,6 +842,7 @@ export const layer = Layer.effect(
           Effect.tapError((error) =>
             setHealth({
               serverName: server,
+              binding: wire.binding,
               to:
                 error instanceof CredentialMissingError || error instanceof CredentialExpiredError
                   ? "auth-required"
@@ -899,13 +919,13 @@ export const layer = Layer.effect(
             > => {
               if (e instanceof McpCredentialBindingStore.CrossLocationRefError) return Effect.fail(e)
               if (e instanceof McpCredentialBindingStore.DanglingRefError)
-                return setHealth({ serverName, to: "auth-required" }).pipe(
+                return setHealth({ serverName, binding, to: "auth-required" }).pipe(
                   Effect.andThen(
                     Effect.fail(new CredentialMissingError({ serverName, credentialRef: e.credentialRef })),
                   ),
                 )
               if (e instanceof McpCredentialBindingStore.RevokedRefError)
-                return setHealth({ serverName, to: "revoked" }).pipe(Effect.andThen(Effect.fail(e)))
+                return setHealth({ serverName, binding, to: "revoked" }).pipe(Effect.andThen(Effect.fail(e)))
               return Effect.fail(new InvalidConfigError({ serverName, reason: e.message }))
             },
           ),
@@ -913,11 +933,11 @@ export const layer = Layer.effect(
         const credID = Credential.ID.make(resolved.credentialRef)
         const cred = yield* credentialService.get(credID).pipe(Effect.orDie)
         if (!cred) {
-          yield* setHealth({ serverName, to: "auth-required" })
+          yield* setHealth({ serverName, binding, to: "auth-required" })
           return yield* new CredentialMissingError({ serverName, credentialRef: resolved.credentialRef })
         }
         if (isCredentialExpired(cred.value, Date.now())) {
-          yield* setHealth({ serverName, to: "auth-required" })
+          yield* setHealth({ serverName, binding, to: "auth-required" })
           return yield* new CredentialExpiredError({ serverName, credentialRef: resolved.credentialRef })
         }
         credential = cred.value
@@ -925,7 +945,7 @@ export const layer = Layer.effect(
       if (binding.transport === "remote" && credential?.type === "key")
         return yield* new InvalidConfigError({ serverName, reason: "remote transport requires an OAuth credential" })
       if (conns.has(serverName)) yield* killConn(serverName, "disconnect")
-      yield* setHealth({ serverName, to: "connecting", rebound: health.get(serverName) === "revoked" })
+      yield* setHealth({ serverName, binding, to: "connecting", rebound: health.get(serverName)?.value === "revoked" })
       const connScope = yield* Scope.make()
       const wireExit = yield* (
         binding.transport === "stdio"
@@ -944,7 +964,7 @@ export const layer = Layer.effect(
       ).pipe(Effect.provideService(Scope.Scope, connScope), Effect.exit)
       if (Exit.isFailure(wireExit)) {
         yield* Scope.close(connScope, Exit.void).pipe(Effect.ignore)
-        yield* setHealth({ serverName, to: "offline" }).pipe(Effect.catch(() => Effect.void))
+        yield* setHealth({ serverName, binding, to: "offline" }).pipe(Effect.catch(() => Effect.void))
         const failure = Cause.findErrorOption(wireExit.cause)
         if (Option.isSome(failure)) return yield* Effect.fail(failure.value)
         return yield* Effect.die(Cause.squash(wireExit.cause))
@@ -1041,7 +1061,7 @@ export const layer = Layer.effect(
         for (const tool of registeredTools) routes.set(tool.canonicalName, { server: serverName, tool: tool.toolName })
         wire.binding = binding
         wire.tools = canonicalTools
-        wire.health = yield* setHealth({ serverName, to: "ready" })
+        wire.health = yield* setHealth({ serverName, binding, to: "ready" })
         return new ConnInfo({ serverName, pid: wire.pid, health: wire.health })
       })
 
@@ -1049,6 +1069,7 @@ export const layer = Layer.effect(
         Effect.tapError((error) =>
           setHealth({
             serverName,
+            binding,
             to:
               error instanceof CredentialMissingError || error instanceof CredentialExpiredError
                 ? "auth-required"
@@ -1082,8 +1103,9 @@ export const layer = Layer.effect(
           (wire) => new ConnInfo({ serverName: wire.serverName, pid: wire.pid, health: wire.health }),
         )
       }),
-      health: Effect.fn("McpConnection.health")(function* (serverName: string) {
-        return health.get(serverName)
+      health: Effect.fn("McpConnection.health")(function* (serverName: string, binding?: McpServerBinding) {
+        const observed = health.get(serverName)
+        return binding === undefined || sameBinding(observed?.binding, binding) ? observed?.value : undefined
       }),
       facts: Effect.fn("McpConnection.facts")(function* () {
         return yield* Effect.forEach(

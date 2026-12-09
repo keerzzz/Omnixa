@@ -9,6 +9,7 @@ import { workspaceDirectories } from "./paths"
 import { ProjectDetailsCard } from "./project-card"
 import { SessionServerPanel } from "./server-panel"
 import { SessionWorkspaceMenu } from "./workspace-menu"
+import type { ChangeLoad } from "../review/contract"
 
 export type Disclosure = {
   project(): boolean
@@ -23,6 +24,7 @@ export type DetailsPanelProps = {
   shown?: boolean
   mobile?: boolean
   diffs?: readonly { additions: number; deletions: number }[]
+  changeLoad?: ChangeLoad
   moveDismissed: boolean
   onMoveDismiss: () => void
   /** Absent while the review extension is disabled, which also leaves `diffs` undefined. */
@@ -84,6 +86,19 @@ export default function SessionDetailsPanel(props: DetailsPanelProps) {
               <Icon name="fill-triangle-down" class="session-summary-menu-indicator shrink-0 text-v2-icon-icon-muted" />
             </SessionWorkspaceMenu>
           </Show>
+          <Show when={props.changeLoad?.error}>
+            <div role="alert" class="flex items-center justify-between gap-2 px-3 py-2 text-[12px]">
+              <span>{props.changeLoad?.error}</span>
+              <Button
+                size="small"
+                variant="ghost"
+                disabled={props.changeLoad?.loading}
+                onClick={() => void props.changeLoad?.retry()}
+              >
+                {ctx.t("retry")}
+              </Button>
+            </div>
+          </Show>
           <div class="session-summary-row">
             <Icon name="branch" class="shrink-0 text-v2-icon-icon-muted" />
             <Show
@@ -113,7 +128,11 @@ export default function SessionDetailsPanel(props: DetailsPanelProps) {
               <span class="session-summary-label flex items-center gap-2">
                 <Show
                   when={props.diffs}
-                  fallback={<span class="truncate text-v2-text-text-muted">{ctx.t("loadingChanges")}</span>}
+                  fallback={
+                    <span class="truncate text-v2-text-text-muted">
+                      {ctx.t(props.changeLoad?.error ? "failed" : "loadingChanges")}
+                    </span>
+                  }
                 >
                   {(diffs) => (
                     <Show

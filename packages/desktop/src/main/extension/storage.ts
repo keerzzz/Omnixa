@@ -122,6 +122,7 @@ export function createStorage(state: StateStore, settings: SettingsFiles, id: st
           write(draft)
         },
         set: write,
+        flush: async () => state.flush(),
       }
     },
     remove: (key, options) => remove(key, options?.from),

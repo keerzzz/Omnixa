@@ -57,6 +57,8 @@ type HomeSessionsViewProps = {
   mode?: ProductMode.ID
   onModeSelect: (mode: ProductMode.ID | undefined) => void
   loading: boolean
+  error: string | undefined
+  onRetry: () => void
   desktop: boolean
   location: (record: HomeSessionRecord) => { worktree: string; branch: string | undefined }
   onRevealLocations: (record?: HomeSessionRecord) => void
@@ -71,6 +73,11 @@ type HomeSessionsViewProps = {
   searchResults: HomeSessionRecord[]
   searchActive: string
   searchNoResultsLabel: string
+  historyLoading: boolean
+  historyError: string
+  historyScope: string
+  historySearched: boolean
+  onSearchHistory: () => void
   titleOpacity: (id: HomeSessionGroup["id"]) => number
   isOpenTab: (record: HomeSessionRecord) => boolean
   onCreateSession: () => void
@@ -186,6 +193,24 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
           "-mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-72px)] lg:min-h-[calc(100cqh-96px)]": !props.embedded,
         }}
       >
+        <Show when={props.mode && props.mode !== "custom" ? props.mode : undefined}>
+          {(mode) => (
+            <p
+              class="pt-1 pb-2 text-[12px] leading-[var(--line-height-base)] text-v2-text-text-muted"
+              classList={{ "pr-48": props.groups.length > 0 && props.canCreateSession }}
+            >
+              {props.language.t(`newSession.modeHint.${mode()}`)}
+            </p>
+          )}
+        </Show>
+        <Show when={props.error}>
+          <div role="alert" class="flex items-center justify-between gap-2 py-3 text-[12px]">
+            <span>{props.error}</span>
+            <Button size="small" variant="ghost" onClick={props.onRetry}>
+              {props.language.t("common.retry")}
+            </Button>
+          </div>
+        </Show>
         <Show
           when={!props.loading}
           fallback={
@@ -197,12 +222,14 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
           <Show
             when={props.groups.length > 0}
             fallback={
-              <HomeSessionsEmpty
-                onNewSession={props.canCreateSession ? props.onCreateSession : undefined}
-                language={props.language}
-                mode={props.mode}
-                embedded={props.embedded}
-              />
+              <Show when={!props.error}>
+                <HomeSessionsEmpty
+                  onNewSession={props.canCreateSession ? props.onCreateSession : undefined}
+                  language={props.language}
+                  mode={props.mode}
+                  embedded={props.embedded}
+                />
+              </Show>
             }
           >
             <div
@@ -411,6 +438,21 @@ function HomeSessionSearch(
                     </div>
                   </Show>
                 </Show>
+                <div class="flex flex-col gap-2 px-4 pb-3 text-[12px] text-v2-text-text-muted">
+                  <p>{props.historyScope}</p>
+                  <Show when={props.historyError}>
+                    <p role="alert">{props.historyError}</p>
+                  </Show>
+                  <Button size="small" variant="ghost" disabled={props.historyLoading} onClick={props.onSearchHistory}>
+                    {props.language.t(
+                      props.historyLoading
+                        ? "common.loading"
+                        : props.historyError
+                          ? "common.retry"
+                          : "home.sessions.search.history",
+                    )}
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
@@ -1084,7 +1126,13 @@ function HomeSessionsEmpty(props: {
           text-v2-text-text-muted [font-weight:440]
         `}
       >
-        {props.language.t(props.mode ? "home.sessions.empty.description" : "newSession.mode.placeholder")}
+        {props.language.t(
+          props.mode && props.mode !== "custom"
+            ? `newSession.modeHint.${props.mode}`
+            : props.mode
+              ? "home.sessions.empty.description"
+              : "newSession.mode.placeholder",
+        )}
       </p>
       <Show when={props.onNewSession && props.mode}>
         {(mode) => (

@@ -3,6 +3,11 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "ui.resize.panel": "調整面板大小",
+  "ui.resize.conversation": "調整對話區域大小",
+  "ui.resize.projects": "調整專案區域大小",
+  "ui.resize.dock": "調整底部面板大小",
+  "ui.resize.files": "調整檔案側邊欄大小",
   "ui.modelAttempts.quoteOrigin.user": "個人覆寫",
   "ui.modelAttempts.quoteOrigin.live": "連線模型清單",
   "ui.modelAttempts.quoteOrigin.public": "公開模型資訊",

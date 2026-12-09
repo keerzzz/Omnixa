@@ -55,6 +55,8 @@ const ToolNewRootTemplate = Schema.Struct({
   agent: optional(Agent.ID),
   model: optional(Model.Selection),
   executorPreference: optional(MetaAgent.ExecutorPreference),
+  composition: SessionTask.OperationNewRootTarget.fields.composition,
+  expectedPlanDigest: SessionTask.OperationNewRootTarget.fields.expectedPlanDigest,
   title: optional(Schema.String),
 })
 

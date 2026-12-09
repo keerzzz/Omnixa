@@ -8,6 +8,7 @@ import {
   Suspense,
   getOwner,
   on,
+  onCleanup,
   runWithOwner,
   untrack,
   type Accessor,
@@ -15,7 +16,11 @@ import {
 import { createStore, produce, type Store } from "solid-js/store"
 import { createTabComposerState } from "@/composer/persistence"
 import { createComposerEditorActions } from "@/composer/editor/actions"
-import type { Schema } from "effect"
+import { Schema } from "effect"
+import { AgentAsset } from "@omnixa/schema/agent-asset"
+import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { MCPAsset } from "@omnixa/schema/mcp-asset"
+import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { base64Encode } from "@omnixa/util/encode"
 import {
@@ -48,18 +53,22 @@ import { terminalFontFamily, useSettings } from "@/settings/model"
 import { useSettingsSurface } from "@/settings/surface"
 import { formatKeybindParts, useCommand } from "@/shell/commands/command"
 import { createMediaQuery } from "@solid-primitives/media"
-import { useIsRouting, useLocation } from "@solidjs/router"
+import { useIsRouting, useLocation, useNavigate } from "@solidjs/router"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createEmbeds } from "./embeds"
 import { useExtensionHost, type HostApiFactories } from "./host"
 import { createLocatedWrites } from "./located"
 import type { Region } from "./panels"
 import { deferredHandle, globalStoreTarget, persistedHandle, storeImports, storeName } from "./stores"
+import { stageComposeDraft, stageComposeDraftFromProfile } from "@/home/custom/handoff"
+import { initialComposeDraft } from "@/home/custom/draft"
+import { ModeRoute } from "@/shell/routes/mode"
 
 type Attached = {
   sessions: Accessor<readonly SessionRef[]>
   openSession: Sessions["open"]
   draft: Sessions["draft"]
+  compose: Sessions["compose"]
   insertText: Sessions["insertText"]
   content: Sessions["content"]
   current: Accessor<MountedSession | undefined>
@@ -167,7 +176,7 @@ export function createHostApis() {
         const open = (at: Parameters<typeof persisted>[0]) => {
           const pair = persisted(at, options.schema, options.initial, platform)
 
-          return persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise })
+          return persistedHandle({ store: pair[0], set: pair[1], init: pair[3].promise, flush: pair[4] })
         }
 
         const scope = options.scope
@@ -312,6 +321,7 @@ export function createHostApis() {
       content: (input) => current()?.content(input),
       open: (input) => write((value) => value.openSession(input)),
       draft: (input) => current()?.draft(input) ?? Promise.reject(new Error(language.t("common.requestFailed"))),
+      compose: (input) => current()?.compose(input) ?? Promise.reject(new Error(language.t("common.requestFailed"))),
       insertText: (input) =>
         current()?.insertText(input) ?? Promise.reject(new Error(language.t("common.requestFailed"))),
     }),
@@ -400,6 +410,7 @@ export function createExtensionAttachment(apis: HostApis) {
   const command = useCommand()
   const language = useLanguage()
   const location = useLocation()
+  const navigate = useNavigate()
   const desktop = createMediaQuery("(min-width: 768px)")
   const narrow = () => !desktop()
 
@@ -422,6 +433,27 @@ export function createExtensionAttachment(apis: HostApis) {
   // so the ref follows the live controller instead of the one it was created with.
   const owner = getOwner()
   const serverRefs = new Map<string, ServerRef>()
+  const connectionLifetimes = new Map<string, Accessor<AbortController>>()
+
+  const connectionLifetime = (target: ServerRef) => {
+    const existing = connectionLifetimes.get(target.id)
+    if (existing) return existing()
+    // Start observing only for an action. Listing ServerRefs must not start every server controller.
+    const lifetime = runWithOwner(owner, () =>
+      createMemo(
+        on(
+          () => [target.client, target.data, target.connected, target.compatible, target.attempt],
+          () => {
+            const controller = new AbortController()
+            onCleanup(() => controller.abort())
+            return controller
+          },
+        ),
+      ),
+    )!
+    connectionLifetimes.set(target.id, lifetime)
+    return lifetime()
+  }
 
   const server = (id: string): ServerRef | undefined => {
     const conn = connection(id)
@@ -896,6 +928,106 @@ export function createExtensionAttachment(apis: HostApis) {
   const mounted: Attached = {
     sessions,
     openSession,
+    async compose(input) {
+      const source = input.source
+      const directory = input.location.directory
+      const workspace = input.location.workspaceID
+      const current = server(source.server.id)
+      if (
+        !current ||
+        !current.connected ||
+        !current.compatible ||
+        source.location?.directory !== directory ||
+        source.location?.workspaceID !== workspace
+      )
+        throw new Error(language.t("session.composition.unavailable"))
+      const client = current.client
+      const route = routed()
+      const view = routedView()?.()
+      const targetScope = scope(current.id)
+      const asset = { ...input.asset }
+      const draft = { ...initialComposeDraft("build") }
+      const options = { signal: AbortSignal.any([connectionLifetime(current).signal, AbortSignal.timeout(15_000)]) }
+      const live = () =>
+        !options.signal.aborted &&
+        current.connected &&
+        current.compatible &&
+        current.client === client &&
+        scope(current.id) === targetScope &&
+        source.location?.directory === directory &&
+        source.location?.workspaceID === workspace &&
+        routed() === route &&
+        routedView()?.() === view
+      const profile =
+        asset.kind === "profile"
+          ? await client["custom-profile"]
+              .content({ directory, workspace, path: asset.relativePath }, options)
+              .then(Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Info)))
+              .catch((cause: unknown) => {
+                throw new Error(language.t("session.composition.profileUnreadable"), { cause })
+              })
+          : undefined
+      const info =
+        profile ??
+        (asset.kind === "agent"
+          ? Schema.decodeUnknownSync(AgentAsset.Info)(
+              await client["agent-asset"].content({ directory, workspace, path: asset.relativePath }, options),
+            )
+          : asset.kind === "workflow"
+            ? Schema.decodeUnknownSync(Schema.toCodecJson(WorkflowAsset.Info))(
+                await client["workflow-asset"].content({ directory, workspace, path: asset.relativePath }, options),
+              )
+            : Schema.decodeUnknownSync(MCPAsset.Info)(
+                await client["mcp-asset"].content({ directory, workspace, path: asset.relativePath }, options),
+              ))
+      if (!live()) throw new Error(language.t("session.composition.unavailable"))
+      if (
+        info.relativePath !== asset.relativePath ||
+        (asset.revision !== undefined && info.revision !== asset.revision)
+      )
+        throw new Error(language.t("home.custom.profile.error.changed", { path: asset.relativePath }))
+      const agent =
+        info.kind === "agent"
+          ? (await client["agent-asset"].list({ directory, workspace }, options)).assets.find(
+              (entry) => entry.relativePath === info.relativePath && entry.revision === info.revision,
+            )
+          : undefined
+      if (info.kind === "agent" && !agent)
+        throw new Error(language.t("home.custom.profile.error.changed", { path: asset.relativePath }))
+      if (!live()) throw new Error(language.t("session.composition.unavailable"))
+      if (!profile && info.kind === "agent") {
+        if (agent?.mode === "subagent") {
+          draft.agents = [{ kind: "agent", relativePath: info.relativePath, revision: info.revision, name: info.name }]
+        } else {
+          draft.root = {
+            source: "asset",
+            kind: "agent",
+            id: info.name,
+            relativePath: info.relativePath,
+            revision: info.revision,
+          }
+        }
+      }
+      if (!profile && info.kind === "workflow")
+        draft.workflow = { kind: "workflow", relativePath: info.relativePath, revision: info.revision, name: info.name }
+      if (!profile && info.kind === "mcp")
+        draft.mcpBindings = [
+          {
+            serverName: info.name,
+            ref: { relativePath: info.relativePath, revision: info.revision },
+            transport: "stdio",
+            command: [info.command, ...info.args],
+          },
+        ]
+      const conn = connection(current.id)
+      if (!conn) throw new Error(language.t("session.composition.unavailable"))
+      const context = global.ensureServerCtx(conn)
+      context.projects.open(directory)
+      layout.home.setSelection({ server: ServerConnection.Key.make(current.id), directory })
+      if (profile) stageComposeDraftFromProfile(targetScope, directory, profile)
+      if (!profile) stageComposeDraft(targetScope, directory, { ...draft, dirty: true })
+      navigate(ModeRoute.href("custom"))
+    },
     async draft(input) {
       const current = server(input.source.server.id)
 
@@ -909,16 +1041,66 @@ export function createExtensionAttachment(apis: HostApis) {
       )
         throw new Error(language.t("common.requestFailed"))
 
-      await tabs.newDraft(
-        {
-          server: ServerConnection.Key.make(input.source.server.id),
-          directory: input.location.directory,
-          location: { ...input.location },
-          worktree: input.location.directory,
-          mode: "chat",
-        },
-        input.text,
-      )
+      const route = routed()
+      const view = routedView()?.()
+      const client = current.client
+      const signal = connectionLifetime(current).signal
+      const live = () =>
+        !signal.aborted &&
+        current.connected &&
+        current.compatible &&
+        current.client === client &&
+        routed() === route &&
+        routedView()?.() === view &&
+        input.source.location?.directory === input.location.directory &&
+        input.source.location?.workspaceID === input.location.workspaceID
+      const lifetime = { signal, live }
+      const agent = input.agent
+      if (agent) {
+        const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }
+        const [content, catalog] = await Promise.all([
+          client["agent-asset"].content(
+            { directory: input.location.directory, workspace: input.location.workspaceID, path: agent.relativePath },
+            options,
+          ),
+          client["agent-asset"].list(
+            { directory: input.location.directory, workspace: input.location.workspaceID },
+            options,
+          ),
+        ])
+        if (options.signal.aborted || !live()) throw new Error(language.t("common.requestFailed"))
+        const summary = catalog.assets.find(
+          (entry) => entry.relativePath === agent.relativePath && entry.revision === agent.revision,
+        )
+        if (
+          content.relativePath !== agent.relativePath ||
+          content.revision !== agent.revision ||
+          !summary ||
+          summary.disabled ||
+          summary.hidden ||
+          summary.mode === "subagent"
+        )
+          throw new Error(language.t("newSession.agent.handoffChanged"))
+      }
+
+      await tabs
+        .newDraft(
+          {
+            server: ServerConnection.Key.make(input.source.server.id),
+            directory: input.location.directory,
+            location: { ...input.location },
+            worktree: input.location.directory,
+            mode: agent ? "coding" : "chat",
+            agent,
+          },
+          input.text,
+          undefined,
+          lifetime,
+        )
+        .catch((error: unknown) => {
+          if (error instanceof Error && error.cause === lifetime) throw new Error(language.t("common.requestFailed"))
+          throw error
+        })
     },
     async insertText(input) {
       const target = input.target

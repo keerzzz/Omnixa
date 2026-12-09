@@ -5,6 +5,7 @@ import { Badge } from "@omnixa/ui/badge"
 import { Button } from "@omnixa/ui/button"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Select } from "@omnixa/ui/select"
+import { Collapsible } from "@omnixa/ui/collapsible"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { For, Show, createEffect, createMemo, createResource, createSignal, on } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -56,6 +57,8 @@ export function NewSessionView(props: {
   composer: ComposerModel
   target: ComposerTarget
   onAgentAdoption: (adoption: NewSessionAgentAdoption | undefined) => void
+  pendingAgent?: { readonly relativePath: string; readonly revision: string }
+  onPendingAgentClear?: () => void
   project: PromptProjectController
   workspace: NewSessionWorkspaceController
   mode: {
@@ -178,6 +181,25 @@ export function NewSessionView(props: {
         props.onAgentAdoption(undefined)
       },
       { defer: true },
+    ),
+  )
+
+  createEffect(
+    on(
+      () => [props.pendingAgent, agentInventory()] as const,
+      ([pending, inventory]) => {
+        if (!pending || props.mode.current() !== "coding") return
+        props.onAgentAdoption({ status: "pending" })
+        if (inventory?.status !== "ready") return
+        const asset = availableAgents().find(
+          (asset) => asset.relativePath === pending.relativePath && asset.revision === pending.revision,
+        )
+        clearAgentPreview()
+        setAgentState({
+          path: asset?.relativePath ?? "",
+          error: asset ? "" : language.t("newSession.agent.handoffChanged"),
+        })
+      },
     ),
   )
 
@@ -367,6 +389,13 @@ export function NewSessionView(props: {
                     />
                   </Show>
                 </div>
+                <Show when={props.mode.current()}>
+                  {(mode) => (
+                    <p class="mx-auto max-w-[520px] text-center text-[13px] leading-5 text-v2-text-text-muted">
+                      {language.t(`newSession.modeHint.${mode()}`)}
+                    </p>
+                  )}
+                </Show>
                 <Show when={props.mode.current() === "coding"}>
                   <section
                     data-component="coding-agent-adoption"
@@ -384,6 +413,7 @@ export function NewSessionView(props: {
                         invalid={Boolean(agentState.error)}
                         placement="bottom"
                         onSelect={(path) => {
+                          props.onPendingAgentClear?.()
                           clearAgentPreview()
                           setAgentState("path", path ?? "")
                           props.onAgentAdoption(path ? { status: "pending" } : undefined)
@@ -403,12 +433,13 @@ export function NewSessionView(props: {
                       >
                         {language.t(agentState.loading ? "newSession.agent.previewing" : "newSession.agent.preview")}
                       </Button>
-                      <Show when={agentState.adopted}>
+                      <Show when={agentState.adopted || props.pendingAgent}>
                         <Button
                           type="button"
                           size="small"
                           variant="ghost"
                           onClick={() => {
+                            props.onPendingAgentClear?.()
                             clearAgentPreview()
                             setAgentState("path", "")
                             props.onAgentAdoption(undefined)
@@ -441,20 +472,25 @@ export function NewSessionView(props: {
                           <div class="flex flex-col gap-1 rounded border border-v2-border-border-base p-2">
                             <p>{language.t("newSession.agent.previewDetails")}</p>
                             <p class="text-v2-text-text-muted">
-                              {asset?.name} · {asset?.relativePath} ·{" "}
-                              {language.t("newSession.agent.revision", { revision: asset?.revision ?? "" })}
+                              {asset?.name} · {asset?.relativePath}
                             </p>
                             <p class="text-v2-text-text-muted">
                               {language.t("newSession.agent.target", { directory: agentDirectory() ?? "" })} ·{" "}
                               {language.t("newSession.agent.model", { model: agentModelLabel() })}
                             </p>
-                            <Show when={plan.executionDigest}>
-                              {(digest) => (
-                                <p class="text-v2-text-text-muted">
-                                  {language.t("newSession.agent.execution", { digest: digest() })}
-                                </p>
-                              )}
-                            </Show>
+                            <Collapsible variant="ghost">
+                              <Collapsible.Trigger type="button">
+                                <Collapsible.Arrow />
+                                <span>{language.t("newSession.agent.versionDetails")}</span>
+                              </Collapsible.Trigger>
+                              <Collapsible.Content class="min-w-0 break-all pb-2 text-v2-text-text-muted">
+                                <p>{language.t("newSession.agent.revision", { revision: asset?.revision ?? "" })}</p>
+                                <p>{language.t("newSession.agent.planDigest", { digest: plan.digest })}</p>
+                                <Show when={plan.executionDigest}>
+                                  {(digest) => <p>{language.t("newSession.agent.execution", { digest: digest() })}</p>}
+                                </Show>
+                              </Collapsible.Content>
+                            </Collapsible>
                             <Show when={plan.orchestrator?.system}>
                               {(system) => (
                                 <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-v2-background-bg-base p-2">
@@ -496,20 +532,20 @@ export function NewSessionView(props: {
                 </Show>
               </div>
             </div>
+            <NewSessionTips
+              selection={props.composer.model.selection}
+              onDone={props.composer.restoreFocus}
+              workspaceEligible={
+                props.mode.current() !== "work" &&
+                !!props.project.selected() &&
+                props.workspace.bar.visible() &&
+                props.workspace.selection.value() !== "create" &&
+                props.workspace.project.managed() === 0
+              }
+              onWorkspace={() => select("create")}
+            />
           </div>
         </div>
-        <NewSessionTips
-          selection={props.composer.model.selection}
-          onDone={props.composer.restoreFocus}
-          workspaceEligible={
-            props.mode.current() !== "work" &&
-            !!props.project.selected() &&
-            props.workspace.bar.visible() &&
-            props.workspace.selection.value() !== "create" &&
-            props.workspace.project.managed() === 0
-          }
-          onWorkspace={() => select("create")}
-        />
       </div>
     </div>
   )
@@ -696,7 +732,7 @@ function NewSessionTips(props: {
 
   return (
     <Show when={presence.present()}>
-      <div class="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-10">
+      <div class="pointer-events-none flex justify-center px-10 pt-8 pb-4">
         <div
           ref={setRef}
           data-component="new-session-tip"

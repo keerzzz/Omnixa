@@ -117,6 +117,26 @@ export function MetaGoals(props: {
 
   const goals = () => data().session.goal.list(props.target.id)
 
+  const artifactOwner = createMemo(() =>
+    stored.value?.open && stored.value.conditions.some((condition) => condition.kind === "artifact")
+      ? owner()
+      : undefined,
+  )
+
+  const artifactRead = createLatest(artifactOwner, async (value, signal) => {
+    const result = await value.data.session.artifact.status(value.sessionID)
+
+    if (signal.aborted || ctx.signal.aborted) return undefined
+
+    return { owner: value, artifact: result.artifact }
+  })
+
+  const artifacts = () => {
+    const result = artifactRead.latest
+
+    return result && current(unwrap(result.owner)) && result.artifact?.status === "available" ? [result.artifact] : []
+  }
+
   const selected = () => {
     const id = stored.value?.selected
 
@@ -139,9 +159,10 @@ export function MetaGoals(props: {
     setState("read", (read) => read + 1)
   }
 
-  async function edit(goal?: SessionGoalInfo) {
+  function edit(goal?: SessionGoalInfo) {
     if (state.pending || !capable()) return
-    await stored.update((draft) => {
+
+    stored.update((draft) => {
       draft.objective = goal?.objective ?? ""
       draft.open = true
       draft.editing = goal ? { id: goal.id, revision: goal.revision } : undefined
@@ -156,7 +177,7 @@ export function MetaGoals(props: {
         output: condition.kind === "command_result" ? condition.outputIncludes.join("\n") : "",
         sessionID: condition.kind === "artifact" ? condition.sessionID : props.target.id,
         artifactID: condition.kind === "artifact" ? condition.artifactID : "",
-        revision: condition.kind === "artifact" ? String(condition.revision) : "",
+        revision: condition.kind === "artifact" ? condition.revision : "",
         relativePath: condition.kind === "artifact" ? condition.relativePath : "",
         original: structuredClone(unwrap(condition)),
       })) ?? [
@@ -265,10 +286,14 @@ export function MetaGoals(props: {
     setState({ pending: true, error: "" })
 
     try {
-      if (!draft.editing && !draft.request) {
-        await stored.update((draft) => {
-          draft.request = payload
-        })
+      if (!draft.editing) {
+        if (!draft.request) {
+          stored.update((draft) => {
+            draft.request = payload
+          })
+        }
+
+        await stored.flush()
 
         if (!current(value)) return
       }
@@ -292,12 +317,13 @@ export function MetaGoals(props: {
           })
 
       if (!current(value)) return
-      await stored.update((draft) => {
+      stored.update((draft) => {
         draft.selected = goal.id
         draft.request = undefined
         draft.editing = undefined
         draft.open = false
       })
+      await stored.flush()
 
       if (!current(value)) return
       refresh()
@@ -366,7 +392,7 @@ export function MetaGoals(props: {
               size="small"
               variant="ghost"
               disabled={!owner() || state.pending}
-              onClick={() => void edit()}
+              onClick={() => edit()}
             >
               {ctx.t("session.goal.new")}
             </Button>
@@ -395,7 +421,7 @@ export function MetaGoals(props: {
                     variant="ghost"
                     aria-pressed={selected()?.id === goal.id}
                     onClick={() =>
-                      void stored.update((draft) => {
+                      stored.update((draft) => {
                         draft.selected = goal.id
                       })
                     }
@@ -638,7 +664,7 @@ export function MetaGoals(props: {
                       size="small"
                       variant="ghost"
                       disabled={!owner() || state.pending}
-                      onClick={() => void edit(goal())}
+                      onClick={() => edit(goal())}
                     >
                       {ctx.t("session.goal.edit")}
                     </Button>
@@ -708,7 +734,7 @@ export function MetaGoals(props: {
                 value={draft().objective}
                 disabled={state.pending}
                 onChange={(objective) =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.objective = objective
                   })
                 }
@@ -726,7 +752,7 @@ export function MetaGoals(props: {
                       disabled={state.pending}
                       onSelect={(kind) => {
                         if (kind)
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].kind = kind
                           })
                       }}
@@ -738,7 +764,7 @@ export function MetaGoals(props: {
                         value={condition.description}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].description = value
                           })
                         }
@@ -751,7 +777,7 @@ export function MetaGoals(props: {
                         value={condition.command}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].command = value
                           })
                         }
@@ -762,7 +788,7 @@ export function MetaGoals(props: {
                         value={condition.cwd}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].cwd = value
                           })
                         }
@@ -774,7 +800,7 @@ export function MetaGoals(props: {
                         value={condition.exit}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].exit = value
                           })
                         }
@@ -785,20 +811,58 @@ export function MetaGoals(props: {
                         value={condition.output}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].output = value
                           })
                         }
                       />
                     </Show>
                     <Show when={condition.kind === "artifact"}>
+                      <p>{ctx.t("session.goal.artifactHint")}</p>
+                      <Show when={artifactRead.loading}>
+                        <p role="status">{ctx.t("session.goal.artifactLoading")}</p>
+                      </Show>
+                      <Show when={artifactRead.error}>
+                        <p role="alert">{ctx.t("session.goal.artifactLoadFailed")}</p>
+                      </Show>
+                      <Select
+                        aria-label={ctx.t("session.goal.existingArtifact")}
+                        placeholder={ctx.t("session.goal.existingArtifact")}
+                        options={artifacts()}
+                        value={(artifact) => artifact.id}
+                        label={(artifact) =>
+                          ctx.t("session.goal.artifactOption", {
+                            title: artifact.title,
+                            path: artifact.relativePath,
+                            revision: artifact.contentDigest.slice(0, 12),
+                          })
+                        }
+                        current={artifacts().find(
+                          (artifact) =>
+                            artifact.sessionID === condition.sessionID &&
+                            artifact.id === condition.artifactID &&
+                            artifact.contentDigest === condition.revision &&
+                            artifact.relativePath === condition.relativePath,
+                        )}
+                        disabled={state.pending || artifactRead.loading || artifacts().length === 0}
+                        onSelect={(artifact) => {
+                          if (!artifact) return
+
+                          stored.update((draft) => {
+                            draft.conditions[index()].sessionID = artifact.sessionID
+                            draft.conditions[index()].artifactID = artifact.id
+                            draft.conditions[index()].revision = artifact.contentDigest
+                            draft.conditions[index()].relativePath = artifact.relativePath
+                          })
+                        }}
+                      />
                       <TextField
                         label={ctx.t("session.goal.artifactSession")}
                         required
                         value={condition.sessionID}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].sessionID = value
                           })
                         }
@@ -809,7 +873,7 @@ export function MetaGoals(props: {
                         value={condition.artifactID}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].artifactID = value
                           })
                         }
@@ -820,7 +884,7 @@ export function MetaGoals(props: {
                         value={condition.revision}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].revision = value
                           })
                         }
@@ -831,7 +895,7 @@ export function MetaGoals(props: {
                         value={condition.relativePath}
                         disabled={state.pending}
                         onChange={(value) =>
-                          void stored.update((draft) => {
+                          stored.update((draft) => {
                             draft.conditions[index()].relativePath = value
                           })
                         }
@@ -843,7 +907,7 @@ export function MetaGoals(props: {
                       variant="ghost"
                       disabled={state.pending || draft().conditions.length < 2}
                       onClick={() =>
-                        void stored.update((draft) => {
+                        stored.update((draft) => {
                           draft.conditions.splice(index(), 1)
                         })
                       }
@@ -859,7 +923,7 @@ export function MetaGoals(props: {
                 variant="ghost"
                 disabled={state.pending}
                 onClick={() =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.conditions.push({
                       id: crypto.randomUUID(),
                       kind: "human_acceptance",
@@ -890,7 +954,7 @@ export function MetaGoals(props: {
                       value={draft().budget[key]}
                       disabled={state.pending}
                       onChange={(value) =>
-                        void stored.update((draft) => {
+                        stored.update((draft) => {
                           draft.budget[key] = value
                         })
                       }
@@ -942,7 +1006,7 @@ export function MetaGoals(props: {
                 variant="ghost"
                 disabled={state.pending}
                 onClick={() =>
-                  void stored.update((draft) => {
+                  stored.update((draft) => {
                     draft.request = undefined
                     draft.editing = undefined
                     draft.open = false

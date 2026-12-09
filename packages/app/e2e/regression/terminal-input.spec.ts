@@ -56,6 +56,35 @@ test("routes typing to the composer unless the open terminal is focused", async 
   await expect(editor).toHaveText("a")
 })
 
+test("keeps the resize handle focused when the user leaves a newly mounted terminal", async ({ page }) => {
+  const { pty } = await openSession(page, {
+    ...workspace,
+    seed: { settings: { general: { terminalPlacement: "bottom" } } },
+  })
+  const handle = page.getByRole("separator", { name: "Resize bottom panel", exact: true })
+  // Move focus immediately after the terminal first accepts keyboard input, before its queued mount work completes.
+  await page.evaluate(() => {
+    function leaveTerminal(event: FocusEvent) {
+      if (!(event.target instanceof HTMLTextAreaElement) || !event.target.closest('[data-component="terminal"]')) return
+      document.removeEventListener("focusin", leaveTerminal)
+      queueMicrotask(() =>
+        document
+          .querySelector<HTMLElement>('[data-slot="terminal-panel-presence"] [aria-label="Resize bottom panel"]')
+          ?.focus(),
+      )
+    }
+    document.addEventListener("focusin", leaveTerminal)
+  })
+  await page.keyboard.press("Control+Backquote")
+  await expect.poll(() => pty.sockets.length).toBe(1)
+  pty.send("ready")
+  await expect(page.locator('[data-component="terminal"]')).toHaveCSS("opacity", "1")
+  await expect(handle).toBeFocused()
+  const height = Number(await handle.getAttribute("aria-valuenow"))
+  await page.keyboard.press("ArrowUp")
+  await expect(handle).toHaveAttribute("aria-valuenow", String(height + 10))
+})
+
 for (const mount of ["cached", "explicit"] as const) {
   test(`keeps newer composer focus while a ${mount} terminal finishes mounting`, async ({ page }) => {
     const ghostty = Promise.withResolvers<void>()

@@ -39,6 +39,7 @@ import { useMarkdown } from "../context/markdown"
 import { getDirectory, getFilename } from "@omnixa/util/path"
 import { checksum } from "@omnixa/util/encode"
 import { Tooltip } from "@omnixa/ui/tooltip"
+import { canScrollKey } from "@omnixa/ui/scroll-view"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { TextShimmer } from "@omnixa/ui/text-shimmer"
 import { changedFileDiff, patchFileGroups } from "../components/apply-patch-file"
@@ -2153,6 +2154,21 @@ function ConsoleOutput(props: { copy: string; children: JSX.Element; variant?: "
         tabIndex={0}
         role="region"
         aria-label={i18n.t("ui.scrollView.ariaLabel")}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)
+            return
+          if (event.key !== "Home" && event.key !== "End") return
+          const edge = event.key === "Home" ? "home" : "end"
+
+          // A focused output owns the jump until it reaches that edge; the timeline can take the next one.
+          if (!canScrollKey(event.currentTarget, edge)) return
+          event.preventDefault()
+          event.stopPropagation()
+          event.currentTarget.scrollTo({
+            top: edge === "home" ? 0 : event.currentTarget.scrollHeight,
+            behavior: "instant",
+          })
+        }}
       >
         <pre data-slot="bash-pre">
           <code>{props.children}</code>

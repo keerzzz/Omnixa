@@ -110,6 +110,7 @@ function randomIndex(count: number) {
 
 export function PromptInterruptStatus(props: {
   armed: boolean
+  shortcut?: string
   animations?: boolean
   text: RGBA
   subdued: RGBA
@@ -138,12 +139,14 @@ export function PromptInterruptStatus(props: {
   })
 
   return (
-    <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
-      esc{" "}
-      <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
-        {props.armed ? "again to interrupt" : "interrupt"}
-      </span>
-    </text>
+    <Show when={props.shortcut}>
+      <text fg={props.armed ? armedColor() : props.text} wrapMode="none" truncate flexShrink={1}>
+        {props.shortcut === "escape" ? "esc" : props.shortcut}{" "}
+        <span style={{ fg: props.armed ? armedColor() : props.subdued }}>
+          {props.armed ? "again to interrupt" : "interrupt"}
+        </span>
+      </text>
+    </Show>
   )
 }
 
@@ -215,6 +218,7 @@ export function Prompt(props: PromptProps) {
   const history = usePromptHistory()
   const stash = usePromptStash()
   const keymap = Keymap.use()
+  const interruptShortcut = Keymap.useShortcut("session.interrupt")
   const renderer = useRenderer()
   const exit = useExit()
   const dimensions = useTerminalDimensions()
@@ -1712,7 +1716,8 @@ export function Prompt(props: PromptProps) {
   const footerInput = () => ({
     sessionID: props.sessionID,
     mode: store.mode,
-    showDetails: store.interrupt === 0 || dimensions().width >= 80,
+    showDetails:
+      dimensions().width >= 80 || (store.interrupt === 0 && (status() !== "running" || !interruptShortcut())),
   })
 
   const placeholderText = createMemo(() => {
@@ -2022,6 +2027,7 @@ export function Prompt(props: PromptProps) {
                       </box>
                       <PromptInterruptStatus
                         armed={store.interrupt > 0}
+                        shortcut={interruptShortcut()}
                         animations={animationsEnabled()}
                         text={theme.text.base}
                         subdued={theme.text.muted}

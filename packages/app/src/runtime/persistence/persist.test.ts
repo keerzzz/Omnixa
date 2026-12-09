@@ -150,3 +150,104 @@ describe("persistStore", () => {
     expect(second.writes).toHaveLength(1)
   })
 })
+
+for (const outcome of ["saved", "failed"] as const) {
+  test("flush waits for the async storage acknowledgement before a dependent request: " + outcome, async () => {
+    const started = Promise.withResolvers<void>()
+    const acknowledged = Promise.withResolvers<void>()
+    const failure = new Error("Storage unavailable")
+    // The read acknowledgement belongs to the storage fixture, even when the old writer ignores it.
+    void acknowledged.promise.catch(() => undefined)
+    const value = createRoot((dispose) => {
+      const [store, setStore] = createStore({ intent: "" })
+      const persist = persistStore({
+        store,
+        setStore,
+        name: "request-intent",
+        storage: {
+          getItem: () => Promise.resolve(null),
+          setItem: () => {
+            started.resolve()
+            return acknowledged.promise
+          },
+          removeItem: () => Promise.resolve(),
+        },
+        serialize: JSON.stringify,
+        deserialize: JSON.parse,
+      })
+      return { persist, dispose }
+    })
+    const requests: string[] = []
+    value.persist.setStore("intent", "save-profile")
+    const request = Promise.resolve(value.persist.flush()).then(() => requests.push("save-profile"))
+    void request.catch(() => undefined)
+    await started.promise
+    try {
+      expect(requests).toEqual([])
+    } finally {
+      if (outcome === "saved") acknowledged.resolve()
+      if (outcome === "failed") acknowledged.reject(failure)
+    }
+    if (outcome === "saved") {
+      await request
+      expect(requests).toEqual(["save-profile"])
+    }
+    if (outcome === "failed") {
+      await expect(request).rejects.toBe(failure)
+      expect(requests).toEqual([])
+    }
+    value.dispose()
+  })
+}
+
+test("an asynchronous write finishes before a newer intent and a failed value remains retryable", async () => {
+  const writes: string[] = []
+  const acknowledgements = Array.from({ length: 3 }, () => Promise.withResolvers<void>())
+  acknowledgements.forEach((value) => void value.promise.catch(() => undefined))
+  const secondStarted = Promise.withResolvers<void>()
+  const value = createRoot((dispose) => {
+    const [store, setStore] = createStore({ intent: "" })
+    const persist = persistStore({
+      store,
+      setStore,
+      name: "ordered-intent",
+      storage: {
+        getItem: () => Promise.resolve(null),
+        setItem: (_key, serialized) => {
+          writes.push(serialized)
+          if (writes.length === 2) secondStarted.resolve()
+
+          return acknowledgements[writes.length - 1].promise
+        },
+        removeItem: () => Promise.resolve(),
+      },
+      serialize: JSON.stringify,
+      deserialize: JSON.parse,
+    })
+
+    return { persist, dispose }
+  })
+  value.persist.setStore("intent", "first")
+  const first = Promise.resolve(value.persist.flush())
+  value.persist.setStore("intent", "latest")
+  const second = Promise.resolve(value.persist.flush())
+  void second.catch(() => undefined)
+  expect(writes).toEqual([JSON.stringify({ intent: "first" })])
+  acknowledgements[0].resolve()
+  await first
+  await secondStarted.promise
+  expect(writes).toEqual([JSON.stringify({ intent: "first" }), JSON.stringify({ intent: "latest" })])
+  acknowledgements[1].reject(new Error("disk full"))
+  await expect(second).rejects.toThrow("disk full")
+  const retry = Promise.resolve(value.persist.flush())
+  expect(writes).toEqual([
+    JSON.stringify({ intent: "first" }),
+    JSON.stringify({ intent: "latest" }),
+    JSON.stringify({ intent: "latest" }),
+  ])
+  acknowledgements[2].resolve()
+  await retry
+  await value.persist.flush()
+  expect(writes).toHaveLength(3)
+  value.dispose()
+})

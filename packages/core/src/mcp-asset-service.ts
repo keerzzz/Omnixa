@@ -10,8 +10,17 @@ import { FSUtil } from "@omnixa/util/fs-util"
 import { LocationMutation } from "./location-mutation"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { Hash } from "@omnixa/util/hash"
+import { CredentialScan } from "@omnixa/schema/credential-scan"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { yamlEscape } from "./util/yaml-escape"
+
+export function render(candidate: Candidate) {
+  const argsYaml = `[${candidate.args.map(yamlEscape).join(", ")}]`
+  return (
+    `---\nkind: mcp\nname: ${yamlEscape(candidate.name)}\ndescription: ${yamlEscape(candidate.description)}\ncommand: ${yamlEscape(candidate.command)}\nargs: ${argsYaml}\nenv: ${JSON.stringify(candidate.env)}\n---\n` +
+    candidate.configJson
+  )
+}
 
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -145,6 +154,8 @@ const locationLayer = Layer.effect(
     const resolveCandidatePath = (input: Candidate) =>
       Effect.try({
         try: () => {
+          if (CredentialScan.containsSecret(JSON.stringify(input)))
+            throw new Error("MCP declarations must use credential references instead of secret values")
           const derived = (() => {
             try {
               const relPath = MCPAssetPath.nameToRelativePath(input.name)
@@ -233,10 +244,7 @@ const locationLayer = Layer.effect(
               return yield* new OverwriteRequiredError({ relativePath })
             }
 
-            const argsYaml = `[${input.candidate.args.map(yamlEscape).join(", ")}]`
-            // Use the same JSON flow mapping as legacy MCP import, preserving every environment key and value.
-            const frontmatter = `---\nkind: mcp\nname: ${yamlEscape(input.candidate.name)}\ndescription: ${yamlEscape(input.candidate.description)}\ncommand: ${yamlEscape(input.candidate.command)}\nargs: ${argsYaml}\nenv: ${JSON.stringify(input.candidate.env)}\n---\n`
-            const content = frontmatter + input.candidate.configJson
+            const content = render(input.candidate)
 
             yield* fileMutation
               .writeAtomic({ target, content })

@@ -188,32 +188,71 @@ export function read(tool: SessionMessageAssistantTool) {
   )
     return { kind: "invalid", issue: "proposal.inputMissing" } as const
 
+  const metadata = tool.state.metadata
+
   const input = Match.value(tool.name).pipe(
     Match.when(
       "propose_agent_asset",
-      () => ({ assetKind: "agent", value: Option.getOrUndefined(decodeAgentInput(declaredInput)) }) as const,
+      () =>
+        ({
+          assetKind: "agent",
+          value: Option.getOrUndefined(decodeAgentInput(declaredInput)),
+          facts: Option.getOrUndefined(decodeAgentFacts(metadata)),
+        }) as const,
     ),
     Match.when(
       "propose_command_asset",
-      () => ({ assetKind: "command", value: Option.getOrUndefined(decodeCommandInput(tool.state.input)) }) as const,
+      () =>
+        ({
+          assetKind: "command",
+          value: Option.getOrUndefined(decodeCommandInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodeCommandFacts(metadata)),
+        }) as const,
     ),
     Match.when(
       "propose_prompt_asset",
-      () => ({ assetKind: "prompt", value: Option.getOrUndefined(decodePromptInput(tool.state.input)) }) as const,
+      () =>
+        ({
+          assetKind: "prompt",
+          value: Option.getOrUndefined(decodePromptInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodePromptFacts(metadata)),
+        }) as const,
     ),
     Match.when(
       "propose_mcp_asset",
-      () => ({ assetKind: "mcp", value: Option.getOrUndefined(decodeMCPInput(tool.state.input)) }) as const,
+      () =>
+        ({
+          assetKind: "mcp",
+          value: Option.getOrUndefined(decodeMCPInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodeMCPFacts(metadata)),
+        }) as const,
     ),
     Match.when(
       "propose_plugin_asset",
-      () => ({ assetKind: "plugin", value: Option.getOrUndefined(decodePluginInput(tool.state.input)) }) as const,
+      () =>
+        ({
+          assetKind: "plugin",
+          value: Option.getOrUndefined(decodePluginInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodePluginFacts(metadata)),
+        }) as const,
     ),
     Match.when(
       "propose_workflow_asset",
-      () => ({ assetKind: "workflow", value: Option.getOrUndefined(decodeWorkflowInput(tool.state.input)) }) as const,
+      () =>
+        ({
+          assetKind: "workflow",
+          value: Option.getOrUndefined(decodeWorkflowInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodeWorkflowFacts(metadata)),
+        }) as const,
     ),
-    Match.orElse(() => ({ assetKind: "skill", value: Option.getOrUndefined(decodeInput(tool.state.input)) }) as const),
+    Match.orElse(
+      () =>
+        ({
+          assetKind: "skill",
+          value: Option.getOrUndefined(decodeInput(tool.state.input)),
+          facts: Option.getOrUndefined(decodeFacts(metadata)),
+        }) as const,
+    ),
   )
 
   if (!input.value) return { kind: "invalid", issue: "proposal.inputInvalid" } as const
@@ -227,8 +266,6 @@ export function read(tool: SessionMessageAssistantTool) {
   )
     return { kind: "invalid", issue: "proposal.basicOnly" } as const
 
-  const metadata = tool.state.metadata
-
   if (
     !metadata ||
     !["relativePath", "exists", "revision", "nameConflict", "pathConflict"].every((key) =>
@@ -238,17 +275,11 @@ export function read(tool: SessionMessageAssistantTool) {
   )
     return { kind: "invalid", issue: "proposal.factsMissing" } as const
 
-  const facts = Match.value(input.assetKind).pipe(
-    Match.when("agent", () => Option.getOrUndefined(decodeAgentFacts(metadata))),
-    Match.when("command", () => Option.getOrUndefined(decodeCommandFacts(metadata))),
-    Match.when("prompt", () => Option.getOrUndefined(decodePromptFacts(metadata))),
-    Match.when("mcp", () => Option.getOrUndefined(decodeMCPFacts(metadata))),
-    Match.when("plugin", () => Option.getOrUndefined(decodePluginFacts(metadata))),
-    Match.when("workflow", () => Option.getOrUndefined(decodeWorkflowFacts(metadata))),
-    Match.orElse(() => Option.getOrUndefined(decodeFacts(metadata))),
-  )
+  if (!input.facts) return { kind: "invalid", issue: "proposal.factsInvalid" } as const
 
-  if (!facts || facts.exists !== (facts.revision !== null) || (facts.pathConflict && !facts.exists))
+  const facts = input.facts
+
+  if (facts.exists !== (facts.revision !== null) || (facts.pathConflict && !facts.exists))
     return { kind: "invalid", issue: "proposal.factsInvalid" } as const
 
   if (facts.relativePath.includes("/") && !facts.exists)
@@ -265,42 +296,76 @@ export function read(tool: SessionMessageAssistantTool) {
   if (facts.pinned === true && !facts.exists) return { kind: "invalid", issue: "proposal.factsInvalid" } as const
 
   // Plugin and Workflow candidates share a shape; the persisted tool name owns their identity.
-  if (input.assetKind === "workflow")
-    return {
-      kind: "ready",
-      assetKind: input.assetKind,
-      candidate: {
-        ...WorkflowAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
-        relativePath: facts.relativePath,
-      },
-      facts,
-    } as const
+  if (input.assetKind === "workflow") {
+    const candidate = WorkflowAsset.Candidate.make({
+      name: input.value.name,
+      description: input.value.description,
+      content: input.value.content,
+      relativePath: facts.relativePath,
+    })
 
-  if (input.assetKind === "plugin")
     return {
       kind: "ready",
       assetKind: input.assetKind,
       candidate: {
-        ...PluginAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
+        name: candidate.name,
+        description: candidate.description,
+        content: candidate.content,
         relativePath: facts.relativePath,
       },
-      facts,
+      facts: input.facts,
     } as const
+  }
+
+  if (input.assetKind === "plugin") {
+    const candidate = PluginAsset.Candidate.make({
+      name: input.value.name,
+      description: input.value.description,
+      content: input.value.content,
+      relativePath: facts.relativePath,
+    })
+
+    return {
+      kind: "ready",
+      assetKind: input.assetKind,
+      candidate: {
+        name: candidate.name,
+        description: candidate.description,
+        content: candidate.content,
+        relativePath: facts.relativePath,
+      },
+      facts: input.facts,
+    } as const
+  }
 
   if (input.assetKind === "mcp")
     return {
       kind: "ready",
       assetKind: input.assetKind,
-      candidate: MCPAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
-      facts,
+      candidate: MCPAsset.Candidate.make({
+        name: input.value.name,
+        description: input.value.description,
+        command: input.value.command,
+        args: input.value.args,
+        env: input.value.env,
+        configJson: input.value.configJson,
+        relativePath: facts.relativePath,
+      }),
+      facts: input.facts,
     } as const
 
   if (input.assetKind === "agent")
     return {
       kind: "ready",
       assetKind: input.assetKind,
-      candidate: AgentAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
-      facts,
+      candidate: AgentAsset.Candidate.make({
+        name: input.value.name,
+        description: input.value.description,
+        config: input.value.config,
+        source: input.value.source,
+        relativePath: facts.relativePath,
+      }),
+      facts: input.facts,
     } as const
 
   const placement: Types.Mutable<Pick<SkillAsset.Info, "target">> = {}
@@ -322,31 +387,50 @@ export function read(tool: SessionMessageAssistantTool) {
     return {
       kind: "ready",
       assetKind: input.assetKind,
-      candidate: PromptAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
-      facts,
+      candidate: PromptAsset.Candidate.make({
+        name: input.value.name,
+        description: input.value.description,
+        template: input.value.template,
+        relativePath: facts.relativePath,
+      }),
+      facts: input.facts,
       ...placement,
     } as const
 
-  if (input.assetKind === "command")
+  if (input.assetKind === "command") {
+    const optional: Types.Mutable<Pick<SkillProposalContract.CommandInput, "args">> = {}
+
+    if (Object.hasOwn(input.value, "args")) optional.args = input.value.args
+
     return {
       kind: "ready",
       assetKind: input.assetKind,
-      candidate: CommandAsset.Candidate.make({ ...input.value, relativePath: facts.relativePath }),
-      facts,
+      candidate: CommandAsset.Candidate.make({
+        name: input.value.name,
+        description: input.value.description,
+        invocation: input.value.invocation,
+        ...optional,
+        source: input.value.source,
+        relativePath: facts.relativePath,
+      }),
+      facts: input.facts,
       ...placement,
     } as const
+  }
 
   return {
     kind: "ready",
     assetKind: input.assetKind,
     candidate: SkillAsset.Candidate.make({
-      ...input.value,
+      name: input.value.name,
+      description: input.value.description,
+      content: input.value.content,
       slash: false,
       triggers: [],
       tags: [],
       relativePath: facts.relativePath,
     }),
-    facts,
+    facts: input.facts,
     ...placement,
   } as const
 }
@@ -438,7 +522,16 @@ export function inspected(
       return {
         ...selected,
         facts:
-          selected.facts.pinned === true ? new SkillProposalContract.PromptFacts({ ...facts, pinned: true }) : facts,
+          selected.facts.pinned === true
+            ? new SkillProposalContract.PromptFacts({
+                relativePath: facts.relativePath,
+                exists: facts.exists,
+                revision: facts.revision,
+                nameConflict: facts.nameConflict,
+                pathConflict: facts.pathConflict,
+                pinned: true,
+              })
+            : facts,
       }
     }),
     Match.when({ assetKind: "command" }, (selected) => {
@@ -449,7 +542,16 @@ export function inspected(
       return {
         ...selected,
         facts:
-          selected.facts.pinned === true ? new SkillProposalContract.CommandFacts({ ...facts, pinned: true }) : facts,
+          selected.facts.pinned === true
+            ? new SkillProposalContract.CommandFacts({
+                relativePath: facts.relativePath,
+                exists: facts.exists,
+                revision: facts.revision,
+                nameConflict: facts.nameConflict,
+                pathConflict: facts.pathConflict,
+                pinned: true,
+              })
+            : facts,
       }
     }),
     Match.when({ assetKind: "skill" }, (selected) => {
@@ -459,7 +561,17 @@ export function inspected(
 
       return {
         ...selected,
-        facts: selected.facts.pinned === true ? new SkillProposalContract.Facts({ ...facts, pinned: true }) : facts,
+        facts:
+          selected.facts.pinned === true
+            ? new SkillProposalContract.Facts({
+                relativePath: facts.relativePath,
+                exists: facts.exists,
+                revision: facts.revision,
+                nameConflict: facts.nameConflict,
+                pathConflict: facts.pathConflict,
+                pinned: true,
+              })
+            : facts,
       }
     }),
     Match.exhaustive,
@@ -576,6 +688,27 @@ export function current(
   return { kind: "ready", current: info } as const
 }
 
+/** Catalog identity and full candidate equality are both required after an uncertain write. */
+export function readback(
+  proposal: Ready,
+  content: Parameters<typeof current>[1],
+  catalog: Parameters<typeof current>[2],
+  skillReplacement?: SkillReplacementExpectation,
+) {
+  const observed = current(proposal, content, catalog)
+
+  if (observed.kind !== "ready") return undefined
+
+  // current decodes JSON numbers; applied must receive the original wire value.
+  if (content.kind === "agent") {
+    if (proposal.assetKind !== "agent") return undefined
+
+    return applied(proposal, { asset: content, warnings: [...proposal.facts.warnings] }, skillReplacement)
+  }
+
+  return applied(proposal, content, skillReplacement)
+}
+
 export function currentInvalid(
   proposal: Ready,
   source: AssetPlacementSourceSnapshot,
@@ -666,7 +799,22 @@ export function applied(
     )
       return undefined
 
-    return { ...result.asset, warnings: result.warnings }
+    const optional: Types.Mutable<Pick<AgentAsset.Info, "card">> = {}
+
+    if (Object.hasOwn(result.asset, "card")) optional.card = result.asset.card
+
+    return {
+      kind: result.asset.kind,
+      name: result.asset.name,
+      description: result.asset.description,
+      relativePath: result.asset.relativePath,
+      revision: result.asset.revision,
+      config: result.asset.config,
+      source: result.asset.source,
+      handoffs: result.asset.handoffs,
+      ...optional,
+      warnings: result.warnings,
+    }
   }
 
   const info = Match.value(proposal.assetKind).pipe(

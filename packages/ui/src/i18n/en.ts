@@ -1,4 +1,9 @@
 const source = {
+  "ui.resize.panel": "Resize panel",
+  "ui.resize.conversation": "Resize conversation",
+  "ui.resize.projects": "Resize projects",
+  "ui.resize.dock": "Resize bottom panel",
+  "ui.resize.files": "Resize files sidebar",
   "ui.modelAttempts.quoteOrigin.user": "user",
   "ui.modelAttempts.quoteOrigin.live": "live",
   "ui.modelAttempts.quoteOrigin.public": "public",

@@ -13,9 +13,26 @@ import type {
   WorkflowAssetListOutput,
 } from "@omnixa/client/promise"
 import { ApiNotFoundError } from "@omnixa/protocol/errors"
+import { AgentAsset } from "@omnixa/schema/agent-asset"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
+import { CommandAsset } from "@omnixa/schema/command-asset"
+import { MCPAsset } from "@omnixa/schema/mcp-asset"
+import { PluginAsset } from "@omnixa/schema/plugin-asset"
+import { PromptAsset } from "@omnixa/schema/prompt-asset"
 import { SkillAsset } from "@omnixa/schema/skill-asset"
-import { Schema } from "effect"
+import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
+import { Option, Schema } from "effect"
+
+const Applied = Schema.Union([
+  SkillAsset.Info,
+  CommandAsset.Info,
+  PromptAsset.Info,
+  AgentAsset.ApplyResult,
+  MCPAsset.Info,
+  Schema.toCodecJson(PluginAsset.Info),
+  Schema.toCodecJson(WorkflowAsset.Info),
+])
+const decodeApplied = Schema.decodeUnknownOption(Applied)
 
 export function body(name = " Review ") {
   return {
@@ -89,36 +106,33 @@ export function history(
   ]
 }
 
-export type Reply = { status: number; json: unknown }
+export type Reply = { status: number; json: unknown; disconnect?: boolean }
 
 export type Call = { sessionID: string; url: URL; body: unknown }
 
+type Catalog =
+  | SkillAssetListOutput
+  | CommandAssetListOutput
+  | PromptAssetListOutput
+  | AgentAssetListOutput
+  | McpAssetListOutput
+  | PluginAssetListOutput
+  | WorkflowAssetListOutput
+
+type Reads = {
+  catalog?: (url: URL) => Catalog | undefined | Promise<Catalog | undefined>
+  content?: (url: URL) => Reply | undefined | Promise<Reply | undefined>
+}
+
 export async function mock(
   page: Page,
-  input: {
+  input: Reads & {
+    /** Pre-existing assets; after an apply, reads at that placement return the committed version. */
+    initial?: Reads
     apply: (call: Call, attempt: number) => Reply | Promise<Reply>
     kind?: "skill" | "command" | "prompt" | "agent" | "mcp" | "plugin" | "workflow"
+    agentMode?: AgentAssetListOutput["assets"][number]["mode"]
     inspect?: (call: Call, attempt: number) => Reply | Promise<Reply>
-    catalog?: (
-      url: URL,
-    ) =>
-      | SkillAssetListOutput
-      | CommandAssetListOutput
-      | PromptAssetListOutput
-      | AgentAssetListOutput
-      | McpAssetListOutput
-      | PluginAssetListOutput
-      | WorkflowAssetListOutput
-      | Promise<
-          | SkillAssetListOutput
-          | CommandAssetListOutput
-          | PromptAssetListOutput
-          | AgentAssetListOutput
-          | McpAssetListOutput
-          | PluginAssetListOutput
-          | WorkflowAssetListOutput
-        >
-    content?: (url: URL) => Reply | Promise<Reply>
     source?: (url: URL) => Reply | Promise<Reply>
     remove?: (call: Call, attempt: number) => Reply | Promise<Reply>
   },
@@ -132,6 +146,18 @@ export async function mock(
   const replies: Call[] = []
   const inspections: Call[] = []
   const inspectionReplies: Call[] = []
+  const saved = new Map<
+    string,
+    Map<
+      string,
+      {
+        info: Exclude<typeof Applied.Type, AgentAsset.ApplyResult> | AgentAsset.Info
+        wire: unknown
+      }
+    >
+  >()
+  const placementKey = (url: URL, scope = url.searchParams.get("scope") ?? "location") =>
+    JSON.stringify([url.origin, url.searchParams.get("directory"), url.searchParams.get("workspace"), scope])
 
   const headers = {
     "access-control-allow-origin": "*",
@@ -151,19 +177,41 @@ export async function mock(
 
       if (request.method() === "GET") {
         reads.push(url)
+        const assets = Array.from(saved.get(placementKey(url))?.values() ?? []).map((entry) => entry.info)
+        const target = assets.flatMap((asset) => ("target" in asset && asset.target ? [asset.target] : []))[0]
+        const content = saved.get(placementKey(url))?.get(url.searchParams.get("path") ?? "")
 
+        const list = input.catalog ?? (assets.length === 0 ? input.initial?.catalog : undefined)
+        const read = input.content ?? (content ? undefined : input.initial?.content)
         const reply =
           url.pathname === "/" + kind + "-asset"
-            ? { status: 200, json: (await input.catalog?.(url)) ?? { assets: [], invalid: [] } }
+            ? {
+                status: 200,
+                json: (await list?.(url)) ?? {
+                  assets: assets.map((asset) =>
+                    asset.kind === "plugin"
+                      ? { ...asset, source: asset.source?.type, toolCount: 0 }
+                      : asset.kind === "agent"
+                        ? { ...asset, mode: input.agentMode }
+                        : asset,
+                  ),
+                  invalid: [],
+                  bridged: [],
+                  ...(target ? { target } : {}),
+                },
+              }
             : url.pathname === "/" + kind + "-asset/source"
               ? ((await input.source?.(url)) ?? {
                   status: 404,
                   json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted source" } }),
                 })
-              : ((await input.content?.(url)) ?? {
-                  status: 404,
-                  json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted content" } }),
-                })
+              : ((await read?.(url)) ??
+                (content
+                  ? { status: 200, json: content.wire }
+                  : {
+                      status: 404,
+                      json: new ApiNotFoundError({ name: "NotFoundError", data: { message: "No scripted content" } }),
+                    }))
 
         await route.fulfill({ ...reply, headers })
         readReplies.push(url)
@@ -207,7 +255,23 @@ export async function mock(
 
       calls.push(call)
       const reply = await input.apply(call, calls.length)
-      await route.fulfill({ ...reply, headers })
+      if (reply.status >= 200 && reply.status < 300) {
+        const applied = Option.getOrUndefined(decodeApplied(reply.json))
+        if (applied) {
+          const asset = "asset" in applied ? applied.asset : applied
+          const key = placementKey(url, "target" in asset ? asset.target?.scope : undefined)
+          const assets = saved.get(key) ?? new Map()
+          assets.set(asset.relativePath, {
+            info: asset,
+            wire:
+              "asset" in applied
+                ? Schema.encodeSync(AgentAsset.Info)(applied.asset)
+                : Schema.encodeSync(Applied)(applied),
+          })
+          saved.set(key, assets)
+        }
+      }
+      await (reply.disconnect ? route.abort("connectionfailed") : route.fulfill({ ...reply, headers }))
       replies.push(call)
     },
   )

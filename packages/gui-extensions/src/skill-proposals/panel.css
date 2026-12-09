@@ -5,7 +5,8 @@
   [data-component="agent-proposals-panel"],
   [data-component="mcp-proposals-panel"],
   [data-component="plugin-proposals-panel"],
-  [data-component="workflow-proposals-panel"]
+  [data-component="workflow-proposals-panel"],
+  [data-component="profile-proposals-panel"]
 ) {
   display: flex;
   flex-direction: column;

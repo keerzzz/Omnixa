@@ -2357,6 +2357,9 @@ function UserMessage(props: { message: SessionMessageUser }) {
           backgroundColor={hover() ? theme.decrease(theme.background.raised.base) : theme.background.raised.base}
           flexShrink={0}
         >
+          <Show when={delivery()}>
+            <text fg={theme.text.muted}>{delivery() === "steer" ? "Pending steer · click for actions" : "Queued"}</text>
+          </Show>
           <text fg={theme.text.base}>{props.message.text}</text>
           <Show when={skills().length}>
             <box flexDirection="row" paddingTop={1} gap={1} flexWrap="wrap">

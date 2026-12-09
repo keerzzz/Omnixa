@@ -1,5 +1,7 @@
+import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { Schema } from "effect"
 import { CustomCompositionFixture } from "./custom-composition"
 
@@ -75,6 +77,83 @@ export function plan(profile: CustomProfile.Info, input: Parameters<typeof Custo
       profileRevision: Composition.Revision.make(profile.revision),
     }),
   })
+}
+
+export function proposal(
+  profile: CustomProfile.Info,
+  dependencies: readonly CustomProfileProposal.Dependency[] = [],
+  pending = false,
+) {
+  return Schema.decodeUnknownSync(CustomProfileProposal.Json)({
+    name: profile.name,
+    description: profile.description,
+    relativePath: profile.relativePath,
+    goal: "Review a release with the approved reusable setup",
+    inputs: ["The current release diff"],
+    deliverables: ["A review report"],
+    acceptance: ["The reviewed setup is read back before adoption"],
+    draft: {
+      root: profile.profile.root,
+      agents: profile.profile.agents,
+      bindings: {},
+      presentation: profile.profile.presentation,
+      requestedCapabilities: profile.profile.requestedCapabilities,
+      mcpBindings: profile.profile.mcpBindings,
+    },
+    dependencies: dependencies.map((dependency) => Schema.encodeSync(CustomProfileProposal.Dependency)(dependency)),
+    pendingDependencies: pending ? dependencies.map((dependency) => ({ dependency, reason: "not_saved" })) : [],
+    diagnostics: [],
+    status: pending ? "pending" : "ready",
+    ...(pending
+      ? {}
+      : {
+          candidate: {
+            name: profile.name,
+            description: profile.description,
+            relativePath: profile.relativePath,
+            profile: Schema.encodeSync(Schema.toCodecJson(CustomProfile.Profile))(profile.profile),
+          },
+          plan: Schema.encodeSync(Schema.toCodecJson(Composition.Plan))(plan(profile)),
+          proposed: {
+            relativePath: profile.relativePath,
+            exists: false,
+            revision: null,
+            nameConflict: false,
+            pathConflict: false,
+          },
+        }),
+  })
+}
+
+export function history(value: CustomProfileProposal.Output, label = "release"): SessionMessageInfo[] {
+  const userID = "msg_profile_" + label + "_user"
+  return [
+    { id: userID, type: "user", text: "Prepare a reusable release review setup", time: { created: 1 } },
+    {
+      id: "msg_profile_" + label + "_assistant",
+      type: "assistant",
+      agent: "build",
+      model: { providerID: "omnixa", id: "claude-opus-4-6", variant: "max" },
+      metadata: { parentID: userID },
+      time: { created: 2, completed: 3 },
+      content: [
+        {
+          type: "tool",
+          id: "call_profile_" + label,
+          name: "propose_custom_profile",
+          time: { created: 2, completed: 3 },
+          state: {
+            status: "completed",
+            input: {},
+            metadata: Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.MutableJson))(
+              Schema.encodeSync(CustomProfileProposal.Json)(value),
+            ),
+            content: [{ type: "text", text: "Setup proposal ready" }],
+          },
+        },
+      ],
+    },
+  ]
 }
 
 export function startAnswer(

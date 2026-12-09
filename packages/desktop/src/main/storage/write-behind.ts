@@ -20,12 +20,20 @@ export function createWriteBehind<T>(input: {
     try {
       input.write(batch)
     } catch (error) {
-      // The renderer already saw these writes succeed. Keep them queued so the next flush retries
-      // them; anything written for the same key since then takes precedence.
+      // Keep failed writes queued for the next flush; anything written for the same key since
+      // then takes precedence. An explicit flush must reject its acknowledgement on failure.
       for (const [key, value] of batch) if (!pending.has(key)) pending.set(key, value)
 
+      input.onError?.(error)
+      throw error
+    }
+  }
+
+  const flushBackground = () => {
+    try {
+      flush()
+    } catch (error) {
       if (!input.onError) throw error
-      input.onError(error)
     }
   }
 
@@ -36,14 +44,14 @@ export function createWriteBehind<T>(input: {
     set(key: string, value: T) {
       if (closed) return
       pending.set(key, value)
-      timer ??= setTimeout(flush, input.delay)
+      timer ??= setTimeout(flushBackground, input.delay)
     },
     drop(predicate: (value: T) => boolean) {
       for (const [key, value] of pending) if (predicate(value)) pending.delete(key)
     },
     flush,
     close() {
-      flush()
+      flushBackground()
       closed = true
     },
   }

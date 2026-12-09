@@ -266,10 +266,7 @@ export function createServerSessionEntries(props: {
     const category = search ? props.category() : props.recentCategory()
 
     const entries = await Promise.all([
-      props.load(search, current.signal).then(
-        (result) => result.data,
-        () => [],
-      ),
+      props.load(search, current.signal).then((result) => result.data),
       looksLikeSessionID(search)
         ? props.get(search, current.signal).then(
             (result) => [result],
@@ -301,6 +298,7 @@ export function createServerSessionEntries(props: {
       ),
     )
 
+    if (current.signal.aborted) return []
     return search ? entries : entries.slice(0, ENTRY_LIMIT)
   }
 }

@@ -288,7 +288,16 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
 
         return tab
       },
-      async newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string | Prompt, model?: PromptModel) {
+      async newDraft(
+        draft: Omit<DraftTab, "type" | "draftID">,
+        prompt?: string | Prompt,
+        model?: PromptModel,
+        lifetime?: { signal?: AbortSignal; live?: () => boolean },
+      ) {
+        // The lifetime identity lets the caller distinguish cancellation from a storage failure.
+        if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
+          throw new Error("Draft creation was cancelled", { cause: lifetime })
+
         const draftID = uuid()
         const tab = { type: "draft" as const, draftID, ...draft }
 
@@ -296,8 +305,16 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           createDraftComposerState(draftID, { prompt, model }),
         )
 
+        try {
+          if (prompt !== undefined || model !== undefined) await composer.ready.promise
+          if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
+            throw new Error("Draft creation was cancelled", { cause: lifetime })
+        } catch (error) {
+          memory.remove(tabKey(tab))
+          throw error
+        }
+
         if (prompt !== undefined || model !== undefined) {
-          await composer.ready.promise
           // Initial values do not schedule a save. Use the original setter so a reload retains the prefilled draft.
           composer.set(composer.current(), composer.cursor())
         }

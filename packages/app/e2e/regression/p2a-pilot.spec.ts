@@ -145,11 +145,13 @@ test("a failed Profile read keeps the user in the Session and never previews or 
   })
 
   await page.goto(sessionHref("ses_p2a_pilot"))
-  await page.getByRole("button", { name: "Open code reviewer in Compose", exact: true }).click()
+  const open = page.getByRole("button", { name: "Open code reviewer in Compose", exact: true })
+  await open.click()
 
-  // No navigation, no preview, no start: the user stays where the Composer is, and the host reports the failure.
-  await expectPath(page, sessionHref("ses_p2a_pilot"))
   await expect(page.getByText("The saved composition profile could not be read.", { exact: true })).toBeVisible()
+  await expect(page.getByText("Profile not found", { exact: true })).toBeVisible()
+  await expect(open).toBeEnabled()
+  await expectPath(page, sessionHref("ses_p2a_pilot"))
   expect(plans).toEqual([])
   expect(starts).toEqual([])
 })

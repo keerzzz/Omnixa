@@ -432,7 +432,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         if (workWorkflowLocked()) return pickAgent("meta")
 
         const selected =
-          scope()?.agent ?? durable()?.agent ?? preferredWorkAgent() ?? preferredAssistantAgent() ?? store.current
+          scope()?.agent ??
+          durable()?.agent ??
+          preferredWorkAgent() ??
+          preferredAssistantAgent() ??
+          draft()?.recommendedAgent ??
+          store.current
 
         const unavailable =
           !frozen() && selected === durable()?.agent

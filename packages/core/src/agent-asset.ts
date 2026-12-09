@@ -103,6 +103,11 @@ export function loadDir<E = never>(
         continue
       }
 
+      const config = parseAgentAssetConfig(frontmatter.config)
+      if (frontmatter.config?.trim() && config === undefined) {
+        invalid.set(relativePath, { relativePath, errorTag: "bad_frontmatter" })
+        continue
+      }
       const revision = Hash.sha256(Buffer.from(raw))
 
       const conflicts = byName.get(frontmatter.name)
@@ -117,7 +122,6 @@ export function loadDir<E = never>(
       }
       byName.set(frontmatter.name, [relativePath])
 
-      const config = parseAgentAssetConfig(frontmatter.config)
       assets.set(relativePath, {
         kind: "agent",
         name: frontmatter.name,

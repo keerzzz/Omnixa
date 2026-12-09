@@ -13,20 +13,23 @@ export function createCommandPaletteSearch(props: {
     let abort: AbortController | undefined
     onCleanup(() => abort?.abort())
 
-    const [result] = createResource(
+    const [result, { refetch }] = createResource(
       query,
       async (query) => {
         abort?.abort()
         const current = new AbortController()
         abort = current
 
-        return { query, items: await load(query, current.signal).catch(() => []) }
+        return load(query, current.signal).then(
+          (items) => ({ query, items, failed: false }),
+          () => ({ query, items: [], failed: !current.signal.aborted }),
+        )
       },
       // Remote searches must not suspend the dialog's local results on first render.
-      { initialValue: { query: "", items: [] as CommandPaletteEntry[] } },
+      { initialValue: { query: "", items: [] as CommandPaletteEntry[], failed: false } },
     )
 
-    return result
+    return { result, refetch }
   })
 
   return {
@@ -35,12 +38,14 @@ export function createCommandPaletteSearch(props: {
         ...local(),
         ...sources.flatMap((source) => {
           // Never keep results for an older query selectable while the next one loads.
-          const result = source.latest
+          const result = source.result.latest
 
           return result.query === query() ? result.items : []
         }),
       ]),
     ),
-    loading: () => sources.some((source) => source.loading),
+    loading: () => sources.some((source) => source.result.loading),
+    failed: () => sources.some((source) => source.result.latest.query === query() && source.result.latest.failed),
+    retry: () => sources.forEach((source) => void source.refetch()),
   }
 }

@@ -68,7 +68,7 @@ import { ModelSource } from "@omnixa/schema/model-source"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
 import { SessionTaskEvent } from "@omnixa/schema/session-task-event"
 import { Worktree } from "@omnixa/schema/worktree"
-import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
+import { ApiNotFoundError, ConflictError, InvalidRequestError, ServiceUnavailableError } from "@omnixa/protocol/errors"
 import type { SessionInstanceGroup } from "@omnixa/protocol/groups/session-instance"
 import { WorkspaceRoutingQuery } from "@omnixa/protocol/middleware/workspace-routing"
 import { LegacyDelegationState } from "@omnixa/protocol/groups/delegation"
@@ -212,6 +212,13 @@ export interface MockServerConfig {
   // Replaces the `/api/project` inventory, which defaults to `[project]`.
   projects?: Resolvable<unknown[]>
   sessions: MockSession[]
+  onSessionList?: (input: {
+    project?: string
+    directory?: string
+    mode?: string
+    search?: string
+    limit?: number
+  }) => MockAnswer | undefined
   pageMessages: (
     sessionId: string,
     limit: number,
@@ -224,6 +231,7 @@ export interface MockServerConfig {
   // Initializes the mock project's VCS; without a handler this mutation answers 501.
   onVcsInit?: (input: { directory: string; provider?: string }) => void
   vcsDiff?: unknown[] | ((input: { mode?: string }) => unknown[])
+  vcsDiffError?: () => string | undefined
   // Benchmark latency only. Tests hold message pages with `beforeMessagesResponse`.
   messageDelay?: number
   beforeMessagesResponse?: (input: { sessionID: string; before?: string }) => Promise<void>
@@ -235,6 +243,13 @@ export interface MockServerConfig {
   sessionReadError?: (sessionID: string) => MockNotFound | undefined
   compositions?: Record<string, Composition.Snapshot>
   profiles?: Resolvable<CustomProfile.Info[]>
+  onProfileProposal?: (input: {
+    directory: string
+    workspace?: string
+    sessionID: string
+    messageID: string
+    id: string
+  }) => MockAnswer | Promise<MockAnswer>
   onProfileList?: (input: { directory: string; search?: string }) => MockAnswer | Promise<MockAnswer>
   onProfileContent?: (input: { directory: string; path: string }) => MockAnswer | Promise<MockAnswer>
   onProfileApply?: (input: {
@@ -528,7 +543,7 @@ export interface MockServerConfig {
   findFiles?: (input: { query: string; dirs?: string; limit?: number }) => unknown[]
   sessionStatus?: Resolvable<Record<string, { type: string }>>
   inbox?: unknown[] | (() => unknown[])
-  onPrompt?: (input: { sessionID: string; body: Schema.JsonObject }) => void
+  onPrompt?: (input: { sessionID: string; body: Schema.JsonObject }) => unknown
   onCompact?: (input: { sessionID: string; body: Schema.JsonObject }) => void
   generate?: (input: { sessionID: string; prompt: string }) => { text: string } | Promise<{ text: string }>
   onInboxChange?: (input: { sessionID: string; inboxID: string; action: "cancel" | "steer" | "queue" }) => void
@@ -763,7 +778,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
       !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
-      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
+      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
         url.pathname,
       )
     )
@@ -827,9 +842,9 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   }
 
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
-  await page.context().route(/\/(?:prompt|skill|command|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
+  await page.context().route(/\/(?:prompt|skill|command|agent|workflow|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -837,6 +852,8 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
         (resource === "prompt-asset" && config.promptAssets === undefined) ||
         (resource === "skill-asset" && config.skillAssets === undefined) ||
         (resource === "command-asset" && config.commandAssets === undefined) ||
+        (resource === "agent-asset" && config.agentAssets === undefined) ||
+        (resource === "workflow-asset" && config.workflowAssets === undefined) ||
         (resource === "mcp-asset" && config.mcpAssets === undefined) ||
         (resource === "plugin-asset" && config.pluginAssets === undefined)
       )
@@ -1389,6 +1406,21 @@ function mockHandlers(
 
   return HttpApiBuilder.group(MockApi, "mock", (handlers) =>
     handlers
+      .handleRaw("profileProposal", ({ params, query }) =>
+        Effect.promise(async () => {
+          const handler = config.onProfileProposal
+          if (!handler)
+            return HttpServerResponse.jsonUnsafe({ message: "No Profile proposal configured" }, { status: 501 })
+          const answer = await handler({
+            directory: query.directory ?? config.directory,
+            workspace: query.workspace,
+            sessionID: params.sessionID,
+            messageID: query.messageID,
+            id: query.id,
+          })
+          return HttpServerResponse.jsonUnsafe(answer.body, { status: answer.status })
+        }),
+      )
       .handleRaw("profileList", (ctx) =>
         Effect.gen(function* () {
           const query = yield* Effect.orDie(
@@ -3256,12 +3288,18 @@ function mockHandlers(
         vcsStatus: () => Effect.succeed({ location: location(config), data: [] }),
         vcsBranches: () => Effect.succeed({ location: location(config), data: ["main"] }),
         vcsDiff: (ctx) =>
-          Effect.sync(() => ({
-            location: location(config),
-            data: Predicate.isFunction(config.vcsDiff)
-              ? config.vcsDiff({ mode: ctx.query.mode })
-              : (config.vcsDiff ?? []),
-          })),
+          Effect.gen(function* () {
+            const error = config.vcsDiffError?.()
+
+            if (error) return yield* new ServiceUnavailableError({ service: "vcs", message: error })
+
+            return {
+              location: location(config),
+              data: Predicate.isFunction(config.vcsDiff)
+                ? config.vcsDiff({ mode: ctx.query.mode })
+                : (config.vcsDiff ?? []),
+            }
+          }),
         fsList: (ctx) =>
           Effect.promise(() => Promise.resolve(config.fileList?.(ctx.query.path ?? "") ?? [])).pipe(
             Effect.map((data) => ({ location: location(config), data })),
@@ -3397,7 +3435,13 @@ function mockHandlers(
             }),
           ),
         sessionList: (ctx) => {
+          const answer = config.onSessionList?.(ctx.query)
+
+          if (answer && answer.status >= 400)
+            return Effect.fail(new InvalidRequestError({ message: String(answer.body) }))
+
           const sessions = config.sessions
+            .filter((session) => !ctx.query.project || session.projectID === ctx.query.project)
             .filter(
               (session) =>
                 !ctx.query.directory ||
@@ -3763,9 +3807,9 @@ function mockHandlers(
             return task
           }),
         sessionPrompt: (ctx) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             const body = Option.getOrElse(decodeJsonObject(ctx.payload), () => ({}))
-            config.onPrompt?.({ sessionID: ctx.params.sessionID, body })
+            yield* Effect.promise(() => Promise.resolve(config.onPrompt?.({ sessionID: ctx.params.sessionID, body })))
             const prompt = Option.getOrUndefined(decodePromptRequest(body))
 
             return {

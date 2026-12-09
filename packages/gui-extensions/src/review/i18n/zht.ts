@@ -10,6 +10,7 @@ export default {
   "git.description": "追蹤、檢閱及復原此專案中的變更",
   loadingChanges: "正在載入變更…",
   noChanges: "沒有變更",
+  retry: "重試",
   "settings.wrapLines.title": "自動換行",
   "settings.wrapLines.description": "在行動裝置檢視差異時將過長的行自動換行，而非水平捲動",
   "settings.display.hidden": "審查已隱藏",

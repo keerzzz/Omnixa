@@ -11,7 +11,7 @@ import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@omnixa/ui/d
 import { Select } from "@omnixa/ui/select"
 import { TextField } from "@omnixa/ui/text-field"
 import { errorMessage } from "@omnixa/util/error"
-import { Record, Schema } from "effect"
+import { Array, Record, Schema } from "effect"
 import { For, Show, createMemo, onCleanup } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { createLatest, useExtension, type MountedSession, type SessionScreen, type SessionTargetRef } from "../sdk"
@@ -356,6 +356,17 @@ function MetaCoordination(props: CoordinationProps) {
       const payload = {
         ...request,
         files: request.files ? [...request.files] : undefined,
+        acceptance: request.acceptance
+          ? Array.map(request.acceptance, (rule) =>
+              rule.kind === "verifier"
+                ? {
+                    ...rule,
+                    files: Array.map(rule.files, (file) => file),
+                    packages: Array.map(rule.packages, (pkg) => ({ ...pkg })),
+                  }
+                : rule,
+            )
+          : undefined,
         target:
           request.target.type === "new_root"
             ? {

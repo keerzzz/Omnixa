@@ -1,4 +1,4 @@
-import type { Context } from "@omnixa/gui-extensions/sdk"
+import type { Context, ServerRef, Sessions } from "@omnixa/gui-extensions/sdk"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
@@ -11,76 +11,159 @@ story.beforeEach(async ({ mount }) => {
 })
 
 /**
- * The pilot entry offers one Composer action and asks the app to open the pilot Profile. It never names a target,
- * sends Start, or calls a tool, so these cases can only observe what the extension asks the app to do.
+ * The pilot entry forwards its exact source and captured Location through the SDK, and becomes available again
+ * after a rejected request. The callback records the real renderer's dispatch at the HostApi boundary.
  */
-for (const kind of ["main", "side"] as const) {
-  story(`offers one Composer entry in the ${kind} composer and asks only for the pilot Profile`, async ({ page }) => {
-    const result = await page.evaluate(
-      async ({ fixture, sdk, renderer, kind }) => {
-        const { mountExtensions, until } = await import(fixture)
-        const { Extension } = await import(sdk)
-        const setup = (await import(renderer)).default
-        const requested: string[] = []
-        const session = {
-          key: `sidecar\nses_${kind}`,
-          id: `ses_${kind}`,
-          server: { id: "sidecar", name: "sidecar", url: "http://127.0.0.1:1" },
-          location: { directory: `/repo/${kind}` },
-        }
-        const definition = Extension.define({ id: "p2a-code-reviewer", i18n: { en: { action: "Open reviewer" } } })
-        const host = mountExtensions({
-          definitions: [
-            {
-              ...definition,
-              renderer: () =>
-                Promise.resolve({
-                  default: (ctx: Context) => setup(ctx),
-                }),
-            },
-          ],
-          composerActions: {
-            session,
-            draftAgent: "p2a-code-reviewer",
-            openProfileInCompose: async (path: string) => {
-              requested.push(path)
+for (const scenario of [
+  { kind: "main", recovery: false },
+  { kind: "side", recovery: false },
+  { kind: "main", recovery: true },
+] as const) {
+  story(
+    scenario.recovery
+      ? "restores the main Composer entry after a rejected Compose request"
+      : `offers one Composer entry in the ${scenario.kind} composer and asks only for the pilot Profile`,
+    async ({ page }) => {
+      const errors: string[] = []
+      page.on("pageerror", (error) => void errors.push(String(error)))
 
-              return true
+      const result = await page.evaluate(
+        async ({ fixture, sdk, renderer, kind, recovery }) => {
+          const { mountExtensions, until } = await import(fixture)
+          const { Extension } = await import(sdk)
+          const setup = (await import(renderer)).default
+          const requested: Parameters<Sessions["compose"]>[0][] = []
+          const first = recovery ? Promise.withResolvers<void>() : undefined
+          const server: ServerRef = {
+            id: "sidecar",
+            name: "sidecar",
+            url: "http://127.0.0.1:1",
+            get client(): never {
+              throw new Error("P2a entry tests do not call the Server")
             },
+            get data(): never {
+              throw new Error("P2a entry tests do not read Server data")
+            },
+            local: true,
+            builtin: true,
+            compatible: true,
+            connected: true,
+            attempt: 0,
+          }
+          const session = {
+            key: `sidecar\nses_${kind}`,
+            id: `ses_${kind}`,
+            server,
+            location: { directory: `/repo/${kind}` },
+          }
+          const definition = Extension.define({ id: "p2a-code-reviewer", i18n: { en: { action: "Open reviewer" } } })
+          const host = mountExtensions({
+            definitions: [
+              {
+                ...definition,
+                renderer: () =>
+                  Promise.resolve({
+                    default: (ctx: Context) => setup(ctx),
+                  }),
+              },
+            ],
+            compose: async (input: Parameters<Sessions["compose"]>[0]) => {
+              requested.push(input)
+              if (first && requested.length === 1) await first.promise
+            },
+            composerActions: { session, draftAgent: "p2a-code-reviewer" },
+          })
+
+          host.release()
+          await until(() => host.status("p2a-code-reviewer") === "active")
+
+          const entry = host.container.querySelector('[data-action="p2a-open-profile"]')
+
+          if (!(entry instanceof HTMLButtonElement)) throw new Error("The pilot entry is missing")
+
+          entry.click()
+          await until(() => requested.length === 1 && (first ? entry.disabled : !entry.disabled))
+
+          // A pending request disables the actual button, so another click cannot dispatch again.
+          if (first) entry.click()
+
+          const pendingRequests = first ? requested.length : undefined
+
+          if (first) {
+            first.reject(new Error("Fixture saved Profile changed"))
+            await until(() => !entry.disabled)
+            entry.click()
+            await until(() => requested.length === 2 && !entry.disabled)
+          }
+
+          const label = entry.textContent?.trim() ?? ""
+          host.unmount()
+
+          return {
+            requested: requested.map((input) => ({
+              source: {
+                key: input.source.key,
+                id: input.source.id,
+                server: input.source.server.id,
+                sameSource: input.source === session,
+                sameServer: input.source.server === server,
+              },
+              location: { ...input.location },
+              copiedLocation: input.location !== session.location,
+              asset: { ...input.asset },
+            })),
+            pendingRequests,
+            label,
+          }
+        },
+        { fixture, sdk, renderer, kind: scenario.kind, recovery: scenario.recovery },
+      )
+
+      // Server capabilities stay in the browser; the serialized projection proves source identity and copied Location.
+      expect(result.requested).toEqual(
+        Array.from({ length: scenario.recovery ? 2 : 1 }, () => ({
+          source: {
+            key: `sidecar\nses_${scenario.kind}`,
+            id: `ses_${scenario.kind}`,
+            server: "sidecar",
+            sameSource: true,
+            sameServer: true,
           },
-        })
-
-        host.release()
-        await until(() => host.status("p2a-code-reviewer") === "active")
-
-        const entry = host.container.querySelector('[data-action="p2a-open-profile"]')
-
-        if (!(entry instanceof HTMLElement)) throw new Error("The pilot entry is missing")
-
-        entry.click()
-        await new Promise((resolve) => setTimeout(resolve, 100))
-
-        const label = entry.textContent?.trim() ?? ""
-        host.unmount()
-
-        return { requested, label }
-      },
-      { fixture, sdk, renderer, kind },
-    )
-
-    // The entry asks for the path relative to custom-profiles, not a path on disk.
-    expect(result.requested).toEqual(["p2a/reviewer.yaml"])
-    // The host resolves the contribution's own i18n, so the entry shows its label rather than a key.
-    expect(result.label).toBe("Open reviewer")
-  })
+          location: { directory: `/repo/${scenario.kind}` },
+          copiedLocation: true,
+          asset: { kind: "profile", relativePath: "p2a/reviewer.yaml" },
+        })),
+      )
+      expect(result.pendingRequests).toBe(scenario.recovery ? 1 : undefined)
+      expect(errors, errors.join("\n")).toEqual([])
+      // The host resolves the contribution's own i18n, so the entry shows its label rather than a key.
+      expect(result.label).toBe("Open reviewer")
+    },
+  )
 }
 
-story("offers no entry where the host does not provide the pilot action", async ({ page }) => {
+story("offers no entry for an inactive Composer", async ({ page }) => {
   const result = await page.evaluate(
     async ({ fixture, sdk, renderer }) => {
       const { mountExtensions, until } = await import(fixture)
       const { Extension } = await import(sdk)
       const setup = (await import(renderer)).default
+      const server: ServerRef = {
+        id: "sidecar",
+        name: "sidecar",
+        url: "http://127.0.0.1:1",
+        get client(): never {
+          throw new Error("P2a entry tests do not call the Server")
+        },
+        get data(): never {
+          throw new Error("P2a entry tests do not read Server data")
+        },
+        local: true,
+        builtin: true,
+        compatible: true,
+        connected: true,
+        attempt: 0,
+      }
       const definition = Extension.define({ id: "p2a-code-reviewer", i18n: { en: { action: "Open reviewer" } } })
       const host = mountExtensions({
         definitions: [
@@ -96,9 +179,10 @@ story("offers no entry where the host does not provide the pilot action", async 
           session: {
             key: "sidecar\nses_main",
             id: "ses_main",
-            server: { id: "sidecar", name: "sidecar", url: "http://127.0.0.1:1" },
+            server,
             location: { directory: "/repo/main" },
           },
+          active: false,
         },
       })
 
@@ -114,6 +198,6 @@ story("offers no entry where the host does not provide the pilot action", async 
     { fixture, sdk, renderer },
   )
 
-  // Outside the pilot the action is absent, so the contribution offers nothing rather than a dead control.
+  // The real renderer's availability condition hides the entry when this Composer is inactive.
   expect(result).toBe(0)
 })

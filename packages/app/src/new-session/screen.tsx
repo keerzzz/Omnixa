@@ -132,6 +132,10 @@ export default function NewSessionPage(props: { draftId: string }) {
           composer={model}
           target={target()}
           onAgentAdoption={setAgentAdoption}
+          pendingAgent={draftTab()?.agent}
+          onPendingAgentClear={() => {
+            if (search.draftId) tabs.updateDraft(search.draftId, { agent: undefined })
+          }}
           project={project}
           workspace={workspace}
           mode={{

@@ -40,7 +40,7 @@ export function history(
 }
 
 export function mock(page: Page, input: Parameters<typeof SkillAssets.mock>[1]) {
-  return SkillAssets.mock(page, { ...input, kind: "agent" })
+  return SkillAssets.mock(page, { agentMode: "subagent", ...input, kind: "agent" })
 }
 
 export * as AgentAssets from "./agent-asset"

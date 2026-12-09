@@ -11,7 +11,7 @@
 - 一个可观察合同一个最强适用 owner。UI 行为沿 App keeper；宿主生命周期沿现有 host/graph component tests；纯领域/安全/编码由 owning module 证明，不重复覆盖。
 - 不加 test-only production seams、flags、globals 或 data attributes，不用固定 sleep/timeout 等待并发完成。复用 Deferred、真实事件/状态与 Playwright readiness。
 - 改公开 Protocol/Server HttpApi 后正式生成 Client，不手改 generated。执行前保护 WIP；Client `check:generated` 会先生成，不能当只读命令。
-- typecheck 不证明运行行为；App 要另验 E2E 类型，Desktop typecheck 不覆盖测试文件。Protocol 的 `test` 脚本覆盖包内协议与 OpenAPI 规则回归，连同 `check:generated` 和相邻 Server 行为测试一起验证协议合同。
+- typecheck 不证明运行行为；App 要另验 E2E 类型，Desktop typecheck 覆盖主项目与测试项目。Protocol 的 `test` 脚本覆盖包内协议与 OpenAPI 规则回归，连同 `check:generated` 和相邻 Server 行为测试一起验证协议合同。
 
 ### 本机智能体验证
 

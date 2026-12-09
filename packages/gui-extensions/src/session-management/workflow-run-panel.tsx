@@ -1374,14 +1374,20 @@ function WorkflowRunContent(props: Props & { server: ServerRef }) {
                       return (
                         <li
                           class="workflow-step"
-                          aria-label={ctx.t("session.workflow.step", { id: step.stepId, attempt: step.attempt })}
+                          aria-label={ctx.t("session.workflow.step", {
+                            id: step.stepName ?? step.stepId,
+                            attempt: step.attempt,
+                          })}
                           aria-current={scope()?.source?.stepRunID === step.id ? "step" : undefined}
                         >
                           <div class="workflow-step-heading">
-                            <h5>{step.stepId}</h5>
+                            <h5>{step.stepName ?? step.stepId}</h5>
                             <Badge>{ctx.t(`session.workflow.status.${step.status}`)}</Badge>
                           </div>
                           <div class="workflow-step-meta">
+                            <Show when={step.stepName}>
+                              <code>{step.stepId}</code>
+                            </Show>
                             <span>{step.agentId}</span>
                             <span>{ctx.t("session.workflow.attempt", { attempt: step.attempt })}</span>
                             <Show when={!workRun()}>

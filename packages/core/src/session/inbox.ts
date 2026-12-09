@@ -471,15 +471,15 @@ export const moveIDs = Effect.fn("SessionInbox.moveIDs")(function* (db: Database
     .pipe(Effect.orDie)
 })
 
-export const nextPromotable = Effect.fn("SessionInbox.nextPromotable")(function* (
+const nextPromotableRow = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   promotable: Promotable,
 ) {
   const steer = (yield* pendingSteers(db, sessionID))[0]
-  if (steer) return fromRow(steer)
+  if (steer) return steer
   if (promotable !== "input") return undefined
-  const queued = yield* db
+  return yield* db
     .select()
     .from(SessionInboxTable)
     .where(
@@ -489,7 +489,15 @@ export const nextPromotable = Effect.fn("SessionInbox.nextPromotable")(function*
     .limit(1)
     .get()
     .pipe(Effect.orDie)
-  return queued ? fromRow(queued) : undefined
+})
+
+export const nextPromotable = Effect.fn("SessionInbox.nextPromotable")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  promotable: Promotable,
+) {
+  const row = yield* nextPromotableRow(db, sessionID, promotable)
+  return row ? fromRow(row) : undefined
 })
 
 /** Which pending rows count: "input" means any item in either delivery mode. */
@@ -595,29 +603,29 @@ const publish = <E = never, R = never>(
     return rows.length
   })()
 
-/** Notebook intents have one bound user input; a pending ordinary steer cannot join its result. */
+/** Deliver only the bound User. Ordinary execution rechecks inbox priority; Notebook uses its pinned input. */
 export const promoteBoundUser = (
   db: DatabaseService,
   bus: Bus.Interface,
   sessionID: SessionSchema.ID,
   id: SessionMessage.ID,
+  promotable?: Promotable,
 ) =>
   serialized(
     sessionID,
     Effect.gen(function* () {
-      const row = yield* db
-        .select()
-        .from(SessionInboxTable)
-        .where(
-          and(
-            eq(SessionInboxTable.id, id),
-            eq(SessionInboxTable.session_id, sessionID),
-            eq(SessionInboxTable.type, "user"),
-          ),
-        )
-        .get()
-        .pipe(Effect.orDie)
-      if (row) yield* publish(db, bus, sessionID, [row], undefined, { anchorInputID: id })
+      const row =
+        promotable === undefined
+          ? yield* db
+              .select()
+              .from(SessionInboxTable)
+              .where(and(eq(SessionInboxTable.id, id), eq(SessionInboxTable.session_id, sessionID)))
+              .get()
+              .pipe(Effect.orDie)
+          : yield* nextPromotableRow(db, sessionID, promotable)
+      if (!row || row.id !== id || row.type !== "user") return false
+      yield* publish(db, bus, sessionID, [row], undefined, { anchorInputID: id })
+      return true
     }),
   )
 

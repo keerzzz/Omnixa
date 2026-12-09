@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import path from "path"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Exit, Layer, Schema } from "effect"
 import { ToolFailure } from "@omnixa/ai"
 import { Candidate, Config, Description, Name, Source } from "@omnixa/schema/agent-asset"
 import { AgentAssetService } from "@omnixa/core/agent-asset-service"
@@ -38,6 +38,19 @@ function candidate(config: string) {
 }
 
 describe("AgentAssetService permission warnings", () => {
+  it.effect("rejects invalid Agent config before proposing or saving it", () =>
+    Effect.gen(function* () {
+      const service = yield* AgentAssetService.Service
+      const fs = yield* FSUtil.Service
+      const location = yield* Location.Service
+      const value = candidate("permissions: [broken")
+      const proposed = yield* Effect.exit(service.propose(value))
+      const applied = yield* Effect.exit(service.apply({ candidate: value, baseRevision: null, overwrite: false }))
+      expect(Exit.isFailure(proposed)).toBe(true)
+      expect(Exit.isFailure(applied)).toBe(true)
+      expect(yield* fs.exists(path.join(location.directory, ".omnixa/agents/reviewer.md"))).toBe(false)
+    }),
+  )
   it.effect("warns for broad and dangerous allows but not for a narrow readonly allow", () =>
     Effect.gen(function* () {
       const service = yield* AgentAssetService.Service

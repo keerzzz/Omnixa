@@ -1,8 +1,8 @@
 export * as SessionInputResult from "./input-result.js"
 
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm"
-import { Effect } from "effect"
-import type { Event } from "@omnixa/schema/event"
+import { and, asc, desc, eq, gt, gte, inArray, lte } from "drizzle-orm"
+import { Effect, Schema } from "effect"
+import { Event } from "@omnixa/schema/event"
 import type { SessionTask } from "@omnixa/schema/session-task"
 import type { Database } from "../database/database.js"
 import type { Session } from "@omnixa/schema/session"
@@ -13,6 +13,7 @@ import type { MessageDecodeError } from "./error.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionEvent } from "./event.js"
 import { TaskOperation } from "./task-operation.js"
+import { EventTable } from "../event/sql.js"
 import {
   SessionGoalTable,
   SessionInputResultTable,
@@ -41,6 +42,193 @@ type Membership = {
     readonly operationRef?: SessionTask.OperationReadonlyRef
   }>
 }
+
+/** Resolve tools through the persisted input group, including work before a later steer joined it. */
+export const toolEvidence = Effect.fn("SessionInputResult.toolEvidence")(function* (
+  db: Database.Interface["db"],
+  input: { readonly sessionID: Session.ID; readonly inputID: SessionMessage.ID },
+) {
+  const membership = yield* db
+    .select()
+    .from(SessionInputResultTable)
+    .where(
+      and(eq(SessionInputResultTable.session_id, input.sessionID), eq(SessionInputResultTable.input_id, input.inputID)),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  if (!membership?.terminal_event_id || membership.terminal_event_seq === null) return undefined
+  const members = yield* db
+    .select()
+    .from(SessionInputResultTable)
+    .where(
+      and(
+        eq(SessionInputResultTable.session_id, input.sessionID),
+        eq(SessionInputResultTable.anchor_input_id, membership.anchor_input_id),
+      ),
+    )
+    .orderBy(asc(SessionInputResultTable.joined_event_seq))
+    .all()
+    .pipe(Effect.orDie)
+  const anchor = members.find((member) => member.input_id === membership.anchor_input_id)
+  if (
+    !anchor ||
+    members.some(
+      (member) =>
+        member.terminal_event_id !== membership.terminal_event_id ||
+        member.terminal_event_seq !== membership.terminal_event_seq,
+    )
+  )
+    return undefined
+  const definitions = [
+    SessionEvent.InboxDelivered,
+    SessionEvent.Step.Started,
+    SessionEvent.Step.Completed,
+    SessionEvent.Execution.Succeeded,
+    SessionEvent.Execution.Failed,
+    SessionEvent.Execution.Interrupted,
+    SessionEvent.Tool.Called,
+    SessionEvent.Tool.Success,
+    SessionEvent.Tool.Failed,
+  ]
+  const rows = yield* db
+    .select()
+    .from(EventTable)
+    .where(
+      and(
+        eq(EventTable.aggregate_id, input.sessionID),
+        gte(EventTable.seq, anchor.joined_event_seq),
+        lte(EventTable.seq, membership.terminal_event_seq),
+        inArray(
+          EventTable.type,
+          definitions.map((definition) => Event.versionedType(definition.type, definition.durable.version)),
+        ),
+      ),
+    )
+    .orderBy(asc(EventTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  const deliveries = rows.flatMap((row) =>
+    row.type === Event.versionedType(SessionEvent.InboxDelivered.type, SessionEvent.InboxDelivered.durable.version)
+      ? [{ row, data: Schema.decodeUnknownSync(SessionEvent.InboxDelivered.data)(row.data) }]
+      : [],
+  )
+  if (
+    !deliveries.some(
+      (event) => event.row.id === anchor.joined_event_id && event.data.membership?.anchorInputID === anchor.input_id,
+    ) ||
+    deliveries.some(
+      (event) =>
+        event.data.membership &&
+        (event.data.membership.anchorInputID !== anchor.input_id ||
+          !members.some((member) => member.input_id === event.data.inboxID)),
+    )
+  )
+    return undefined
+  const terminals = rows
+    .flatMap((row) => {
+      if (
+        row.type === Event.versionedType(SessionEvent.Step.Completed.type, SessionEvent.Step.Completed.durable.version)
+      )
+        return [
+          {
+            id: row.id,
+            anchorInputID: Schema.decodeUnknownSync(SessionEvent.Step.Completed.data)(row.data).resultAnchorInputID,
+          },
+        ]
+      if (
+        row.type ===
+        Event.versionedType(SessionEvent.Execution.Succeeded.type, SessionEvent.Execution.Succeeded.durable.version)
+      )
+        return [
+          {
+            id: row.id,
+            anchorInputID: Schema.decodeUnknownSync(SessionEvent.Execution.Succeeded.data)(row.data)
+              .resultAnchorInputID,
+          },
+        ]
+      if (
+        row.type ===
+        Event.versionedType(SessionEvent.Execution.Failed.type, SessionEvent.Execution.Failed.durable.version)
+      )
+        return [
+          {
+            id: row.id,
+            anchorInputID: Schema.decodeUnknownSync(SessionEvent.Execution.Failed.data)(row.data).resultAnchorInputID,
+          },
+        ]
+      if (
+        row.type ===
+        Event.versionedType(SessionEvent.Execution.Interrupted.type, SessionEvent.Execution.Interrupted.durable.version)
+      ) {
+        const data = Schema.decodeUnknownSync(SessionEvent.Execution.Interrupted.data)(row.data)
+        return data.reason === "shutdown" ? [] : [{ id: row.id, anchorInputID: data.resultAnchorInputID }]
+      }
+      return []
+    })
+    .filter((event) => event.anchorInputID !== undefined)
+  if (
+    terminals.length !== 1 ||
+    terminals[0].id !== membership.terminal_event_id ||
+    terminals[0].anchorInputID !== anchor.input_id
+  )
+    return undefined
+  const steps = rows.flatMap((row) =>
+    row.type === Event.versionedType(SessionEvent.Step.Started.type, SessionEvent.Step.Started.durable.version)
+      ? [Schema.decodeUnknownSync(SessionEvent.Step.Started.data)(row.data).assistantMessageID]
+      : [],
+  )
+  if (new Set(steps).size !== steps.length || steps.length === 0) return undefined
+  const messages = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, input.sessionID), inArray(SessionMessageTable.id, steps)))
+    .all()
+    .pipe(Effect.orDie)
+  const assistants = (yield* Effect.forEach(messages, SessionHistory.decodeMessageRow)).filter(
+    (message) => message.type === "assistant",
+  )
+  const calls = rows
+    .flatMap((row) =>
+      row.type === Event.versionedType(SessionEvent.Tool.Called.type, SessionEvent.Tool.Called.durable.version)
+        ? [{ seq: row.seq, data: Schema.decodeUnknownSync(SessionEvent.Tool.Called.data)(row.data) }]
+        : [],
+    )
+    .filter((call) => steps.includes(call.data.assistantMessageID))
+  const outcomes = rows.flatMap((row) => {
+    if (row.type === Event.versionedType(SessionEvent.Tool.Success.type, SessionEvent.Tool.Success.durable.version)) {
+      const data = Schema.decodeUnknownSync(SessionEvent.Tool.Success.data)(row.data)
+      return [{ seq: row.seq, messageID: data.assistantMessageID, id: data.id, status: "completed" }]
+    }
+    if (row.type === Event.versionedType(SessionEvent.Tool.Failed.type, SessionEvent.Tool.Failed.durable.version)) {
+      const data = Schema.decodeUnknownSync(SessionEvent.Tool.Failed.data)(row.data)
+      return [{ seq: row.seq, messageID: data.assistantMessageID, id: data.id, status: "error" }]
+    }
+    return []
+  })
+  return calls.map((call) => {
+    const tools =
+      assistants
+        .find((message) => message.id === call.data.assistantMessageID)
+        ?.content.filter(
+          (part): part is SessionMessage.AssistantTool => part.type === "tool" && part.id === call.data.id,
+        ) ?? []
+    const terminal = outcomes.filter(
+      (outcome) => outcome.messageID === call.data.assistantMessageID && outcome.id === call.data.id,
+    )
+    return {
+      seq: call.seq,
+      source: { sessionID: input.sessionID, messageID: call.data.assistantMessageID, id: call.data.id },
+      tool: tools.length === 1 ? tools[0] : undefined,
+      // `executed` on tool events means provider-hosted execution, including on local Success.
+      settled: terminal.length === 1 && terminal[0].seq > call.seq && terminal[0].status === tools[0]?.state.status,
+      ambiguous:
+        terminal.length > 1 ||
+        calls.filter(
+          (other) => other.data.assistantMessageID === call.data.assistantMessageID && other.data.id === call.data.id,
+        ).length !== 1,
+    }
+  })
+})
 
 /** An active input group is determined by its pending result projection, not by the Session's latest message. */
 export const current = Effect.fn("SessionInputResult.current")(function* (

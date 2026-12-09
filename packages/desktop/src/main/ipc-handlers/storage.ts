@@ -13,10 +13,16 @@ export const storageHandlers = StorageRpcs.toLayer(
     const handoff = yield* IpcPortHandoff
 
     return StorageRpcs.of({
-      StorageItems: ({ name }) => Effect.sync(() => storage.state.items(name)),
+      StorageItems: ({ name }) =>
+        Effect.sync(() => {
+          // A renderer treats a successful namespace load as durable recovery evidence.
+          storage.state.flush()
+          return storage.state.items(name)
+        }),
       StorageUpdate: ({ name, insert, remove }, context) =>
         Effect.sync(() => {
           const revision = storage.state.update(name, insert, remove)
+          storage.state.flush()
           // Other windows hold their own copy of this namespace; tell them what moved.
           const origin = sender(handoff, context)
           const event = new StorageChanged({ name, insert, remove, revision })

@@ -2511,6 +2511,7 @@ test.describe("session management", () => {
             id: "swr_failed",
             runId: "wfr_ui",
             stepId: "build",
+            stepName: "Build the frozen release",
             agentId: "builder",
             status: "failed",
             attempt: 1,
@@ -2760,7 +2761,9 @@ test.describe("session management", () => {
       })
       await openSidePanel(page, "Workflow run")
       const workflow = page.getByRole("region", { name: "Workflow run", exact: true })
-      const failed = workflow.getByRole("listitem", { name: "Step build · attempt 1", exact: true })
+      const failed = workflow.getByRole("listitem", { name: "Step Build the frozen release · attempt 1", exact: true })
+      await expect(failed.getByRole("heading", { name: "Build the frozen release", exact: true })).toBeVisible()
+      await expect(failed.locator(".workflow-step-meta").getByText("build", { exact: true })).toBeVisible()
       await failed.getByText("Recorded step details", { exact: true }).click()
       await expect(failed.getByText("Actual saved step result", { exact: true })).toBeVisible()
       await workflow.getByRole("button", { name: "Cancel step", exact: true }).click()
@@ -2806,6 +2809,7 @@ test.describe("session management", () => {
       const selectedSource = workflow.getByRole("region", { name: "Selected workflow source", exact: true })
       await expect(selectedSource.getByText("wfr_historical_ui", { exact: true })).toBeVisible()
       const selectedStep = workflow.getByRole("listitem", { name: "Step build · attempt 1", exact: true })
+      await expect(selectedStep.getByRole("heading", { name: "build", exact: true })).toBeVisible()
       await expect(selectedStep).toHaveAttribute("aria-current", "step")
       await expect(selectedStep.getByText("Actual historical step result", { exact: true })).toBeVisible()
       await expect(workflow.getByRole("region", { name: "Source input", exact: true }).locator("pre")).toHaveText(

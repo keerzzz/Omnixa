@@ -157,6 +157,24 @@ export const StoredMcpBinding = Schema.Struct({
 })
 export type StoredMcpBinding = typeof StoredMcpBinding.Type
 
+export const ProfileSaveIntent = Schema.Struct({
+  candidate: CustomProfile.Candidate,
+  draftPath: Schema.String,
+  editVersion: Schema.Number,
+  baseRevision: Schema.optional(Schema.String),
+  received: Schema.Boolean,
+})
+export type ProfileSaveIntent = typeof ProfileSaveIntent.Type
+
+export const PendingComposeStart = Schema.Struct({
+  sessionID: Schema.String,
+  composition: Composition.CompositionInput,
+  expectedPlanDigest: Composition.Digest,
+  adoptionToken: Schema.optional(Schema.String),
+  model: Schema.optional(Model.Selection),
+})
+export type PendingComposeStart = typeof PendingComposeStart.Type
+
 export const ComposeDraft = Schema.Struct({
   kind: Schema.Literals(["new", "profile"]),
   profilePath: Schema.optional(Schema.String),
@@ -174,6 +192,8 @@ export const ComposeDraft = Schema.Struct({
   selectedConsumer: Schema.String,
   dirty: Schema.Boolean,
   editVersion: Schema.Number,
+  saveIntent: Schema.optional(ProfileSaveIntent),
+  pendingStart: Schema.optional(PendingComposeStart),
 })
 export type ComposeDraft = typeof ComposeDraft.Type
 
@@ -203,6 +223,28 @@ export function initialComposeDraft(rootID: BuiltinRootID = "build"): ComposeDra
     dirty: false,
     editVersion: 0,
   }
+}
+
+export function customCompositionChatContext(draft: ComposeDraft, directory: string) {
+  return JSON.stringify(
+    {
+      location: { directory },
+      ...(draft.kind === "profile"
+        ? { profile: { name: draft.name, relativePath: draft.profilePath, revision: draft.baseRevision } }
+        : {}),
+      composition: {
+        root: draft.root,
+        agents: draft.agents.map(({ relativePath, revision }) => ({ relativePath, revision })),
+        bindings: draft.bindings,
+        ...(draft.workflow ? { workflow: draft.workflow } : {}),
+        mcpBindings: draft.mcpBindings,
+        ...(draft.presentation ? { presentation: draft.presentation } : {}),
+        ...(draft.requestedCapabilities ? { requestedCapabilities: draft.requestedCapabilities } : {}),
+      },
+    },
+    null,
+    2,
+  )
 }
 
 export function initialCustomWorkspaceState(): CustomWorkspaceState {

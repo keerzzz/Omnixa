@@ -742,6 +742,7 @@ export function mountBrowserRegion(input: RegionHost) {
         store: {
           value,
           ready: () => true,
+          flush: () => Promise.resolve(),
           update: (mutate: (draft: Mutable<T>) => undefined) =>
             set(
               produce((draft) => {

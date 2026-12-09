@@ -2,6 +2,7 @@ import { Match, Show, Switch } from "solid-js"
 import { SessionReviewEmptyChangesV2 } from "@omnixa/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@omnixa/session-ui/v2/session-review-empty-no-git-v2"
 import { Select } from "@omnixa/ui/select"
+import { Button } from "@omnixa/ui/button"
 import { useExtension } from "../sdk"
 import type { ChangeMode, ReviewModel } from "./model"
 
@@ -55,6 +56,9 @@ export function ReviewEmpty(props: { review: ReviewModel; loadingClass: string }
 
   return (
     <Switch>
+      <Match when={props.review.error()}>
+        <ReviewFailure review={props.review} />
+      </Match>
       <Match when={loading()}>
         <div class={props.loadingClass}>{ctx.t("loadingChanges")}</div>
       </Match>
@@ -78,6 +82,9 @@ export function ReviewPanelEmpty(props: { review: ReviewModel }) {
 
   return (
     <Switch>
+      <Match when={props.review.error()}>
+        <ReviewFailure review={props.review} />
+      </Match>
       <Match when={loading()}>
         <div class="px-6 py-4 text-text-weak">{ctx.t("loadingChanges")}</div>
       </Match>
@@ -88,5 +95,25 @@ export function ReviewPanelEmpty(props: { review: ReviewModel }) {
         <SessionReviewEmptyChangesV2 />
       </Match>
     </Switch>
+  )
+}
+
+export function ReviewFailure(props: { review: ReviewModel }) {
+  const ctx = useExtension()
+
+  return (
+    <Show when={props.review.error()}>
+      <div role="alert" class="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-[12px]">
+        <span>{props.review.error()}</span>
+        <Button
+          size="small"
+          variant="ghost"
+          disabled={props.review.refreshing()}
+          onClick={() => void props.review.retry()}
+        >
+          {ctx.t("retry")}
+        </Button>
+      </div>
+    </Show>
   )
 }

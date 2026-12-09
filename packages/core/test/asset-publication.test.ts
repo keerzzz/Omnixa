@@ -73,6 +73,10 @@ describe("shared asset publication", () => {
           ],
           ["workflows/flow.yaml", "kind: workflow\nname: Flow\ndescription: Description\nversion: '1'\nsteps: []\n"],
           ["plugins/extension.plugin.yaml", "kind: plugin\nname: Extension\ndescription: Description\nversion: '1'\n"],
+          [
+            "custom-profiles/review.yaml",
+            `kind: custom-profile\nname: Review\ndescription: Reusable review\nroot:\n  source: builtin\n  id: meta\n  revision: ${"a".repeat(64)}\nagents: []\nbindings: {}\npresentation: native\nrequestedCapabilities: []\n`,
+          ],
         ],
         ([relativePath, content]) =>
           f.fs.writeWithDirs(path.join(f.location.directory, ".omnixa", relativePath), content),
@@ -105,10 +109,10 @@ describe("shared asset publication", () => {
         skills,
       )
       expect(publication.errors).toEqual([])
-      expect(publication.definitions).toHaveLength(13)
+      expect(publication.definitions).toHaveLength(14)
       expect(
         publication.definitions.filter((source) => source.target.scope === "location").map((source) => source.kind),
-      ).toEqual(["prompt", "skill", "command", "agent", "mcp", "workflow", "plugin"])
+      ).toEqual(["prompt", "skill", "command", "agent", "mcp", "workflow", "plugin", "custom-profile"])
       expect(
         publication.definitions
           .filter((source) => source.target.scope === "location")
@@ -126,7 +130,15 @@ describe("shared asset publication", () => {
         publication.definitions.find((source) => source.kind === "prompt" && source.target.scope === "global")
           ?.assets[0].name,
       ).toBe("Global prompt")
-      expect(scans).toHaveLength(11)
+      expect(scans).toHaveLength(12)
+      expect(publication.definitions.find((source) => source.kind === "custom-profile")?.assets[0]).toMatchObject({
+        rootType: "builtin",
+        memberCount: 0,
+      })
+      expect(publication.definitions.find((source) => source.kind === "agent")?.assets[0]).toMatchObject({
+        mode: "all",
+        disabled: false,
+      })
       const json = Schema.encodeSync(AssetPublication.Json)(publication)
       expect(Schema.decodeUnknownSync(AssetPublication.Json)(JSON.parse(JSON.stringify(json)))).toEqual(publication)
       const rendered = AssetPublication.toModelAssets(publication, skills)

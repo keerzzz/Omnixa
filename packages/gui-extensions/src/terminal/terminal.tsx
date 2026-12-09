@@ -385,15 +385,6 @@ export const Terminal = (props: TerminalProps) => {
     () => scheduleFit(),
   )
 
-  const focusTerminal = () => {
-    const t = term
-
-    if (!t) return
-    const focus = () => (t.textarea ? t.textarea.focus({ preventScroll: true }) : t.focus())
-    focus()
-    setTimeout(focus, 0)
-  }
-
   const handlePointerDown = () => {
     const activeElement = document.activeElement
 
@@ -401,7 +392,7 @@ export const Terminal = (props: TerminalProps) => {
       activeElement.blur()
     }
 
-    focusTerminal()
+    term?.textarea?.focus({ preventScroll: true })
   }
 
   const handleLinkClick = (event: MouseEvent) => {
@@ -492,7 +483,9 @@ export const Terminal = (props: TerminalProps) => {
       fitAddon = fit
       serializeAddon = serializer
 
-      const active = document.activeElement
+      // Ghostty.open focuses its container now and again on the next timer. Neither focus belongs
+      // to the widget: the user may already have moved to the composer or the dock separator.
+      container.inert = true
       t.open(container)
       useTerminalUiBindings({
         container,
@@ -502,26 +495,13 @@ export const Terminal = (props: TerminalProps) => {
         handleLinkClick,
       })
 
-      if (local.autoFocus === true) {
-        focusTerminal()
-        local.onAutoFocus?.()
-      }
-
-      if (local.autoFocus !== true) {
-        const restoreFocus = () => {
-          const current = document.activeElement
-
-          if (current !== container && !container.contains(current)) return
-          t.blur()
-          t.textarea?.blur()
-
-          if (active instanceof HTMLElement && active.isConnected) active.focus()
-        }
-
-        restoreFocus()
-        const timer = setTimeout(restoreFocus, 0)
-        cleanups.push(() => clearTimeout(timer))
-      }
+      const mountFocus = setTimeout(() => {
+        container.inert = false
+        if (disposed || !local.autoFocus) return
+        t.textarea?.focus({ preventScroll: true })
+        if (t.textarea === document.activeElement) local.onAutoFocus?.()
+      }, 0)
+      cleanups.push(() => clearTimeout(mountFocus))
 
       if (typeof document !== "undefined" && document.fonts) {
         void document.fonts.ready.then(scheduleFit)

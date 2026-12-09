@@ -22,6 +22,7 @@ import { PersistentPty } from "@omnixa/core/persistent-pty"
 import { Project } from "@omnixa/core/project"
 import { Worktree } from "@omnixa/core/worktree"
 import { Session } from "@omnixa/core/session"
+import { SessionStore } from "@omnixa/core/session/store"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionTask } from "@omnixa/core/session/task"
 import { SessionGoal } from "@omnixa/core/session/goal"
@@ -84,6 +85,7 @@ const applicationServiceNodes = [
   Project.node,
   Worktree.node,
   Session.node,
+  SessionStore.node,
   SessionComposition.node,
   SessionInbox.node,
   SessionTask.node,

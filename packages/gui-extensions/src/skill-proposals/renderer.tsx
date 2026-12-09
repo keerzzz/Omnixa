@@ -25,7 +25,7 @@ import css from "./panel.css?inline"
 
 const setup: Setup<typeof definition> = (ctx) => {
   const display = ctx.stores.display
-  const modules = ["main", "commands", "prompts", "agents", "mcps", "plugins", "workflows"] as const
+  const modules = ["main", "commands", "prompts", "agents", "mcps", "plugins", "workflows", "profiles"] as const
 
   const kinds = {
     main: "skill",
@@ -35,6 +35,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     mcps: "mcp",
     plugins: "plugin",
     workflows: "workflow",
+    profiles: "profile",
   } as const
 
   const icons = {
@@ -45,6 +46,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     mcps: "mcp",
     plugins: "cube",
     workflows: "branch",
+    profiles: "brain",
   } as const
 
   ctx.add(Slot, {
@@ -84,7 +86,10 @@ const setup: Setup<typeof definition> = (ctx) => {
           message.type === "assistant"
             ? message.content.flatMap((tool) => {
                 if (tool.type !== "tool" || tool.state.status !== "completed") return []
-                const module = modules.find((id) => tool.name === `propose_${kinds[id]}_asset`)
+
+                const module = modules.find(
+                  (id) => tool.name === (id === "profiles" ? "propose_custom_profile" : `propose_${kinds[id]}_asset`),
+                )
 
                 if (!module || !display.value[module]) return []
 
@@ -166,7 +171,7 @@ const setup: Setup<typeof definition> = (ctx) => {
         }
       }
 
-      const openProposal = async (proposal: ReturnType<typeof proposals>[number]) => {
+      const openProposal = (proposal: ReturnType<typeof proposals>[number]) => {
         const source = input.source
         const target = input.session
         const server = target.server
@@ -182,7 +187,7 @@ const setup: Setup<typeof definition> = (ctx) => {
         setPending(true)
 
         try {
-          await stored.update((draft) => {
+          stored.update((draft) => {
             draft.targets[kinds[module]] = { serverID: server.id, sessionID, candidateKey: key }
           })
 
@@ -235,7 +240,7 @@ const setup: Setup<typeof definition> = (ctx) => {
                         proposal().module === "main" ? "panel.title" : `${proposal().module}.panel.title`,
                       )}
                       disabled={pending()}
-                      onClick={() => void openProposal(proposal())}
+                      onClick={() => openProposal(proposal())}
                     />
                   </Tooltip>
                 )}
@@ -247,13 +252,13 @@ const setup: Setup<typeof definition> = (ctx) => {
     },
   })
 
-  async function openSourcePanel(id: (typeof modules)[number]) {
+  function openSourcePanel(id: (typeof modules)[number]) {
     const source = ctx.sessions.current()
 
     if (!source || !ctx.screen.current()) return
 
     try {
-      await ctx.stores.responses(source).update((draft) => {
+      ctx.stores.responses(source).update((draft) => {
         delete draft.targets[kinds[id]]
       })
 
@@ -294,7 +299,10 @@ const setup: Setup<typeof definition> = (ctx) => {
 
     if (!display.value[id] || !session || !ctx.screen.current()) return false
 
-    return session.server.data.session.get(session.id)?.mode === "chat" || proposed().has(`propose_${kinds[id]}_asset`)
+    return (
+      session.server.data.session.get(session.id)?.mode === "chat" ||
+      proposed().has(id === "profiles" ? "propose_custom_profile" : `propose_${kinds[id]}_asset`)
+    )
   }
 
   ctx.add(SettingsPage, {
@@ -334,6 +342,7 @@ const setup: Setup<typeof definition> = (ctx) => {
     ),
   })
   const SkillProposalsPanel = lazy(() => import("./panel"))
+  const ProfileProposalsPanel = lazy(() => import("./profile-panel"))
 
   const renderPanel = (props: PanelProps, id: (typeof modules)[number]) => {
     const stored = () => ctx.stores.responses(props.session)
@@ -405,9 +414,18 @@ const setup: Setup<typeof definition> = (ctx) => {
             </p>
           }
         >
-          {(target) => (
-            <SkillProposalsPanel {...props} kind={kinds[id]} target={target()} candidateKey={binding()?.candidateKey} />
-          )}
+          {(target) =>
+            id === "profiles" ? (
+              <ProfileProposalsPanel {...props} target={target()} candidateKey={binding()?.candidateKey} />
+            ) : (
+              <SkillProposalsPanel
+                {...props}
+                kind={kinds[id]}
+                target={target()}
+                candidateKey={binding()?.candidateKey}
+              />
+            )
+          }
         </Show>
       </Suspense>
     )
@@ -516,6 +534,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       { id: "mcps", command: "open-mcp", title: "mcps.command.title", order: 49 },
       { id: "plugins", command: "open-plugin", title: "plugins.command.title", order: 50 },
       { id: "workflows", command: "open-workflow", title: "workflows.command.title", order: 51 },
+      { id: "profiles", command: "open-profile", title: "profiles.command.title", order: 52 },
     ] as const
   ).forEach((item) => {
     const menu: MenuItem = {
@@ -528,7 +547,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       icon: icons[item.id],
       keybind: ctx.id + "." + item.command,
       run() {
-        void openSourcePanel(item.id)
+        openSourcePanel(item.id)
       },
     }
 
@@ -546,7 +565,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+s",
       enabled: available("main"),
-      run: () => void openSourcePanel("main"),
+      run: () => openSourcePanel("main"),
     }),
   )
   ctx.add(
@@ -559,7 +578,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+c",
       enabled: available("commands"),
-      run: () => void openSourcePanel("commands"),
+      run: () => openSourcePanel("commands"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -594,7 +613,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+p",
       enabled: available("prompts"),
-      run: () => void openSourcePanel("prompts"),
+      run: () => openSourcePanel("prompts"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -618,7 +637,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+a",
       enabled: available("agents"),
-      run: () => void openSourcePanel("agents"),
+      run: () => openSourcePanel("agents"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -642,7 +661,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+m",
       enabled: available("mcps"),
-      run: () => void openSourcePanel("mcps"),
+      run: () => openSourcePanel("mcps"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -666,7 +685,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+e",
       enabled: available("plugins"),
-      run: () => void openSourcePanel("plugins"),
+      run: () => openSourcePanel("plugins"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -690,7 +709,7 @@ const setup: Setup<typeof definition> = (ctx) => {
       section: "session",
       bind: "mod+alt+shift+w",
       enabled: available("workflows"),
-      run: () => void openSourcePanel("workflows"),
+      run: () => openSourcePanel("workflows"),
     }),
   )
   ctx.add(Panel, (): Panel | undefined =>
@@ -701,6 +720,40 @@ const setup: Setup<typeof definition> = (ctx) => {
           mobile: { title: ctx.t("workflows.panel.title"), order: 51, kind: "menu", icon: icons.workflows },
           list: (input) => (input.open.includes("workflows") ? [workflows] : []),
           render: (props) => renderPanel(props, "workflows"),
+        }
+      : undefined,
+  )
+  ctx.add(
+    Command,
+    (): Command => ({
+      id: "open-profile",
+      title: ctx.t("profiles.command.title"),
+      description: ctx.t("profiles.command.description"),
+      group: ctx.t("command.group"),
+      section: "session",
+      enabled: available("profiles"),
+      run: () => openSourcePanel("profiles"),
+    }),
+  )
+  ctx.add(Panel, (): Panel | undefined =>
+    display.value.profiles
+      ? {
+          id: "profiles",
+          region: "side",
+          mobile: { title: ctx.t("profiles.panel.title"), order: 52, kind: "menu", icon: icons.profiles },
+          list: (input) =>
+            input.open.includes("profiles")
+              ? [
+                  {
+                    id: "profiles",
+                    title: ctx.t("profiles.panel.title"),
+                    draggable: false,
+                    closable: "compact",
+                    dom: { tab: "session-side-panel-profile-proposals-tab", panel: "profile-proposals-panel" },
+                  },
+                ]
+              : [],
+          render: (props) => renderPanel(props, "profiles"),
         }
       : undefined,
   )

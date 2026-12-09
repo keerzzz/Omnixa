@@ -5,6 +5,7 @@ import { Dialog, DialogBody } from "@omnixa/ui/dialog"
 import { Icon } from "@omnixa/ui/icon"
 import { Keybind } from "@omnixa/ui/keybind"
 import { TextInput } from "@omnixa/ui/text-input"
+import { Button } from "@omnixa/ui/button"
 import { createEffect, createMemo, For, Match, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
 import { formatKeybindParts } from "@/shell/commands/command"
@@ -153,13 +154,25 @@ export function CommandPaletteView(props: {
             onKeyDown={handleKeyDown}
           />
         </div>
+        <Show when={search.failed()}>
+          <div class="command-palette-state" role="alert">
+            <p>{language.t("palette.search.failed")}</p>
+            <Button type="button" size="small" variant="ghost" disabled={search.loading()} onClick={search.retry}>
+              {language.t("common.retry")}
+            </Button>
+          </div>
+        </Show>
         <ScrollView class="command-palette-scroll" viewportRef={(el) => (resultsRef = el)}>
           <div class="command-palette-results" role="listbox">
             <Show
               when={visibleEntries().length > 0}
               fallback={
                 <div class="command-palette-state">
-                  {search.loading() ? language.t("common.loading") : language.t("palette.empty")}
+                  {search.loading()
+                    ? language.t("common.loading")
+                    : search.failed()
+                      ? undefined
+                      : language.t("palette.empty")}
                 </div>
               }
             >

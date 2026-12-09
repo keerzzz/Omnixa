@@ -12,6 +12,10 @@ import { Hash } from "@omnixa/util/hash"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 
+export function render(candidate: Candidate) {
+  return AssetYaml.stringify(Schema.encodeSync(Profile)(candidate.profile))
+}
+
 function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -260,8 +264,7 @@ export const locationLayer = Layer.effect(
               return yield* new OverwriteRequiredError({ relativePath })
             }
 
-            const yamlDoc = Schema.encodeSync(Profile)(input.candidate.profile)
-            const content = AssetYaml.stringify(yamlDoc)
+            const content = render(input.candidate)
 
             yield* fileMutation
               .writeAtomic({ target, content })

@@ -38,6 +38,23 @@ test("home commands do not wait for session search", async ({ page }) => {
   release.resolve()
 })
 
+test("history search distinguishes request failure from no matches and can retry", async ({ page }) => {
+  const { dialog, input } = await openCommandPalette(page, true)
+  let failed = true
+  await page.route("**/api/session?*", (route) =>
+    failed
+      ? route.fulfill({ status: 503, json: { message: "History unavailable" } })
+      : route.fulfill({ json: { data: [] } }),
+  )
+  await input.fill("closure-without-a-match")
+  await expect(dialog.getByRole("alert")).toContainText("Could not load all search results. Retry the search.")
+  await expect(dialog.getByText("No results found", { exact: true })).toHaveCount(0)
+  failed = false
+  await dialog.getByRole("button", { name: "Try again", exact: true }).click()
+  await expect(dialog.getByRole("alert")).toHaveCount(0)
+  await expect(dialog.getByText("No results found", { exact: true })).toBeVisible()
+})
+
 test("lists recent sessions before a query is entered", async ({ page }) => {
   const { dialog } = await openCommandPalette(page, true)
   const session = dialog.getByRole("option", { name: /Palette fixture session/ })

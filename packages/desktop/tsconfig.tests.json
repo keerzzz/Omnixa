@@ -5,6 +5,6 @@
     "tsBuildInfoFile": "node_modules/.ts-dist/tests.tsbuildinfo"
   },
   "references": [{ "path": "../app" }],
-  "include": ["src/**/*.test.ts", "src/**/*.test.tsx"],
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/main/ipc-handlers/fixture/storage-rpc.ts"],
   "exclude": []
 }

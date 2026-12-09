@@ -21,6 +21,12 @@ const [staged, setStaged] = createSignal<StagedEdit | undefined>(undefined)
 
 let sequence = 0
 
+/** Stages an editable Compose draft for its exact server and Location. */
+export function stageComposeDraft(scope: ServerScope, directory: string, draft: ComposeDraft) {
+  sequence += 1
+  setStaged({ scope, directory, key: handoffKey(scope, directory), draft, nonce: sequence })
+}
+
 function handoffKey(scope: ServerScope, directory: string) {
   return `${scope}\u0000${directory}`
 }

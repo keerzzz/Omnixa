@@ -73,7 +73,10 @@ export function createNamespaceStorage(
     else cache.set(key, value)
     local.set(key, { seq: ++seq, value })
     dirty.add(key)
-    timer ??= setTimeout(() => void flush(), delay)
+    timer ??= setTimeout(
+      () => void flush().catch((error) => console.error(`[persistence] flush failed for ${name}`, error)),
+      delay,
+    )
   }
 
   // The host accepted this window's value for `key` at `revision`. A change from another window
@@ -104,7 +107,7 @@ export function createNamespaceStorage(
         .catch((error: unknown) => {
           // Only a value nothing newer has replaced is worth retrying.
           batch.filter(current).forEach((entry) => dirty.add(entry.key))
-          console.error(`[persistence] flush failed for ${name}`, error)
+          throw error
         })
         .finally(() => inflight.delete(request))
 

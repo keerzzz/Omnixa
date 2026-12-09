@@ -70,6 +70,8 @@ export function persistedHandle<T extends object>(input: {
   readonly set: SetStoreFunction<T>
   /** The storage read; undefined when storage answered synchronously. */
   readonly init: Promise<unknown> | undefined
+  /** Waits for this persisted store and its backing storage to acknowledge writes. */
+  readonly flush: () => Promise<void>
 }) {
   const [loaded, setLoaded] = createSignal(!input.init)
   const queue: (() => void)[] = []
@@ -111,6 +113,10 @@ export function persistedHandle<T extends object>(input: {
     },
     set(next) {
       write(() => input.set(reconcile(next)))
+    },
+    async flush() {
+      await load
+      await input.flush()
     },
   }
 
@@ -154,6 +160,13 @@ export function deferredHandle<T>(store: Accessor<Persisted<T> | undefined>): Pe
 
       if (current) return current.set(next)
       queue.push((opened) => opened.set(next))
+    },
+    flush() {
+      const current = untrack(store)
+
+      if (!current) return Promise.reject(new Error("Session storage is not available yet"))
+
+      return current.flush()
     },
   }
 }

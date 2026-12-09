@@ -308,11 +308,17 @@ const validate = (
     dueAt?: number
     recurrence?: SessionTask.TaskRecurrence | null
     timezone: string
+    executionPolicy?: Schedule.ExecutionPolicy
   },
   now: number,
 ) => {
   if (Option.isNone(DateTime.zoneMakeNamed(input.timezone)))
     return new ScheduleError({ reason: "invalid_timezone", message: "A named IANA timezone is required" })
+  if (input.executionPolicy?.acceptance && input.kind !== "prompt")
+    return new ScheduleError({
+      reason: "invalid_target",
+      message: "Mechanical acceptance requires a prompt root execution",
+    })
   if (
     (input.kind === "reminder" && input.target) ||
     (input.kind === "goal" && input.target?.policy !== "goal") ||
@@ -322,6 +328,18 @@ const validate = (
       reason: "invalid_target",
       message: "The rule kind requires a matching execution target",
     })
+  if (input.target?.policy === "new" || input.target?.policy === "new_once") {
+    const template = input.target.template
+    if (
+      template.mode === "custom"
+        ? !template.composition
+        : template.composition !== undefined || template.expectedPlanDigest !== undefined
+    )
+      return new ScheduleError({
+        reason: "invalid_target",
+        message: "Custom new roots require a composition; other modes cannot carry a composition or plan digest",
+      })
+  }
   const due = dueAfter(input, now)
   if (due === undefined || !Number.isSafeInteger(due) || due <= 0)
     return new ScheduleError({

@@ -7,6 +7,7 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Location } from "@omnixa/schema/location"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionInbox } from "@omnixa/core/session/inbox"
+import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionNativeBindingTable, SessionTable } from "@omnixa/core/session/sql"
 import { ExecutionSourceAdoption } from "@omnixa/core/execution-source/adoption"
@@ -454,6 +455,20 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             },
           })
           expect(yield* ExecutionSourceStore.listBindings(db, sessionID2)).toHaveLength(0)
+
+          // Later runs and source switches must leave each input linked to its own durable completion.
+          const inputIDs = [m1, m2, m3]
+          const receipts = yield* Effect.forEach(inputIDs, (inputID) =>
+            SessionInputResult.read(db, { sessionID, inputID }),
+          )
+          expect(receipts).toMatchObject(
+            assistants.map((assistant, index) => ({
+              status: "completed",
+              sharedInputs: [inputIDs[index]],
+              resultEventID: assistant.completion?.id,
+              assistant: { id: assistant.id },
+            })),
+          )
         }).pipe(Effect.provide(makeLocationRuntime("/project/main"))),
       ),
   )

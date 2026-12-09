@@ -14,6 +14,8 @@ import { DelegationExecution } from "@omnixa/core/delegation/execution"
 import { DelegationService } from "@omnixa/core/delegation/service"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
+import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
+import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { Job } from "@omnixa/core/job"
 import { FileAccess } from "@omnixa/core/file-access"
 import { ShellSelect } from "@omnixa/core/shell/select"
@@ -39,6 +41,7 @@ import { TaskOperation } from "@omnixa/core/session/task-operation"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionInboxTable, SessionMessageTable, SessionTable, TaskTable } from "@omnixa/core/session/sql"
 import { SessionTask } from "@omnixa/core/session/task"
+import { Verifier } from "@omnixa/core/session/verifier"
 import { Tool } from "@omnixa/core/tool"
 import { TaskTool } from "@omnixa/core/tool/plugin/task"
 import { GoalTool } from "@omnixa/core/tool/plugin/goal"
@@ -51,6 +54,7 @@ import { WorkflowAsset } from "@omnixa/core/workflow-asset"
 import { WorkflowExecution } from "@omnixa/core/workflow/execution"
 import { WorkflowRun } from "@omnixa/core/workflow/workflow-run"
 import { Composition } from "@omnixa/schema/composition"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { OperationExistingRootTarget, OperationNewRootTarget } from "@omnixa/schema/session-task"
 import { StepDef } from "@omnixa/schema/workflow-asset"
 import { Hash } from "@omnixa/util/hash"
@@ -153,6 +157,7 @@ const leafIt = testEffect(
       Bus.node,
       Job.node,
       KV.node,
+      FSUtil.node,
       llmTest,
     ]),
     [
@@ -771,29 +776,353 @@ leafIt.live("MP02 Task root dispatch reuses a source Task and rejects a changed 
   }),
 )
 
-leafIt.live("MP02 foreground root Task returns the complete durable result and settles its source Task", () =>
+leafIt.live("R2 external-source Task freezes its prepared selection across a default switch", () =>
   Effect.gen(function* () {
     const f = yield* metaLeaf()
-    yield* f.sessions.setPermissions({
-      sessionID: f.root.id,
-      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    const selection = { source: "claude-code", model: "fixture-model" }
+    const target = yield* f.sessions.create({
+      location: f.root.location,
+      agent: Agent.ID.make("build"),
+      model: f.workerModel,
+      executionSource: selection,
     })
-    const registry = yield* Tool.Service.pipe(Effect.provide(f.local))
-    const llm = yield* TestLLM.Test
-    const body = "Complete root result 🚀\n" + "durable body ".repeat(450) + "\nFinal line"
-    yield* llm.push(TestLLM.text(body, "mp02-foreground-root"))
-    const response = yield* awaitWithTimeout(
-      executeTool(registry, {
+    const operation = yield* f.sessions.dispatchTask({
+      sessionID: f.root.id,
+      request: new SessionTask.OperationRequest({
+        operationID: SessionTask.OperationID.create(),
+        inputID: SessionMessage.ID.create(),
+        target: new OperationExistingRootTarget({ type: "existing_root", sessionID: target.id }),
+        prompt: "Keep the original execution source",
+        delivery: "queue",
+        resume: false,
+      }),
+    })
+    expect(operation.phase).toBe("admitted")
+    const switched = yield* f.sessions.switchExecutionSource({
+      sessionID: target.id,
+      executionSource: { source: ExecutionSource.BuiltinID },
+    })
+    expect(switched.executionSource?.source).toBe(ExecutionSource.BuiltinID)
+    const saved = yield* SessionTask.Service.use((tasks) =>
+      tasks.operation({ sessionID: f.root.id, operationID: operation.operationID }),
+    )
+    expect(saved?.prepared?.payload.executionSource).toEqual(selection)
+    expect(saved?.prepared?.digest).toBe(operation.prepared?.digest)
+    expect(yield* f.sessions.inbox(target.id)).toMatchObject([
+      { id: operation.inputID, type: "user", delivery: "queue", payload: { executionSource: selection } },
+    ])
+    expect(yield* TestLLM.Test.use((llm) => llm.requests())).toEqual([])
+  }),
+)
+
+leafIt.live("R2 external-source Task settles its own input without using native output as acceptance evidence", () =>
+  Effect.gen(function* () {
+    const f = yield* metaLeaf()
+    const source = "fixture-task-native"
+    const ordinarySource = "fixture-user-native"
+    const ordinaryPrompt = "Read the first ordinary steer"
+    const ordinaryBody = "Reply for the first ordinary steer."
+    const taskPrompt = "Check the command and output file"
+    const target = yield* f.sessions.create({
+      location: f.root.location,
+      title: "External acceptance fixture",
+      agent: Agent.ID.make("build"),
+      model: f.workerModel,
+      executionSource: { source },
+    })
+    const registry = yield* ExecutionSourceRegistry.Service.pipe(Effect.provide(f.local))
+    const command = "echo fixture"
+    const commandLog = JSON.stringify({ command, cwd: target.location.directory, exit: 0 })
+    const verifierLog = "Verifier: passed"
+    const body = "The command exited 0 and the output file passed verification."
+    const prompts: string[] = []
+    const adapter = ExecutionSourceBuiltins.claudeCodeContribution({
+      sdk: {
+        query: async function* ({ prompt }) {
+          if (typeof prompt !== "string") throw new Error("Expected a plain prompt in the controlled adapter")
+          prompts.push(prompt)
+          if (prompt.endsWith(ordinaryPrompt)) {
+            yield { type: "system", subtype: "init", session_id: "external-user-fixture" }
+            yield { type: "result", is_error: false, result: ordinaryBody }
+            return
+          }
+          yield { type: "system", subtype: "init", session_id: "external-task-fixture" }
+          yield {
+            type: "assistant",
+            message: {
+              content: [
+                { type: "tool_use", id: "native-shell", name: "shell", input: { command, workdir: "." } },
+                { type: "tool_use", id: "native-write", name: "write", input: { path: "output.txt" } },
+              ],
+            },
+          }
+          yield {
+            type: "user",
+            message: {
+              content: [
+                { type: "tool_result", tool_use_id: "native-shell", content: commandLog },
+                { type: "tool_result", tool_use_id: "native-write", content: verifierLog },
+              ],
+            },
+          }
+          yield { type: "result", is_error: false, result: body }
+        },
+      },
+    })
+    yield* Effect.forEach(
+      [ordinarySource, source],
+      (id) => registry.register({ pluginID: "test", contribution: { ...adapter, id, localID: id } }),
+      { discard: true },
+    )
+    const ordinary = yield* f.sessions.prompt({
+      sessionID: target.id,
+      text: ordinaryPrompt,
+      executionSource: { source: ordinarySource },
+      delivery: "steer",
+      resume: false,
+    })
+    const operation = yield* f.sessions.dispatchTask({
+      sessionID: f.root.id,
+      request: new SessionTask.OperationRequest({
+        operationID: SessionTask.OperationID.create(),
+        inputID: SessionMessage.ID.create(),
+        target: new OperationExistingRootTarget({ type: "existing_root", sessionID: target.id }),
+        prompt: taskPrompt,
+        delivery: "steer",
+        resume: false,
+        acceptance: [
+          { kind: "command", claim: "Command succeeded", command, cwd: "." },
+          {
+            kind: "verifier",
+            claim: "Output passed verification",
+            files: ["output.txt"],
+            packages: [{ directory: "." }],
+          },
+        ],
+      }),
+    })
+    expect(operation.phase).toBe("admitted")
+    expect(yield* f.sessions.inbox(target.id)).toMatchObject([
+      { id: ordinary.id, delivery: "steer", payload: { executionSource: { source: ordinarySource } } },
+      { id: operation.inputID, delivery: "steer", payload: { executionSource: { source } } },
+    ])
+    yield* f.sessions.resume(target.id)
+
+    const ref = { sessionID: f.root.id, operationID: operation.operationID }
+    const settled = yield* f.sessions.reconcileTaskOperation(ref)
+    expect(settled?.result?.text).toStartWith(`${body}\n\n<verification>`)
+    expect(prompts.map((prompt, index) => prompt.endsWith(index === 0 ? ordinaryPrompt : taskPrompt))).toEqual([
+      true,
+      true,
+    ])
+    const assistants = (yield* f.sessions.context(target.id)).filter((message) => message.type === "assistant")
+    expect(assistants).toHaveLength(2)
+    const ordinaryAssistant = assistants.find((message) => message.executionMeta?.sourceID === ordinarySource)
+    expect(ordinaryAssistant?.content).toEqual([{ type: "text", text: ordinaryBody }])
+    const db = (yield* Database.Service).db
+    expect(yield* SessionInputResult.read(db, { sessionID: target.id, inputID: ordinary.id })).toMatchObject({
+      status: "completed",
+      sharedInputs: [ordinary.id],
+      resultEventID: ordinaryAssistant?.completion?.id,
+      assistant: { id: ordinaryAssistant?.id },
+    })
+    const assistant = assistants.find((message) => message.executionMeta?.sourceID === source)
+    expect(assistant?.completion?.id).toBeDefined()
+    expect(assistant?.content).toMatchObject([
+      { type: "tool", id: "native-shell", state: { status: "completed", content: [{ text: commandLog }] } },
+      { type: "tool", id: "native-write", state: { status: "completed", content: [{ text: verifierLog }] } },
+      { type: "text", text: body },
+    ])
+    expect(settled).toMatchObject({
+      phase: "settled",
+      sourceSettlement: "settled",
+      result: {
+        sessionID: target.id,
+        inputID: operation.inputID,
+        sharedInputs: [operation.inputID],
+        messageIDs: [assistant?.id],
+        resultEventID: assistant?.completion?.id,
+        verification: {
+          status: "missing_evidence",
+          claims: [
+            { claim: "Command succeeded", status: "missing_evidence" },
+            { claim: "Output passed verification", status: "missing_evidence" },
+          ],
+        },
+      },
+    })
+    expect(settled?.result?.verification?.claims.map((claim) => claim.source)).toEqual([undefined, undefined])
+    expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(settled?.result)
+  }),
+)
+
+leafIt.live(
+  "MP02 foreground root Task returns the complete durable acceptance failure and settles its source Task",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* metaLeaf()
+      yield* f.sessions.setPermissions({
+        sessionID: f.root.id,
+        permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      })
+      const registry = yield* Tool.Service.pipe(Effect.provide(f.local))
+      const llm = yield* TestLLM.Test
+      const body = "Complete root result 🚀\n" + "durable body ".repeat(450) + "\nFinal line"
+      const command = "printf R2-foreground-acceptance; exit 7"
+      yield* llm.push(
+        TestLLM.tool("mp02-foreground-check", "shell", { command, workdir: ".", timeout: 10_000 }),
+        TestLLM.text(body, "mp02-foreground-root"),
+      )
+      const response = yield* awaitWithTimeout(
+        executeTool(registry, {
+          sessionID: f.root.id,
+          agent: Agent.ID.make("meta"),
+          messageID: toolIdentity.messageID,
+          call: {
+            type: "tool-call",
+            id: "mp02-full-root",
+            name: TaskTool.name,
+            input: {
+              description: "Return complete root work",
+              prompt: "Finish the exact root Task",
+              acceptance: [{ kind: "command", claim: "The exact root check succeeds", command, cwd: "." }],
+              target: new OperationNewRootTarget({
+                type: "new_root",
+                mode: "chat",
+                agent: Agent.ID.make("build"),
+                model: f.binding.model,
+              }),
+            },
+          },
+        }),
+        "The foreground root Task did not settle",
+        "15 seconds",
+      )
+      expect(response.status).toBe("completed")
+      const output = Schema.decodeUnknownSync(TaskTool.OperationOutput)(response.output)
+      const result = output.operation.result
+      if (result?.text === undefined)
+        return yield* Effect.die(new Error("The foreground acceptance result text is missing"))
+      expect(output.output).toBe(result.text)
+      expect(structuredClone(result)).toMatchObject({
+        text: expect.stringContaining(`${body}\n\n<verification>`),
+        digest: expect.any(String),
+        verification: {
+          status: "failed",
+          claims: [
+            {
+              claim: "The exact root check succeeds",
+              kind: "command",
+              status: "failed",
+              command,
+              exit: 7,
+              outputDigest: expect.any(String),
+              source: { sessionID: result.sessionID, id: "mp02-foreground-check" },
+            },
+          ],
+        },
+      })
+      expect(output.operation.phase).toBe("settled")
+      expect(output.operation.sourceSettlement).toBe("settled")
+      expect(result.sharedInputs).toEqual([output.operation.inputID])
+      expect(result.resultEventID).toBeDefined()
+      const tasks = yield* SessionTask.Service
+      const ref = { sessionID: f.root.id, operationID: output.operation.operationID }
+      const saved = yield* tasks.operation(ref)
+      expect(saved?.result).toEqual(result)
+      expect(saved?.result?.digest).toBe(result.digest)
+      expect((yield* f.sessions.waitTaskOperation(ref)).result).toEqual(result)
+      expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(result)
+      expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(result)
+      const database = yield* Database.Service
+      const target = yield* f.sessions.get(result.sessionID)
+      expect(
+        yield* SessionInputResult.toolEvidence(database.db, {
+          sessionID: target.id,
+          inputID: output.operation.inputID,
+        }),
+      ).toMatchObject([
+        {
+          source: result.verification?.claims[0]?.source,
+          settled: true,
+          ambiguous: false,
+          tool: {
+            name: "shell",
+            state: {
+              status: "completed",
+              metadata: {
+                commandResult: {
+                  command,
+                  cwd: target.location.directory,
+                  exit: 7,
+                  outputDigest: result.verification?.claims[0]?.outputDigest,
+                },
+              },
+            },
+          },
+        },
+      ])
+      expect((yield* tasks.get(f.root.id)).find((task) => task.id === output.operation.taskID)?.status).toBe(
+        "completed",
+      )
+      expect(
+        (yield* f.sessions.inbox(f.root.id)).find(
+          (item) =>
+            item.id ===
+            TaskOperation.notificationID({ sessionID: f.root.id, operationID: output.operation.operationID }),
+        ),
+      ).toBeUndefined()
+      expect(yield* llm.requests()).toHaveLength(2)
+      return undefined
+    }),
+)
+
+leafIt.live(
+  "MP02 background root Task admits one full acceptance failure notification across repeated reconciliation",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* metaLeaf()
+      yield* f.sessions.setPermissions({
+        sessionID: f.root.id,
+        permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      })
+      yield* f.bus.publish(SessionEvent.Synthetic, { sessionID: f.root.id, text: "Preserve background notification" })
+      const boundary = (yield* f.sessions.context(f.root.id)).find((message) => message.type === "synthetic")
+      if (!boundary) return yield* Effect.die(new Error("Notification boundary missing"))
+      yield* f.bus.publish(SessionEvent.RevertEvent.Staged, {
+        sessionID: f.root.id,
+        revert: { messageID: boundary.id, files: [] },
+      })
+      const registry = yield* Tool.Service.pipe(Effect.provide(f.local))
+      const llm = yield* TestLLM.Test
+      const release = yield* Deferred.make<void>()
+      const body = "Complete background root result 🚀\nSecond line"
+      const command = "printf R2-background-acceptance; exit 7"
+      yield* llm.push(
+        Stream.unwrap(
+          Deferred.await(release).pipe(
+            Effect.as(
+              Stream.fromIterable(
+                TestLLM.tool("mp02-background-check", "shell", { command, workdir: ".", timeout: 10_000 }),
+              ),
+            ),
+          ),
+        ),
+        TestLLM.text(body, "mp02-background-root"),
+      )
+      const response = yield* executeTool(registry, {
         sessionID: f.root.id,
         agent: Agent.ID.make("meta"),
         messageID: toolIdentity.messageID,
         call: {
           type: "tool-call",
-          id: "mp02-full-root",
+          id: "mp02-background-root",
           name: TaskTool.name,
           input: {
-            description: "Return complete root work",
-            prompt: "Finish the exact root Task",
+            description: "Background root work",
+            prompt: "Finish background work",
+            background: true,
+            acceptance: [{ kind: "command", claim: "The exact background check succeeds", command, cwd: "." }],
             target: new OperationNewRootTarget({
               type: "new_root",
               mode: "chat",
@@ -802,99 +1131,83 @@ leafIt.live("MP02 foreground root Task returns the complete durable result and s
             }),
           },
         },
-      }),
-      "The foreground root Task did not settle",
-      "15 seconds",
-    )
-    expect(response.status).toBe("completed")
-    const output = Schema.decodeUnknownSync(TaskTool.OperationOutput)(response.output)
-    expect(output.output).toBe(body)
-    expect(output.operation.result?.text).toBe(body)
-    expect(output.operation.phase).toBe("settled")
-    expect(output.operation.sourceSettlement).toBe("settled")
-    expect(output.operation.result?.sharedInputs).toEqual([output.operation.inputID])
-    expect(output.operation.result?.resultEventID).toBeDefined()
-    expect(
-      (yield* SessionTask.Service.use((tasks) => tasks.get(f.root.id))).find(
-        (task) => task.id === output.operation.taskID,
-      )?.status,
-    ).toBe("completed")
-    expect(
-      (yield* f.sessions.inbox(f.root.id)).find(
-        (item) =>
-          item.id === TaskOperation.notificationID({ sessionID: f.root.id, operationID: output.operation.operationID }),
-      ),
-    ).toBeUndefined()
-    expect(yield* llm.requests()).toHaveLength(1)
-  }),
-)
-
-leafIt.live("MP02 background root Task admits one full notification across repeated reconciliation", () =>
-  Effect.gen(function* () {
-    const f = yield* metaLeaf()
-    yield* f.sessions.setPermissions({
-      sessionID: f.root.id,
-      permissions: [{ action: "*", resource: "*", effect: "allow" }],
-    })
-    yield* f.bus.publish(SessionEvent.Synthetic, { sessionID: f.root.id, text: "Preserve background notification" })
-    const boundary = (yield* f.sessions.context(f.root.id)).find((message) => message.type === "synthetic")
-    if (!boundary) return yield* Effect.die(new Error("Notification boundary missing"))
-    yield* f.bus.publish(SessionEvent.RevertEvent.Staged, {
-      sessionID: f.root.id,
-      revert: { messageID: boundary.id, files: [] },
-    })
-    const registry = yield* Tool.Service.pipe(Effect.provide(f.local))
-    const llm = yield* TestLLM.Test
-    const release = yield* Deferred.make<void>()
-    const body = "Complete background root result 🚀\nSecond line"
-    yield* llm.push(
-      Stream.unwrap(
-        Deferred.await(release).pipe(Effect.as(Stream.fromIterable(TestLLM.text(body, "mp02-background-root")))),
-      ),
-    )
-    const response = yield* executeTool(registry, {
-      sessionID: f.root.id,
-      agent: Agent.ID.make("meta"),
-      messageID: toolIdentity.messageID,
-      call: {
-        type: "tool-call",
-        id: "mp02-background-root",
-        name: TaskTool.name,
-        input: {
-          description: "Background root work",
-          prompt: "Finish background work",
-          background: true,
-          target: new OperationNewRootTarget({
-            type: "new_root",
-            mode: "chat",
-            agent: Agent.ID.make("build"),
-            model: f.binding.model,
-          }),
+      })
+      expect(response.status).toBe("completed")
+      const admitted = Schema.decodeUnknownSync(TaskTool.OperationOutput)(response.output).operation
+      expect(admitted.phase).toBe("admitted")
+      expect(admitted.result).toBeUndefined()
+      yield* Deferred.succeed(release, undefined)
+      const ref = { sessionID: f.root.id, operationID: admitted.operationID }
+      const settled = yield* awaitWithTimeout(
+        f.sessions.waitTaskOperation(ref),
+        "Background result observer did not settle",
+        "15 seconds",
+      )
+      const result = settled.result
+      if (!result) return yield* Effect.die(new Error("The background acceptance result is missing"))
+      expect(structuredClone(result)).toMatchObject({
+        text: expect.stringContaining(`${body}\n\n<verification>`),
+        digest: expect.any(String),
+        verification: {
+          status: "failed",
+          claims: [
+            {
+              claim: "The exact background check succeeds",
+              kind: "command",
+              status: "failed",
+              command,
+              exit: 7,
+              outputDigest: expect.any(String),
+              source: { sessionID: result.sessionID, id: "mp02-background-check" },
+            },
+          ],
         },
-      },
-    })
-    expect(response.status).toBe("completed")
-    const admitted = Schema.decodeUnknownSync(TaskTool.OperationOutput)(response.output).operation
-    expect(admitted.phase).toBe("admitted")
-    expect(admitted.result).toBeUndefined()
-    yield* Deferred.succeed(release, undefined)
-    const ref = { sessionID: f.root.id, operationID: admitted.operationID }
-    const settled = yield* awaitWithTimeout(
-      f.sessions.waitTaskOperation(ref),
-      "Background result observer did not settle",
-      "15 seconds",
-    )
-    expect(settled.result?.text).toBe(body)
-    yield* f.sessions.reconcileTaskOperation(ref)
-    yield* f.sessions.reconcileTaskOperation(ref)
-    const notices = (yield* f.sessions.inbox(f.root.id)).filter((item) => item.id === TaskOperation.notificationID(ref))
-    expect(notices).toHaveLength(1)
-    expect(notices[0]).toMatchObject({
-      type: "synthetic",
-      payload: { text: `<task operation="${admitted.operationID}" state="settled">\n${body}\n</task>` },
-    })
-    expect(yield* llm.requests()).toHaveLength(1)
-  }),
+      })
+      expect(settled).toMatchObject({ phase: "settled", sourceSettlement: "settled" })
+      const tasks = yield* SessionTask.Service
+      const saved = yield* tasks.operation(ref)
+      expect(saved?.result).toEqual(result)
+      expect(saved?.result?.digest).toBe(result.digest)
+      expect((yield* f.sessions.waitTaskOperation(ref)).result).toEqual(result)
+      expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(result)
+      expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(result)
+      const database = yield* Database.Service
+      const target = yield* f.sessions.get(result.sessionID)
+      expect(
+        yield* SessionInputResult.toolEvidence(database.db, { sessionID: target.id, inputID: admitted.inputID }),
+      ).toMatchObject([
+        {
+          source: result.verification?.claims[0]?.source,
+          settled: true,
+          ambiguous: false,
+          tool: {
+            name: "shell",
+            state: {
+              status: "completed",
+              metadata: {
+                commandResult: {
+                  command,
+                  cwd: target.location.directory,
+                  exit: 7,
+                  outputDigest: result.verification?.claims[0]?.outputDigest,
+                },
+              },
+            },
+          },
+        },
+      ])
+      const notices = (yield* f.sessions.inbox(f.root.id)).filter(
+        (item) => item.id === TaskOperation.notificationID(ref),
+      )
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toMatchObject({
+        type: "synthetic",
+        payload: { text: `<task operation="${admitted.operationID}" state="settled">\n${result.text}\n</task>` },
+      })
+      expect((yield* tasks.get(f.root.id)).find((task) => task.id === admitted.taskID)?.status).toBe("completed")
+      expect(yield* llm.requests()).toHaveLength(2)
+      return undefined
+    }),
 )
 
 leafIt.live("MP02 recovery admits the saved prepared payload once without recreating its target", () =>
@@ -1032,6 +1345,761 @@ leafIt.live("MP02 cancellation of a shared root input preserves the other input 
       assistant: { id: assistantMessageID },
     })
     expect((yield* tasks.operation(ref))?.result?.text).toBe(body)
+  }),
+)
+
+leafIt.live("R2 root acceptance binds the latest matching command within its durable input membership", () =>
+  Effect.gen(function* () {
+    const f = yield* metaLeaf()
+    const database = yield* Database.Service
+    const target = yield* createLegacySession({
+      location: f.root.location,
+      mode: "chat",
+      agent: Agent.ID.make("build"),
+      model: f.workerModel,
+    })
+    const step = (
+      anchor: SessionMessage.ID,
+      commands: readonly { id: string; command: string; exit: number; cwd?: string; metadata?: false }[],
+    ) =>
+      Effect.gen(function* () {
+        const assistantMessageID = SessionMessage.ID.create()
+        yield* f.bus.publish(SessionEvent.Step.Started, {
+          sessionID: target.id,
+          assistantMessageID,
+          agent: Agent.ID.make("build"),
+          model: f.workerModel,
+          started: 0,
+        })
+        yield* Effect.forEach(commands, (command) =>
+          Effect.gen(function* () {
+            const source = { sessionID: target.id, assistantMessageID, id: command.id }
+            yield* f.bus.publish(SessionEvent.Tool.Input.Started, { ...source, name: "shell" })
+            yield* f.bus.publish(SessionEvent.Tool.Input.Ended, {
+              ...source,
+              text: JSON.stringify({ command: command.command }),
+            })
+            // Both events keep the real local-tool flag; durable terminal provenance binds the fixture.
+            yield* f.bus.publish(SessionEvent.Tool.Called, {
+              ...source,
+              input: { command: command.command },
+              executed: false,
+            })
+            yield* f.bus.publish(SessionEvent.Tool.Success, {
+              ...source,
+              executed: false,
+              content: [{ type: "text", text: "Fixture command output" }],
+              ...(command.metadata === false
+                ? {}
+                : {
+                    metadata: {
+                      commandResult: {
+                        id: "sh_" + command.id,
+                        command: command.command,
+                        cwd: command.cwd ?? target.location.directory,
+                        exit: command.exit,
+                        timeout: false,
+                        truncated: false,
+                        outputDigest: "a".repeat(64),
+                        started: 1,
+                        completed: 2,
+                      },
+                    },
+                  }),
+            })
+          }),
+        )
+        yield* f.bus.publish(SessionEvent.Text.Started, { sessionID: target.id, assistantMessageID, ordinal: 0 })
+        yield* f.bus.publish(SessionEvent.Text.Ended, {
+          sessionID: target.id,
+          assistantMessageID,
+          ordinal: 0,
+          text: "Task output",
+        })
+        yield* f.bus.publish(SessionEvent.Step.Ended, {
+          sessionID: target.id,
+          assistantMessageID,
+          finish: "stop",
+          needsContinuation: false,
+          cost: Money.USD.zero,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        yield* f.bus.publish(SessionEvent.Step.Completed, {
+          sessionID: target.id,
+          assistantMessageID,
+          resultAnchorInputID: anchor,
+        })
+      })
+    const previous = yield* f.sessions.prompt({
+      sessionID: target.id,
+      text: "Independent previous input",
+      resume: false,
+    })
+    yield* SessionInbox.promote(database.db, f.bus, target.id, "input", undefined, { anchorInputID: previous.id })
+    yield* step(previous.id, [{ id: "old", command: "old-only", exit: 0 }])
+    const operation = yield* f.sessions.dispatchTask({
+      sessionID: f.root.id,
+      request: Schema.decodeUnknownSync(SessionTask.OperationRequest)({
+        operationID: SessionTask.OperationID.create(),
+        inputID: SessionMessage.ID.create(),
+        target: { type: "existing_root", sessionID: target.id },
+        prompt: "Validate this input",
+        delivery: "steer",
+        resume: false,
+        acceptance: [
+          { kind: "command", claim: "Relevant check", command: "check", cwd: "." },
+          { kind: "command", claim: "Old evidence cannot be borrowed", command: "old-only", cwd: "." },
+          { kind: "command", claim: "Exact directory", command: "check-cwd", cwd: "." },
+          { kind: "command", claim: "Latest metadata is required", command: "check-metadata", cwd: "." },
+        ],
+      }),
+    })
+    yield* SessionInbox.promote(database.db, f.bus, target.id, "input", undefined, { anchorInputID: operation.inputID })
+    yield* step(operation.inputID, [
+      { id: "first", command: "check", exit: 0 },
+      { id: "latest", command: "check", exit: 1 },
+      { id: "unrelated", command: "unrelated", exit: 0 },
+      { id: "wrong-directory", command: "check-cwd", cwd: "/other", exit: 0 },
+      { id: "metadata-first", command: "check-metadata", exit: 0 },
+      { id: "metadata-latest", command: "check-metadata", exit: 0, metadata: false },
+    ])
+    const ref = { sessionID: f.root.id, operationID: operation.operationID }
+    const settled = yield* f.sessions.reconcileTaskOperation(ref)
+    expect(settled?.result).toMatchObject({
+      verification: {
+        status: "failed",
+        claims: [
+          { claim: "Relevant check", status: "failed", exit: 1, source: { sessionID: target.id, id: "latest" } },
+          { claim: "Old evidence cannot be borrowed", status: "missing_evidence" },
+          { claim: "Exact directory", status: "missing_evidence" },
+          {
+            claim: "Latest metadata is required",
+            status: "missing_evidence",
+            source: { sessionID: target.id, id: "metadata-latest" },
+          },
+        ],
+      },
+    })
+    expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(settled?.result)
+  }),
+)
+
+leafIt.live(
+  "R2 later steer acceptance shares real earlier command evidence through its durable anchor",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* metaLeaf()
+      const database = yield* Database.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(f.local))
+      const target = yield* createLegacySession({
+        location: f.root.location,
+        mode: "chat",
+        agent: Agent.ID.make("build"),
+        model: f.workerModel,
+        permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      })
+      const anchor = yield* f.sessions.prompt({ sessionID: target.id, text: "Begin shared execution", resume: false })
+      yield* SessionInbox.promote(database.db, f.bus, target.id, "input", undefined, { anchorInputID: anchor.id })
+      const source = { sessionID: target.id, assistantMessageID: SessionMessage.ID.create(), id: "r2-before-steer" }
+      const input = { command: "printf R2-earlier-steer" }
+      yield* f.bus.publish(SessionEvent.Step.Started, {
+        sessionID: target.id,
+        assistantMessageID: source.assistantMessageID,
+        agent: Agent.ID.make("build"),
+        model: f.workerModel,
+        started: 0,
+      })
+      yield* f.bus.publish(SessionEvent.Tool.Input.Started, { ...source, name: "shell" })
+      yield* f.bus.publish(SessionEvent.Tool.Input.Ended, { ...source, text: JSON.stringify(input) })
+      yield* f.bus.publish(SessionEvent.Tool.Called, { ...source, input, executed: false })
+      const command = yield* executeTool(registry, {
+        sessionID: target.id,
+        messageID: source.assistantMessageID,
+        agent: Agent.ID.make("build"),
+        call: { type: "tool-call", id: source.id, name: "shell", input },
+      })
+      expect(command).toMatchObject({
+        status: "completed",
+        metadata: { commandResult: { command: input.command, cwd: target.location.directory, exit: 0 } },
+      })
+      if (!command.content || !isReadonlyArrayNonEmpty(command.content))
+        return yield* Effect.die(new Error("Actual earlier command has no Tool content"))
+      yield* f.bus.publish(SessionEvent.Tool.Success, {
+        ...source,
+        content: command.content,
+        metadata: command.metadata,
+        executed: false,
+      })
+      yield* f.bus.publish(SessionEvent.Step.Ended, {
+        sessionID: target.id,
+        assistantMessageID: source.assistantMessageID,
+        finish: "tool-calls",
+        needsContinuation: true,
+        cost: Money.USD.zero,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      yield* f.bus.publish(SessionEvent.Step.Completed, {
+        sessionID: target.id,
+        assistantMessageID: source.assistantMessageID,
+      })
+      const operation = yield* f.sessions.dispatchTask({
+        sessionID: f.root.id,
+        request: Schema.decodeUnknownSync(SessionTask.OperationRequest)({
+          operationID: SessionTask.OperationID.create(),
+          inputID: SessionMessage.ID.create(),
+          target: { type: "existing_root", sessionID: target.id },
+          prompt: "Accept the shared command",
+          delivery: "steer",
+          resume: false,
+          acceptance: [{ kind: "command", claim: "Shared earlier command", command: input.command, cwd: "." }],
+        }),
+      })
+      yield* SessionInbox.promote(database.db, f.bus, target.id, "steer", undefined, { anchorInputID: anchor.id })
+      expect(
+        (yield* SessionInputResult.current(database.db, target.id))?.inputs.map((member) => member.inputID),
+      ).toEqual([anchor.id, operation.inputID])
+      const assistantMessageID = SessionMessage.ID.create()
+      yield* f.bus.publish(SessionEvent.Step.Started, {
+        sessionID: target.id,
+        assistantMessageID,
+        agent: Agent.ID.make("build"),
+        model: f.workerModel,
+        started: 0,
+      })
+      yield* f.bus.publish(SessionEvent.Text.Started, { sessionID: target.id, assistantMessageID, ordinal: 0 })
+      yield* f.bus.publish(SessionEvent.Text.Ended, {
+        sessionID: target.id,
+        assistantMessageID,
+        ordinal: 0,
+        text: "Shared command completed",
+      })
+      yield* f.bus.publish(SessionEvent.Step.Ended, {
+        sessionID: target.id,
+        assistantMessageID,
+        finish: "stop",
+        needsContinuation: false,
+        cost: Money.USD.zero,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      yield* f.bus.publish(SessionEvent.Step.Completed, {
+        sessionID: target.id,
+        assistantMessageID,
+        resultAnchorInputID: anchor.id,
+      })
+      const ref = { sessionID: f.root.id, operationID: operation.operationID }
+      const settled = yield* f.sessions.reconcileTaskOperation(ref)
+      expect(settled?.result).toMatchObject({
+        text: expect.stringContaining("Shared command completed\n\n<verification>"),
+        sharedInputs: [anchor.id, operation.inputID],
+        verification: {
+          status: "passed",
+          claims: [
+            {
+              claim: "Shared earlier command",
+              status: "passed",
+              kind: "command",
+              command: input.command,
+              exit: 0,
+              source: { sessionID: target.id, messageID: source.assistantMessageID, id: source.id },
+            },
+          ],
+        },
+      })
+      expect(
+        yield* SessionInputResult.toolEvidence(database.db, { sessionID: target.id, inputID: operation.inputID }),
+      ).toMatchObject([
+        { source: { messageID: source.assistantMessageID, id: source.id }, settled: true, ambiguous: false },
+      ])
+      expect((yield* f.sessions.reconcileTaskOperation(ref))?.result).toEqual(settled?.result)
+      return undefined
+    }),
+  30_000,
+)
+
+leafIt.live(
+  "R2 acceptance uses actual cross-Location Verifier targets, latest attempts and current checks",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* metaLeaf()
+      const foreign = yield* metaLeaf()
+      const database = yield* Database.Service
+      const registry = yield* Tool.Service.pipe(Effect.provide(foreign.local))
+      const target = yield* createLegacySession({
+        location: foreign.root.location,
+        mode: "chat",
+        agent: Agent.ID.make("build"),
+        model: foreign.workerModel,
+        permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      })
+      expect(target.location.directory).not.toBe(f.root.location.directory)
+      const script = `${JSON.stringify(path.resolve(import.meta.dirname, "../../../node_modules/.bin/tsgo"))} --noEmit --skipLibCheck --target esnext input.ts`
+      const sourceFile = 'export const value = "source-only"\n'
+      const sourceManifest = JSON.stringify({ packageManager: "npm@11.0.0", scripts: { typecheck: "source-only" } })
+      const run = (
+        variant: "current" | "file-drift" | "manifest-drift" | "not-executed" | "latest-failed" | "latest-missing",
+      ) =>
+        Effect.gen(function* () {
+          const manifest = {
+            packageManager: variant === "not-executed" ? "npm@11.0.0" : "bun@1.4.2",
+            scripts: { typecheck: script },
+          }
+          yield* Effect.promise(() => Bun.write(path.join(f.root.location.directory, "input.ts"), sourceFile))
+          yield* Effect.promise(() => Bun.write(path.join(f.root.location.directory, "package.json"), sourceManifest))
+          yield* Effect.promise(() =>
+            Bun.write(path.join(target.location.directory, "package.json"), JSON.stringify(manifest)),
+          )
+          const required = {
+            kind: "verifier",
+            claim: "Exact current file and actual package check",
+            files: ["input.ts"],
+            packages: [{ directory: ".", script }],
+          }
+          const operation = yield* f.sessions.dispatchTask({
+            sessionID: f.root.id,
+            request: Schema.decodeUnknownSync(SessionTask.OperationRequest)({
+              operationID: SessionTask.OperationID.create(),
+              inputID: SessionMessage.ID.create(),
+              target: { type: "existing_root", sessionID: target.id },
+              prompt: `Verify ${variant}`,
+              delivery: "steer",
+              resume: false,
+              acceptance:
+                variant === "current"
+                  ? [
+                      required,
+                      { ...required, claim: "Requested file must be covered", files: ["other.ts"] },
+                      {
+                        ...required,
+                        claim: "Requested package must be covered",
+                        packages: [{ directory: "other", script }],
+                      },
+                      {
+                        ...required,
+                        claim: "Requested script must match",
+                        packages: [{ directory: ".", script: "different-script" }],
+                      },
+                    ]
+                  : [required],
+            }),
+          })
+          yield* SessionInbox.promote(database.db, f.bus, target.id, "input", undefined, {
+            anchorInputID: operation.inputID,
+          })
+          const source = {
+            sessionID: target.id,
+            assistantMessageID: SessionMessage.ID.create(),
+            id: `r2-write-${variant}`,
+          }
+          const input = { path: "input.ts", content: `export const value = ${JSON.stringify(variant)}\n` }
+          yield* f.bus.publish(SessionEvent.Step.Started, {
+            sessionID: target.id,
+            assistantMessageID: source.assistantMessageID,
+            agent: Agent.ID.make("build"),
+            model: f.workerModel,
+            started: 0,
+          })
+          yield* f.bus.publish(SessionEvent.Tool.Input.Started, { ...source, name: "write" })
+          yield* f.bus.publish(SessionEvent.Tool.Input.Ended, { ...source, text: JSON.stringify(input) })
+          yield* f.bus.publish(SessionEvent.Tool.Called, { ...source, input, executed: false })
+          const written = yield* executeTool(registry, {
+            sessionID: target.id,
+            messageID: source.assistantMessageID,
+            agent: Agent.ID.make("build"),
+            call: { type: "tool-call", id: source.id, name: "write", input },
+          })
+          expect(written.status).toBe("completed")
+          const mechanical = Schema.decodeUnknownSync(Verifier.Result)(written.metadata?.verification)
+          expect(structuredClone(mechanical)).toMatchObject({
+            sessionID: target.id,
+            toolName: "write",
+            source: { type: "tool", messageID: source.assistantMessageID, id: source.id },
+            files: [{ path: path.join(target.location.directory, "input.ts"), hash: expect.any(String) }],
+            packages: [{ directory: target.location.directory, executed: variant !== "not-executed", script }],
+          })
+          if (variant !== "not-executed")
+            expect(structuredClone(mechanical.packages[0])).toMatchObject({
+              status: "passed",
+              exitCode: 0,
+              signature: expect.any(String),
+              manifestHash: expect.any(String),
+            })
+          expect(
+            yield* Verifier.isCurrent(target.location.directory, mechanical).pipe(Effect.provide(foreign.local)),
+          ).toBe(true)
+          expect(yield* Verifier.isCurrent(f.root.location.directory, mechanical).pipe(Effect.provide(f.local))).toBe(
+            false,
+          )
+          // Keep the checked content in source while target drifts: source cannot stand in for target currentness.
+          if (variant === "file-drift" || variant === "manifest-drift") {
+            yield* Effect.promise(() => Bun.write(path.join(f.root.location.directory, "input.ts"), input.content))
+            yield* Effect.promise(() =>
+              Bun.write(path.join(f.root.location.directory, "package.json"), JSON.stringify(manifest)),
+            )
+          }
+          if (variant === "file-drift")
+            yield* Effect.promise(() =>
+              Bun.write(
+                path.join(target.location.directory, "input.ts"),
+                'export const value = "changed after check"\n',
+              ),
+            )
+          if (variant === "manifest-drift")
+            yield* Effect.promise(() =>
+              Bun.write(
+                path.join(target.location.directory, "package.json"),
+                JSON.stringify({ ...manifest, name: "changed-after-check" }),
+              ),
+            )
+          expect(
+            yield* Verifier.isCurrent(target.location.directory, mechanical).pipe(Effect.provide(foreign.local)),
+          ).toBe(variant !== "file-drift" && variant !== "manifest-drift")
+          expect(yield* Effect.promise(() => Bun.file(path.join(f.root.location.directory, "input.ts")).text())).toBe(
+            variant === "file-drift" || variant === "manifest-drift" ? input.content : sourceFile,
+          )
+          expect(
+            yield* Effect.promise(() => Bun.file(path.join(f.root.location.directory, "package.json")).text()),
+          ).toBe(variant === "file-drift" || variant === "manifest-drift" ? JSON.stringify(manifest) : sourceManifest)
+          if (!written.content || !isReadonlyArrayNonEmpty(written.content))
+            return yield* Effect.die(new Error("Actual verified write has no Tool content"))
+          yield* f.bus.publish(SessionEvent.Tool.Success, {
+            ...source,
+            content: written.content,
+            metadata: written.metadata,
+            executed: false,
+          })
+          if (variant === "latest-failed" || variant === "latest-missing") {
+            const latest = { ...source, id: `${source.id}-latest` }
+            const next = {
+              path: input.path,
+              content:
+                variant === "latest-failed" ? 'export const value: number = "typecheck must fail"\n' : input.content,
+            }
+            yield* f.bus.publish(SessionEvent.Tool.Input.Started, { ...latest, name: "write" })
+            yield* f.bus.publish(SessionEvent.Tool.Input.Ended, { ...latest, text: JSON.stringify(next) })
+            yield* f.bus.publish(SessionEvent.Tool.Called, { ...latest, input: next, executed: false })
+            const retried = yield* executeTool(registry, {
+              sessionID: target.id,
+              messageID: latest.assistantMessageID,
+              agent: Agent.ID.make("build"),
+              call: { type: "tool-call", id: latest.id, name: "write", input: next },
+            })
+            expect(retried.status).toBe("completed")
+            const checked = Schema.decodeUnknownSync(Verifier.Result)(retried.metadata?.verification)
+            expect(structuredClone(checked)).toMatchObject({
+              sessionID: target.id,
+              toolName: "write",
+              status: variant === "latest-failed" ? "failed" : "passed",
+              source: { type: "tool", messageID: latest.assistantMessageID, id: latest.id },
+              files: [{ path: path.join(target.location.directory, "input.ts"), hash: expect.any(String) }],
+              packages: [
+                {
+                  directory: target.location.directory,
+                  script,
+                  executed: true,
+                  exitCode: expect.any(Number),
+                  status: variant === "latest-failed" ? "failed" : "passed",
+                  signature: expect.any(String),
+                  manifestHash: expect.any(String),
+                },
+              ],
+            })
+            expect(
+              yield* Verifier.isCurrent(target.location.directory, checked).pipe(Effect.provide(foreign.local)),
+            ).toBe(true)
+            if (variant === "latest-failed") {
+              expect(checked.packages[0]?.exitCode).not.toBe(0)
+              if (!retried.content || !isReadonlyArrayNonEmpty(retried.content))
+                return yield* Effect.die(new Error("Actual failed verification write has no Tool content"))
+              yield* f.bus.publish(SessionEvent.Tool.Success, {
+                ...latest,
+                content: retried.content,
+                metadata: retried.metadata,
+                executed: false,
+              })
+            }
+            if (variant === "latest-missing") {
+              expect(checked.packages[0]?.exitCode).toBe(0)
+              // The second write/check ran, but recovery has no terminal receipt to attach to the running call.
+              yield* f.bus.publish(SessionEvent.Tool.Failed, {
+                ...latest,
+                executed: false,
+                error: {
+                  type: "aborted",
+                  message:
+                    "Tool execution interrupted: write. The outcome is unknown; verify any side effects before retrying.",
+                },
+              })
+              expect(
+                yield* Verifier.isCurrent(target.location.directory, mechanical).pipe(Effect.provide(foreign.local)),
+              ).toBe(true)
+            }
+          }
+          yield* f.bus.publish(SessionEvent.Text.Started, {
+            sessionID: target.id,
+            assistantMessageID: source.assistantMessageID,
+            ordinal: 0,
+          })
+          yield* f.bus.publish(SessionEvent.Text.Ended, {
+            sessionID: target.id,
+            assistantMessageID: source.assistantMessageID,
+            ordinal: 0,
+            text: `Verifier ${variant}`,
+          })
+          yield* f.bus.publish(SessionEvent.Step.Ended, {
+            sessionID: target.id,
+            assistantMessageID: source.assistantMessageID,
+            finish: "stop",
+            needsContinuation: false,
+            cost: Money.USD.zero,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          })
+          yield* f.bus.publish(SessionEvent.Step.Completed, {
+            sessionID: target.id,
+            assistantMessageID: source.assistantMessageID,
+            resultAnchorInputID: operation.inputID,
+          })
+          if (variant === "latest-failed" || variant === "latest-missing") {
+            const evidence = yield* SessionInputResult.toolEvidence(database.db, {
+              sessionID: target.id,
+              inputID: operation.inputID,
+            })
+            expect(
+              evidence?.map((item) => ({
+                source: item.source,
+                settled: item.settled,
+                ambiguous: item.ambiguous,
+                status: item.tool?.state.status,
+              })),
+            ).toEqual([
+              {
+                source: { sessionID: target.id, messageID: source.assistantMessageID, id: source.id },
+                settled: true,
+                ambiguous: false,
+                status: "completed",
+              },
+              {
+                source: { sessionID: target.id, messageID: source.assistantMessageID, id: `${source.id}-latest` },
+                settled: true,
+                ambiguous: false,
+                status: variant === "latest-failed" ? "completed" : "error",
+              },
+            ])
+            if (variant === "latest-missing") {
+              const terminal = evidence?.[1]?.tool?.state
+              expect(terminal?.status === "error" ? terminal.metadata : undefined).toBeUndefined()
+            }
+          }
+          const ref = { sessionID: f.root.id, operationID: operation.operationID }
+          return { ref, source, settled: yield* f.sessions.reconcileTaskOperation(ref) }
+        })
+      const current = yield* run("current")
+      expect(current.settled?.result?.verification).toMatchObject({
+        status: "missing_evidence",
+        claims: [
+          {
+            claim: "Exact current file and actual package check",
+            status: "passed",
+            kind: "verifier",
+            verifierStatus: "passed",
+            source: { id: current.source.id },
+          },
+          { claim: "Requested file must be covered", status: "missing_evidence" },
+          { claim: "Requested package must be covered", status: "missing_evidence" },
+          { claim: "Requested script must match", status: "missing_evidence" },
+        ],
+      })
+      const file = yield* run("file-drift")
+      expect(file.settled?.result?.verification).toMatchObject({
+        status: "missing_evidence",
+        claims: [
+          {
+            status: "missing_evidence",
+            kind: "verifier",
+            source: { id: file.source.id },
+            verifierStatus: "passed",
+            reason: "Verifier result is stale for the current file change",
+          },
+        ],
+      })
+      const manifest = yield* run("manifest-drift")
+      expect(manifest.settled?.result?.verification).toMatchObject({
+        status: "missing_evidence",
+        claims: [
+          {
+            status: "missing_evidence",
+            kind: "verifier",
+            source: { id: manifest.source.id },
+            verifierStatus: "passed",
+            reason: "Verifier result is stale for the current file change",
+          },
+        ],
+      })
+      const skipped = yield* run("not-executed")
+      expect(skipped.settled?.result?.verification).toMatchObject({
+        status: "missing_evidence",
+        claims: [
+          {
+            status: "missing_evidence",
+            source: { id: skipped.source.id },
+          },
+        ],
+      })
+      const failed = yield* run("latest-failed")
+      expect(failed.settled?.result?.verification?.status).toBe("failed")
+      expect(failed.settled?.result?.verification?.claims).toEqual([
+        {
+          claim: "Exact current file and actual package check",
+          status: "failed",
+          kind: "verifier",
+          verifierStatus: "failed",
+          source: {
+            sessionID: target.id,
+            messageID: failed.source.assistantMessageID,
+            id: `${failed.source.id}-latest`,
+          },
+          reason: "Verifier check failed",
+        },
+      ])
+      const missing = yield* run("latest-missing")
+      expect(missing.settled?.result?.verification?.status).toBe("missing_evidence")
+      expect(missing.settled?.result?.verification?.claims).toEqual([
+        {
+          claim: "Exact current file and actual package check",
+          status: "missing_evidence",
+          source: {
+            sessionID: target.id,
+            messageID: missing.source.assistantMessageID,
+            id: `${missing.source.id}-latest`,
+          },
+          reason:
+            "Latest matching attempt has no completed evidence covering the requested command, directory, files and packages",
+        },
+      ])
+      expect((yield* f.sessions.reconcileTaskOperation(failed.ref))?.result).toEqual(failed.settled?.result)
+      expect((yield* f.sessions.reconcileTaskOperation(missing.ref))?.result).toEqual(missing.settled?.result)
+      expect((yield* f.sessions.reconcileTaskOperation(current.ref))?.result).toEqual(current.settled?.result)
+      const events = yield* f.bus.log({ aggregateID: target.id }).pipe(Stream.runCollect)
+      expect(events.filter((event) => event.type === SessionEvent.Verify.Started.type)).toHaveLength(7)
+      expect(events.filter((event) => event.type === SessionEvent.Verify.Passed.type)).toHaveLength(6)
+      expect(events.filter((event) => event.type === SessionEvent.Verify.Failed.type)).toHaveLength(1)
+    }),
+  45_000,
+)
+
+leafIt.live("R2 acceptance refuses duplicate durable calls and terminal outcomes instead of borrowing a success", () =>
+  Effect.gen(function* () {
+    const f = yield* metaLeaf()
+    const database = yield* Database.Service
+    const target = yield* createLegacySession({
+      location: f.root.location,
+      mode: "chat",
+      agent: Agent.ID.make("build"),
+      model: f.workerModel,
+    })
+    yield* Effect.forEach(["call", "terminal"] as const, (duplicate) =>
+      Effect.gen(function* () {
+        const operation = yield* f.sessions.dispatchTask({
+          sessionID: f.root.id,
+          request: Schema.decodeUnknownSync(SessionTask.OperationRequest)({
+            operationID: SessionTask.OperationID.create(),
+            inputID: SessionMessage.ID.create(),
+            target: { type: "existing_root", sessionID: target.id },
+            prompt: `Reject duplicate ${duplicate}`,
+            delivery: "steer",
+            resume: false,
+            acceptance: [{ kind: "command", claim: "Unique durable provenance", command: "check", cwd: "." }],
+          }),
+        })
+        yield* SessionInbox.promote(database.db, f.bus, target.id, "input", undefined, {
+          anchorInputID: operation.inputID,
+        })
+        const assistantMessageID = SessionMessage.ID.create()
+        yield* f.bus.publish(SessionEvent.Step.Started, {
+          sessionID: target.id,
+          assistantMessageID,
+          agent: Agent.ID.make("build"),
+          model: f.workerModel,
+          started: 0,
+        })
+        yield* Effect.forEach(["prior-success", "ambiguous"], (id) =>
+          Effect.gen(function* () {
+            const source = { sessionID: target.id, assistantMessageID, id }
+            const input = { command: "check" }
+            const metadata = {
+              commandResult: {
+                id: `sh_${id}`,
+                command: input.command,
+                cwd: target.location.directory,
+                exit: 0,
+                timeout: false,
+                truncated: false,
+                outputDigest: "a".repeat(64),
+                started: 1,
+                completed: 2,
+              },
+            }
+            yield* f.bus.publish(SessionEvent.Tool.Input.Started, { ...source, name: "shell" })
+            yield* f.bus.publish(SessionEvent.Tool.Input.Ended, { ...source, text: JSON.stringify(input) })
+            yield* f.bus.publish(SessionEvent.Tool.Called, { ...source, input, executed: false })
+            if (id === "ambiguous" && duplicate === "call")
+              yield* f.bus.publish(SessionEvent.Tool.Called, { ...source, input, executed: false })
+            yield* f.bus.publish(SessionEvent.Tool.Success, {
+              ...source,
+              content: [{ type: "text", text: "Fixture output" }],
+              metadata,
+              executed: false,
+            })
+            if (id === "ambiguous" && duplicate === "terminal")
+              yield* f.bus.publish(SessionEvent.Tool.Success, {
+                ...source,
+                content: [{ type: "text", text: "Duplicate fixture output" }],
+                metadata,
+                executed: false,
+              })
+          }),
+        )
+        yield* f.bus.publish(SessionEvent.Text.Started, { sessionID: target.id, assistantMessageID, ordinal: 0 })
+        yield* f.bus.publish(SessionEvent.Text.Ended, {
+          sessionID: target.id,
+          assistantMessageID,
+          ordinal: 0,
+          text: "Ambiguous fixture complete",
+        })
+        yield* f.bus.publish(SessionEvent.Step.Ended, {
+          sessionID: target.id,
+          assistantMessageID,
+          finish: "stop",
+          needsContinuation: false,
+          cost: Money.USD.zero,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        yield* f.bus.publish(SessionEvent.Step.Completed, {
+          sessionID: target.id,
+          assistantMessageID,
+          resultAnchorInputID: operation.inputID,
+        })
+        const evidence = yield* SessionInputResult.toolEvidence(database.db, {
+          sessionID: target.id,
+          inputID: operation.inputID,
+        })
+        expect(evidence?.some((item) => item.source.id === "ambiguous" && item.ambiguous)).toBe(true)
+        const settled = yield* f.sessions.reconcileTaskOperation({
+          sessionID: f.root.id,
+          operationID: operation.operationID,
+        })
+        expect(settled?.result?.verification).toMatchObject({
+          status: "missing_evidence",
+          claims: [
+            {
+              claim: "Unique durable provenance",
+              status: "missing_evidence",
+              reason: "Input membership or tool source is missing or ambiguous",
+            },
+          ],
+        })
+        expect(settled?.result?.verification?.claims[0]?.source).toBeUndefined()
+      }),
+    )
   }),
 )
 
@@ -2424,7 +3492,7 @@ for (const actor of ["build", "plan"] as const) {
       })
       expect(result).toMatchObject({
         status: "error",
-        error: { message: "Workflow Task requires the selected Work coordinator" },
+        error: { message: "Workflow Task requires the selected Work coordinator or Custom Meta root" },
       })
       expect(yield* f.sessions.get(parent.id)).toEqual(parent)
       expect(parent.mode).toBe("work")

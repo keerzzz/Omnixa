@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { ServerConnection } from "@/runtime/server/registry"
 import { ServerScope } from "@/runtime/server/scope"
+import { initialComposeDraft } from "./draft"
 import {
   clearStagedComposeDraft,
   peekPendingComposeHandoff,
   peekStagedComposeDraft,
+  stageComposeDraft,
   stageComposeDraftFromProfile,
 } from "./handoff"
 
@@ -39,6 +41,27 @@ const profile = CustomProfile.Info.make({
 })
 
 describe("Custom Profile handoff", () => {
+  test("a generic asset draft replaces the prior Profile without inheriting its saved identity", () => {
+    stageComposeDraftFromProfile(scope, directory, profile)
+    const previous = peekStagedComposeDraft(scope, directory)
+    const root = {
+      source: "asset" as const,
+      kind: "agent" as const,
+      id: "release-root",
+      relativePath: "release-root.md",
+      revision: "c".repeat(64),
+    }
+    stageComposeDraft(scope, directory, { ...initialComposeDraft(), root })
+    const current = peekStagedComposeDraft(scope, directory)
+    expect(current?.draft.root).toEqual(root)
+    expect(current?.profile).toBeUndefined()
+    expect(peekStagedComposeDraft(otherScope, directory)).toBeUndefined()
+    expect(peekStagedComposeDraft(scope, otherDirectory)).toBeUndefined()
+    if (previous) clearStagedComposeDraft(previous.nonce)
+    expect(peekStagedComposeDraft(scope, directory)?.nonce).toBe(current?.nonce)
+    if (current) clearStagedComposeDraft(current.nonce)
+  })
+
   test("stages the saved Profile for the exact server and Location", () => {
     stageComposeDraftFromProfile(scope, directory, profile)
 
