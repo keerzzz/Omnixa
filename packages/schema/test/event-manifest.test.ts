@@ -16,6 +16,7 @@ import {
 import { EventManifest } from "../src/event-manifest.js"
 import { DelegationEvent } from "../src/delegation-event.js"
 import { Event } from "../src/event.js"
+import { ExecutionSourceEvent } from "../src/execution-source.js"
 import { FileSystemV1 } from "../src/filesystem-v1.js"
 import { McpEvent } from "../src/mcp-event.js"
 import { SessionEvent } from "../src/session-event.js"
@@ -243,5 +244,18 @@ describe("public event manifest", () => {
 
     expect(SessionEvent.Deleted.data.make({ sessionID })).toEqual({ sessionID })
     expect(SessionEvent.Deleted.durable?.version).toBe(2)
+  })
+
+  test("keeps execution source settings changed event public, canonical, and ephemeral", () => {
+    const def = ExecutionSourceEvent.SettingsChanged
+    expect(ExecutionSourceEvent.Definitions).toContain(def)
+    expect(EventManifest.ServerDefinitions).toContain(def)
+    expect(EventManifest.Definitions).toContain(def)
+    expect(EventManifest.Server.get(def.type)).toBe(def)
+    expect(EventManifest.Latest.get(def.type)).toBe(def)
+    expect(def.durability).toBe("ephemeral")
+    expect(EventManifest.Durable.has(def.type)).toBe(false)
+    expect(def.data.make({ scope: "preferences" })).toEqual({ scope: "preferences" })
+    expect(def.data.make({ scope: "catalog" })).toEqual({ scope: "catalog" })
   })
 })

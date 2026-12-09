@@ -15,9 +15,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function parseClaudeEffort(value: unknown): "low" | "medium" | "high" | "xhigh" | undefined {
-  if (value === "low" || value === "medium" || value === "high" || value === "xhigh") return value
+function parseClaudeEffort(value: unknown): "low" | "medium" | "high" | "xhigh" | "max" | undefined {
+  if (value === "low" || value === "medium" || value === "high" || value === "xhigh" || value === "max") return value
   return undefined
+}
+
+function parseCodexEffort(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
 }
 
 export const BUILTIN_PRODUCERS = {
@@ -145,7 +151,11 @@ export const claudeCodeContribution = (options?: {
               supportedEfforts: ["low", "medium", "high"],
             },
             { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", supportedEfforts: ["low", "medium", "high"] },
-            { id: "claude-opus-4-6", name: "Claude Opus 4.6", supportedEfforts: ["low", "medium", "high", "xhigh"] },
+            {
+              id: "claude-opus-4-6",
+              name: "Claude Opus 4.6",
+              supportedEfforts: ["low", "medium", "high", "xhigh", "max"],
+            },
             { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", supportedEfforts: ["low", "medium"] },
           ],
           protocolVersion: `claude-agent-sdk@${ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION}`,
@@ -396,7 +406,6 @@ export const codexContribution = (options?: {
             { id: "gpt-5.3-codex", name: "GPT-5.3 Codex", supportedEfforts: ["low", "medium", "high"] },
             { id: "gpt-5.2-codex", name: "GPT-5.2 Codex", supportedEfforts: ["low", "medium", "high"] },
           ],
-          cliVersion: "0.162.1",
           protocolVersion: "codex-app-server@0.162.1",
         }
       }),
@@ -451,8 +460,7 @@ export const codexContribution = (options?: {
 
         const requestedModel =
           input.selection.model && input.selection.model !== "default" ? input.selection.model : undefined
-        const effortOption =
-          typeof input.selection.options?.effort === "string" ? input.selection.options.effort : undefined
+        const effortOption = parseCodexEffort(input.selection.options?.effort)
 
         const result = yield* CodexAppServer.executeMainSession(connectionFactory, {
           cwd: input.cwd,

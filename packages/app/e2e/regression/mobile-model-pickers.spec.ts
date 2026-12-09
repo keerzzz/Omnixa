@@ -1,9 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { fixture, installStressSessionTabs } from "../utils/session-fixture"
-import { sessionHref } from "../utils/app"
+import { SERVER, provider, sessionHref } from "../utils/app"
+import { sampleExecutionSources } from "../utils/execution-source"
 import { openWithDirection } from "../utils/direction"
 import { mockOmnixaServer } from "../utils/mock-server"
+import { installSseTransport } from "../utils/sse-transport"
 import { expectAppVisible } from "../utils/waits"
+import { openSession } from "../utils/workspace"
 
 for (const direction of ["ltr", "rtl"] as const) {
   for (const paid of [true, false]) {
@@ -170,6 +173,56 @@ test.describe("touch composer pickers", () => {
     await expect(search).not.toBeFocused()
     await search.tap()
     await expect(search).toBeFocused()
+  })
+})
+
+test("mobile drawer commits selected second connection instance on Enter without falling back to default", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const prompts: Array<{ sessionID: string; body: unknown }> = []
+  const transport = await installSseTransport(page, { server: SERVER })
+
+  await openSession(page, {
+    name: "Execution Source Mobile Drawer",
+    sessions: [
+      {
+        id: "ses_exec_mobile",
+        title: "Execution Source Mobile Drawer",
+        model: { providerID: "omnixa", id: "omnixa-default" },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources(),
+    executionSourcePreferences: () => ({ showInComposer: true }),
+    onPrompt: (prompt) => void prompts.push(prompt),
+  })
+  await transport.waitForConnection()
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await expect(modelTrigger).toHaveAttribute("data-control-type", "drawer")
+  await modelTrigger.click()
+  await expect(page.locator('[data-slot="model-selector-drawer"]')).toBeVisible()
+  await page.locator('[data-execution-source-tab="codex"]').click()
+  await page.locator('[data-execution-source-instance="codex-work"]').click()
+  const search = page.locator('[data-slot="model-selector-drawer"] input')
+  await search.fill("gpt-5.3-codex")
+  await search.press("Enter")
+  await expect(modelTrigger).toContainText("Codex · GPT-5.3 Codex")
+
+  const editor = page.locator('[data-component="composer-editor"]')
+  await editor.click()
+  await editor.fill("Mobile prompt on codex work profile")
+  await editor.press("Enter")
+
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(prompts[0]?.body).toMatchObject({
+    text: "Mobile prompt on codex work profile",
+    executionSource: {
+      source: "codex",
+      model: "gpt-5.3-codex",
+      connection: { mode: "native_default", instanceID: "codex-work", configProfile: "work" },
+    },
   })
 })
 

@@ -352,6 +352,11 @@ export const SourceAdoptionPreview = Schema.Struct({
 }).annotate({ identifier: "ExecutionSource.SourceAdoptionPreview" })
 export type SourceAdoptionPreview = typeof SourceAdoptionPreview.Type
 
+export const Preferences = Schema.Struct({
+  showInComposer: Schema.Boolean,
+}).annotate({ identifier: "ExecutionSource.Preferences" })
+export type Preferences = typeof Preferences.Type
+
 export const SessionBindingsSnapshot = Schema.Struct({
   sessionID: SessionID,
   defaultSelection: Selection.pipe(optional),
@@ -371,5 +376,13 @@ export namespace ExecutionSourceEvent {
   })
   export type CatalogChanged = typeof CatalogChanged.Type
 
-  export const Definitions = Event.inventory(CatalogChanged)
+  export const SettingsChanged = Event.ephemeral({
+    type: "execution_source.settings.changed",
+    schema: {
+      scope: Schema.Literals(["preferences", "catalog"]),
+    },
+  })
+  export type SettingsChanged = typeof SettingsChanged.Type
+
+  export const Definitions = Event.inventory(CatalogChanged, SettingsChanged)
 }

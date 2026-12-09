@@ -1,5 +1,6 @@
 import { Component, For, Show, createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import type { ExecutionSourceCatalogEntry } from "@omnixa/client/promise"
+import { Button } from "@omnixa/ui/button"
 import { Icon } from "@omnixa/ui/icon"
 import { Switch } from "@omnixa/ui/switch"
 import { Tabs } from "@omnixa/ui/tabs"
@@ -7,6 +8,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { useMcpToggle } from "@/providers/connect/mcp"
+import { ExecutionSourceIcon } from "@/providers/models/execution-source-icon"
 import { pluginLabels } from "@/providers/catalog/plugin"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { SettingsList } from "@/settings/list"
@@ -59,6 +61,9 @@ export const SettingsExtensions: Component<{
   const plugins = createMemo<PluginRowItem[]>(() => pluginLabels(pluginList.latest ?? []).map((name) => ({ name })))
 
   const [togglingSource, setTogglingSource] = createSignal<string | undefined>(undefined)
+  const [togglingPreference, setTogglingPreference] = createSignal(false)
+  const [refreshingSources, setRefreshingSources] = createSignal(false)
+  const [sourceError, setSourceError] = createSignal<string | undefined>(undefined)
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -68,16 +73,51 @@ export const SettingsExtensions: Component<{
     if (serverSdk.connection.status() !== "connected") return
     void data.location.skill.sync().catch(() => undefined)
     void data.location.executionSource.sync().catch(() => undefined)
+    void data.executionSource.preferences.sync().catch(() => undefined)
   })
   const skills = () => data.location.skill.list() ?? []
   const executionSources = () => data.location.executionSource.list() ?? []
+  const showInComposer = () => data.executionSource.preferences.get()?.showInComposer ?? true
+
+  const handleShowInComposerToggle = async (checked: boolean) => {
+    if (showInComposer() === checked || togglingPreference()) return
+    const owner = serverSdk.api
+    setTogglingPreference(true)
+    setSourceError(undefined)
+    try {
+      await data.executionSource.preferences.set({ showInComposer: checked })
+    } catch {
+      if (!disposed && serverSdk.api === owner) setSourceError(language.t("common.requestFailed"))
+    } finally {
+      if (!disposed && serverSdk.api === owner) setTogglingPreference(false)
+    }
+  }
+
+  const handleRefreshExecutionSources = async () => {
+    if (refreshingSources()) return
+    const owner = serverSdk.api
+    setRefreshingSources(true)
+    setSourceError(undefined)
+    try {
+      data.location.executionSource.invalidate()
+      data.executionSource.preferences.invalidate()
+      await Promise.all([data.location.executionSource.sync(), data.executionSource.preferences.sync()])
+    } catch {
+      if (!disposed && serverSdk.api === owner) setSourceError(language.t("composer.executionSource.refreshFailed"))
+    } finally {
+      if (!disposed && serverSdk.api === owner) setRefreshingSources(false)
+    }
+  }
 
   const handleExecutionSourceToggle = async (entry: ExecutionSourceCatalogEntry, checked: boolean) => {
     if (entry.id === "builtin" || entry.enabled === checked || togglingSource() === entry.id) return
     const owner = serverSdk.api
     setTogglingSource(entry.id)
+    setSourceError(undefined)
     try {
       await data.location.executionSource.setEnabled(entry.id, checked)
+    } catch {
+      if (!disposed && serverSdk.api === owner) setSourceError(language.t("common.requestFailed"))
     } finally {
       if (!disposed && serverSdk.api === owner) setTogglingSource(undefined)
     }
@@ -108,7 +148,9 @@ export const SettingsExtensions: Component<{
             <Tabs.Trigger value="mcps">{language.t("settings.extensions.tab.mcps")}</Tabs.Trigger>
             <Tabs.Trigger value="plugins">{language.t("settings.extensions.tab.plugins")}</Tabs.Trigger>
             <Tabs.Trigger value="skills">{language.t("settings.extensions.tab.skills")}</Tabs.Trigger>
-            <Tabs.Trigger value="execution-sources">Execution Sources</Tabs.Trigger>
+            <Tabs.Trigger value="execution-sources">
+              {language.t("settings.extensions.tab.executionSources")}
+            </Tabs.Trigger>
           </Tabs.List>
 
           <Tabs.Content value="mcps">
@@ -193,32 +235,85 @@ export const SettingsExtensions: Component<{
           </Tabs.Content>
           <Tabs.Content value="execution-sources">
             <div class="settings-section">
-              <div class="flex items-center justify-between">
-                <span class="settings-extension-heading text-13-medium">Execution Sources</span>
-                <span class="text-13-regular text-v2-text-text-muted">Shared across Desktop, Web, CLI, and TUI</span>
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <span class="settings-extension-heading text-13-medium">
+                    {language.t("settings.executionSources.title")}
+                  </span>
+                  <span class="text-12-regular text-v2-text-text-muted">
+                    {language.t("settings.executionSources.description")}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="small"
+                  disabled={refreshingSources()}
+                  onClick={() => void handleRefreshExecutionSources()}
+                >
+                  {language.t("settings.executionSources.refresh")}
+                </Button>
               </div>
+              <Show when={sourceError()}>
+                {(message) => (
+                  <p role="alert" class="text-12-regular text-text-feedback-error">
+                    {message()}
+                  </p>
+                )}
+              </Show>
               <SettingsList variant="catalog">
+                <div class="settings-extension-row" data-execution-source-preference="showInComposer">
+                  <div class="settings-extension-lead min-w-0 flex-1">
+                    <Icon name="sliders" class="text-v2-icon-icon-muted shrink-0" />
+                    <div class="flex min-w-0 flex-col">
+                      <span class="settings-extension-name truncate">
+                        {language.t("settings.executionSources.showInComposer.title")}
+                      </span>
+                      <span class="text-11-regular text-v2-text-text-muted">
+                        {language.t("settings.executionSources.showInComposer.description")}
+                      </span>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={showInComposer()}
+                    disabled={togglingPreference()}
+                    onChange={(checked) => void handleShowInComposerToggle(checked)}
+                    hideLabel
+                  >
+                    {language.t("settings.executionSources.showInComposer.title")}
+                  </Switch>
+                </div>
                 <For each={executionSources()}>
                   {(entry) => {
-                    const summary = () => {
-                      const status = entry.availability.status === "ready" ? "Ready" : entry.availability.reason
-                      const version = entry.cliVersion ?? entry.sdkVersion
-                      const producer = entry.verifiedProducer ? "verified" : "unverified"
-                      return [status, version, producer].filter(Boolean).join(" · ")
+                    const statusLabel = () => {
+                      if (!entry.enabled) return language.t("settings.executionSources.status.disabled")
+                      if (entry.availability.status === "ready")
+                        return language.t("settings.executionSources.status.ready")
+                      if (entry.availability.status === "missing_dependency")
+                        return language.t("settings.executionSources.status.missingDependency")
+                      if (entry.availability.status === "protocol_incompatible")
+                        return language.t("settings.executionSources.status.protocolIncompatible")
+                      if (entry.availability.status === "unverified_producer")
+                        return language.t("settings.executionSources.status.unverifiedProducer")
+                      return language.t("settings.executionSources.status.unavailable")
                     }
 
                     return (
                       <div class="settings-extension-row" data-execution-source-setting={entry.id}>
                         <div class="settings-extension-lead min-w-0 flex-1">
-                          <Icon name="cube" class="text-v2-icon-icon-muted shrink-0" />
+                          <ExecutionSourceIcon sourceID={entry.id} size={18} class="text-v2-icon-icon-base" />
                           <div class="flex min-w-0 flex-col">
                             <span class="settings-extension-name truncate">{entry.name}</span>
-                            <span class="truncate text-11-regular text-v2-text-text-muted">{summary()}</span>
+                            <span class="truncate text-11-regular text-v2-text-text-muted">{statusLabel()}</span>
                           </div>
                         </div>
                         <Show
                           when={entry.id !== "builtin"}
-                          fallback={<span class="text-11-regular text-v2-text-text-muted">Built-in</span>}
+                          fallback={
+                            <span class="text-11-regular text-v2-text-text-muted">
+                              {language.t("settings.executionSources.builtinBadge")}
+                            </span>
+                          }
                         >
                           <Switch
                             checked={entry.enabled}

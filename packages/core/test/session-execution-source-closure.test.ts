@@ -507,6 +507,9 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             version: "2.0.0",
           })
 
+          const beforeSnapshot = (yield* store.get(sessionID))!
+          expect(beforeSnapshot.requiresAdoptionConfirmation).toBe(false)
+
           const snapshot = new Composition.SnapshotV2({
             version: 2,
             digest: Composition.Digest.make("a".repeat(64)),
@@ -535,6 +538,7 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
           })
 
           const session = (yield* store.get(sessionID))!
+          expect(session.requiresAdoptionConfirmation).toBe(true)
           const selection = { source: "claude-code", model: "claude-sonnet-4-6" }
 
           const noConfirm = yield* ExecutionSourceAdoption.verifyAndCommit({
@@ -604,6 +608,17 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             registry,
           })
           expect(preview2.executionDigest).not.toBe(preview.executionDigest)
+
+          // Changing options.effort changes selectionKeyOf and invalidates adoption confirmation
+          const effortDrift = yield* ExecutionSourceAdoption.verifyAndCommit({
+            db,
+            session,
+            selection: { ...selection, options: { effort: "high" }, adoption: preview2.confirmation },
+            compositions,
+            registry,
+          }).pipe(Effect.exit)
+          expect(Exit.isFailure(effortDrift)).toBe(true)
+
           const committed = yield* ExecutionSourceAdoption.verifyAndCommit({
             db,
             session,
@@ -612,8 +627,79 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
             registry,
           })
           expect(committed?.executionDigest).toBe(preview2.executionDigest)
+
+          // Legacy SQLite adoption rows with baseline JSON.stringify options encoding (empty {} and key order) remain valid
+          const legacyEmptyOptionsSelection = {
+            source: "claude-code",
+            connection: { mode: "native_default" as const, instanceID: "legacy-empty" },
+            model: "claude-sonnet-4-6",
+            options: {},
+          }
+          const legacyMultiKeySelection = {
+            source: "claude-code",
+            connection: { mode: "native_default" as const, instanceID: "legacy-multi" },
+            model: "claude-sonnet-4-6",
+            options: { z: true, effort: "high" },
+          }
+          for (const legacySelection of [legacyEmptyOptionsSelection, legacyMultiKeySelection]) {
+            const legacyPreview = yield* ExecutionSourceAdoption.preview({
+              session,
+              selection: legacySelection,
+              compositions,
+              registry,
+            })
+            const expectedLegacyKey = JSON.stringify({
+              source: legacySelection.source,
+              contributionID: null,
+              connectionKey: ExecutionSourceStore.connectionKeyOf(legacySelection),
+              model: legacySelection.model,
+              modelProvider: null,
+              options: legacySelection.options,
+            })
+            expect(legacyPreview.selectionKey).toBe(expectedLegacyKey)
+            yield* ExecutionSourceAdoption.verifyAndCommit({
+              db,
+              session,
+              selection: { ...legacySelection, adoption: legacyPreview.confirmation },
+              compositions,
+              registry,
+            })
+            // Re-verifying the exact same persisted selection without a fresh confirmation succeeds (no confirmation_required)
+            const reused = yield* ExecutionSourceAdoption.verifyAndCommit({
+              db,
+              session,
+              selection: legacySelection,
+              compositions,
+              registry,
+            })
+            expect(reused?.selectionKey).toBe(expectedLegacyKey)
+          }
         }).pipe(Effect.provide(makeLocationRuntime("/project/main"))),
       ),
+  )
+
+  it.effect("selectionKeyOf preserves legacy options encoding while distinguishing effort changes", () =>
+    Effect.sync(() => {
+      const base = ExecutionSourceStore.selectionKeyOf({ source: "codex", model: "gpt-5.3-codex" })
+      const emptyOptions = ExecutionSourceStore.selectionKeyOf({
+        source: "codex",
+        model: "gpt-5.3-codex",
+        options: {},
+      })
+      const high = ExecutionSourceStore.selectionKeyOf({
+        source: "codex",
+        model: "gpt-5.3-codex",
+        options: { effort: "high" },
+      })
+      const low = ExecutionSourceStore.selectionKeyOf({
+        source: "codex",
+        model: "gpt-5.3-codex",
+        options: { effort: "low" },
+      })
+      expect(base).not.toBe(high)
+      expect(high).not.toBe(low)
+      expect(emptyOptions).toContain('"options":{}')
+    }),
   )
 
   it.effect("A18 registers m72 at tail of migrations without renumbering m00-m71 and applies idempotently", () =>

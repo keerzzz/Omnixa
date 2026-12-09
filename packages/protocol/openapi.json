@@ -569,6 +569,112 @@
         "summary": "List execution sources"
       }
     },
+    "/api/execution-source/preferences": {
+      "get": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.getPreferences",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExecutionSource.Preferences"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrieve Server-global execution source display preferences shared across Desktop and Web clients.",
+        "summary": "Get execution source display preferences"
+      },
+      "post": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.setPreferences",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ExecutionSource.Preferences"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Update Server-global execution source display preferences without altering bound sessions or per-source enabled state.",
+        "summary": "Update execution source display preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionSource.Preferences"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/execution-source/{sourceID}/enabled": {
       "post": {
         "tags": ["executionSource"],
@@ -59470,6 +59576,16 @@
         "type": "string",
         "enum": ["native", "omnixa_intercept", "unsupported"]
       },
+      "ExecutionSource.Preferences": {
+        "type": "object",
+        "properties": {
+          "showInComposer": {
+            "type": "boolean"
+          }
+        },
+        "required": ["showInComposer"],
+        "additionalProperties": false
+      },
       "ExecutionSource.Producer": {
         "type": "object",
         "properties": {
@@ -71944,6 +72060,9 @@
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection"
           },
+          "requiresAdoptionConfirmation": {
+            "type": "boolean"
+          },
           "controller": {
             "$ref": "#/components/schemas/Session.Controller"
           },
@@ -72072,6 +72191,9 @@
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection"
+          },
+          "requiresAdoptionConfirmation": {
+            "type": "boolean"
           },
           "controller": {
             "$ref": "#/components/schemas/Session.Controller"

@@ -165,6 +165,13 @@ for (const kind of ["draft", "session"] as const) {
           await until(() => host.status("fixture") === "disabled" && host.status("recorder") === "disabled")
 
           const withdrawn = present()
+          const withdrawnStatusFallback =
+            at === "session.composer.model"
+              ? (() => {
+                  const status = host.container.querySelector('[data-slot="composer-source-status"]')
+                  return status !== null && status.tagName !== "BUTTON" && status.querySelector("button") === null
+                })()
+              : true
 
           // The draft, the attachments, and the model belong to the Composer and survive the withdrawal.
           const retained = readDraft()
@@ -195,6 +202,10 @@ for (const kind of ["draft", "session"] as const) {
           await until(() => forwarded.length > forwardedBeforeRestore)
 
           const restored = present()
+          const restoredStatusFallbackGone =
+            at === "session.composer.model"
+              ? host.container.querySelector('[data-slot="composer-source-status"]') === null
+              : true
           const restoredForwarded = forwarded[forwardedBeforeRestore]
 
           const afterRestore = readDraft()
@@ -207,10 +218,12 @@ for (const kind of ["draft", "session"] as const) {
           return {
             before,
             withdrawn,
+            withdrawnStatusFallback,
             retained,
             afterRemove,
             fallback,
             restored,
+            restoredStatusFallbackGone,
             afterRestore,
             restoredEnabled,
             firstForwarded,
@@ -229,6 +242,8 @@ for (const kind of ["draft", "session"] as const) {
       expect(errors, errors.join("\n")).toEqual([])
       expect(result.before).toBe(true)
       expect(result.withdrawn).toBe(false)
+      expect(result.withdrawnStatusFallback).toBe(true)
+      expect(result.restoredStatusFallbackGone).toBe(true)
       // The Composer kept its own draft, attachments, and model across the withdrawal.
       expect(result.retained).toEqual({
         draft: "keep me",

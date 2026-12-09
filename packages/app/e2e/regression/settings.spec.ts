@@ -12,9 +12,21 @@ import { Schema } from "effect"
 import { ServiceUnavailableError } from "@omnixa/protocol/errors"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { ModelSource } from "@omnixa/schema/model-source"
-import { NO_PROVIDER, REMOTE_SERVER, SERVER, holdRoute, project, seed, session, sessionHref } from "../utils/app"
+import {
+  NO_PROVIDER,
+  REMOTE_SERVER,
+  SERVER,
+  holdRoute,
+  project,
+  provider,
+  seed,
+  session,
+  sessionHref,
+} from "../utils/app"
+import { sampleExecutionSources } from "../utils/execution-source"
+import { installSseTransport } from "../utils/sse-transport"
 import { mockOmnixaServer } from "../utils/mock-server"
-import { mockRemoteServer, mockWorkspace, openSettings, type WorkspaceInput } from "../utils/workspace"
+import { mockRemoteServer, mockWorkspace, openSession, openSettings, type WorkspaceInput } from "../utils/workspace"
 
 function mutableGroupDefinition(value: typeof ModelGroup.Definition.Encoded): ModelGroupDefinition {
   return {
@@ -4215,4 +4227,59 @@ test("routing: pending integrations and expiry never assign untagged quota detai
   } finally {
     hold.release()
   }
+})
+
+test("Extensions Execution Sources toggles showInComposer via POST /api/execution-source/preferences without altering bound session", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const preferenceWrites: Array<{ showInComposer: boolean }> = []
+  const enabledWrites: Array<{ sourceID: string; enabled: boolean }> = []
+  const transport = await installSseTransport(page, { server: SERVER })
+
+  await openSession(page, {
+    name: "Execution Source Settings Toggle",
+    sessions: [
+      {
+        id: "ses_exec_settings",
+        title: "Execution Source Settings Toggle",
+        model: { providerID: "omnixa", id: "omnixa-default" },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources(),
+    executionSourcePreferences: () => ({ showInComposer: true }),
+    onExecutionSourcePreferencesUpdate: (prefs) => void preferenceWrites.push(prefs),
+    onExecutionSourceEnabledUpdate: (update) => void enabledWrites.push(update),
+  })
+  await transport.waitForConnection()
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await modelTrigger.click()
+  await page.locator('[data-execution-source-tab="claude-code"]').click()
+  await page.locator('[data-execution-source-model="claude-opus-4-6"]').click()
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("tab", { name: "Extensions", exact: true }).click()
+  await page.getByRole("tab", { name: "Execution sources", exact: true }).click()
+  const showSwitch = page.getByRole("switch", { name: "Show external execution sources in composer" })
+  await expect(showSwitch).toBeChecked()
+  await showSwitch.focus()
+  await page.keyboard.press("Space")
+  await expect.poll(() => preferenceWrites).toEqual([{ showInComposer: false }])
+
+  const codexSwitch = page.getByRole("switch", { name: "Codex" })
+  await expect(codexSwitch).toBeChecked()
+  await codexSwitch.focus()
+  await page.keyboard.press("Space")
+  await expect.poll(() => enabledWrites).toEqual([{ sourceID: "codex", enabled: false }])
+
+  await page.getByRole("button", { name: "Back to app" }).click()
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+  await modelTrigger.click()
+  await expect(page.locator('[data-execution-source-tab="claude-code"]')).toHaveCount(0)
+  await expect(page.locator('[data-action="return-to-omnixa"]')).toBeVisible()
+  await page.locator('[data-action="return-to-omnixa"]').click()
+  await expect(modelTrigger).toContainText("Omnixa Default")
 })

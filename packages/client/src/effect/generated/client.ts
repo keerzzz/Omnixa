@@ -18,6 +18,9 @@ import type {
   AgentGetOutput,
   ServerExecutionSourceListInput,
   ServerExecutionSourceListOutput,
+  ServerExecutionSourceGetPreferencesOutput,
+  ServerExecutionSourceSetPreferencesInput,
+  ServerExecutionSourceSetPreferencesOutput,
   ServerExecutionSourceSetEnabledInput,
   ServerExecutionSourceSetEnabledOutput,
   ServerExecutionSourceUpsertInstanceInput,
@@ -950,6 +953,23 @@ const EndpointServerExecutionSourceList =
       raw["executionSource.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointServerExecutionSourceGetPreferences = (raw: RawClient["server.executionSource"]) => () =>
+  preserveEffect<ServerExecutionSourceGetPreferencesOutput>()(
+    raw["executionSource.getPreferences"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointServerExecutionSourceSetPreferences =
+  (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceSetPreferencesInput) =>
+    preserveEffect<ServerExecutionSourceSetPreferencesOutput>()(
+      raw["executionSource.setPreferences"]({ payload: { showInComposer: input["showInComposer"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointServerExecutionSourceSetEnabled =
   (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceSetEnabledInput) =>
     preserveEffect<ServerExecutionSourceSetEnabledOutput>()(
@@ -989,6 +1009,8 @@ const EndpointServerExecutionSourceRemoveInstance =
 
 const adaptGroupServerExecutionSource = (raw: RawClient["server.executionSource"]) => ({
   list: EndpointServerExecutionSourceList(raw),
+  getPreferences: EndpointServerExecutionSourceGetPreferences(raw),
+  setPreferences: EndpointServerExecutionSourceSetPreferences(raw),
   setEnabled: EndpointServerExecutionSourceSetEnabled(raw),
   upsertInstance: EndpointServerExecutionSourceUpsertInstance(raw),
   removeInstance: EndpointServerExecutionSourceRemoveInstance(raw),

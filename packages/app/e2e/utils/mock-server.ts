@@ -44,12 +44,15 @@ import type {
   SessionCommunicationCapability,
   ScheduleRule,
   ScheduleOccurrence,
+  ExecutionSourceCatalogEntry,
+  ExecutionSourcePreferences,
 } from "@omnixa/client/promise"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { Permission } from "@omnixa/schema/permission"
 import { ProductMode } from "@omnixa/schema/product-mode"
 import { Event } from "@omnixa/schema/event"
+import { ExecutionSource, ExecutionSourceEvent } from "@omnixa/schema/execution-source"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { SessionGoal } from "@omnixa/schema/session-goal"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
@@ -158,6 +161,10 @@ export interface MockServerConfig {
   server?: string
   provider: Resolvable<MockProviderCatalog>
   agents?: Resolvable<AgentInfo[]>
+  executionSources?: Resolvable<readonly ExecutionSourceCatalogEntry[]>
+  executionSourcePreferences?: Resolvable<ExecutionSourcePreferences>
+  onExecutionSourcePreferencesUpdate?: (preferences: ExecutionSourcePreferences) => void
+  onExecutionSourceEnabledUpdate?: (input: { sourceID: string; enabled: boolean }) => void
   integrations?: unknown[]
   providerDefinitions?: Resolvable<Schema.Codec.Encoded<typeof ProviderDefinition.List>>
   modelGroups?: Resolvable<Schema.Codec.Encoded<typeof ModelGroup.Read>>
@@ -1153,6 +1160,63 @@ function mockHandlers(
   const noContent = Effect.succeed(HttpApiSchema.NoContent.make())
   const delay = config.messageDelay === undefined ? Effect.void : Effect.sleep(Duration.millis(config.messageDelay))
   const configEntries = config.configEntries ?? []
+  const defaultExecutionSources: ExecutionSourceCatalogEntry[] = [
+    {
+      id: "builtin",
+      contributionID: "builtin:omnixa",
+      pluginID: "builtin",
+      localID: "omnixa",
+      name: "Omnixa Built-in",
+      description: "Omnixa native SessionRunner and provider-routed LLM execution",
+      kind: "builtin",
+      enabled: true,
+      producer: { id: "builtin:omnixa", revision: "v2-core" },
+      verifiedProducer: true,
+      activationRevision: "builtin-v2",
+      availability: { status: "ready" },
+      capabilities: {
+        persistentSession: "supported",
+        resume: "supported",
+        nativeInject: "unsupported",
+        inlineHandoff: "supported",
+        historyRead: "supported",
+        historyPagination: "supported",
+        attachments: { inlineBytes: "supported", serverPath: "supported", remoteUpload: "unsupported" },
+        permissions: {
+          command: "native",
+          fileWrite: "native",
+          permissionsApproval: "native",
+          userInput: "native",
+          mcpElicitation: "native",
+          dynamicTool: "native",
+        },
+        readResult: "supported",
+        cancel: "supported",
+        steer: "supported",
+        nativeFork: "supported",
+        nativeDelete: "supported",
+        usage: "supported",
+      },
+      instances: [{ id: "builtin", label: "Omnixa Built-in", connection: { mode: "native_default" }, available: true }],
+      models: [],
+    },
+  ]
+  const executionSourceState: {
+    entries: ExecutionSourceCatalogEntry[] | undefined
+    preferences: ExecutionSourcePreferences | undefined
+  } = {
+    entries: undefined,
+    preferences: undefined,
+  }
+  const currentExecutionSources = () =>
+    structuredClone(
+      executionSourceState.entries ??
+        (config.executionSources ? [...resolve(config.executionSources)] : defaultExecutionSources),
+    )
+  const currentExecutionSourcePreferences = () => ({
+    ...(executionSourceState.preferences ??
+      (config.executionSourcePreferences ? resolve(config.executionSourcePreferences) : { showInComposer: true })),
+  })
 
   const taskSession = (sessionID: string, query: Schema.Schema.Type<typeof WorkspaceRoutingQuery>) => {
     const session = config.sessions.find((item) => item.id === sessionID)
@@ -2975,53 +3039,52 @@ function mockHandlers(
         executionSource: () =>
           Effect.succeed({
             location: location(config),
-            data: [
-              {
-                id: "builtin",
-                contributionID: "builtin:omnixa",
-                pluginID: "builtin",
-                localID: "omnixa",
-                name: "Omnixa Built-in",
-                description: "Omnixa native SessionRunner and provider-routed LLM execution",
-                kind: "builtin",
-                enabled: true,
-                producer: { id: "builtin:omnixa", revision: "v2-core" },
-                verifiedProducer: true,
-                activationRevision: "builtin-v2",
-                availability: { status: "ready" },
-                capabilities: {
-                  persistentSession: "supported",
-                  resume: "supported",
-                  nativeInject: "unsupported",
-                  inlineHandoff: "supported",
-                  historyRead: "supported",
-                  historyPagination: "supported",
-                  attachments: { inlineBytes: "supported", serverPath: "supported", remoteUpload: "unsupported" },
-                  permissions: {
-                    command: "native",
-                    fileWrite: "native",
-                    permissionsApproval: "native",
-                    userInput: "native",
-                    mcpElicitation: "native",
-                    dynamicTool: "native",
-                  },
-                  readOnlyEnforcement: "supported",
-                  usageReporting: "supported",
-                  interrupt: "supported",
-                  revert: "supported",
-                },
-                instances: [
-                  { id: "builtin", label: "Omnixa Built-in", connection: { mode: "native_default" }, available: true },
-                ],
-                models: [],
-              },
-            ],
+            data: currentExecutionSources(),
           }),
-        executionSourceSetEnabled: () =>
+        executionSourceGetPreferences: () =>
           Effect.succeed({
-            location: location(config),
-            data: [],
+            data: currentExecutionSourcePreferences(),
           }),
+        executionSourceSetPreferences: (ctx) => {
+          const payload = Predicate.isObject(ctx.payload) ? ctx.payload : undefined
+          if (payload && typeof payload.showInComposer === "boolean") {
+            executionSourceState.preferences = { showInComposer: payload.showInComposer }
+            config.onExecutionSourcePreferencesUpdate?.({ ...executionSourceState.preferences })
+            state.emit([
+              {
+                id: Event.ID.create(),
+                created: Date.now(),
+                type: ExecutionSourceEvent.SettingsChanged.type,
+                data: { scope: "preferences" },
+              },
+            ])
+          }
+          return Effect.succeed({
+            data: currentExecutionSourcePreferences(),
+          })
+        },
+        executionSourceSetEnabled: (ctx) => {
+          const payload = Predicate.isObject(ctx.payload) ? ctx.payload : undefined
+          const enabled = payload && typeof payload.enabled === "boolean" ? payload.enabled : undefined
+          if (enabled !== undefined && ctx.params.sourceID !== "builtin") {
+            executionSourceState.entries = currentExecutionSources().map((entry) =>
+              entry.id === ctx.params.sourceID ? { ...entry, enabled } : entry,
+            )
+            config.onExecutionSourceEnabledUpdate?.({ sourceID: ctx.params.sourceID, enabled })
+            state.emit([
+              {
+                id: Event.ID.create(),
+                created: Date.now(),
+                type: ExecutionSourceEvent.SettingsChanged.type,
+                data: { scope: "catalog" },
+              },
+            ])
+          }
+          return Effect.succeed({
+            location: location(config),
+            data: currentExecutionSources(),
+          })
+        },
         sessionBindings: (ctx) =>
           Effect.succeed({
             data: {
@@ -4284,6 +4347,16 @@ export function currentSession(session: MockSession, fallbackDirectory?: string)
       session.executorPreference === undefined
         ? undefined
         : Schema.decodeUnknownSync(Session.ExecutorPreference)(session.executorPreference),
+    executionSource:
+      session.executionSource === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(ExecutionSource.Selection)(session.executionSource),
+    requiresAdoptionConfirmation:
+      session.requiresAdoptionConfirmation === undefined
+        ? seed.mode === "custom" || Boolean(session.compositionSnapshot)
+        : session.requiresAdoptionConfirmation === null
+          ? undefined
+          : Boolean(session.requiresAdoptionConfirmation),
     fork: session.fork,
     metadata: session.metadata === undefined ? undefined : Schema.decodeUnknownSync(Session.Metadata)(session.metadata),
     cost: session.cost ?? 0,

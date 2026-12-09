@@ -102,6 +102,7 @@ export const Info = Schema.Struct({
   agent: Agent.ID.pipe(optional),
   model: Model.Selection.pipe(optional),
   executionSource: ExecutionSource.Selection.pipe(optional),
+  requiresAdoptionConfirmation: Schema.Boolean.pipe(optional),
   controller: MetaAgent.Controller.pipe(optional),
   executorPreference: MetaAgent.ExecutorPreference.pipe(optional),
   cost: Money.USD,

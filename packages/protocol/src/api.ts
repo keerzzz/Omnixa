@@ -17,7 +17,7 @@ import { RpcGroup } from "./groups/rpc.js"
 import { EventGroup, makeEventGroup } from "./groups/event.js"
 import type { EventDefinition } from "./groups/event.js"
 import { AgentGroup } from "./groups/agent.js"
-import { ExecutionSourceGroup } from "./groups/execution-source.js"
+import { makeExecutionSourceGroup } from "./groups/execution-source.js"
 import { PluginGroup } from "./groups/plugin.js"
 import { ServerGroup } from "./groups/server.js"
 import { DebugGroup } from "./groups/debug.js"
@@ -75,7 +75,6 @@ import { SessionInstanceGroup } from "./groups/session-instance.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
   | HttpApiGroup.AddMiddleware<typeof AgentGroup, LocationId>
-  | HttpApiGroup.AddMiddleware<typeof ExecutionSourceGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof PluginGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ModelGroup, LocationId>
   | HttpApiGroup.AddMiddleware<typeof ProviderGroup, LocationId>
@@ -115,6 +114,10 @@ type FormGroups<LocationId extends HttpApiMiddleware.AnyId, LocationService> = R
 
 type LocationGroup<LocationId extends HttpApiMiddleware.AnyId, LocationService> = ReturnType<
   typeof makeLocationGroup<LocationId, LocationService>
+>
+
+type ExecutionSourceGroupType<LocationId extends HttpApiMiddleware.AnyId, LocationService> = ReturnType<
+  typeof makeExecutionSourceGroup<LocationId, LocationService>
 >
 
 type MixedMiddlewareGroups<
@@ -177,6 +180,7 @@ type ApiGroups<
   | typeof SessionInstanceGroup
   | LocationGroups<LocationId>
   | LocationGroup<LocationId, LocationService>
+  | ExecutionSourceGroupType<LocationId, LocationService>
   | PtyGroups<LocationId, LocationService>
   | FormGroups<LocationId, LocationService>
   | SessionGroups<SessionLocationId, SessionLocationService, FormLocationId, FormLocationService>
@@ -239,7 +243,7 @@ const makeApiFromGroup = <
     .add(ServerGroup)
     .add(makeLocationGroup(locationMiddleware))
     .add(AgentGroup.middleware(locationMiddleware))
-    .add(ExecutionSourceGroup.middleware(locationMiddleware))
+    .add(makeExecutionSourceGroup(locationMiddleware))
     .add(PathIdentityGroup.middleware(locationMiddleware))
     .add(GrantGroup.middleware(locationMiddleware))
     .add(PluginGroup.middleware(locationMiddleware))

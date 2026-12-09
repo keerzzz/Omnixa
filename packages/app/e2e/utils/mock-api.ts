@@ -736,8 +736,15 @@ const Group = HttpApiGroup.make("mock")
   .add(HttpApiEndpoint.get("config", "/api/config", { success: Json }))
   .add(HttpApiEndpoint.get("agent", "/api/agent", { success: Json }))
   .add(HttpApiEndpoint.get("executionSource", "/api/execution-source", { success: Json }))
+  .add(HttpApiEndpoint.get("executionSourceGetPreferences", "/api/execution-source/preferences", { success: Json }))
   .add(
-    HttpApiEndpoint.put("executionSourceSetEnabled", "/api/execution-source/:sourceID/enabled", {
+    HttpApiEndpoint.post("executionSourceSetPreferences", "/api/execution-source/preferences", {
+      payload: Json,
+      success: Json,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("executionSourceSetEnabled", "/api/execution-source/:sourceID/enabled", {
       params: { sourceID: Schema.String },
       payload: Json,
       success: Json,
