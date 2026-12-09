@@ -111,7 +111,7 @@ export function createExecutionSourceSelection(options?: { draftID?: string }): 
 
   const targetKey = createMemo(() => {
     const loc = location()
-    const prefix = loc.ref.workspaceID ? `${loc.directory}\nws:${loc.ref.workspaceID}` : loc.directory
+    const prefix = loc.ref?.workspaceID ? `${loc.directory}\nws:${loc.ref.workspaceID}` : loc.directory
     const sessionID = params.id
     if (sessionID) return `${prefix}\nsession:${sessionID}`
     if (options?.draftID) return `${prefix}\ndraft:${options.draftID}`
