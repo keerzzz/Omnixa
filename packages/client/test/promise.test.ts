@@ -10,6 +10,7 @@ test("exposes every standard HTTP API group", () => {
     "server",
     "location",
     "agent",
+    "server.executionSource",
     "server.pathIdentity",
     "server.grant",
     "plugin",

@@ -21,6 +21,13 @@ export class SelectionReadbackError extends Schema.TaggedError<SelectionReadback
   reason: Schema.Literals(["unadopted", "mismatch"]),
 }) {}
 
+export class ExecutionSourceProtectionError extends Schema.TaggedError<ExecutionSourceProtectionError>()(
+  "ExecutionSourceProtectionError",
+  {
+    reason: Schema.Literals(["checking", "error"]),
+  },
+) {}
+
 const submitting = new WeakSet<object>()
 
 type ComposerSubmission = {
@@ -73,6 +80,12 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
       submitting.add(input.adapter.state)
 
       try {
+        const protectionBlock = input.adapter.controls().executionSource?.sendBlockReason?.()
+        if (protectionBlock) {
+          input.notify.failed("command", new ExecutionSourceProtectionError({ reason: protectionBlock }))
+          return
+        }
+
         // Client commands such as /btw answer with the session's model, so apply the composer's selection first,
         // following the same steer rule as server commands.
         const selection = currentSelection(input)
@@ -124,6 +137,15 @@ export function createComposerSubmit(input: ComposerSubmitInput) {
       input.notify.unqueueable()
 
       return
+    }
+
+    if (read.mode !== "shell") {
+      const protectionBlock = input.adapter.controls().executionSource?.sendBlockReason?.()
+      if (protectionBlock) {
+        input.notify.failed("prompt", new ExecutionSourceProtectionError({ reason: protectionBlock }))
+
+        return
+      }
     }
 
     if (submitting.has(input.adapter.state)) return
@@ -372,12 +394,20 @@ function currentSelection(input: ComposerSubmitInput): ComposerSelection | undef
 
   const preference = agent === "meta" ? controls.executor?.preference() : undefined
 
+  const frozenExecutionSource = executionSource
+    ? {
+        ...executionSource,
+        ...(executionSource.connection ? { connection: { ...executionSource.connection } } : {}),
+        ...(executionSource.options ? { options: { ...executionSource.options } } : {}),
+      }
+    : undefined
+
   return {
     agent,
     executorPreference: preference
       ? { ...preference, model: preference.model ? { ...preference.model } : undefined }
       : undefined,
-    ...(executionSource ? { executionSource } : {}),
+    ...(frozenExecutionSource ? { executionSource: frozenExecutionSource } : {}),
     model: model
       ? "type" in model && model.type === "group"
         ? { type: "group", groupID: model.groupID }

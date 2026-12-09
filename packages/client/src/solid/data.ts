@@ -9,6 +9,7 @@ import type {
   ConfigEntry,
   ExecutionSourceCatalogEntry,
   ExecutionSourceInstanceDescriptor,
+  ExecutionSourcePreferences,
   ExecutionSourceSelection,
   SessionFormCancelInput,
   FormInfo,
@@ -223,6 +224,7 @@ type Store = {
     permission: Record<string, PermissionSavedInfo[]>
   }
   location: Record<string, LocationData>
+  executionSource: { preferences?: ExecutionSourcePreferences }
   memory: { items?: PersonalMemoryInfo[]; pending?: PersonalMemoryInfo[] }
 }
 
@@ -286,6 +288,13 @@ function createSync() {
     },
     has(key: string) {
       return state.has(key)
+    },
+    keys(prefix: string) {
+      const matched: string[] = []
+      state.forEach((_value, key) => {
+        if (key.startsWith(prefix)) matched.push(key)
+      })
+      return matched
     },
     pending(key: string) {
       const active = state.get(key)
@@ -370,6 +379,7 @@ export function createData(config: CreateDataInput) {
       permission: {},
     },
     location: {},
+    executionSource: {},
     memory: {},
   })
 
@@ -404,6 +414,16 @@ export function createData(config: CreateDataInput) {
     { client: OmnixaClient; location: string; agent?: string; selected?: { agent: string; eventID: string } }
   >()
   const identityConnection = { client: api(), status: config.connection?.status() }
+  let executionSourcePreferencesClient = api()
+  let executionSourcePreferencesEpoch = 0
+  let executionSourcePreferencesInFlightWrites = 0
+  let executionSourceCatalogEpoch = 0
+  const executionSourceLocationKeys = () => {
+    const keys = new Set<string>(Object.keys(store.location))
+    const prefix = "location.executionSource:"
+    sync.keys(prefix).forEach((entry) => keys.add(entry.slice(prefix.length)))
+    return Array.from(keys)
+  }
   const metaOwners = new Map<string, { client: OmnixaClient; directory: string }>()
   const factOwners = new Map<string, { client: OmnixaClient; directory: string; query: string }>()
   const hubOwners = new Map<string, OmnixaClient>()
@@ -1401,6 +1421,25 @@ export function createData(config: CreateDataInput) {
         )
         refresh(() => result.location.vcs.sync())
         refresh(() => result.project.sync())
+        if (
+          store.executionSource.preferences !== undefined ||
+          sync.has("executionSource.preferences") ||
+          executionSourcePreferencesInFlightWrites > 0
+        ) {
+          result.executionSource.preferences.invalidate()
+          refresh(() => result.executionSource.preferences.sync())
+        }
+        executionSourceLocationKeys().forEach((key) => {
+          const ref = decodeLocationKey(key)
+          const location = { directory: ref[0], workspaceID: ref[1] ?? undefined }
+          if (
+            result.location.executionSource.list(location) !== undefined ||
+            sync.has(`location.executionSource:${locationKey(location)}`)
+          ) {
+            result.location.executionSource.invalidate(location)
+            refresh(() => result.location.executionSource.sync(location))
+          }
+        })
         return
       }
       case "project.updated":
@@ -2291,6 +2330,32 @@ export function createData(config: CreateDataInput) {
         result.location.model.invalidate(location)
         result.location.provider.invalidate(location)
         refresh(() => Promise.all([result.location.model.sync(location), result.location.provider.sync(location)]))
+      })
+      return
+    }
+
+    if (event.type === "execution_source.settings.changed") {
+      if (event.data.scope === "preferences") {
+        const shouldRefresh =
+          result.executionSource.preferences.get() !== undefined ||
+          sync.has("executionSource.preferences") ||
+          executionSourcePreferencesInFlightWrites > 0
+        result.executionSource.preferences.invalidate()
+        if (shouldRefresh) {
+          refresh(() => result.executionSource.preferences.sync())
+        }
+        return
+      }
+      executionSourceLocationKeys().forEach((key) => {
+        const ref = decodeLocationKey(key)
+        const location = { directory: ref[0], workspaceID: ref[1] ?? undefined }
+        result.location.executionSource.invalidate(location)
+        if (
+          result.location.executionSource.list(location) !== undefined ||
+          sync.has(`location.executionSource:${locationKey(location)}`)
+        ) {
+          refresh(() => result.location.executionSource.sync(location))
+        }
       })
       return
     }
@@ -4228,55 +4293,75 @@ export function createData(config: CreateDataInput) {
       },
       vcs: { info: vcs.list, sync: vcs.sync, invalidate: vcs.invalidate },
       agent: locationResource("agent", (location, client) => client.agent.list({ location })),
-      executionSource: {
-        ...locationResource(
+      executionSource: (() => {
+        const resource = locationResource(
           "executionSource",
           (location, client) => client["server.executionSource"].list({ location }),
           {
             alias: true,
           },
-        ),
-        async setEnabled(sourceID: string, enabled: boolean, ref?: LocationRef) {
-          const client = api()
-          const location = ref ?? defaultLocation()
-          const response = await client["server.executionSource"].setEnabled({
-            sourceID,
-            enabled,
-            location: locationQuery(location),
-          })
-          if (disposed || api() !== client) return response.data
-          const key = locationKey(response.location)
-          setStore("location", key, { executionSource: response.data })
-          const reqKey = locationKey(location)
-          if (reqKey !== key) setStore("location", reqKey, { executionSource: response.data })
-          return response.data
-        },
-        async upsertInstance(sourceID: string, instance: ExecutionSourceInstanceDescriptor, ref?: LocationRef) {
-          const client = api()
-          const location = ref ?? defaultLocation()
-          const response = await client["server.executionSource"].upsertInstance({
-            sourceID,
-            ...instance,
-            location: locationQuery(location),
-          })
-          if (disposed || api() !== client) return response.data
-          const key = locationKey(response.location)
-          setStore("location", key, { executionSource: response.data })
-          return response.data
-        },
-        async removeInstance(sourceID: string, instanceID: string, ref?: LocationRef) {
-          const client = api()
-          const location = ref ?? defaultLocation()
-          await client["server.executionSource"].removeInstance({
-            sourceID,
-            instanceID,
-            location: locationQuery(location),
-          })
-          if (disposed || api() !== client) return
-          result.location.executionSource.invalidate(location)
-          await result.location.executionSource.sync(location)
-        },
-      },
+        )
+        const invalidate = (ref?: LocationRef) => {
+          executionSourceCatalogEpoch += 1
+          resource.invalidate(ref)
+        }
+        return {
+          ...resource,
+          invalidate,
+          async setEnabled(sourceID: string, enabled: boolean, ref?: LocationRef) {
+            const client = api()
+            const location = ref ?? defaultLocation()
+            invalidate(location)
+            const epoch = executionSourceCatalogEpoch
+            const response = await client["server.executionSource"].setEnabled({
+              sourceID,
+              enabled,
+              location: locationQuery(location),
+            })
+            if (disposed || api() !== client || executionSourceCatalogEpoch !== epoch) return response.data
+            resource.invalidate(location)
+            const key = locationKey(response.location)
+            setStore("location", key, { executionSource: response.data })
+            sync.complete(`location.executionSource:${key}`)
+            const reqKey = locationKey(location)
+            if (reqKey !== key) {
+              setStore("location", reqKey, { executionSource: response.data })
+              sync.complete(`location.executionSource:${reqKey}`)
+            }
+            return response.data
+          },
+          async upsertInstance(sourceID: string, instance: ExecutionSourceInstanceDescriptor, ref?: LocationRef) {
+            const client = api()
+            const location = ref ?? defaultLocation()
+            invalidate(location)
+            const epoch = executionSourceCatalogEpoch
+            const response = await client["server.executionSource"].upsertInstance({
+              sourceID,
+              ...instance,
+              location: locationQuery(location),
+            })
+            if (disposed || api() !== client || executionSourceCatalogEpoch !== epoch) return response.data
+            resource.invalidate(location)
+            const key = locationKey(response.location)
+            setStore("location", key, { executionSource: response.data })
+            sync.complete(`location.executionSource:${key}`)
+            return response.data
+          },
+          async removeInstance(sourceID: string, instanceID: string, ref?: LocationRef) {
+            const client = api()
+            const location = ref ?? defaultLocation()
+            invalidate(location)
+            await client["server.executionSource"].removeInstance({
+              sourceID,
+              instanceID,
+              location: locationQuery(location),
+            })
+            if (disposed || api() !== client) return
+            invalidate(location)
+            await result.location.executionSource.sync(location)
+          },
+        }
+      })(),
       command: locationResource("command", (location, client) => client.command.list({ location })),
       config: locationResource("config", async (location, client) => ({
         location: { directory: location.directory },
@@ -4332,11 +4417,55 @@ export function createData(config: CreateDataInput) {
       },
       skill: locationResource("skill", (location, client) => client.skill.list({ location })),
     },
+    executionSource: {
+      preferences: {
+        get() {
+          return store.executionSource.preferences
+        },
+        sync() {
+          if (disposed) return Promise.resolve()
+          const client = api()
+          return sync.run("executionSource.preferences", async (current) => {
+            const epoch = executionSourcePreferencesEpoch
+            const value = await client["server.executionSource"].getPreferences()
+            if (disposed || !current() || api() !== client || executionSourcePreferencesEpoch !== epoch) return
+            setStore("executionSource", "preferences", reconcile(value))
+          })
+        },
+        async set(input: ExecutionSourcePreferences) {
+          const client = api()
+          const epoch = ++executionSourcePreferencesEpoch
+          executionSourcePreferencesInFlightWrites += 1
+          sync.invalidate("executionSource.preferences")
+          try {
+            const value = await client["server.executionSource"].setPreferences(input)
+            if (disposed || api() !== client || executionSourcePreferencesEpoch !== epoch) return value
+            sync.invalidate("executionSource.preferences")
+            setStore("executionSource", "preferences", reconcile(value))
+            sync.complete("executionSource.preferences")
+            return value
+          } finally {
+            executionSourcePreferencesInFlightWrites -= 1
+          }
+        },
+        invalidate() {
+          executionSourcePreferencesEpoch += 1
+          sync.invalidate("executionSource.preferences")
+        },
+      },
+    },
   }
 
   createEffect(() => {
     const client = api()
     const status = config.connection?.status()
+    if (executionSourcePreferencesClient !== client) {
+      executionSourcePreferencesClient = client
+      executionSourcePreferencesEpoch += 1
+      executionSourceCatalogEpoch += 1
+      sync.invalidate("executionSource.preferences")
+      setStore("executionSource", "preferences", undefined)
+    }
     if (identityConnection.client === client && identityConnection.status === status) return
     identityConnection.client = client
     identityConnection.status = status

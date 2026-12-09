@@ -6,6 +6,7 @@ import { Node } from "@omnixa/util/effect/app-node"
 import { httpClient } from "@omnixa/util/effect/app-node-platform"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Bus } from "@omnixa/core/bus"
+import { KV } from "@omnixa/core/kv"
 import { DelegationService } from "@omnixa/core/delegation/service"
 import { DelegationExecution } from "@omnixa/core/delegation/execution"
 import { MetaAgentMemory } from "@omnixa/core/agent/meta/memory"
@@ -75,6 +76,7 @@ const applicationServiceNodes = [
   Global.node,
   Database.node,
   Bus.node,
+  KV.node,
   DelegationService.node,
   DelegationExecution.node,
   MetaAgentMemory.node,

@@ -80,6 +80,8 @@ export type ExecutionSourceModelDescriptor = {
   defaultEffort?: string
 }
 
+export type ExecutionSourcePreferences = { showInComposer: boolean }
+
 export type PathIdentityDeviceInodeEvidence = { method: "device-inode"; device: number; inode: number }
 
 export type PathIdentityUnknownReason =
@@ -4415,6 +4417,15 @@ export type V2EventTaskProgress = {
     total?: number
     updatedAt: number
   }
+}
+
+export type V2EventExecutionSourceSettingsChanged = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "execution_source.settings.changed"
+  location?: LocationPublicRef
+  data: { scope: "preferences" | "catalog" }
 }
 
 export type V2EventWebsearchUpdated = {
@@ -10037,6 +10048,7 @@ export type SessionInfo = {
   agent?: AgentID
   model?: ModelSelection
   executionSource?: ExecutionSourceSelection
+  requiresAdoptionConfirmation?: boolean
   controller?: SessionController
   executorPreference?: SessionExecutorPreference
   cost: MoneyUSD
@@ -10069,6 +10081,7 @@ export type SessionInfo1 = {
   agent?: AgentID
   model?: ModelSelection
   executionSource?: ExecutionSourceSelection
+  requiresAdoptionConfirmation?: boolean
   controller?: SessionController
   executorPreference?: SessionExecutorPreference
   cost: MoneyUSD
@@ -10288,6 +10301,7 @@ export type V2Event =
   | V2EventTaskOperationReserved
   | V2EventTaskOperationChanged
   | V2EventExecutionSourceCatalogChanged
+  | V2EventExecutionSourceSettingsChanged
   | V2EventWebsearchUpdated
   | V2EventSessionStatusUpdated
   | V2EventSessionIdle
@@ -10978,6 +10992,14 @@ export type ServerExecutionSourceListInput = {
 }
 
 export type ServerExecutionSourceListOutput = { location: LocationPublicRef; data: Array<ExecutionSourceCatalogEntry> }
+
+export type ServerExecutionSourceGetPreferencesOutput = { data: ExecutionSourcePreferences }["data"]
+
+export type ServerExecutionSourceSetPreferencesInput = {
+  readonly showInComposer: { readonly showInComposer: boolean }["showInComposer"]
+}
+
+export type ServerExecutionSourceSetPreferencesOutput = { data: ExecutionSourcePreferences }["data"]
 
 export type ServerExecutionSourceSetEnabledInput = {
   readonly sourceID: { readonly sourceID: string }["sourceID"]
@@ -19939,6 +19961,7 @@ export type SessionImportInput = {
           readonly token: string
         }
       }
+      readonly requiresAdoptionConfirmation?: boolean
       readonly controller?:
         | { readonly kind: "root"; readonly metaAgentID: string; readonly rootSessionID: string }
         | {
@@ -20960,6 +20983,7 @@ export type SessionImportInput = {
           readonly token: string
         }
       }
+      readonly requiresAdoptionConfirmation?: boolean
       readonly controller?:
         | { readonly kind: "root"; readonly metaAgentID: string; readonly rootSessionID: string }
         | {
@@ -21981,6 +22005,7 @@ export type SessionImportInput = {
           readonly token: string
         }
       }
+      readonly requiresAdoptionConfirmation?: boolean
       readonly controller?:
         | { readonly kind: "root"; readonly metaAgentID: string; readonly rootSessionID: string }
         | {

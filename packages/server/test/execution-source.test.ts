@@ -88,6 +88,7 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         })
         expect(createRes.status).toBe(200)
         const created = Schema.decodeUnknownSync(Session.Info)(yield* jsonData(createRes))
+        expect(created.requiresAdoptionConfirmation).toBe(false)
 
         const previewRes = yield* fixture.request(`/api/session/${created.id}/execution-source/preview`, {
           body: { executionSource: { source: "codex", model: "gpt-5.3-codex" } },
@@ -123,6 +124,66 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         const snapshot = Schema.decodeUnknownSync(ExecutionSource.SessionBindingsSnapshot)(yield* jsonData(bindingsRes))
         expect(snapshot.sessionID).toBe(created.id)
         expect(snapshot.defaultSelection?.source).toBe("codex")
+      }),
+  )
+
+  it.live(
+    "serves global execution-source preferences without Location query, persists updates, and isolates independent servers",
+    () =>
+      Effect.gen(function* () {
+        const fixtureA = yield* AssetHttpFixture.setup({
+          prefix: "omnixa-exec-pref-a-",
+          assetDirectory: ".omnixa",
+          files: [],
+          model: Model.Ref.make({ id: Model.ID.make("fixture"), providerID: Provider.ID.make("test") }),
+        })
+        const fixtureB = yield* AssetHttpFixture.setup({
+          prefix: "omnixa-exec-pref-b-",
+          assetDirectory: ".omnixa",
+          files: [],
+          model: Model.Ref.make({ id: Model.ID.make("fixture"), providerID: Provider.ID.make("test") }),
+        })
+
+        // 1) Global GET without any Location query defaults to { showInComposer: true }
+        const defaultRes = yield* fixtureA.request("/api/execution-source/preferences")
+        expect(defaultRes.status).toBe(200)
+        const defaultPrefs = Schema.decodeUnknownSync(ExecutionSource.Preferences)(yield* jsonData(defaultRes))
+        expect(defaultPrefs).toEqual({ showInComposer: true })
+
+        // 2) Global POST persists across subsequent reads without altering execution_source:settings:v1 catalog state
+        const setFalseRes = yield* fixtureA.request("/api/execution-source/preferences", {
+          body: { showInComposer: false },
+        })
+        expect(setFalseRes.status).toBe(200)
+        expect(Schema.decodeUnknownSync(ExecutionSource.Preferences)(yield* jsonData(setFalseRes))).toEqual({
+          showInComposer: false,
+        })
+
+        const readBackRes = yield* fixtureA.request("/api/execution-source/preferences")
+        expect(readBackRes.status).toBe(200)
+        expect(Schema.decodeUnknownSync(ExecutionSource.Preferences)(yield* jsonData(readBackRes))).toEqual({
+          showInComposer: false,
+        })
+
+        // 3) Independent server remains isolated with its own default preference
+        const otherServerRes = yield* fixtureB.request("/api/execution-source/preferences")
+        expect(otherServerRes.status).toBe(200)
+        expect(Schema.decodeUnknownSync(ExecutionSource.Preferences)(yield* jsonData(otherServerRes))).toEqual({
+          showInComposer: true,
+        })
+
+        // 4) Existing Location-scoped catalog routes remain intact and still return Location.response(CatalogEntry[])
+        const locQuery = `location[directory]=${encodeURIComponent(fixtureA.directory)}`
+        const listRes = yield* fixtureA.request(`/api/execution-source?${locQuery}`)
+        expect(listRes.status).toBe(200)
+        const envelope = Schema.decodeUnknownSync(
+          Schema.Struct({
+            location: Schema.Struct({ directory: Schema.String }),
+            data: Schema.Array(ExecutionSource.CatalogEntry),
+          }),
+        )(yield* Effect.promise(() => listRes.json()))
+        expect(envelope.location.directory).toBe(fixtureA.directory)
+        expect(envelope.data.some((entry) => entry.id === "builtin")).toBe(true)
       }),
   )
 })

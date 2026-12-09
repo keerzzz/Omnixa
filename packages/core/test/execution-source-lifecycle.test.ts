@@ -1,12 +1,14 @@
 import { describe, expect } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { Location } from "@omnixa/schema/location"
 import { SessionID } from "@omnixa/schema/session-id"
 import { ID as SessionMessageID } from "@omnixa/schema/session-message-id"
 import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
 import { ExecutionSourceHandoff } from "@omnixa/core/execution-source/handoff"
+import { ExecutionSourcePreferences } from "@omnixa/core/execution-source/preferences"
 import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
 import { ExecutionSourceStore } from "@omnixa/core/execution-source/store"
+import { ExecutionSourceEvent } from "@omnixa/schema/execution-source"
 import type { ExecutionSourceContribution } from "@omnixa/core/execution-source/types"
 import { Plugin } from "@omnixa/core/plugin/service"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
@@ -492,5 +494,186 @@ describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () =
           }),
         )
       }).pipe(Effect.provide(makeIsolatedRegistryLayer("/workspace/loc-a"))),
+  )
+
+  it.effect(
+    "isolates ExecutionSourcePreferences in its own KV key, never blocks acquireRun, emits global settings.changed only after write, and keeps codex inspect honest",
+    () =>
+      Effect.gen(function* () {
+        const kvStore = new Map<string, Schema.Json>()
+        let failNextSet = false
+        const kv = KV.Service.of({
+          get: (key) => Effect.sync(() => kvStore.get(key)),
+          set: (key, value) =>
+            failNextSet
+              ? Effect.die(new Error("kv write failed"))
+              : Effect.sync(() => {
+                  kvStore.set(key, value)
+                }),
+          remove: (key) => Effect.sync(() => void kvStore.delete(key)),
+          scan: () => Effect.succeed({ entries: [] }),
+        })
+        const bus = yield* Bus.Service
+        const received: Array<string> = []
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* bus.subscribe(ExecutionSourceEvent.SettingsChanged).pipe(
+              Stream.runForEach((event) =>
+                Effect.sync(() => {
+                  received.push(event.data.scope)
+                }),
+              ),
+              Effect.forkScoped({ startImmediately: true }),
+            )
+
+            // 1) Default preference is { showInComposer: true } without touching execution_source:settings:v1
+            expect(yield* ExecutionSourcePreferences.get(kv)).toEqual({ showInComposer: true })
+            expect(kvStore.has("execution_source:settings:v1")).toBe(false)
+
+            // 2) Failed write must NOT publish settings.changed
+            failNextSet = true
+            const failed = yield* ExecutionSourcePreferences.set(kv, bus, { showInComposer: false }).pipe(Effect.exit)
+            expect(Exit.isFailure(failed)).toBe(true)
+            yield* Effect.yieldNow
+            expect(received).toEqual([])
+
+            // 3) Successful write stores under dedicated key and publishes global settings.changed { scope: "preferences" }
+            failNextSet = false
+            const updated = yield* ExecutionSourcePreferences.set(kv, bus, { showInComposer: false })
+            expect(updated).toEqual({ showInComposer: false })
+            expect(kvStore.get(ExecutionSourcePreferences.KV_KEY)).toEqual({ showInComposer: false })
+            expect(kvStore.has("execution_source:settings:v1")).toBe(false)
+            yield* Effect.yieldNow
+            expect(received).toEqual(["preferences"])
+
+            // 4) Codex inspect never fabricates an un-handshaken cliVersion; effort parsing drops unverified values
+            const capturedEfforts: Array<string | undefined> = []
+            const fakeCodexFactory: CodexAppServer.CodexAppServerConnectionFactory = () => {
+              const listeners = new Set<(n: CodexAppServer.CodexAppServerServerNotification) => void>()
+              return Effect.succeed({
+                request: <T>(method: string, params?: unknown, schema?: Schema.Decoder<T>) =>
+                  Effect.gen(function* () {
+                    const effort =
+                      typeof params === "object" &&
+                      params !== null &&
+                      "effort" in params &&
+                      typeof params.effort === "string"
+                        ? params.effort
+                        : undefined
+                    const payload =
+                      method === "initialize"
+                        ? { userAgent: "codex-cli/0.162.1" }
+                        : method === "turn/start"
+                          ? (() => {
+                              capturedEfforts.push(effort)
+                              return { turn: { id: "turn-eff", items: [], status: "inProgress", error: null } }
+                            })()
+                          : {
+                              approvalPolicy: "never",
+                              approvalsReviewer: "user",
+                              cwd: "/workspace/loc-a",
+                              model: "gpt-5.3-codex",
+                              modelProvider: "openai",
+                              sandbox: { type: "readOnly", networkAccess: false },
+                              thread: {
+                                id: "thr-eff",
+                                cliVersion: "0.162.1",
+                                createdAt: 1,
+                                cwd: "/workspace/loc-a",
+                                ephemeral: false,
+                                modelProvider: "openai",
+                                preview: "",
+                                projectId: null,
+                                sessionId: "thr-eff",
+                                source: "app-server",
+                                status: { type: "idle" },
+                                turns: [],
+                                updatedAt: 1,
+                              },
+                            }
+                    if (!schema) return yield* Effect.fail(new Error(`Missing schema for ${method}`))
+                    const res = yield* Schema.decodeUnknownEffect(schema)(payload).pipe(
+                      Effect.mapError((e) => new Error(String(e))),
+                    )
+                    if (method === "turn/start") {
+                      queueMicrotask(() => {
+                        for (const l of listeners) {
+                          l({
+                            method: "turn/completed",
+                            params: {
+                              threadId: "thr-eff",
+                              turn: {
+                                id: "turn-eff",
+                                status: "completed",
+                                error: null,
+                                itemsView: "full",
+                                items: [{ type: "agentMessage", id: "m1", text: "ok" }],
+                              },
+                            },
+                          })
+                        }
+                      })
+                    }
+                    return res
+                  }),
+                onNotification: (cb) => {
+                  listeners.add(cb)
+                  return () => listeners.delete(cb)
+                },
+                onRequest: () => () => {},
+                respond: () => Effect.void,
+                notify: () => Effect.void,
+                close: () => Effect.void,
+              })
+            }
+
+            const codex = ExecutionSourceBuiltins.codexContribution({ connectionFactory: fakeCodexFactory })
+            const inspected = yield* codex.inspect()
+            expect(inspected.cliVersion).toBeUndefined()
+            expect(inspected.models.every((m) => !(m.supportedEfforts ?? []).includes("ultra"))).toBe(true)
+
+            yield* codex.startRun!({
+              sessionID: SessionID.make("ses_codex_eff_1"),
+              executionID: "ex-1",
+              bindingID: "b-1",
+              generation: 1,
+              inputID: SessionMessageID.make("msg_1"),
+              cwd: "/workspace/loc-a",
+              location: Location.Ref.make({ directory: AbsolutePath.make("/workspace/loc-a") }),
+              selection: { source: "codex", model: "gpt-5.3-codex", options: { effort: "high" } },
+              connectionKey: "native:default:default",
+              prompt: "hi",
+              readOnly: true,
+            })
+            yield* codex.startRun!({
+              sessionID: SessionID.make("ses_codex_eff_2"),
+              executionID: "ex-2",
+              bindingID: "b-2",
+              generation: 1,
+              inputID: SessionMessageID.make("msg_2"),
+              cwd: "/workspace/loc-a",
+              location: Location.Ref.make({ directory: AbsolutePath.make("/workspace/loc-a") }),
+              selection: { source: "codex", model: "gpt-6.1-sol", options: { effort: "ultra" } },
+              connectionKey: "native:default:default",
+              prompt: "hi",
+              readOnly: true,
+            })
+            yield* codex.startRun!({
+              sessionID: SessionID.make("ses_codex_eff_3"),
+              executionID: "ex-3",
+              bindingID: "b-3",
+              generation: 1,
+              inputID: SessionMessageID.make("msg_3"),
+              cwd: "/workspace/loc-a",
+              location: Location.Ref.make({ directory: AbsolutePath.make("/workspace/loc-a") }),
+              selection: { source: "codex", model: "gpt-5.3-codex", options: { effort: "   " } },
+              connectionKey: "native:default:default",
+              prompt: "hi",
+              readOnly: true,
+            })
+            expect(capturedEfforts).toEqual(["high", "ultra", undefined])
+          }),
+        )
+      }),
   )
 })

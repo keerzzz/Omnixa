@@ -25,9 +25,22 @@ import { createMenuDismissController } from "@/shell/commands/menu-dismiss"
 import { createEventListener } from "@solid-primitives/event-listener"
 import { matchesModelSearch } from "./search"
 import { selectionKey } from "./key"
-import type { ModelGroupCurrent } from "@omnixa/client/promise"
+import type { ExecutionSourceCatalogEntry, ExecutionSourceConnection, ModelGroupCurrent } from "@omnixa/client/promise"
 import { SettingsList } from "@/settings/list"
 import { ProviderModelIcon, ProviderModelSections } from "@/providers/models/provider-group"
+import {
+  ExecutionSourceExternalPanel,
+  ExecutionSourceRefreshButton,
+  ExecutionSourceSegmentTabs,
+  executionSourceShortLabel,
+} from "@/composer/execution-source-control"
+import {
+  canAcceptCustomExecutionSourceModel,
+  isExecutionSourceCandidateReady,
+  resolveActiveExecutionSourceConnection,
+  validateCustomExecutionSourceModel,
+  type ExecutionSourceControl,
+} from "./execution-source-helpers"
 import "@/settings/settings.css"
 import "./select-dialog.css"
 
@@ -292,6 +305,9 @@ export function ModelSelectorPopover(props: {
   provider?: string
   model?: ModelState
   unpaid?: boolean
+  executionSource?: ExecutionSourceControl
+  canSwitchExecutionSource?: boolean
+  onOpenExecutionSourceSettings?: () => void
   trigger: ModelSelectorTrigger
   onClose?: () => void
 }) {
@@ -326,6 +342,22 @@ export function ModelSelectorPopover(props: {
     void dialog.show(() => <DialogConnectProvider directory={location().directory} />)
   }
 
+  const selectBuiltinModel = (item: ModelItem) => {
+    const currentSource = props.executionSource?.selection()
+    if (currentSource && currentSource.source !== "builtin") {
+      props.executionSource?.select({ source: "builtin" })
+    }
+    controller.select(item)
+  }
+
+  const selectBuiltinGroup = (group: ModelGroupCurrent) => {
+    const currentSource = props.executionSource?.selection()
+    if (currentSource && currentSource.source !== "builtin") {
+      props.executionSource?.select({ source: "builtin" })
+    }
+    controller.selectGroup(group)
+  }
+
   return (
     <Show
       when={mobile()}
@@ -335,10 +367,13 @@ export function ModelSelectorPopover(props: {
           models={controller.models}
           groups={controller.groups}
           modelGroups={controller.modelGroups}
-          selectGroup={controller.selectGroup}
+          selectGroup={selectBuiltinGroup}
           current={controller.current()}
           chatgptPlan={chatgptPlan()}
-          select={controller.select}
+          select={selectBuiltinModel}
+          executionSource={props.executionSource}
+          canSwitchExecutionSource={props.canSwitchExecutionSource}
+          onOpenExecutionSourceSettings={props.onOpenExecutionSourceSettings}
           onManage={manage}
           onClose={() => props.onClose?.()}
         />
@@ -348,6 +383,9 @@ export function ModelSelectorPopover(props: {
         trigger={props.trigger}
         model={props.model}
         provider={props.provider}
+        executionSource={props.executionSource}
+        canSwitchExecutionSource={props.canSwitchExecutionSource}
+        onOpenExecutionSourceSettings={props.onOpenExecutionSourceSettings}
         onConnect={props.unpaid ? connect : undefined}
         chatgptPlan={chatgptPlan()}
         onClose={() => props.onClose?.()}
@@ -361,6 +399,9 @@ function ModelSelectorDrawer(props: {
   trigger: ModelSelectorTrigger
   model?: ModelState
   provider?: string
+  executionSource?: ExecutionSourceControl
+  canSwitchExecutionSource?: boolean
+  onOpenExecutionSourceSettings?: () => void
   chatgptPlan?: boolean
   onClose: () => void
   onManage: () => void
@@ -372,15 +413,144 @@ function ModelSelectorDrawer(props: {
     open: boolean
     loaded: boolean
     restoreTrigger: boolean
-    action?: "select" | "manage" | "connect"
+    viewingTab: string
+    externalSearch: string
+    externalError?: string
+    selectedConnections: Record<string, ExecutionSourceConnection | undefined>
+    action?: "select" | "manage" | "connect" | "settings"
   }>({
     open: false,
     loaded: false,
     restoreTrigger: true,
+    viewingTab: "builtin",
+    externalSearch: "",
+    selectedConnections: {},
   })
 
   let trigger: HTMLDivElement | undefined
   let content: HTMLDivElement | undefined
+
+  const canSwitch = () => props.canSwitchExecutionSource !== false && props.executionSource?.canSwitch?.() !== false
+  const canReturnToOmnixa = () => props.executionSource?.canReturnToOmnixa?.() ?? canSwitch()
+  const readyExternalSources = createMemo(() => {
+    if (!props.executionSource || !canSwitch()) return []
+    if (props.executionSource.showInComposer?.() === false) return []
+    return props.executionSource.catalog().filter(isExecutionSourceCandidateReady)
+  })
+  const activeExternalSelection = () => {
+    const sel = props.executionSource?.selection()
+    return sel && sel.source !== "builtin" ? sel : undefined
+  }
+  const viewingExternalEntry = createMemo(() => {
+    if (store.viewingTab === "builtin") return undefined
+    return readyExternalSources().find((item) => item.id === store.viewingTab)
+  })
+
+  // Exit open external browsing state immediately if showInComposer turns off, target becomes protected,
+  // or the viewed source becomes unavailable/disabled — while preserving any active bound selection.
+  createEffect(() => {
+    if (store.viewingTab === "builtin") return
+    if (!readyExternalSources().some((item) => item.id === store.viewingTab)) {
+      setStore({ viewingTab: "builtin", externalSearch: "", externalError: undefined })
+    }
+  })
+
+  const commitExternalModel = (entry: ExecutionSourceCatalogEntry, modelID: string, modelProvider?: string) => {
+    const control = props.executionSource
+    if (!control || !canSwitch() || control.showInComposer?.() === false) return false
+    const liveEntry = readyExternalSources().find((item) => item.id === entry.id)
+    if (!liveEntry) return false
+    const resolved = resolveActiveExecutionSourceConnection(
+      liveEntry,
+      store.selectedConnections[liveEntry.id],
+      activeExternalSelection(),
+    )
+    if (!resolved.ok) {
+      setStore("externalError", resolved.reason)
+      return false
+    }
+    setStore("externalError", undefined)
+    control.select(
+      {
+        source: liveEntry.id,
+        contributionID: liveEntry.contributionID,
+        connection: resolved.connection,
+        model: modelID,
+        modelProvider,
+      },
+      { inheritEffort: true },
+    )
+    setStore({ open: false, action: "select", restoreTrigger: false })
+    return true
+  }
+
+  const commitExternalCustomModel = (entry: ExecutionSourceCatalogEntry, rawQuery: string) => {
+    const resolved = resolveActiveExecutionSourceConnection(
+      entry,
+      store.selectedConnections[entry.id],
+      activeExternalSelection(),
+    )
+    if (!resolved.ok) {
+      setStore("externalError", resolved.reason)
+      return false
+    }
+    if (!canAcceptCustomExecutionSourceModel(entry, resolved.connection)) return false
+    const validated = validateCustomExecutionSourceModel(rawQuery)
+    if (!validated.ok) {
+      setStore("externalError", language.t("composer.executionSource.invalidCustomModel"))
+      return false
+    }
+    return commitExternalModel(entry, validated.value)
+  }
+
+  const commitExternalSearch = () => {
+    const entry = viewingExternalEntry()
+    if (!entry) return
+    const query = store.externalSearch.trim()
+    const exact = entry.models.find(
+      (item) =>
+        !query || item.id.toLowerCase() === query.toLowerCase() || item.name.toLowerCase() === query.toLowerCase(),
+    )
+    if (exact) {
+      commitExternalModel(entry, exact.id, exact.modelProvider)
+      return
+    }
+    const partial = entry.models.find(
+      (item) =>
+        item.id.toLowerCase().includes(query.toLowerCase()) || item.name.toLowerCase().includes(query.toLowerCase()),
+    )
+    if (query) {
+      const resolved = resolveActiveExecutionSourceConnection(
+        entry,
+        store.selectedConnections[entry.id],
+        activeExternalSelection(),
+      )
+      if (!resolved.ok) {
+        setStore("externalError", resolved.reason)
+        return
+      }
+      if (canAcceptCustomExecutionSourceModel(entry, resolved.connection)) {
+        commitExternalCustomModel(entry, query)
+        return
+      }
+    }
+    if (partial) commitExternalModel(entry, partial.id, partial.modelProvider)
+  }
+
+  const openDrawer = () => {
+    const active = activeExternalSelection()
+    const initialTab =
+      active && readyExternalSources().some((item) => item.id === active.source) ? active.source : "builtin"
+    setStore({
+      open: true,
+      loaded: true,
+      restoreTrigger: true,
+      viewingTab: initialTab,
+      externalSearch: "",
+      externalError: undefined,
+      selectedConnections: {},
+    })
+  }
 
   return (
     <>
@@ -390,7 +560,7 @@ function ModelSelectorDrawer(props: {
           get "aria-expanded"() {
             return store.open
           },
-          onClick: () => setStore({ open: true, loaded: true, restoreTrigger: true }),
+          onClick: openDrawer,
         })}
       </div>
       <Show when={store.loaded}>
@@ -422,6 +592,12 @@ function ModelSelectorDrawer(props: {
                 return
               }
 
+              if (action === "settings") {
+                props.onOpenExecutionSourceSettings?.()
+
+                return
+              }
+
               if (action === "select") queueMicrotask(props.onClose)
             }}
           >
@@ -431,48 +607,188 @@ function ModelSelectorDrawer(props: {
               data-slot="model-selector-drawer"
               class="flex min-h-0 flex-col gap-2 outline-none"
             >
-              <div class="flex min-h-0 flex-col">
-                <ModelList
-                  mobile
-                  open={store.open}
-                  model={props.model}
-                  provider={props.provider}
-                  onSelect={() => setStore({ open: false, action: "select", restoreTrigger: false })}
+              <Show when={readyExternalSources().length > 0}>
+                <ExecutionSourceSegmentTabs
+                  sources={readyExternalSources()}
+                  activeTab={store.viewingTab}
+                  onSelectTab={(tab) => setStore({ viewingTab: tab, externalSearch: "", externalError: undefined })}
                 />
-              </div>
-              <div data-slot="model-selector-actions" class="flex flex-col gap-2">
-                <Button
-                  variant="ghost"
-                  class="w-full !h-10 !justify-start"
-                  icon="outline-sliders"
-                  onClick={() => setStore({ open: false, action: "manage", restoreTrigger: false })}
+              </Show>
+              <Show
+                when={store.viewingTab === "builtin"}
+                fallback={
+                  <Show when={props.executionSource}>
+                    {(control) => (
+                      <div class="flex min-h-0 flex-col gap-1 px-2">
+                        <div class="flex items-center gap-1.5">
+                          <TextInput
+                            class="flex-1"
+                            value={store.externalSearch}
+                            onInput={(event) =>
+                              setStore({ externalSearch: event.currentTarget.value, externalError: undefined })
+                            }
+                            onKeyDown={(event) => {
+                              if (event.key !== "Enter" || event.isComposing) return
+                              event.preventDefault()
+                              event.stopPropagation()
+                              commitExternalSearch()
+                            }}
+                            placeholder={language.t("composer.executionSource.searchPlaceholder")}
+                            aria-label={language.t("composer.executionSource.searchPlaceholder")}
+                            showClearButton={!!store.externalSearch}
+                            clearIcon="circle-xmark"
+                            clearLabel={language.t("common.clear")}
+                            onClearClick={() => setStore({ externalSearch: "", externalError: undefined })}
+                          />
+                          <ExecutionSourceRefreshButton control={control()} />
+                        </div>
+                        <div class="max-h-[min(360px,40dvh)] overflow-y-auto">
+                          <ExecutionSourceExternalPanel
+                            control={control()}
+                            entry={viewingExternalEntry()}
+                            sourceID={store.viewingTab}
+                            search={store.externalSearch}
+                            selectedConnection={store.selectedConnections[store.viewingTab]}
+                            commitError={store.externalError}
+                            canReturnToOmnixa={canReturnToOmnixa()}
+                            onSelectConnection={(connection) => {
+                              setStore("selectedConnections", store.viewingTab, connection)
+                              setStore("externalError", undefined)
+                            }}
+                            onCommitModel={(modelID, modelProvider) => {
+                              const entry = viewingExternalEntry()
+                              if (entry) commitExternalModel(entry, modelID, modelProvider)
+                            }}
+                            onCommitCustomModel={() => {
+                              const entry = viewingExternalEntry()
+                              if (entry) commitExternalCustomModel(entry, store.externalSearch)
+                            }}
+                            onReturnToOmnixa={() => {
+                              control().select({ source: "builtin" })
+                              setStore({ open: false, action: "select", restoreTrigger: false })
+                            }}
+                            onOpenSettings={
+                              props.onOpenExecutionSourceSettings
+                                ? () => setStore({ open: false, action: "settings", restoreTrigger: false })
+                                : undefined
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </Show>
+                }
+              >
+                <Show
+                  when={
+                    props.executionSource &&
+                    activeExternalSelection() &&
+                    !readyExternalSources().some((item) => item.id === activeExternalSelection()?.source)
+                  }
                 >
-                  {language.t("dialog.model.manage")}
-                </Button>
-                <Show when={props.onConnect}>
+                  <div class="mx-3 flex flex-col gap-1.5 rounded-md border border-v2-border-border-muted bg-v2-background-bg-layer-02 px-3 py-2 text-12-regular text-v2-text-text-muted">
+                    <span>
+                      {(() => {
+                        const blocked = props.executionSource?.sendBlockReason?.()
+                        if (blocked === "checking") return language.t("composer.executionSource.protectionChecking")
+                        if (blocked === "error") return language.t("composer.executionSource.protectionError")
+                        return (
+                          props.executionSource?.unavailableReason() ??
+                          `${executionSourceShortLabel(props.executionSource?.entry(), activeExternalSelection()?.source, language.t)} · ${activeExternalSelection()?.model ?? language.t("composer.executionSource.effort.default")}`
+                        )
+                      })()}
+                    </span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <Show
+                        when={
+                          props.executionSource?.protectionStatus?.() === "error" &&
+                          props.executionSource?.retryProtectionCheck
+                        }
+                      >
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="small"
+                          data-action="retry-execution-source-protection"
+                          onClick={() => void props.executionSource?.retryProtectionCheck?.()}
+                        >
+                          {language.t("composer.executionSource.retry")}
+                        </Button>
+                      </Show>
+                      <Show when={canReturnToOmnixa()}>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="small"
+                          data-action="return-to-omnixa"
+                          onClick={() => {
+                            props.executionSource?.select({ source: "builtin" })
+                            setStore({ open: false, action: "select", restoreTrigger: false })
+                          }}
+                        >
+                          {language.t("composer.executionSource.returnToOmnixa")}
+                        </Button>
+                      </Show>
+                      <Show when={props.onOpenExecutionSourceSettings}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="small"
+                          data-action="open-execution-source-settings"
+                          onClick={() => setStore({ open: false, action: "settings", restoreTrigger: false })}
+                        >
+                          {language.t("composer.executionSource.openSettings")}
+                        </Button>
+                      </Show>
+                    </div>
+                  </div>
+                </Show>
+                <div class="flex min-h-0 flex-col">
+                  <ModelList
+                    mobile
+                    open={store.open}
+                    model={props.model}
+                    provider={props.provider}
+                    onSelect={() => {
+                      if (activeExternalSelection()) props.executionSource?.select({ source: "builtin" })
+                      setStore({ open: false, action: "select", restoreTrigger: false })
+                    }}
+                  />
+                </div>
+                <div data-slot="model-selector-actions" class="flex flex-col gap-2">
                   <Button
                     variant="ghost"
                     class="w-full !h-10 !justify-start"
-                    icon="plus"
-                    onClick={() => setStore({ open: false, action: "connect", restoreTrigger: false })}
+                    icon="outline-sliders"
+                    onClick={() => setStore({ open: false, action: "manage", restoreTrigger: false })}
                   >
-                    {language.t("command.provider.connect")}
+                    {language.t("dialog.model.manage")}
                   </Button>
-                </Show>
-                <Show when={props.chatgptPlan}>
-                  <div class="flex min-h-10 items-center gap-2 border-t border-v2-border-border-muted px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
-                    <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
-                    <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
-                    <ExternalLink
-                      href="https://chatgpt.com/settings/usage"
-                      class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+                  <Show when={props.onConnect}>
+                    <Button
+                      variant="ghost"
+                      class="w-full !h-10 !justify-start"
+                      icon="plus"
+                      onClick={() => setStore({ open: false, action: "connect", restoreTrigger: false })}
                     >
-                      {language.t("dialog.model.chatgptManageUsage")}
-                      <Icon name="arrow-up-right" size="small" />
-                    </ExternalLink>
-                  </div>
-                </Show>
-              </div>
+                      {language.t("command.provider.connect")}
+                    </Button>
+                  </Show>
+                  <Show when={props.chatgptPlan}>
+                    <div class="flex min-h-10 items-center gap-2 border-t border-v2-border-border-muted px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
+                      <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
+                      <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
+                      <ExternalLink
+                        href="https://chatgpt.com/settings/usage"
+                        class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+                      >
+                        {language.t("dialog.model.chatgptManageUsage")}
+                        <Icon name="arrow-up-right" size="small" />
+                      </ExternalLink>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
             </div>
           </MobilePanelDrawer>
         </Suspense>
@@ -552,16 +868,52 @@ export function ModelSelectorPopoverView(props: {
   modelGroups?: (search: string) => ModelGroupCurrent[]
   current: string | undefined
   chatgptPlan?: boolean
+  executionSource?: ExecutionSourceControl
+  canSwitchExecutionSource?: boolean
+  onOpenExecutionSourceSettings?: () => void
   select: (item: ModelItem) => void
   selectGroup?: (group: ModelGroupCurrent) => void
   onManage: () => void
   onClose: () => void
 }) {
   const language = useLanguage()
-  const [store, setStore] = createStore({ open: false, search: "", active: "" })
+  const [store, setStore] = createStore<{
+    open: boolean
+    search: string
+    active: string
+    viewingTab: string
+    externalError?: string
+    selectedConnections: Record<string, ExecutionSourceConnection | undefined>
+  }>({ open: false, search: "", active: "", viewingTab: "builtin", selectedConnections: {} })
   let searchRef: HTMLInputElement | undefined
   let contentRef: HTMLDivElement | undefined
   const dismiss = createMenuDismissController(() => contentRef)
+
+  const canSwitch = () => props.canSwitchExecutionSource !== false && props.executionSource?.canSwitch?.() !== false
+  const canReturnToOmnixa = () => props.executionSource?.canReturnToOmnixa?.() ?? canSwitch()
+  const readyExternalSources = createMemo(() => {
+    if (!props.executionSource || !canSwitch()) return []
+    if (props.executionSource.showInComposer?.() === false) return []
+    return props.executionSource.catalog().filter(isExecutionSourceCandidateReady)
+  })
+  const activeExternalSelection = () => {
+    const sel = props.executionSource?.selection()
+    return sel && sel.source !== "builtin" ? sel : undefined
+  }
+  const showTabs = () => readyExternalSources().length > 0
+  const viewingExternalEntry = createMemo(() => {
+    if (store.viewingTab === "builtin") return undefined
+    return readyExternalSources().find((item) => item.id === store.viewingTab)
+  })
+
+  // Exit open external browsing state immediately if showInComposer turns off, target becomes protected,
+  // or the viewed source becomes unavailable/disabled — while preserving any active bound selection.
+  createEffect(() => {
+    if (store.viewingTab === "builtin") return
+    if (!readyExternalSources().some((item) => item.id === store.viewingTab)) {
+      setStore({ viewingTab: "builtin", search: "", externalError: undefined })
+    }
+  })
 
   const models = createMemo(() => props.models(store.search))
   const modelGroupOptions = () => props.modelGroups?.(store.search) ?? []
@@ -590,7 +942,17 @@ export function ModelSelectorPopoverView(props: {
   const setOpen = (open: boolean) => {
     if (open) {
       dismiss.allowTriggerRestore()
-      setStore({ open: true, active: initialActive() })
+      const active = activeExternalSelection()
+      const initialTab =
+        active && readyExternalSources().some((item) => item.id === active.source) ? active.source : "builtin"
+      setStore({
+        open: true,
+        active: initialActive(),
+        viewingTab: initialTab,
+        search: "",
+        externalError: undefined,
+        selectedConnections: {},
+      })
       setTimeout(() =>
         requestAnimationFrame(() => {
           searchRef?.focus()
@@ -601,7 +963,14 @@ export function ModelSelectorPopoverView(props: {
       return
     }
 
-    setStore({ open: false, search: "", active: "" })
+    setStore({
+      open: false,
+      search: "",
+      active: "",
+      viewingTab: "builtin",
+      externalError: undefined,
+      selectedConnections: {},
+    })
   }
 
   const selectModel = (item: ModelItem) => {
@@ -616,7 +985,105 @@ export function ModelSelectorPopoverView(props: {
     dismiss.afterClose(props.onManage)
   }
 
+  const openExecutionSourceSettings = () => {
+    if (!props.onOpenExecutionSourceSettings) return
+    dismiss.preventTriggerRestore()
+    setOpen(false)
+    dismiss.afterClose(() => props.onOpenExecutionSourceSettings?.())
+  }
+
+  const closeAfterExternalSelection = () => {
+    dismiss.preventTriggerRestore()
+    setOpen(false)
+    dismiss.afterClose(() => {
+      if (!store.open) props.onClose()
+    })
+  }
+
+  const commitExternalModel = (entry: ExecutionSourceCatalogEntry, modelID: string, modelProvider?: string) => {
+    const control = props.executionSource
+    if (!control || !canSwitch() || control.showInComposer?.() === false) return false
+    const liveEntry = readyExternalSources().find((item) => item.id === entry.id)
+    if (!liveEntry) return false
+    const resolved = resolveActiveExecutionSourceConnection(
+      liveEntry,
+      store.selectedConnections[liveEntry.id],
+      activeExternalSelection(),
+    )
+    if (!resolved.ok) {
+      setStore("externalError", resolved.reason)
+      return false
+    }
+    setStore("externalError", undefined)
+    control.select(
+      {
+        source: liveEntry.id,
+        contributionID: liveEntry.contributionID,
+        connection: resolved.connection,
+        model: modelID,
+        modelProvider,
+      },
+      { inheritEffort: true },
+    )
+    closeAfterExternalSelection()
+    return true
+  }
+
+  const commitExternalCustomModel = (entry: ExecutionSourceCatalogEntry, rawQuery: string) => {
+    const resolved = resolveActiveExecutionSourceConnection(
+      entry,
+      store.selectedConnections[entry.id],
+      activeExternalSelection(),
+    )
+    if (!resolved.ok) {
+      setStore("externalError", resolved.reason)
+      return false
+    }
+    if (!canAcceptCustomExecutionSourceModel(entry, resolved.connection)) return false
+    const validated = validateCustomExecutionSourceModel(rawQuery)
+    if (!validated.ok) {
+      setStore("externalError", language.t("composer.executionSource.invalidCustomModel"))
+      return false
+    }
+    return commitExternalModel(entry, validated.value)
+  }
+
   const selectActive = () => {
+    if (store.viewingTab !== "builtin") {
+      const entry = viewingExternalEntry()
+      if (!entry) return
+      const query = store.search.trim()
+      const exact = entry.models.find(
+        (item) =>
+          !query || item.id.toLowerCase() === query.toLowerCase() || item.name.toLowerCase() === query.toLowerCase(),
+      )
+      if (exact) {
+        commitExternalModel(entry, exact.id, exact.modelProvider)
+        return
+      }
+      const partial = entry.models.find(
+        (item) =>
+          item.id.toLowerCase().includes(query.toLowerCase()) || item.name.toLowerCase().includes(query.toLowerCase()),
+      )
+      if (query) {
+        const resolved = resolveActiveExecutionSourceConnection(
+          entry,
+          store.selectedConnections[entry.id],
+          activeExternalSelection(),
+        )
+        if (!resolved.ok) {
+          setStore("externalError", resolved.reason)
+          return
+        }
+        if (canAcceptCustomExecutionSourceModel(entry, resolved.connection)) {
+          commitExternalCustomModel(entry, query)
+          return
+        }
+      }
+      if (partial) commitExternalModel(entry, partial.id, partial.modelProvider)
+      return
+    }
+
     const group = modelGroupOptions().find((group) => !group.unavailable && groupKey(group) === store.active)
 
     if (group) {
@@ -651,7 +1118,11 @@ export function ModelSelectorPopoverView(props: {
   const setSearch = (value: string) => {
     const group = props.modelGroups?.(value).find((group) => !group.unavailable)
     const first = props.models(value)[0]
-    setStore({ search: value, active: group ? groupKey(group) : first ? modelKey(first) : manageKey })
+    setStore({
+      search: value,
+      externalError: undefined,
+      active: group ? groupKey(group) : first ? modelKey(first) : manageKey,
+    })
   }
 
   createEffect(() => {
@@ -671,7 +1142,10 @@ export function ModelSelectorPopoverView(props: {
         <Menu.Content
           ref={(element: HTMLDivElement) => (contentRef = element)}
           class="w-[284px] max-w-[calc(100vw-16px)] overflow-hidden rounded-md border-0 bg-v2-background-bg-layer-01 !p-0 shadow-[var(--v2-elevation-floating)] focus:outline-none"
-          classList={{ "!w-[320px]": props.chatgptPlan }}
+          classList={{
+            "!w-[348px]": showTabs() || Boolean(activeExternalSelection()),
+            "!w-[320px]": !showTabs() && !activeExternalSelection() && Boolean(props.chatgptPlan),
+          }}
           onPointerDownOutside={dismiss.preventTriggerRestore}
           onFocusOutside={dismiss.preventTriggerRestore}
           onCloseAutoFocus={dismiss.onCloseAutoFocus}
@@ -682,7 +1156,11 @@ export function ModelSelectorPopoverView(props: {
               <input
                 ref={(el) => (searchRef = el)}
                 value={store.search}
-                placeholder={language.t("dialog.model.search.placeholder")}
+                placeholder={
+                  store.viewingTab === "builtin"
+                    ? language.t("dialog.model.search.placeholder")
+                    : language.t("composer.executionSource.searchPlaceholder")
+                }
                 class="h-7 min-w-0 flex-1 border-0 bg-transparent text-[13px] font-[440] leading-5 tracking-[-0.04px] text-v2-text-text-base outline-none placeholder:text-v2-text-text-faint"
                 spellcheck={false}
                 autocorrect="off"
@@ -697,21 +1175,23 @@ export function ModelSelectorPopoverView(props: {
                     event.preventDefault()
                     dismiss.preventTriggerRestore()
                     setOpen(false)
-                    dismiss.afterClose(props.onClose)
+                    dismiss.afterClose(() => {
+                      if (!store.open) props.onClose()
+                    })
 
                     return
                   }
 
                   if (event.altKey || event.metaKey) return
 
-                  if (event.key === "ArrowDown") {
+                  if (event.key === "ArrowDown" && store.viewingTab === "builtin") {
                     event.preventDefault()
                     moveActive(1)
 
                     return
                   }
 
-                  if (event.key === "ArrowUp") {
+                  if (event.key === "ArrowUp" && store.viewingTab === "builtin") {
                     event.preventDefault()
                     moveActive(-1)
 
@@ -738,127 +1218,259 @@ export function ModelSelectorPopoverView(props: {
                   aria-label={language.t("common.clear")}
                 />
               </Show>
+              <Show when={props.executionSource}>
+                {(control) => (
+                  <Show when={showTabs() || Boolean(activeExternalSelection())}>
+                    <ExecutionSourceRefreshButton control={control()} />
+                  </Show>
+                )}
+              </Show>
             </div>
           </div>
           <div class="h-px bg-v2-border-border-muted" />
-          <ScrollView data-slot="model-selector-scroll" class="max-h-[220px] min-h-0">
-            <div class="flex flex-col p-0.5 pt-0">
-              <Show when={modelGroupOptions().length}>
-                <Menu.Group>
-                  <Menu.GroupLabel class="px-3">{language.t("model.group.title")}</Menu.GroupLabel>
-                  <Menu.RadioGroup value={props.current}>
-                    <For each={modelGroupOptions()}>
-                      {(group) => (
-                        <Menu.RadioItem
-                          value={groupKey(group)}
-                          data-option-key={groupKey(group)}
-                          disabled={!!group.unavailable}
-                          data-selected-model={props.current === groupKey(group) ? true : undefined}
-                          class="w-full"
-                          classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === groupKey(group) }}
-                          onMouseEnter={() => setStore("active", groupKey(group))}
-                          onSelect={() => {
-                            dismiss.preventTriggerRestore()
-                            setOpen(false)
-                            dismiss.afterClose(() => props.selectGroup?.(group))
-                          }}
-                        >
-                          <span class="flex min-w-0 flex-col">
-                            <span class="truncate">{group.definition?.name || group.groupID}</span>
-                            <Show when={group.unavailable}>
-                              <span class="text-12-regular text-text-weak">
-                                {language.t(`model.group.unavailable.${group.unavailable}`)}
-                              </span>
-                            </Show>
-                          </span>
-                        </Menu.RadioItem>
-                      )}
-                    </For>
-                  </Menu.RadioGroup>
-                </Menu.Group>
-              </Show>
-              <Show
-                when={models().length > 0 || modelGroupOptions().length > 0}
-                fallback={
-                  <div class="flex h-12 items-center px-3 text-[13px] font-[440] leading-5 tracking-[-0.04px] text-v2-text-text-faint">
-                    {language.t("dialog.model.empty")}
-                  </div>
-                }
-              >
-                <For each={groups()}>
-                  {(group) => (
-                    <Menu.Group>
-                      <Menu.GroupLabel class="gap-2 px-3">
-                        <span class="min-w-0 truncate">{group.items[0].provider.name}</span>
-                      </Menu.GroupLabel>
-                      <Menu.RadioGroup value={props.current}>
-                        <For each={group.items}>
-                          {(item) => (
-                            <Tooltip
-                              class="w-full"
-                              placement="right-start"
-                              gutter={6}
-                              openDelay={0}
-                              value={<ModelTooltip model={item} latest={item.latest} free={isFree(item)} v2 />}
-                            >
-                              <Menu.RadioItem
-                                value={modelKey(item)}
-                                data-option-key={modelKey(item)}
-                                data-selected-model={props.current === modelKey(item) ? true : undefined}
-                                class="scroll-my-6 w-full"
-                                classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === modelKey(item) }}
-                                onMouseEnter={() => {
-                                  setStore("active", modelKey(item))
-                                  setTimeout(() => searchRef?.focus())
-                                }}
-                                onSelect={() => selectModel(item)}
-                              >
-                                <span class="min-w-0 truncate leading-5">{item.name}</span>
-                                <Show when={isFree(item)}>
-                                  <Badge class="shrink-0">{language.t("model.tag.free")}</Badge>
-                                </Show>
-                                <Show when={item.latest}>
-                                  <Badge class="shrink-0">{language.t("model.tag.latest")}</Badge>
-                                </Show>
-                              </Menu.RadioItem>
-                            </Tooltip>
-                          )}
-                        </For>
-                      </Menu.RadioGroup>
-                    </Menu.Group>
-                  )}
-                </For>
-              </Show>
-            </div>
-          </ScrollView>
-          <div class="h-px bg-v2-border-border-muted" />
-          <div class="flex flex-col p-0.5">
-            <Menu.Item
-              data-option-key={manageKey}
-              classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === manageKey }}
-              onMouseEnter={() => {
-                setStore("active", manageKey)
+          <Show when={showTabs()}>
+            <ExecutionSourceSegmentTabs
+              sources={readyExternalSources()}
+              activeTab={store.viewingTab}
+              onSelectTab={(tab) => {
+                setStore({ viewingTab: tab, search: "", externalError: undefined })
                 setTimeout(() => searchRef?.focus())
               }}
-              onSelect={manage}
+            />
+          </Show>
+          <Show
+            when={store.viewingTab === "builtin"}
+            fallback={
+              <Show when={props.executionSource}>
+                {(control) => (
+                  <>
+                    <ScrollView data-slot="model-selector-scroll" class="max-h-[260px] min-h-0">
+                      <ExecutionSourceExternalPanel
+                        control={control()}
+                        entry={viewingExternalEntry()}
+                        sourceID={store.viewingTab}
+                        search={store.search}
+                        selectedConnection={store.selectedConnections[store.viewingTab]}
+                        commitError={store.externalError}
+                        canReturnToOmnixa={canReturnToOmnixa()}
+                        onSelectConnection={(connection) => {
+                          setStore("selectedConnections", store.viewingTab, connection)
+                          setStore("externalError", undefined)
+                        }}
+                        onCommitModel={(modelID, modelProvider) => {
+                          const entry = viewingExternalEntry()
+                          if (entry) commitExternalModel(entry, modelID, modelProvider)
+                        }}
+                        onCommitCustomModel={() => {
+                          const entry = viewingExternalEntry()
+                          if (entry) commitExternalCustomModel(entry, store.search)
+                        }}
+                        onReturnToOmnixa={() => {
+                          control().select({ source: "builtin" })
+                          closeAfterExternalSelection()
+                        }}
+                        onOpenSettings={props.onOpenExecutionSourceSettings ? openExecutionSourceSettings : undefined}
+                      />
+                    </ScrollView>
+                    <Show when={props.onOpenExecutionSourceSettings}>
+                      <div class="h-px bg-v2-border-border-muted" />
+                      <div class="flex flex-col p-0.5">
+                        <Menu.Item onSelect={openExecutionSourceSettings}>
+                          <Icon name="outline-sliders" size="small" />
+                          <span class="min-w-0 flex-1 truncate leading-5">
+                            {language.t("composer.executionSource.openSettings")}
+                          </span>
+                        </Menu.Item>
+                      </div>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            }
+          >
+            <Show
+              when={
+                props.executionSource &&
+                activeExternalSelection() &&
+                !readyExternalSources().some((item) => item.id === activeExternalSelection()?.source)
+              }
             >
-              <Icon name="outline-sliders" size="small" />
-              <span class="min-w-0 flex-1 truncate leading-5">{language.t("dialog.model.manage")}</span>
-            </Menu.Item>
-          </div>
-          <Show when={props.chatgptPlan}>
+              <div class="mx-2 mt-2 flex flex-col gap-1.5 rounded-md border border-v2-border-border-muted bg-v2-background-bg-layer-02 px-2.5 py-2 text-12-regular text-v2-text-text-muted">
+                <span>
+                  {(() => {
+                    const blocked = props.executionSource?.sendBlockReason?.()
+                    if (blocked === "checking") return language.t("composer.executionSource.protectionChecking")
+                    if (blocked === "error") return language.t("composer.executionSource.protectionError")
+                    return (
+                      props.executionSource?.unavailableReason() ??
+                      `${executionSourceShortLabel(props.executionSource?.entry(), activeExternalSelection()?.source, language.t)} · ${activeExternalSelection()?.model ?? language.t("composer.executionSource.effort.default")}`
+                    )
+                  })()}
+                </span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <Show
+                    when={
+                      props.executionSource?.protectionStatus?.() === "error" &&
+                      props.executionSource?.retryProtectionCheck
+                    }
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="small"
+                      data-action="retry-execution-source-protection"
+                      onClick={() => void props.executionSource?.retryProtectionCheck?.()}
+                    >
+                      {language.t("composer.executionSource.retry")}
+                    </Button>
+                  </Show>
+                  <Show when={canReturnToOmnixa()}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="small"
+                      data-action="return-to-omnixa"
+                      onClick={() => {
+                        props.executionSource?.select({ source: "builtin" })
+                        closeAfterExternalSelection()
+                      }}
+                    >
+                      {language.t("composer.executionSource.returnToOmnixa")}
+                    </Button>
+                  </Show>
+                  <Show when={props.onOpenExecutionSourceSettings}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="small"
+                      data-action="open-execution-source-settings"
+                      onClick={openExecutionSourceSettings}
+                    >
+                      {language.t("composer.executionSource.openSettings")}
+                    </Button>
+                  </Show>
+                </div>
+              </div>
+            </Show>
+            <ScrollView data-slot="model-selector-scroll" class="max-h-[220px] min-h-0">
+              <div class="flex flex-col p-0.5 pt-0">
+                <Show when={modelGroupOptions().length}>
+                  <Menu.Group>
+                    <Menu.GroupLabel class="px-3">{language.t("model.group.title")}</Menu.GroupLabel>
+                    <Menu.RadioGroup value={props.current}>
+                      <For each={modelGroupOptions()}>
+                        {(group) => (
+                          <Menu.RadioItem
+                            value={groupKey(group)}
+                            data-option-key={groupKey(group)}
+                            disabled={!!group.unavailable}
+                            data-selected-model={props.current === groupKey(group) ? true : undefined}
+                            class="w-full"
+                            classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === groupKey(group) }}
+                            onMouseEnter={() => setStore("active", groupKey(group))}
+                            onSelect={() => {
+                              dismiss.preventTriggerRestore()
+                              setOpen(false)
+                              dismiss.afterClose(() => props.selectGroup?.(group))
+                            }}
+                          >
+                            <span class="flex min-w-0 flex-col">
+                              <span class="truncate">{group.definition?.name || group.groupID}</span>
+                              <Show when={group.unavailable}>
+                                <span class="text-12-regular text-text-weak">
+                                  {language.t(`model.group.unavailable.${group.unavailable}`)}
+                                </span>
+                              </Show>
+                            </span>
+                          </Menu.RadioItem>
+                        )}
+                      </For>
+                    </Menu.RadioGroup>
+                  </Menu.Group>
+                </Show>
+                <Show
+                  when={models().length > 0 || modelGroupOptions().length > 0}
+                  fallback={
+                    <div class="flex h-12 items-center px-3 text-[13px] font-[440] leading-5 tracking-[-0.04px] text-v2-text-text-faint">
+                      {language.t("dialog.model.empty")}
+                    </div>
+                  }
+                >
+                  <For each={groups()}>
+                    {(group) => (
+                      <Menu.Group>
+                        <Menu.GroupLabel class="gap-2 px-3">
+                          <span class="min-w-0 truncate">{group.items[0].provider.name}</span>
+                        </Menu.GroupLabel>
+                        <Menu.RadioGroup value={props.current}>
+                          <For each={group.items}>
+                            {(item) => (
+                              <Tooltip
+                                class="w-full"
+                                placement="right-start"
+                                gutter={6}
+                                openDelay={0}
+                                value={<ModelTooltip model={item} latest={item.latest} free={isFree(item)} v2 />}
+                              >
+                                <Menu.RadioItem
+                                  value={modelKey(item)}
+                                  data-option-key={modelKey(item)}
+                                  data-selected-model={props.current === modelKey(item) ? true : undefined}
+                                  class="scroll-my-6 w-full"
+                                  classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === modelKey(item) }}
+                                  onMouseEnter={() => {
+                                    setStore("active", modelKey(item))
+                                    setTimeout(() => searchRef?.focus())
+                                  }}
+                                  onSelect={() => selectModel(item)}
+                                >
+                                  <span class="min-w-0 truncate leading-5">{item.name}</span>
+                                  <Show when={isFree(item)}>
+                                    <Badge class="shrink-0">{language.t("model.tag.free")}</Badge>
+                                  </Show>
+                                  <Show when={item.latest}>
+                                    <Badge class="shrink-0">{language.t("model.tag.latest")}</Badge>
+                                  </Show>
+                                </Menu.RadioItem>
+                              </Tooltip>
+                            )}
+                          </For>
+                        </Menu.RadioGroup>
+                      </Menu.Group>
+                    )}
+                  </For>
+                </Show>
+              </div>
+            </ScrollView>
             <div class="h-px bg-v2-border-border-muted" />
-            <div class="flex min-h-10 items-center gap-2 px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
-              <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
-              <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
-              <ExternalLink
-                href="https://chatgpt.com/settings/usage"
-                class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+            <div class="flex flex-col p-0.5">
+              <Menu.Item
+                data-option-key={manageKey}
+                classList={{ "!bg-v2-overlay-simple-overlay-hover": store.active === manageKey }}
+                onMouseEnter={() => {
+                  setStore("active", manageKey)
+                  setTimeout(() => searchRef?.focus())
+                }}
+                onSelect={manage}
               >
-                {language.t("dialog.model.chatgptManageUsage")}
-                <Icon name="arrow-up-right" size="small" />
-              </ExternalLink>
+                <Icon name="outline-sliders" size="small" />
+                <span class="min-w-0 flex-1 truncate leading-5">{language.t("dialog.model.manage")}</span>
+              </Menu.Item>
             </div>
+            <Show when={props.chatgptPlan}>
+              <div class="h-px bg-v2-border-border-muted" />
+              <div class="flex min-h-10 items-center gap-2 px-3 py-2 text-[13px] leading-5 text-v2-text-text-base">
+                <ProviderModelIcon provider={{ id: "openai", name: "OpenAI" }} class="shrink-0" />
+                <span class="min-w-0 flex-1 truncate">{language.t("dialog.model.chatgptPlan")}</span>
+                <ExternalLink
+                  href="https://chatgpt.com/settings/usage"
+                  class="flex shrink-0 items-center gap-1 rounded-sm text-v2-text-text-muted no-underline hover:text-v2-text-text-base focus-visible:outline focus-visible:outline-2"
+                >
+                  {language.t("dialog.model.chatgptManageUsage")}
+                  <Icon name="arrow-up-right" size="small" />
+                </ExternalLink>
+              </div>
+            </Show>
           </Show>
         </Menu.Content>
       </Menu.Portal>

@@ -159,10 +159,13 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => defaultSettings()),
       )
 
+    const emitGlobalCatalogChanged = () =>
+      bus.publish(ExecutionSourceEvent.SettingsChanged, { scope: "catalog" }, { global: true }).pipe(Effect.ignore)
+
     const writeSettings = (settings: StoredSourceSettings) =>
       kv
         .set(SETTINGS_KV_KEY, Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(settings)))
-        .pipe(Effect.andThen(emitCatalogChanged()))
+        .pipe(Effect.andThen(emitCatalogChanged()), Effect.andThen(emitGlobalCatalogChanged()))
 
     const findActiveEntry = (sourceID: string, contributionID?: string): RegisteredContribution | undefined => {
       if (contributionID) return byContributionID.get(contributionID)

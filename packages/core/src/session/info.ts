@@ -23,6 +23,7 @@ const decodeExecutionSource = Schema.decodeUnknownSync(ExecutionSource.Selection
 export function fromRow(
   row: typeof SessionTable.$inferSelect & {
     last_message?: number | null
+    has_composition_snapshot?: number | boolean | null
     work_summary?: SessionSchema.WorkSummary
   },
 ): SessionSchema.Info {
@@ -58,6 +59,10 @@ export function fromRow(
           }
       : undefined,
     executionSource: row.execution_source ? decodeExecutionSource(row.execution_source) : undefined,
+    requiresAdoptionConfirmation:
+      row.has_composition_snapshot === undefined || row.has_composition_snapshot === null
+        ? undefined
+        : Boolean(row.has_composition_snapshot),
     cost: Money.USD.make(row.cost),
     unknownPriceAttempts: row.unknown_price_attempts ?? undefined,
     missingUsageAttempts: row.missing_usage_attempts ?? undefined,

@@ -5,6 +5,7 @@ import { mockWorkspace, openDraft, openSession } from "../utils/workspace"
 import { attachSession } from "../utils/side-panel"
 import { installSseTransport } from "../utils/sse-transport"
 import { expectSessionTitle } from "../utils/waits"
+import { sampleExecutionSources } from "../utils/execution-source"
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] })
 
@@ -966,4 +967,421 @@ test("a side chat selects its own model and keeps the main session and focus sep
   await expect(sideEditor).toBeFocused()
   // The main session kept its own model.
   await expect(mainModel).toHaveText("Main model")
+})
+
+test("unified Composer execution source popover shares selected connection across click/Enter/custom ID, clears Max effort back to Default, and exits open external panel when showInComposer turns off", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const prompts: Array<{ sessionID: string; body: unknown }> = []
+  const switchModelCalls: string[] = []
+  let showInComposer = true
+  const transport = await installSseTransport(page, { server: SERVER })
+
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/model")) {
+      switchModelCalls.push(request.url())
+    }
+  })
+
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "omnixa.global.dat:model",
+      JSON.stringify({
+        user: [{ providerID: "omnixa", modelID: "omnixa-default", visibility: "show" }],
+        recent: [],
+        variant: {},
+      }),
+    )
+  })
+
+  const workspace = await openSession(page, {
+    name: "Execution Source Unified Popover",
+    sessions: [
+      {
+        id: "ses_exec_unified",
+        title: "Execution Source Unified Popover",
+        model: { providerID: "omnixa", id: "omnixa-default" },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources(),
+    executionSourcePreferences: () => ({ showInComposer }),
+    onPrompt: (prompt) => void prompts.push(prompt),
+  })
+  await transport.waitForConnection()
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await expect(modelTrigger).toHaveCount(1)
+  await expect(modelTrigger).toContainText("Omnixa Default")
+
+  // Browse Tabs + Escape performs zero writes and leaves selection unchanged
+  await modelTrigger.click()
+  const claudeTab = page.locator('[data-execution-source-tab="claude-code"]')
+  const codexTab = page.locator('[data-execution-source-tab="codex"]')
+  await expect(claudeTab).toBeVisible()
+  await codexTab.click()
+  await expect(page.locator('[data-execution-source-model="gpt-5.3-codex"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(codexTab).toBeHidden()
+  await expect(modelTrigger).toContainText("Omnixa Default")
+  expect(prompts).toEqual([])
+
+  // Select second profile (work-profile) on Claude, then commit via Enter -> submits exact work-profile connection!
+  await modelTrigger.click()
+  await claudeTab.click()
+  await page.locator('[data-execution-source-instance="work-profile"]').click()
+  const search = page.locator('input[placeholder*="Search models"]')
+  await search.fill("claude-opus-4-6")
+  await search.press("Enter")
+  await expect(search).toBeHidden()
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+
+  // Pick Max effort -> submit -> verify work-profile connection + effort "max" without built-in switchModel
+  await page.locator('[data-component="composer"]').hover()
+  const effortButton = page.getByRole("button", { name: "Choose model variant", exact: true })
+  await effortButton.click()
+  await page.getByRole("menuitemradio", { name: "Max", exact: true }).click()
+  await expect(effortButton).toContainText("Max")
+
+  const editor = page.locator('[data-component="composer-editor"]')
+  await editor.click()
+  await editor.fill("First prompt on work profile with max effort")
+  await editor.press("Enter")
+
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(switchModelCalls).toEqual([])
+  expect(prompts[0]?.body).toMatchObject({
+    text: "First prompt on work profile with max effort",
+    executionSource: {
+      source: "claude-code",
+      model: "claude-opus-4-6",
+      connection: { mode: "native_default", instanceID: "work-profile", configProfile: "work" },
+      options: { effort: "max" },
+    },
+  })
+
+  // Switch effort Max -> Default -> submit -> outbound executionSource MUST NOT carry effort
+  await effortButton.click()
+  await page.getByRole("menuitemradio", { name: "Default", exact: true }).click()
+  await expect(effortButton).toContainText("Default")
+
+  await editor.click()
+  await editor.fill("Second prompt after clearing effort")
+  await editor.press("Enter")
+
+  await expect.poll(() => prompts.length).toBe(2)
+  const secondBody = Schema.decodeUnknownSync(
+    Schema.Struct({
+      executionSource: Schema.optional(
+        Schema.Struct({
+          connection: Schema.optional(Schema.Unknown),
+          options: Schema.optional(Schema.Unknown),
+        }),
+      ),
+    }),
+  )(prompts[1]?.body)
+  expect(secondBody.executionSource?.connection).toEqual({
+    mode: "native_default",
+    instanceID: "work-profile",
+    configProfile: "work",
+  })
+  expect(secondBody.executionSource?.options).toBeUndefined()
+
+  // Custom model ID + Enter preserves selected work-profile and does NOT submit prompt
+  await modelTrigger.click()
+  await page.locator('[data-execution-source-instance="work-profile"]').click()
+  await search.fill("my-custom-claude")
+  await expect(page.locator('[data-execution-source-custom-model="my-custom-claude"]')).toBeVisible()
+  await search.press("Enter")
+  await expect(search).toBeHidden()
+  await expect(modelTrigger).toContainText("Claude · my-custom-claude")
+  expect(prompts).toHaveLength(2)
+
+  // Open Claude tab -> another client turns showInComposer off via SSE -> open panel exits external view immediately while keeping selection
+  await modelTrigger.click()
+  await expect(page.locator('[data-slot="execution-source-panel"]')).toBeVisible()
+  showInComposer = false
+  await workspace.push([
+    {
+      id: "evt_pref_hide_1",
+      created: Date.now(),
+      type: "execution_source.settings.changed",
+      data: { scope: "preferences" },
+    },
+  ])
+  await expect(page.locator('[data-slot="execution-source-panel"]')).toHaveCount(0)
+  await expect(page.locator('[data-execution-source-tab="claude-code"]')).toHaveCount(0)
+  await expect(page.locator('[data-action="return-to-omnixa"]')).toBeVisible()
+  await expect(modelTrigger).toContainText("Claude · my-custom-claude")
+
+  // Switching back to Omnixa model restores built-in trigger label
+  await page.locator('[data-action="return-to-omnixa"]').click()
+  await expect(modelTrigger).toContainText("Omnixa Default")
+})
+
+test("protected Coding root session with adopted composition snapshot keeps external source and effort read-only in Composer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const transport = await installSseTransport(page, { server: SERVER })
+  let bindingsRequests = 0
+  page.on("request", (req) => {
+    if (/\/api\/session\/[^/]+\/bindings(?:\?|$)/.test(req.url())) bindingsRequests += 1
+  })
+
+  await openSession(page, {
+    name: "Protected Adopted Coding Root",
+    sessions: [
+      {
+        id: "ses_exec_protected_coding",
+        title: "Protected Adopted Coding Root",
+        mode: "coding",
+        requiresAdoptionConfirmation: true,
+        model: { providerID: "omnixa", id: "omnixa-default" },
+        executionSource: {
+          source: "claude-code",
+          contributionID: "builtin:claude-code",
+          connection: { mode: "native_default", instanceID: "work-profile", configProfile: "work" },
+          model: "claude-opus-4-6",
+          options: { effort: "max" },
+        },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources(),
+    executionSourcePreferences: () => ({ showInComposer: true }),
+  })
+  await transport.waitForConnection()
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+
+  // Effort button displays bound "Max" but is read-only (disabled) because Composer has no adoption confirmation flow
+  const effortButton = page.getByRole("button", { name: "Choose model variant", exact: true })
+  await expect(effortButton).toContainText("Max")
+  await expect(effortButton).toBeDisabled()
+
+  // Opening model popover hides external candidate tabs while retaining bound status and never queries /bindings history
+  await modelTrigger.click()
+  await expect(page.locator('[data-execution-source-tab="claude-code"]')).toHaveCount(0)
+  await expect(page.locator('[data-execution-source-tab="codex"]')).toHaveCount(0)
+  expect(bindingsRequests).toBe(0)
+})
+
+test("pure built-in session with showInComposer off does not query /bindings history on first paint", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const prompts: Array<{ sessionID: string; body: unknown }> = []
+  const transport = await installSseTransport(page, { server: SERVER })
+  let bindingsRequests = 0
+  page.on("request", (req) => {
+    if (/\/api\/session\/[^/]+\/bindings(?:\?|$)/.test(req.url())) bindingsRequests += 1
+  })
+
+  await openSession(page, {
+    name: "Pure Builtin First Paint",
+    sessions: [
+      {
+        id: "ses_exec_builtin_only",
+        title: "Pure Builtin First Paint",
+        mode: "coding",
+        model: { providerID: "omnixa", id: "omnixa-default" },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources().slice(0, 1),
+    executionSourcePreferences: () => ({ showInComposer: false }),
+    onPrompt: (prompt) => void prompts.push(prompt),
+  })
+  await transport.waitForConnection()
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await expect(modelTrigger).toContainText("Omnixa Default")
+  expect(bindingsRequests).toBe(0)
+
+  const editor = page.locator('[data-component="composer-editor"]')
+  await editor.click()
+  await editor.fill("Pure builtin send")
+  await editor.press("Enter")
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(bindingsRequests).toBe(0)
+})
+
+test("failed protection verification preserves selected external source, blocks silent fallback, and recovers on Retry or explicit return to Omnixa", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const prompts: Array<{ sessionID: string; body: unknown }> = []
+  const transport = await installSseTransport(page, { server: SERVER })
+  const PromptPayload = Schema.Struct({
+    executionSource: Schema.optional(
+      Schema.Struct({
+        source: Schema.String,
+        model: Schema.optional(Schema.String),
+      }),
+    ),
+  })
+
+  let failVerifyMode = false
+  let servedInitialOnReload = false
+  let bindingsRequests = 0
+  const shellRequests: string[] = []
+  page.on("request", (req) => {
+    if (/\/api\/session\/[^/]+\/bindings(?:\?|$)/.test(req.url())) bindingsRequests += 1
+    if (req.method() === "POST" && /\/api\/session\/ses_exec_verify_fail\/shell(?:\?|$)/.test(req.url())) {
+      shellRequests.push(req.postData() ?? "")
+    }
+  })
+
+  const workspace = await openSession(page, {
+    name: "Protection Verify Failure Recovery",
+    sessions: [
+      {
+        id: "ses_exec_verify_fail",
+        title: "Protection Verify Failure Recovery",
+        mode: "coding",
+        requiresAdoptionConfirmation: false,
+        model: { providerID: "omnixa", id: "omnixa-default" },
+      },
+    ],
+    provider: provider({ id: "omnixa-default", name: "Omnixa Default" }),
+    executionSources: () => sampleExecutionSources(),
+    executionSourcePreferences: () => ({ showInComposer: true }),
+    onPrompt: (prompt) => void prompts.push(prompt),
+  })
+  await transport.waitForConnection()
+
+  const partialSessionPayload = {
+    id: "ses_exec_verify_fail",
+    projectID: "project",
+    mode: "coding",
+    agent: "build",
+    model: { id: "omnixa-default", providerID: "omnixa" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated: 0 },
+    title: "Protection Verify Failure Recovery",
+    location: { directory: workspace.directory },
+  }
+
+  // Registered after openSession so Playwright's LIFO routing runs these handlers before mockWorkspace.
+  await page.route(
+    (url) => url.pathname === "/api/session",
+    async (route) => {
+      if (route.request().method() === "GET" && failVerifyMode) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ data: [partialSessionPayload] }),
+        })
+        return
+      }
+      await route.fallback()
+    },
+  )
+
+  await page.route(
+    (url) => url.pathname === "/api/session/ses_exec_verify_fail",
+    async (route) => {
+      if (route.request().method() === "GET" && failVerifyMode) {
+        if (!servedInitialOnReload) {
+          servedInitialOnReload = true
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({ data: partialSessionPayload }),
+          })
+          return
+        }
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Service unavailable" }),
+        })
+        return
+      }
+      await route.fallback()
+    },
+  )
+
+  const modelTrigger = page.locator('[data-action="composer-model"]')
+  await modelTrigger.click()
+  await page.locator('[data-execution-source-tab="claude-code"]').click()
+  await page.locator('[data-execution-source-model="claude-opus-4-6"]').click()
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+
+  // Reload where initial route hydration returns SessionInfo without `requiresAdoptionConfirmation`
+  // and follow-up protection verification GET /api/session/:id returns 503:
+  // Claude selection must be preserved (never silently reverted to Omnixa) and sending must be blocked.
+  failVerifyMode = true
+  servedInitialOnReload = false
+  await page.reload()
+  await transport.waitForConnection()
+
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+  await expect(modelTrigger).toContainText("Verify failed")
+  expect(bindingsRequests).toBe(0)
+
+  const editor = page.locator('[data-component="composer-editor"]')
+  await editor.click()
+  await editor.fill("Must not silently fall back")
+  await editor.press("Enter")
+  await expect(page.getByText(/Could not verify session execution-source protection/)).toBeVisible()
+  expect(prompts.length).toBe(0)
+  await expect(editor).toContainText("Must not silently fall back")
+
+  // Direct Shell must remain unblocked even while model execution-source protection verification is in 503 error state
+  await editor.fill("")
+  await editor.pressSequentially("!")
+  await editor.pressSequentially("git status")
+  await editor.press("Enter")
+  await expect.poll(() => shellRequests.length).toBe(1)
+  expect(shellRequests[0]).toContain("git status")
+  expect(prompts.length).toBe(0)
+
+  // Restore draft text before Retry recovery
+  await editor.click()
+  await editor.fill("Must not silently fall back")
+
+  // Recover GET /api/session/:id and click Retry -> prompt now submits with preserved Claude selection
+  failVerifyMode = false
+  await modelTrigger.click()
+  await expect(page.locator('[data-action="retry-execution-source-protection"]')).toBeVisible()
+  await expect(page.locator('[data-action="return-to-omnixa"]')).toBeVisible()
+  await page.locator('[data-action="retry-execution-source-protection"]').click()
+  await expect(page.locator('[data-action="retry-execution-source-protection"]')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await editor.click()
+  await editor.press("Enter")
+  await expect.poll(() => prompts.length).toBe(1)
+  await expect(page.getByText("Must not silently fall back")).toBeVisible()
+  expect(Schema.decodeUnknownSync(PromptPayload)(prompts[0]?.body).executionSource).toMatchObject({
+    source: "claude-code",
+    model: "claude-opus-4-6",
+  })
+
+  // Reload again with verification 503 and explicitly click "Switch back to Omnixa" -> now intentionally submits built-in
+  failVerifyMode = true
+  servedInitialOnReload = false
+  await page.reload()
+  await transport.waitForConnection()
+  await expect(modelTrigger).toContainText("Claude · Claude Opus 4.6")
+  await expect(modelTrigger).toContainText("Verify failed")
+
+  prompts.length = 0
+  await modelTrigger.click()
+  await page.locator('[data-action="return-to-omnixa"]').click()
+  await expect(modelTrigger).toContainText("Omnixa Default")
+
+  await editor.click()
+  await editor.fill("Explicitly returned to Omnixa")
+  await editor.press("Enter")
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(Schema.decodeUnknownSync(PromptPayload)(prompts[0]?.body).executionSource).toEqual({
+    source: "builtin",
+  })
+  expect(bindingsRequests).toBe(0)
 })

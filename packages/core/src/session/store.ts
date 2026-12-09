@@ -30,7 +30,7 @@ import { SessionMessage } from "./message.js"
 import { Session } from "@omnixa/schema/session"
 import { WorkContract } from "@omnixa/schema/work-contract"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
-import { SessionMessageTable, SessionTable, WorkArtifactTable } from "./sql.js"
+import { SessionCompositionSnapshotTable, SessionMessageTable, SessionTable, WorkArtifactTable } from "./sql.js"
 import { fromRow } from "./info.js"
 import { WorkReviewMachine } from "./work-review.js"
 
@@ -123,6 +123,10 @@ const layer = Layer.effect(
         where ${SessionMessageTable.session_id} = ${SessionTable.id}
           and ${SessionMessageTable.type} in ('user', 'assistant')
       ), ${SessionTable.time_created})`,
+      has_composition_snapshot: sql<number>`exists (
+        select 1 from ${SessionCompositionSnapshotTable}
+        where ${SessionCompositionSnapshotTable.session_id} = ${SessionTable.id}
+      )`,
     }
 
     const decodeWorkContract = Schema.decodeUnknownSync(WorkContract.Snapshot)

@@ -323,6 +323,8 @@ export function createComposerEditor(input: {
 
   const restoreFocus = (cursor = draft.state.cursor ?? promptLength(draft.state.prompt)) => {
     requestAnimationFrame(() => {
+      // Do not steal focus from a newly opened menu if a previous close callback settles late.
+      if (typeof document !== "undefined" && document.querySelector('[role="menu"][data-expanded]')) return
       editor?.focus()
       setEditorCursor(editor, cursor)
     })

@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "@solidjs/router"
-import { batch, createEffect, on } from "solid-js"
+import { batch, createContext, createEffect, on, useContext, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createSimpleContext } from "@omnixa/ui/context"
 import { useLayout, type LayoutRoute } from "@/shell/state/layout"
@@ -30,7 +30,7 @@ export type {
   SettingsView,
 } from "./route"
 
-export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = createSimpleContext({
+const SettingsSurfaceBase = createSimpleContext({
   name: "SettingsSurface",
   gate: false,
   init: () => {
@@ -138,11 +138,11 @@ export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = cr
           return true
         },
       },
-      open(tab: SettingsRootTab | SettingsExtensionTab = "general") {
-        show({ type: "root", tab })
+      open(tab: SettingsRootTab | SettingsExtensionTab = "general", subtab?: SettingsView["subtab"]) {
+        show({ type: "root", tab, subtab })
       },
-      openServer(server: string, tab: SettingsServerTab = "general") {
-        show({ type: "server", server, tab })
+      openServer(server: string, tab: SettingsServerTab = "general", subtab?: SettingsView["subtab"]) {
+        show({ type: "server", server, tab, subtab })
       },
       replaceServer(server: string, tab: SettingsServerTab = "general") {
         show({ type: "server", server, tab })
@@ -194,3 +194,30 @@ export const { use: useSettingsSurface, provider: SettingsSurfaceProvider } = cr
     }
   },
 })
+
+type SettingsSurfaceValue = ReturnType<typeof SettingsSurfaceBase.use>
+
+const OptionalSettingsSurfaceContext = createContext<SettingsSurfaceValue | undefined>(undefined)
+
+export function useSettingsSurface() {
+  return SettingsSurfaceBase.use()
+}
+
+export function useOptionalSettingsSurface() {
+  return useContext(OptionalSettingsSurfaceContext)
+}
+
+function SettingsSurfaceBridge(props: ParentProps) {
+  const value = SettingsSurfaceBase.use()
+  return (
+    <OptionalSettingsSurfaceContext.Provider value={value}>{props.children}</OptionalSettingsSurfaceContext.Provider>
+  )
+}
+
+export function SettingsSurfaceProvider(props: ParentProps) {
+  return (
+    <SettingsSurfaceBase.provider>
+      <SettingsSurfaceBridge>{props.children}</SettingsSurfaceBridge>
+    </SettingsSurfaceBase.provider>
+  )
+}

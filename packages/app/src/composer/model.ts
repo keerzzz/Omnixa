@@ -27,7 +27,7 @@ import type { ComposerAdapter, ComposerControls, ComposerQueue } from "./adapter
 import { isAttachment } from "./prompt-parts"
 import type { PromptHistoryComment } from "./history/entry"
 import { createComposerHistory } from "./history/store"
-import { createComposerSubmit, SelectionReadbackError } from "./submit"
+import { createComposerSubmit, ExecutionSourceProtectionError, SelectionReadbackError } from "./submit"
 import { useAttachmentDestination } from "./attachments/destination"
 import { parseClientSlashCommand } from "./client-slash-command"
 import { useSessionContent } from "@/session/content-context"
@@ -336,11 +336,17 @@ export function createComposerModel(
         showToast({
           title: language.t(sendFailedTitle[kind]),
           description:
-            error instanceof SelectionReadbackError
-              ? language.t("prompt.toast.selectionUnconfirmed.description")
-              : kind === "command"
-                ? formatServerError(error, language.t, language.t("common.requestFailed"))
-                : composerErrorMessage(language, error),
+            error instanceof ExecutionSourceProtectionError
+              ? language.t(
+                  error.reason === "checking"
+                    ? "composer.executionSource.protectionChecking"
+                    : "composer.executionSource.protectionError",
+                )
+              : error instanceof SelectionReadbackError
+                ? language.t("prompt.toast.selectionUnconfirmed.description")
+                : kind === "command"
+                  ? formatServerError(error, language.t, language.t("common.requestFailed"))
+                  : composerErrorMessage(language, error),
         }),
     },
     comments: {
@@ -566,22 +572,63 @@ export function createComposerModel(
           : undefined
       },
       variant: {
-        options: () =>
-          variants().map((value) => ({
+        options: () => {
+          const execSource = adapter.controls().executionSource
+          const activeExternal = execSource?.selection()
+          if (activeExternal && activeExternal.source !== "builtin") {
+            const supported = execSource?.supportedEfforts?.() ?? []
+            const unsupported = execSource?.unsupportedEffort?.()
+            if (supported.length === 0 && !unsupported) return []
+            const effortLabel = (value: string) => {
+              if (value === "low") return language.t("composer.executionSource.effort.low")
+              if (value === "medium") return language.t("composer.executionSource.effort.medium")
+              if (value === "high") return language.t("composer.executionSource.effort.high")
+              if (value === "xhigh") return language.t("composer.executionSource.effort.xhigh")
+              if (value === "max") return language.t("composer.executionSource.effort.max")
+              return value
+            }
+            return [
+              { id: "default", label: language.t("composer.executionSource.effort.default") },
+              ...supported.map((value) => ({ id: value, label: effortLabel(value) })),
+            ]
+          }
+          return variants().map((value) => ({
             id: value === undefined ? "default" : JSON.stringify(value),
             label: value ?? language.t("common.default"),
-          })),
+          }))
+        },
         current: () => {
+          const execSource = adapter.controls().executionSource
+          const activeExternal = execSource?.selection()
+          if (activeExternal && activeExternal.source !== "builtin") {
+            return execSource?.effort?.() ?? "default"
+          }
           const value = adapter.controls().model.selection.variant.current()
 
           return value === undefined ? "default" : JSON.stringify(value)
         },
-        onSelect: (value) =>
+        disabled: () => {
+          const execSource = adapter.controls().executionSource
+          const activeExternal = execSource?.selection()
+          if (activeExternal && activeExternal.source !== "builtin") {
+            return execSource?.canSwitch?.() === false
+          }
+          return false
+        },
+        onSelect: (value: string) => {
+          const execSource = adapter.controls().executionSource
+          const activeExternal = execSource?.selection()
+          if (activeExternal && activeExternal.source !== "builtin") {
+            if (execSource?.canSwitch?.() === false) return
+            execSource?.setEffort?.(value === "default" ? undefined : value)
+            return
+          }
           adapter
             .controls()
             .model.selection.variant.set(
               variants().find((item) => (item === undefined ? "default" : JSON.stringify(item)) === value),
-            ),
+            )
+        },
         keybind: () => command.keybindParts("model.variant.cycle"),
       },
       submit: {

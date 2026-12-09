@@ -7,6 +7,11 @@ import {
   readMainSessionHistory,
   type ClaudeSdk,
 } from "@omnixa/core/tool/claude-code-sdk"
+import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
+import { Location } from "@omnixa/schema/location"
+import { SessionID } from "@omnixa/schema/session-id"
+import { ID as SessionMessageID } from "@omnixa/schema/session-message-id"
+import { AbsolutePath } from "@omnixa/core/schema"
 import { awaitWithTimeout } from "./lib/effect"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
@@ -279,5 +284,68 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     expect(typeof realPkg.getSessionInfo).toBe("function")
     expect(typeof realPkg.getSessionMessages).toBe("function")
     expect(typeof realPkg.listSessions).toBe("function")
+  })
+
+  test("forwards verified effort 'max' to Claude SDK 0.3.220 and drops unverified 'ultra'", async () => {
+    const capturedEfforts: Array<string | undefined> = []
+    const sdk: ClaudeSdk = {
+      query: (input) => {
+        capturedEfforts.push(input.options?.effort)
+        return (async function* () {
+          yield {
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            session_id: "claude-effort-1",
+            uuid: "res-effort-1",
+            result: "ok",
+          }
+        })()
+      },
+    }
+
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ sdk })
+    const inspected = await run(contribution.inspect())
+    const opus = inspected.models.find((m) => m.id === "claude-opus-4-6")
+    expect(opus?.supportedEfforts).toContain("max")
+    expect(opus?.supportedEfforts).not.toContain("ultra")
+
+    await run(
+      Effect.scoped(
+        contribution.startRun!({
+          sessionID: SessionID.make("ses_effort_1"),
+          executionID: "ex-1",
+          bindingID: "b-1",
+          generation: 1,
+          inputID: SessionMessageID.make("msg_1"),
+          cwd: "/project",
+          location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+          selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "max" } },
+          connectionKey: "native:default:default",
+          prompt: "Use max effort",
+          readOnly: true,
+        }),
+      ),
+    )
+
+    await run(
+      Effect.scoped(
+        contribution.startRun!({
+          sessionID: SessionID.make("ses_effort_2"),
+          executionID: "ex-2",
+          bindingID: "b-2",
+          generation: 1,
+          inputID: SessionMessageID.make("msg_2"),
+          cwd: "/project",
+          location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+          selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "ultra" } },
+          connectionKey: "native:default:default",
+          prompt: "Drop unverified ultra effort",
+          readOnly: true,
+        }),
+      ),
+    )
+
+    expect(capturedEfforts).toEqual(["max", undefined])
   })
 })
