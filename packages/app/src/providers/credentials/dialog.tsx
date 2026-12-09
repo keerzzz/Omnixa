@@ -1707,8 +1707,8 @@ export function CustomProviderForm(
                       <div class="min-w-0 flex-1">
                         <TextField
                           label={language.t("provider.custom.models.id.label")}
-                          hideLabel
                           placeholder={language.t("provider.custom.models.id.placeholder")}
+                          autocomplete="off"
                           value={m.id}
                           onChange={(v) => setModel(i(), "id", v)}
                           validationState={m.err.id ? "invalid" : undefined}
@@ -1719,8 +1719,8 @@ export function CustomProviderForm(
                       <div class="min-w-0 flex-1">
                         <TextField
                           label={language.t("provider.custom.models.name.label")}
-                          hideLabel
                           placeholder={language.t("provider.custom.models.name.placeholder")}
+                          autocomplete="off"
                           value={m.name}
                           description={origin(managedModel(m)?.origins.name)}
                           onChange={(v) => setModel(i(), "name", v)}
@@ -1733,7 +1733,7 @@ export function CustomProviderForm(
                         type="button"
                         icon={<Icon name="trash" />}
                         variant="ghost"
-                        class="mt-1.5"
+                        class="mt-7"
                         onClick={() => removeModel(i())}
                         disabled={form.models.length <= 1 || locked() || state.loading}
                         aria-label={language.t("provider.custom.models.remove")}

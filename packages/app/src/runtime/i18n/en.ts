@@ -681,6 +681,7 @@ const dict = {
   "provider.custom.error.baseURL.format": "Must start with http:// or https://",
   "provider.custom.error.required": "Required",
   "provider.custom.error.duplicate": "Duplicate",
+  "provider.custom.error.modelName.url": "Enter a model display name, not a URL",
   "provider.custom.step.connection": "1. Connection",
   "provider.custom.step.models": "2. Models",
   "provider.custom.step.next": "Next: Models",
@@ -2270,7 +2271,7 @@ const dict = {
   "home.custom.compose.newBuiltin": "Start from built-in",
   "home.custom.compose.aiDraft": "Draft with AI in Chat",
   "home.custom.compose.aiBoundary":
-    "Full AI composition candidate adoption is not yet open. Opens a Chat draft to create or refine individual asset proposals.",
+    "Opens a Chat draft to create or refine asset proposals and Custom Profile drafts, then review and hand them off to Compose.",
   "home.custom.compose.discard": "Discard draft",
   "home.custom.compose.deleteProfile": "Delete profile",
   "home.custom.compose.deleteProfileConfirm":

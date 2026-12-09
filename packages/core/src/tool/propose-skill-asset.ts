@@ -9,6 +9,7 @@ import path from "node:path"
 import { Flag } from "../flag/flag.js"
 import { SkillAssetService } from "../skill-asset-service.js"
 import { SkillAssetPath } from "../skill-asset/path.js"
+import { normalizeProposalPath, withProposalSource, type ProposalSource } from "./proposal-utils.js"
 
 const name = "propose_skill_asset"
 
@@ -38,10 +39,9 @@ export const Input = Schema.Struct({
 
 const Output = SkillAsset.Inspection
 
-export function propose(input: typeof Input.Type, service: SkillAssetService.Interface) {
+export function propose(input: typeof Input.Type, service: SkillAssetService.Interface, source?: ProposalSource) {
   return Effect.gen(function* () {
-    const explicitPath =
-      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    const explicitPath = normalizeProposalPath(input.relativePath, ".md", input.baseRevision !== undefined)
     if (input.baseRevision !== undefined && explicitPath === undefined)
       return yield* new SkillAssetService.InvalidCandidateError({
         reason: "baseRevision requires an explicit relativePath",
@@ -82,13 +82,16 @@ export function propose(input: typeof Input.Type, service: SkillAssetService.Int
       output,
       // Encode the nested Target instance for durable JSON metadata.
       metadata: pinned ? { ...encoded, pinned: true } : encoded,
-      content: output.nameConflict
-        ? `Name conflicts with an existing skill. Choose a different name.`
-        : output.pathConflict
-          ? `Path conflict. Choose a different name.`
-          : output.exists
-            ? `Skill exists at "${output.relativePath}". Ask user to review before overwriting.`
-            : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+      content: withProposalSource(
+        output.nameConflict
+          ? `Name conflicts with an existing skill. Choose a different name.`
+          : output.pathConflict
+            ? `Path conflict. Choose a different name.`
+            : output.exists
+              ? `Skill exists at "${output.relativePath}". Ask user to review before overwriting.`
+              : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+        source,
+      ),
     }
   }).pipe(
     Effect.mapError(
@@ -112,7 +115,7 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) => propose(input, service),
+          execute: (input, context) => propose(input, service, context),
         }),
       )
       .pipe(Effect.orDie)

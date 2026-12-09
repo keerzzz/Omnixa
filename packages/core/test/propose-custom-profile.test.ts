@@ -737,4 +737,48 @@ describe("propose_custom_profile persisted dependency closure", () => {
       expect((yield* profiles.getByPath(ready.candidate.relativePath)).profile).toEqual(ready.candidate.profile)
     }),
   )
+
+  it.live("returns messageID and id from propose_agent_asset and normalizes extensionless proposal paths", () =>
+    Effect.gen(function* () {
+      const f = yield* setup
+      yield* registerToolPlugin(ProposeAgentAssetTool.Plugin)
+      const agentResult = yield* executeTool(
+        f.tools,
+        call(
+          "propose_agent_asset",
+          {
+            name: "docs-maintainer",
+            description: "Maintains README documentation",
+            config: "mode: primary",
+            source: "Inspect docs and fix drift.",
+            relativePath: "docs-maintainer",
+          },
+          "call-agent-source",
+        ),
+      )
+      if (agentResult.status !== "completed") throw new Error(JSON.stringify(agentResult))
+      expect(agentResult.output).toMatchObject({ relativePath: "docs-maintainer.md" })
+      const text = (agentResult.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("\n")
+      expect(text).toContain(`messageID="msg_tool_test"`)
+      expect(text).toContain(`id="call-agent-source"`)
+
+      const profileResult = yield* executeTool(
+        f.tools,
+        call(
+          ProposeCustomProfileTool.name,
+          {
+            ...Schema.encodeSync(CustomProfileProposal.Input)(profileInput()),
+            relativePath: "docs-maintainer-profile",
+            dependencies: [],
+          },
+          "call-profile-normalized-path",
+        ),
+      )
+      if (profileResult.status !== "completed") throw new Error(JSON.stringify(profileResult))
+      const decodedProfile = Schema.decodeUnknownSync(CustomProfileProposal.Output)(profileResult.output)
+      expect(decodedProfile.status).toBe("ready")
+      if (decodedProfile.status !== "ready") throw new Error("Expected ready profile")
+      expect(decodedProfile.candidate.relativePath).toBe("docs-maintainer-profile.yaml")
+    }),
+  )
 })

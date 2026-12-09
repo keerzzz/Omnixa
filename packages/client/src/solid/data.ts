@@ -962,7 +962,10 @@ export function createData(config: CreateDataInput) {
     sync.invalidate("memory")
   }
 
+  const activeVersions = new Map<string, number>()
+
   function setSessionActive(sessionID: string, status: DataSessionStatus) {
+    activeVersions.set(sessionID, (activeVersions.get(sessionID) ?? 0) + 1)
     activeUpdates?.set(sessionID, status)
     setStore("session", "active", sessionID, status)
   }
@@ -3858,6 +3861,7 @@ export function createData(config: CreateDataInput) {
             const before = new Map(
               (store.session.message[sessionID] ?? []).map((item) => [item.id, structuredClone(unwrap(item))]),
             )
+            const activeRevision = activeVersions.get(sessionID) ?? 0
             const response = await client.message.list({
               sessionID,
               limit: config.initialMessageLimit?.() ?? messagePageLimit,
@@ -3898,6 +3902,15 @@ export function createData(config: CreateDataInput) {
               messageIndex.set(sessionID, new Map(messages.map((message, index) => [message.id, index])))
               setStore("session", "message", sessionID, reconcile(messages))
               setStore("session", "messageCursor", sessionID, response.cursor.next ?? undefined)
+              if (
+                store.session.active[sessionID] === "running" &&
+                (activeVersions.get(sessionID) ?? 0) === activeRevision &&
+                admitted.size === 0 &&
+                local.length === 0 &&
+                messages.at(-1)?.type === "idle"
+              ) {
+                setSessionActive(sessionID, "idle")
+              }
             })
           })
         },

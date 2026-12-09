@@ -4,7 +4,7 @@ import { IconButton } from "@omnixa/ui/icon-button"
 import { showToast } from "@omnixa/ui/toast"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
-import { createMemo, createSignal, For, Show, lazy, onCleanup, Suspense } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show, lazy, onCleanup, Suspense } from "solid-js"
 import {
   Command,
   createKeyed,
@@ -304,6 +304,52 @@ const setup: Setup<typeof definition> = (ctx) => {
       proposed().has(id === "profiles" ? "propose_custom_profile" : `propose_${kinds[id]}_asset`)
     )
   }
+
+  const seenProposals = new Map<string, Set<string>>()
+  const activeProposalSessions = new Set<string>()
+
+  createEffect(() => {
+    const session = ctx.sessions.current()
+    if (!session || !ctx.screen.current()) return
+    const key = session.key
+    if (session.server.data.session.status(session.id) === "running") activeProposalSessions.add(key)
+
+    const completed = session.server.data.session.message.list(session.id).flatMap((message) =>
+      message.type === "assistant"
+        ? message.content.flatMap((tool) => {
+            if (tool.type !== "tool" || tool.state.status !== "completed") return []
+            const module = modules.find(
+              (id) => tool.name === (id === "profiles" ? "propose_custom_profile" : `propose_${kinds[id]}_asset`),
+            )
+            if (!module || !display.value[module]) return []
+            return [{ module, candidateKey: candidateKey(message.id, tool.id) }]
+          })
+        : [],
+    )
+
+    const seen = seenProposals.get(key)
+    if (!seen) {
+      seenProposals.set(key, new Set(completed.map((entry) => entry.candidateKey)))
+      return
+    }
+
+    const fresh = completed.filter((entry) => !seen.has(entry.candidateKey))
+    if (fresh.length === 0) return
+    fresh.forEach((entry) => seen.add(entry.candidateKey))
+    if (!activeProposalSessions.has(key)) return
+
+    const latest = fresh.at(-1)
+    if (!latest) return
+    ctx.stores.responses(session).update((draft) => {
+      draft.targets[kinds[latest.module]] = {
+        serverID: session.server.id,
+        sessionID: session.id,
+        candidateKey: latest.candidateKey,
+      }
+    })
+    if (ctx.signal.aborted) return
+    ctx.layout.open(`${ctx.id}:${latest.module}`, session, { tab: "select" })
+  })
 
   ctx.add(SettingsPage, {
     id: "display",

@@ -32,6 +32,7 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
         atLocation(
           Effect.gen(function* () {
             const profiles = yield* CustomProfile.Service
+            yield* profiles.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             const assets = (yield* profiles.list()).filter(
               (asset) =>

@@ -1600,4 +1600,73 @@ describe("ModelResolver", () => {
       expect(ModelResolver.hasPackage(model(undefined))).toBe(false)
     }),
   )
+
+  it.effect("fails with ModelConfigurationError when an auto-activated API-key provider lacks credentials", () => {
+    const selected = model("@omnixa/ai/providers/openai-compatible", {
+      providerID: Provider.ID.make("relay"),
+      settings: { baseURL: "https://relay.example.com/v1" },
+    })
+    const provider = Provider.Info.make({
+      ...Provider.Info.empty(selected.providerID),
+      activation: "auto",
+      package: selected.package ?? "",
+      settings: selected.settings,
+    })
+    const providers = Layer.mock(Provider.Service, {
+      get: () => Effect.succeed(provider),
+    })
+    const models = Layer.mock(Model.Service, {
+      get: () => Effect.succeed(selected),
+    })
+    const integrations = Layer.mock(Integration.Service, {
+      revision: () => 0,
+      connection: {
+        get: () => Effect.die("unused"),
+        active: () => Effect.undefined,
+        resolve: () => Effect.die("unused"),
+        key: () => Effect.die("unused"),
+        external: () => Effect.die("unused"),
+        activate: () => Effect.die("unused"),
+        update: () => Effect.die("unused"),
+        remove: () => Effect.die("unused"),
+        status: () => Effect.die("unused"),
+      },
+      oauth: {
+        connect: () => Effect.die("unused"),
+        status: () => Effect.die("unused"),
+        complete: () => Effect.die("unused"),
+        cancel: () => Effect.die("unused"),
+      },
+      command: {
+        connect: () => Effect.die("unused"),
+        status: () => Effect.die("unused"),
+        cancel: () => Effect.die("unused"),
+      },
+    })
+    const npm = Layer.mock(Npm.Service, {
+      add: () => Effect.die("unused"),
+      which: () => Effect.die("unused"),
+    })
+    const aisdk = Layer.mock(AISDK.Service, {
+      hook: {
+        sdk: () => Effect.die("unused"),
+        language: () => Effect.die("unused"),
+      },
+      model: () => Effect.die("unused"),
+    })
+    const layer = ModelResolver.layer.pipe(Layer.provide(Layer.mergeAll(providers, models, integrations, npm, aisdk)))
+
+    return withConfigEnv({}, () =>
+      Effect.gen(function* () {
+        const resolver = yield* ModelResolver.Service
+        const failure = yield* resolver.resolveModel(selected).pipe(Effect.flip)
+        expect(failure).toMatchObject({
+          _tag: "SessionRunnerModel.ModelConfigurationError",
+          providerID: selected.providerID,
+          modelID: selected.id,
+          detail: "No active credential is configured for this provider",
+        })
+      }).pipe(Effect.provide(layer)),
+    )
+  })
 })

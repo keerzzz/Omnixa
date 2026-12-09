@@ -69,6 +69,9 @@ export const Plugin = define({
       const disabled = new Map(
         configured.flatMap(([id, item]) => (item.disabled === undefined ? [] : [[id, item.disabled] as const])),
       )
+      const adoptions = new Map(
+        configured.flatMap(([id, item]) => (item.adoption === undefined ? [] : [[id, item.adoption] as const])),
+      )
       for (const [id, item] of configured) {
         const providerID = id
         const current = providers.get(providerID)
@@ -80,13 +83,20 @@ export const Plugin = define({
               id: provider.id,
               integrationID: provider.integrationID,
             })
-          provider.activation = pending.has(id) || disabled.get(id) === true ? "disabled" : "enabled"
           if (item.canonical !== undefined) provider.canonical = item.canonical
           if (item.name !== undefined) provider.name = item.name
           if (item.package !== undefined) provider.package = item.package
           if (item.settings !== undefined) provider.settings = Provider.mergeOverlay(provider.settings, item.settings)
           if (item.headers !== undefined) provider.headers = Provider.mergeHeaders(provider.headers, item.headers)
           if (item.body !== undefined) provider.body = Provider.mergeOverlay(provider.body, item.body)
+          const adoption = adoptions.get(id)
+          const requiresCredential =
+            (adoption?.credentialAction === "create" || adoption?.credentialAction === "use") &&
+            ![provider.settings?.apiKey, provider.settings?.authToken, provider.settings?.accessToken].some(
+              (value) => typeof value === "string" && value !== "",
+            )
+          provider.activation =
+            pending.has(id) || disabled.get(id) === true ? "disabled" : requiresCredential ? "auto" : "enabled"
         })
         const definitions = new Map<string, { readonly inherit: boolean; readonly base?: Model.Info }>()
         for (const [id, config] of Object.entries(item.models ?? {})) {

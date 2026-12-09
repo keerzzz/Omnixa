@@ -397,6 +397,25 @@ it.live("serves read-only /agent-asset/source snapshots for valid and invalid fi
   }),
 )
 
+it.live("reloads on-disk edits when listing Agent assets", () =>
+  Effect.gen(function* () {
+    const initial = "---\nkind: agent\nname: review-agent\ndescription: Initial agent\n---\nInitial instructions."
+    const updated = "---\nkind: agent\nname: review-agent\ndescription: Updated agent\n---\nUpdated instructions."
+    const fixture = yield* setup([{ relativePath: "review-agent.md", content: initial }])
+    const first = Schema.decodeUnknownSync(listResponse)(yield* readBody(yield* fixture.request("/agent-asset")))
+    expect(first.assets).toHaveLength(1)
+    const firstRevision = first.assets[0]?.revision
+
+    const target = path.join(fixture.directory, ".omnixa/agents/review-agent.md")
+    yield* Effect.promise(() => Bun.write(target, updated))
+
+    const second = Schema.decodeUnknownSync(listResponse)(yield* readBody(yield* fixture.request("/agent-asset")))
+    expect(second.assets).toHaveLength(1)
+    expect(String(second.assets[0]?.description)).toBe("Updated agent")
+    expect(second.assets[0]?.revision).not.toBe(firstRevision)
+  }),
+)
+
 function proposal(messages: readonly SessionMessage.Info[], id: string) {
   const tool = messages
     .flatMap((message) => (message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : []))

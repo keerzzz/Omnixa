@@ -64,7 +64,10 @@ const sameProfile = Schema.toEquivalence(CustomProfile.Profile)
 const scopes = ["location", "project", "global"] as const
 const bindingKinds: readonly ScopedAssetKind[] = ["prompt", "skill", "command"]
 
-type Confirmation = PendingComposeStart & { plan?: CustomCompositionPlanOutput }
+type Confirmation = PendingComposeStart & {
+  plan?: CustomCompositionPlanOutput
+  previewProfile?: CustomProfile.Info
+}
 
 type PlanProgress =
   | { type: "idle" }
@@ -245,6 +248,11 @@ export function ComposeWorkspace(props: {
     return undefined
   }
 
+  const activePreviewProfile = () =>
+    state.planProgress.type === "confirming"
+      ? (state.planProgress.confirmation.previewProfile ?? state.previewProfile)
+      : state.previewProfile
+
   const savedProfile = () =>
     state.profileProgress.type === "saved" || state.profileProgress.type === "previewing"
       ? state.profileProgress.info
@@ -380,14 +388,16 @@ export function ComposeWorkspace(props: {
   })
 
   // Any edit to the persisted draft invalidates any previous preview plan.
-  createEffect(() => {
-    if (props.draft.editVersion < 0) return
+  createEffect((previous: number | undefined) => {
+    const version = props.draft.editVersion
+    if (version < 0 || previous === undefined || previous === version) return version
     untrack(() => {
       if (state.planProgress.type === "preview" || state.planProgress.type === "previewing") {
         cancelPreview()
       }
     })
-  })
+    return version
+  }, props.draft.editVersion)
 
   // Load catalogs ONLY when Compose tab is active, storage is hydrated, and server is connected.
   createEffect(() => {
@@ -1084,10 +1094,11 @@ export function ComposeWorkspace(props: {
       ...(plan.adoption === undefined ? {} : { adoptionToken: plan.adoption.token }),
       ...(props.model() ? { model: Schema.decodeUnknownSync(Model.Selection)(props.model()) } : {}),
       plan,
+      previewProfile: state.previewProfile,
     }
-    const { plan: preview, ...pendingStart } = confirmation
+    const { plan: preview, previewProfile, ...pendingStart } = confirmation
     props.updateDraft((draft) => ({ ...draft, pendingStart }))
-    await adoptConfirmation({ ...pendingStart, plan: preview })
+    await adoptConfirmation({ ...pendingStart, plan: preview, previewProfile })
   }
 
   async function adoptConfirmation(confirmation: Confirmation) {
@@ -1445,7 +1456,7 @@ export function ComposeWorkspace(props: {
   const planRoot = () => {
     const input = previewPlan()?.input
 
-    return input?.source === "temporary" ? input.root : state.previewProfile?.profile.root
+    return input?.source === "temporary" ? input.root : activePreviewProfile()?.profile.root
   }
 
   return (
@@ -2274,14 +2285,14 @@ export function ComposeWorkspace(props: {
                   <dt class="text-v2-text-text-muted">{language.t("home.custom.source.label")}</dt>
                   <dd>
                     {language.t(
-                      state.previewProfile
+                      plan().input.source === "profile" || activePreviewProfile()
                         ? "home.custom.source.profile"
                         : planRoot()?.source === "asset"
                           ? "home.custom.source.asset"
                           : "home.custom.source.builtin",
                     )}
                   </dd>
-                  <Show when={state.previewProfile}>
+                  <Show when={activePreviewProfile()}>
                     {(profile) => (
                       <>
                         <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.path")}</dt>
