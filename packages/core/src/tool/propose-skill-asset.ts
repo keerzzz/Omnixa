@@ -76,7 +76,7 @@ export function propose(input: typeof Input.Type, service: SkillAssetService.Int
           reason: `Base revision mismatch for "${output.relativePath}": expected ${input.baseRevision}, found ${output.revision}`,
         })
     }
-    const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+    const pinned = output.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
     const encoded = yield* Schema.encodeEffect(Output)(output)
     return {
       output,

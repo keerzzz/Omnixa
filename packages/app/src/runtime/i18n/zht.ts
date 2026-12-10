@@ -165,7 +165,8 @@ export const dict = {
   "model.group.strategy.drain.rateLimitNote": "當供應商回傳限流（RateLimit）錯誤時，「耗盡目前額度」不會自動切換候選。",
   "model.group.member.weightSlider": "{{model}} 的權重滑桿",
   "model.group.connection.weightSlider": "{{model}} 中 {{connection}} 的連線權重滑桿",
-  "model.group.quota.missingHint": "部分成員尚無最新的額度觀測記錄。你仍可儲存此模型群組；執行時會在額度資料可用時自動納入選擇。",
+  "model.group.quota.missingHint":
+    "部分成員尚無最新的額度觀測記錄。你仍可儲存此模型群組；執行時會在額度資料可用時自動納入選擇。",
   "model.group.affinity": "連線親和性",
   "model.group.affinity.turn": "目前回合",
   "model.group.affinity.session": "目前工作階段",
@@ -671,7 +672,8 @@ export const dict = {
   "provider.custom.baseURL.suggestion.missingV1": "多數相容 API 使用 /v1 作為基底路徑，是否改為 {{url}}？",
   "provider.custom.baseURL.suggestion.apply": "套用建議 URL",
   "provider.custom.baseURL.suggestion.dismiss": "保留原值",
-  "provider.custom.builtinMatch.message": "此 URL 符合內建供應商 {{provider}}。你可以直接連線內建供應商，或繼續設定自訂供應商。",
+  "provider.custom.builtinMatch.message":
+    "此 URL 符合內建供應商 {{provider}}。你可以直接連線內建供應商，或繼續設定自訂供應商。",
   "provider.custom.builtinMatch.connect": "連線 {{provider}}",
   "provider.custom.builtinMatch.dismiss": "繼續自訂設定",
 
@@ -1050,7 +1052,8 @@ export const dict = {
   "settings.routing.open": "開啟路由設定",
   "settings.routing.default.title": "預設選擇",
   "settings.routing.default.badge": "唯讀",
-  "settings.routing.default.readOnly": "此處預設選擇僅供唯讀檢視。如需變更預設項目請修改設定，或在輸入框中為目前工作階段切換其他模型。",
+  "settings.routing.default.readOnly":
+    "此處預設選擇僅供唯讀檢視。如需變更預設項目請修改設定，或在輸入框中為目前工作階段切換其他模型。",
   "settings.routing.group.default": "預設",
   "settings.routing.member.activeConnection": "目前作用中連線",
   "settings.routing.member.connections.one": "{{count}} 個連線",
@@ -2241,6 +2244,10 @@ export const dict = {
   "home.custom.use.startTask": "預覽並開始任務",
   "home.custom.use.confirmStart": "啟動任務工作階段",
   "home.custom.use.startEmpty": "建立空白工作階段",
+  "home.custom.use.sendAndBuild": "傳送並建置",
+  "home.custom.use.building": "正在啟動建置工作階段...",
+  "home.custom.use.referenceAssets": "引用既有資產",
+  "home.custom.use.referenceAssetRemove": "移除參考資產 {{name}}",
   "home.custom.use.discussChat": "在聊天中討論",
   "home.custom.use.workUnavailable": "於 Work 模式執行（尚未開放）",
   "home.custom.use.workUnavailableHint":

@@ -68,13 +68,14 @@ type BrowserTransport = Window & {
 
 // `keepalive` (default true) writes an SSE comment every 15 s like the real server, so long scenarios do not trip the
 // client's stall watchdog. Set it to false only to test that watchdog.
+// In a sustained outage, later streams can open without a `server.connected` handshake.
 export async function installSseTransport<T extends SseEvent = SseEvent>(
   page: Page,
-  options: { server: string; retry?: number; keepalive?: boolean },
+  options: { server: string; retry?: number; keepalive?: boolean; manualReconnectHandshake?: boolean },
 ): Promise<SseTransport<T>> {
   const server = new URL(options.server).origin
   await page.addInitScript(
-    ({ server, retry, keepalive }) => {
+    ({ server, retry, keepalive, manualReconnectHandshake }) => {
       type Connection = SseConnectionRecord & { controller: ReadableStreamDefaultController<Uint8Array> }
 
       type ProbeWindow = Window & {
@@ -230,9 +231,10 @@ export async function installSseTransport<T extends SseEvent = SseEvent>(
             connections.push(record)
 
             if (retry !== undefined) controller.enqueue(encoder.encode(`retry: ${retry}\n\n`))
-            controller.enqueue(
-              encoder.encode(frame({ id: `evt_mock_connected_${id}`, type: "server.connected", data: {} })),
-            )
+            if (id === 1 || !manualReconnectHandshake)
+              controller.enqueue(
+                encoder.encode(frame({ id: `evt_mock_connected_${id}`, type: "server.connected", data: {} })),
+              )
 
             if (keepalive)
               keepalives.set(
@@ -273,7 +275,12 @@ export async function installSseTransport<T extends SseEvent = SseEvent>(
 
       Object.defineProperty(window, "fetch", { configurable: true, writable: true, value: fetch })
     },
-    { server, retry: options.retry, keepalive: options.keepalive !== false },
+    {
+      server,
+      retry: options.retry,
+      keepalive: options.keepalive !== false,
+      manualReconnectHandshake: options.manualReconnectHandshake,
+    },
   )
 
   const command = <Result>(input: BrowserCommand<T>) =>

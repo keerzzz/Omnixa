@@ -283,9 +283,7 @@ export function validateCustomProvider(input: ValidateArgs) {
 
     const original = input.definition?.models?.[catalogID]
     const definition: FormModel = {}
-    const nameError = /^https?:\/\//i.test(m.name.trim())
-      ? input.t("provider.custom.error.modelName.url")
-      : undefined
+    const nameError = /^https?:\/\//i.test(m.name.trim()) ? input.t("provider.custom.error.modelName.url") : undefined
     const err: ModelErr = { id: idError, name: nameError }
     const overrides = m.overrides
 

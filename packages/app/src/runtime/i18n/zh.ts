@@ -305,7 +305,8 @@ export const dict = {
   "model.group.strategy.drain.rateLimitNote": "当提供商返回限流（RateLimit）错误时，“耗尽当前额度”不会自动切换候选。",
   "model.group.member.weightSlider": "{{model}} 的权重滑块",
   "model.group.connection.weightSlider": "{{model}} 中 {{connection}} 的连接权重滑块",
-  "model.group.quota.missingHint": "部分成员暂无最新的额度观测记录。你仍可保存此模型组；运行时会在额度数据可用时自动纳入选择。",
+  "model.group.quota.missingHint":
+    "部分成员暂无最新的额度观测记录。你仍可保存此模型组；运行时会在额度数据可用时自动纳入选择。",
   "model.group.affinity": "连接亲和性",
   "model.group.affinity.turn": "当前轮次",
   "model.group.affinity.session": "当前会话",
@@ -1025,7 +1026,8 @@ export const dict = {
   "provider.custom.baseURL.suggestion.missingV1": "大多数兼容 API 使用 /v1 作为基础路径，是否改为 {{url}}？",
   "provider.custom.baseURL.suggestion.apply": "采用建议 URL",
   "provider.custom.baseURL.suggestion.dismiss": "保留原值",
-  "provider.custom.builtinMatch.message": "此 URL 与内置提供商 {{provider}} 匹配。你可以直接连接内置提供商，或继续配置自定义提供商。",
+  "provider.custom.builtinMatch.message":
+    "此 URL 与内置提供商 {{provider}} 匹配。你可以直接连接内置提供商，或继续配置自定义提供商。",
   "provider.custom.builtinMatch.connect": "连接 {{provider}}",
   "provider.custom.builtinMatch.dismiss": "继续自定义配置",
 
@@ -1399,7 +1401,8 @@ export const dict = {
   "settings.routing.open": "打开路由设置",
   "settings.routing.default.title": "默认选择",
   "settings.routing.default.badge": "只读",
-  "settings.routing.default.readOnly": "此处默认选择仅作只读展示。如需更改默认项请修改配置，或在输入框中为当前会话切换其他模型。",
+  "settings.routing.default.readOnly":
+    "此处默认选择仅作只读展示。如需更改默认项请修改配置，或在输入框中为当前会话切换其他模型。",
   "settings.routing.group.default": "默认",
   "settings.routing.member.activeConnection": "当前活动连接",
   "settings.routing.member.connections.one": "{{count}} 个连接",
@@ -1833,6 +1836,10 @@ export const dict = {
   "home.custom.use.startTask": "预览并开始任务",
   "home.custom.use.confirmStart": "启动任务会话",
   "home.custom.use.startEmpty": "创建空会话",
+  "home.custom.use.sendAndBuild": "发送并构建",
+  "home.custom.use.building": "正在启动构建会话...",
+  "home.custom.use.referenceAssets": "引用已有资产",
+  "home.custom.use.referenceAssetRemove": "移除参考资产 {{name}}",
   "home.custom.use.discussChat": "在聊天中讨论",
   "home.custom.use.workUnavailable": "转入工作模式运行（暂未开放）",
   "home.custom.use.workUnavailableHint":

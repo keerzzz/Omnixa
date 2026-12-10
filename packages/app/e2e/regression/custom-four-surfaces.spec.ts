@@ -27,6 +27,7 @@ import { selectGlobalMode } from "../utils/home-mode"
 import { openSidePanel } from "../utils/side-panel"
 import { mockWorkspace } from "../utils/workspace"
 import { installSseTransport } from "../utils/sse-transport"
+import { expectAppVisible } from "../utils/waits"
 
 const revA = "a".repeat(64)
 const revB = "b".repeat(64)
@@ -1172,7 +1173,7 @@ test("Custom AI draft handoff discards held hydration after changing the selecte
 })
 
 test("Custom surfaces explain how to enable the server feature while disconnected", async ({ page }) => {
-  const transport = await installSseTransport(page, { server: SERVER, retry: 60_000 })
+  const transport = await installSseTransport(page, { server: SERVER, manualReconnectHandshake: true })
   await mockWorkspace(page, {
     name: "Custom Feature Gate",
     directory: "/custom/feature-gate",
@@ -1186,13 +1187,15 @@ test("Custom surfaces explain how to enable the server feature while disconnecte
   const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
   const guidance = /Set OMNIXA_CUSTOM_MODE=true on the server process before startup, then connect to it/
   const catalog = use.getByRole("region", { name: "My agents and teams", exact: true })
-  await transport.waitForConnection()
+  const initial = await transport.waitForConnection()
   await expect(catalog).toBeVisible()
   await expect(use.getByText(guidance)).toHaveCount(0)
   await transport.disconnect()
   await expect(catalog.getByRole("status").filter({ hasText: guidance })).toBeVisible()
+  await transport.waitForConnection({ after: initial.id })
   await page.getByRole("tab", { name: "Compose", exact: true }).click()
   const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expectAppVisible(compose)
   await expect(compose.getByRole("status").filter({ hasText: guidance })).toBeVisible()
 })
 

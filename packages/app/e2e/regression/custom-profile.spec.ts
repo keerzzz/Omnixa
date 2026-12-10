@@ -1,12 +1,24 @@
 import { expect, test } from "@playwright/test"
+import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import type { CustomProfileApplyPayload } from "@omnixa/protocol/groups/custom-profile"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { Agent } from "@omnixa/schema/agent"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { Schema } from "effect"
-import { expectPath, holdRoute, pageMessagesFrom, project, SERVER, sessionHref, sessionKey } from "../utils/app"
+import {
+  expectPath,
+  holdRoute,
+  pageMessagesFrom,
+  project,
+  provider,
+  SERVER,
+  session,
+  sessionHref,
+  sessionKey,
+} from "../utils/app"
 import { CustomCompositionFixture } from "../utils/custom-composition"
 import { CustomProfileFixture } from "../utils/custom-profile"
 import { selectGlobalMode } from "../utils/home-mode"
@@ -14,6 +26,7 @@ import { MockNotFound } from "../utils/mock-api"
 import { mockWorkspace, openSession } from "../utils/workspace"
 import { openSidePanel } from "../utils/side-panel"
 import { SkillAssets } from "../utils/skill-asset"
+import { buildFirstPromptPayload, customBuildPrompt, initialComposeDraft } from "../../src/home/custom/draft"
 
 test.use({ serviceWorkers: "block" })
 
@@ -1551,3 +1564,1752 @@ test("B06 discards an old Location's late Profile read and adopts only the newly
     release.resolve()
   }
 })
+
+test("Slice 1 UI workflow: Send & build with existing asset selection → dependency readback → Profile save → confirmed adopt with plan token → task display", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-closure"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const existingSkill = {
+    ...SkillAssets.info("e", "Follow strict README style.\n", target),
+    name: "Existing Guidelines",
+    relativePath: "existing-guidelines.md",
+  }
+  const skill = { ...SkillAssets.info("a", undefined, target), name: "Review" }
+  const dependency = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("Review"), triggers: [], tags: [], relativePath: skill.relativePath },
+    source: { messageID: "msg_skill_slice1_dep_assistant", id: "call_skill_slice1_dep" },
+  })
+  const saved = CustomProfileFixture.info("build", {
+    name: "Docs Auditor",
+    relativePath: "docs-auditor.yaml",
+    profile: {
+      bindings: {
+        orchestrator: new Composition.Binding({
+          prompts: [],
+          commands: [],
+          skills: [
+            Schema.decodeUnknownSync(Composition.SkillRef)({
+              kind: "skill",
+              relativePath: existingSkill.relativePath,
+              revision: existingSkill.revision,
+              target,
+            }),
+            Schema.decodeUnknownSync(Composition.SkillRef)({
+              kind: "skill",
+              relativePath: skill.relativePath,
+              revision: skill.revision,
+              target,
+            }),
+          ],
+        }),
+      },
+    },
+  })
+  const pending = CustomProfileFixture.proposal(saved, [dependency], true)
+  const ready = CustomProfileFixture.proposal(saved, [dependency])
+  const profiles: CustomProfile.Info[] = []
+  const savedProfileRequests: (typeof CustomProfileApplyPayload.Type)[] = []
+  const createdSessions: Record<string, unknown>[] = []
+  const prompts: { sessionID: string; body: Record<string, unknown> }[] = []
+  const plans: Composition.CompositionInput[] = []
+  const adoptEndpoints: string[] = []
+  const adoptBodies: unknown[] = []
+  const planToken = "slice1-plan-grant-token"
+  let buildSessionID = ""
+  let adoptedSessionID = ""
+
+  page.on("request", (request) => {
+    if (request.method() !== "POST") return
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith("/custom-composition/adopt") || pathname.endsWith("/custom-composition/start")) {
+      adoptEndpoints.push(pathname)
+      adoptBodies.push(request.postDataJSON())
+    }
+  })
+
+  const assets = await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: skill }),
+    catalog: () => ({
+      assets: assets.calls.length > 0 ? [existingSkill, skill] : [existingSkill],
+      invalid: [],
+      target,
+    }),
+    content: (url) => ({
+      status: 200,
+      json: url.searchParams.get("path") === existingSkill.relativePath ? existingSkill : skill,
+    }),
+  })
+
+  const workspace = await mockWorkspace(page, {
+    name: "Slice 1 Project",
+    directory,
+    project: { id: "proj_slice1_closure" },
+    sessions: [],
+    profiles,
+    onSessionCreate(body) {
+      createdSessions.push(body)
+      if (typeof body.id === "string") buildSessionID = body.id
+    },
+    onPrompt(input) {
+      prompts.push(input)
+    },
+    pageMessages(sessionId) {
+      if (sessionId === buildSessionID) {
+        return {
+          items: [
+            ...SkillAssets.history("slice1_dep", SkillAssets.body("Review"), { ...SkillAssets.facts(), target }),
+            ...CustomProfileFixture.history(pending, "slice1"),
+          ],
+        }
+      }
+      return { items: [] }
+    },
+    onProfileProposal() {
+      return {
+        status: 200,
+        body: Schema.encodeSync(CustomProfileProposal.Json)(assets.calls.length === 1 ? ready : pending),
+      }
+    },
+    onProfileApply(input) {
+      savedProfileRequests.push(input.body)
+      profiles.push(saved)
+      return CustomProfileFixture.infoAnswer(saved)
+    },
+    onProfileList: () => CustomProfileFixture.listAnswer(profiles),
+    onProfileContent: () => CustomProfileFixture.infoAnswer(saved),
+    onCompositionPlan(input) {
+      plans.push(input.body)
+      const answer = CustomCompositionFixture.planAnswer(CustomProfileFixture.plan(saved))
+      return { status: answer.status, body: Object.assign({}, answer.body, { adoption: { token: planToken } }) }
+    },
+    onCompositionStart(input) {
+      if (input.body.sessionID) adoptedSessionID = input.body.sessionID
+      return CustomProfileFixture.startAnswer(input.body, directory, CustomProfileFixture.plan(saved), saved)
+    },
+    seed: { tabs: [] },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Project" }).click()
+
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const sendBuild = use.locator('[data-action="custom-send-build"]')
+  await expect(sendBuild).toBeDisabled()
+
+  // Select an existing project skill asset through the production reference picker.
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  await use
+    .locator('[data-slot="custom-build-asset-option"]')
+    .filter({ hasText: "Existing Guidelines (existing-guidelines.md)" })
+    .click()
+  await expect(use.locator('[data-build-asset-chip="existing-guidelines.md"]')).toBeVisible()
+
+  await use
+    .getByRole("textbox", { name: "Task instructions", exact: true })
+    .fill("Create a reusable docs auditor with Review skill")
+  await expect(sendBuild).toBeEnabled()
+  await sendBuild.click()
+
+  // 1. Explicit Chat/Meta build session created with local built-in execution source and exact selected asset reference.
+  await expect.poll(() => createdSessions.length).toBe(1)
+  expect(createdSessions[0]).toMatchObject({ mode: "chat", agent: "meta", location: { directory } })
+  expect(createdSessions[0]?.executionSource).toBeUndefined()
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(prompts[0]?.sessionID).toBe(buildSessionID)
+  const buildPromptText = String(prompts[0]?.body.text)
+  expect(buildPromptText).toContain("Create a reusable docs auditor with Review skill")
+  expect(buildPromptText).toContain("propose_custom_profile dependencies")
+  expect(buildPromptText).toContain(`"relativePath": "${existingSkill.relativePath}"`)
+  expect(buildPromptText).toContain(`"revision": "${existingSkill.revision}"`)
+  expect(buildPromptText).toContain(`"scope": "project"`)
+  expect(buildPromptText).toContain(`"root": "${target.root}"`)
+  expect(buildPromptText).toContain(`"consumer": "orchestrator"`)
+  await expectPath(page, sessionHref(buildSessionID))
+
+  const buildModel = { providerID: "test-provider", id: "test-model" }
+  const usage = { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }
+  const skillInput = SkillAssets.body("Review")
+  const profileMetadata = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.MutableJson))(
+    Schema.encodeSync(CustomProfileProposal.Json)(pending),
+  )
+  await workspace.push([
+    {
+      id: "evt_slice1_step1_started",
+      type: "session.step.started",
+      created: 1700000000100,
+      durable: { aggregateID: buildSessionID, seq: 1, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_dep_assistant",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000000100,
+      },
+    },
+    {
+      id: "evt_slice1_skill_input_started",
+      type: "session.tool.input.started",
+      created: 1700000000101,
+      durable: { aggregateID: buildSessionID, seq: 2, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_dep_assistant",
+        id: "call_skill_slice1_dep",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_slice1_skill_called",
+      type: "session.tool.called",
+      created: 1700000000102,
+      durable: { aggregateID: buildSessionID, seq: 3, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_dep_assistant",
+        id: "call_skill_slice1_dep",
+        input: skillInput,
+        executed: true,
+      },
+    },
+    {
+      id: "evt_slice1_skill_success",
+      type: "session.tool.success",
+      created: 1700000000103,
+      durable: { aggregateID: buildSessionID, seq: 4, version: 2 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_dep_assistant",
+        id: "call_skill_slice1_dep",
+        metadata: { ...SkillAssets.facts(), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_slice1_step1_ended",
+      type: "session.step.ended",
+      created: 1700000000104,
+      durable: { aggregateID: buildSessionID, seq: 5, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_dep_assistant",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+    {
+      id: "evt_slice1_step2_started",
+      type: "session.step.started",
+      created: 1700000000200,
+      durable: { aggregateID: buildSessionID, seq: 6, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_assistant",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000000200,
+      },
+    },
+    {
+      id: "evt_slice1_profile_input_started",
+      type: "session.tool.input.started",
+      created: 1700000000201,
+      durable: { aggregateID: buildSessionID, seq: 7, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_assistant",
+        id: "call_profile_slice1",
+        name: "propose_custom_profile",
+      },
+    },
+    {
+      id: "evt_slice1_profile_called",
+      type: "session.tool.called",
+      created: 1700000000202,
+      durable: { aggregateID: buildSessionID, seq: 8, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_assistant",
+        id: "call_profile_slice1",
+        input: {},
+        executed: true,
+      },
+    },
+    {
+      id: "evt_slice1_profile_success",
+      type: "session.tool.success",
+      created: 1700000000203,
+      durable: { aggregateID: buildSessionID, seq: 9, version: 2 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_assistant",
+        id: "call_profile_slice1",
+        metadata: profileMetadata,
+        content: [{ type: "text", text: "Setup proposal ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_slice1_step2_ended",
+      type: "session.step.ended",
+      created: 1700000000204,
+      durable: { aggregateID: buildSessionID, seq: 10, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_assistant",
+        finish: "stop",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+    {
+      id: "evt_slice1_build_succeeded",
+      type: "session.execution.succeeded",
+      created: 1700000000205,
+      durable: { aggregateID: buildSessionID, seq: 11, version: 1 },
+      data: { sessionID: buildSessionID },
+    },
+  ])
+
+  // 2. Review dependency candidate in existing Skill proposals panel, then refresh & save Profile preserving both refs.
+  await openSidePanel(page, "Custom Profile proposals")
+  const profilePanel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(profilePanel.getByText("This dependency is not saved yet.", { exact: true })).toBeVisible()
+  await profilePanel.getByRole("button", { name: "Review dependency candidate", exact: true }).click()
+  const skillPanel = page.locator('[data-component="skill-proposals-panel"]')
+  await skillPanel.getByRole("button", { name: "Review save", exact: true }).click()
+  await skillPanel.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(skillPanel.locator('[data-component="skill-save-result"]')).toBeVisible()
+  expect(assets.calls).toHaveLength(1)
+
+  await openSidePanel(page, "Custom Profile proposals")
+  await profilePanel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect(profilePanel.getByRole("button", { name: "Review save", exact: true })).toBeEnabled()
+  await profilePanel.getByRole("button", { name: "Review save", exact: true }).click()
+  await profilePanel
+    .getByRole("group", { name: "Confirm Custom Profile save", exact: true })
+    .getByRole("button", { name: "Save Custom Profile", exact: true })
+    .click()
+  await expect(profilePanel.getByRole("button", { name: "Open in Compose", exact: true })).toBeVisible()
+  expect(savedProfileRequests).toHaveLength(1)
+  expect(savedProfileRequests[0]?.candidate.profile.bindings.orchestrator?.skills).toEqual([
+    expect.objectContaining({
+      kind: "skill",
+      relativePath: existingSkill.relativePath,
+      revision: existingSkill.revision,
+      target,
+    }),
+    expect.objectContaining({
+      kind: "skill",
+      relativePath: skill.relativePath,
+      revision: skill.revision,
+      target,
+    }),
+  ])
+
+  // 3. Return to Custom Use Home, explicitly plan & adopt saved Profile via /adopt with the plan's token.
+  await selectGlobalMode(page, "Custom")
+  await use.getByRole("button", { name: /Docs Auditor/ }).click()
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Audit README drift and verify")
+  await use.getByRole("button", { name: "Preview & start task", exact: true }).click()
+  await use.getByRole("button", { name: "Start task session", exact: true }).click()
+
+  await expect.poll(() => adoptEndpoints.length).toBe(1)
+  expect(adoptEndpoints).toEqual(["/custom-composition/adopt"])
+  expect(plans).toEqual([{ source: "profile", profilePath: saved.relativePath, profileRevision: saved.revision }])
+  expect(adoptBodies[0]).toMatchObject({
+    composition: { source: "profile", profilePath: saved.relativePath, profileRevision: saved.revision },
+    expectedPlanDigest: CustomCompositionFixture.digest,
+    adoption: { token: planToken },
+  })
+  await expectPath(page, sessionHref(adoptedSessionID))
+  await expect.poll(() => prompts.length).toBe(2)
+  expect(prompts[1]?.sessionID).toBe(adoptedSessionID)
+  expect(prompts[1]?.body.text).toBe("Audit README drift and verify")
+  await workspace.push([
+    {
+      id: "evt_slice1_task_step_started",
+      type: "session.step.started",
+      created: 1700000001100,
+      durable: { aggregateID: adoptedSessionID, seq: 1, version: 1 },
+      data: {
+        sessionID: adoptedSessionID,
+        assistantMessageID: "msg_slice1_task_assistant",
+        agent: "build",
+        model: buildModel,
+        started: 1700000001100,
+      },
+    },
+    {
+      id: "evt_slice1_task_text_started",
+      type: "session.text.started",
+      created: 1700000001101,
+      durable: { aggregateID: adoptedSessionID, seq: 2, version: 1 },
+      data: { sessionID: adoptedSessionID, assistantMessageID: "msg_slice1_task_assistant", ordinal: 0 },
+    },
+    {
+      id: "evt_slice1_task_text_ended",
+      type: "session.text.ended",
+      created: 1700000001102,
+      durable: { aggregateID: adoptedSessionID, seq: 3, version: 1 },
+      data: {
+        sessionID: adoptedSessionID,
+        assistantMessageID: "msg_slice1_task_assistant",
+        ordinal: 0,
+        text: "Audit complete: README matches source.",
+      },
+    },
+    {
+      id: "evt_slice1_task_step_ended",
+      type: "session.step.ended",
+      created: 1700000001103,
+      durable: { aggregateID: adoptedSessionID, seq: 4, version: 1 },
+      data: {
+        sessionID: adoptedSessionID,
+        assistantMessageID: "msg_slice1_task_assistant",
+        finish: "stop",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+    {
+      id: "evt_slice1_task_succeeded",
+      type: "session.execution.succeeded",
+      created: 1700000001104,
+      durable: { aggregateID: adoptedSessionID, seq: 5, version: 1 },
+      data: { sessionID: adoptedSessionID },
+    },
+  ])
+  await expect(page.getByText("Audit complete: README matches source.", { exact: true })).toBeVisible()
+  expect(buildSessionID).not.toBe(adoptedSessionID)
+})
+
+test("Slice 1 recovery: Send & build reuses sessionID and firstInputID across lost create 503 and reload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-lost-create"
+  const ids: string[] = []
+  const promptIDs: string[] = []
+  const workspace = await mockWorkspace(page, {
+    name: "Slice 1 Lost Create",
+    directory,
+    project: { id: "proj_slice1_lost_create" },
+    sessions: [],
+    seed: { tabs: [] },
+    onSessionCreate(body, attempt) {
+      const id = String(body.id)
+      ids.push(id)
+      if (attempt === 1) {
+        workspace.sessions.push(
+          session({
+            id,
+            title: "Build session",
+            directory,
+            projectID: "proj_slice1_lost_create",
+            mode: "chat",
+            agent: "meta",
+          }),
+        )
+        return { status: 503, body: { message: "Create receipt lost" } }
+      }
+      return undefined
+    },
+    onPrompt(input) {
+      promptIDs.push(String(input.body.id))
+    },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Lost Create" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build a documentation assistant")
+
+  const send = use.locator('[data-action="custom-send-build"]')
+  await send.click()
+  await expect.poll(() => ids.length).toBe(1)
+  await expect(send).toBeEnabled()
+  await expect(use.getByRole("button", { name: "Retry confirmation", exact: true })).toBeVisible()
+
+  // Reload to verify sessionID + firstInputID + authoring context were persisted and flushed before create.
+  await page.reload()
+  await expect(use.getByRole("button", { name: "Retry confirmation", exact: true })).toBeVisible()
+  await send.click()
+  await expect.poll(() => ids.length).toBe(2)
+  expect(ids[1]).toBe(ids[0])
+  await expect.poll(() => promptIDs.length).toBe(1)
+  const createdSessionID = ids[0]
+  if (!createdSessionID) throw new Error("Expected reserved build session ID")
+  await expectPath(page, sessionHref(createdSessionID))
+})
+
+test("Slice 1 recovery: editing an uncertain first build retains the full authoring envelope with a fresh input ID", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-prompt-ack"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const existingSkill = {
+    ...SkillAssets.info("e", "Follow strict README style.\n", target),
+    name: "Existing Guidelines",
+    relativePath: "existing-guidelines.md",
+  }
+  const sends: { sessionID: string; body: Record<string, unknown> }[] = []
+  let first = true
+
+  await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: existingSkill }),
+    catalog: () => ({ assets: [existingSkill], invalid: [], target }),
+    content: () => ({ status: 200, json: existingSkill }),
+  })
+  await mockWorkspace(page, {
+    name: "Slice 1 Prompt Ack",
+    directory,
+    project: { id: "proj_slice1_prompt_ack" },
+    sessions: [],
+    seed: { tabs: [] },
+    onPrompt(input) {
+      sends.push(input)
+    },
+  })
+  await page.route(/\/api\/session\/[^/?]+\/prompt(?:\?|$)/, async (route) => {
+    if (!first || route.request().method() !== "POST") return route.fallback()
+    first = false
+    const body = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(route.request().postDataJSON())
+    sends.push({
+      sessionID: new URL(route.request().url()).pathname.split("/")[3] ?? "",
+      body,
+    })
+    return route.fulfill({
+      status: 503,
+      headers: { "access-control-allow-origin": "*" },
+      json: { message: "Prompt acknowledgement unavailable" },
+    })
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Prompt Ack" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  await use
+    .locator('[data-slot="custom-build-asset-option"]')
+    .filter({ hasText: "Existing Guidelines (existing-guidelines.md)" })
+    .click()
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build a documentation assistant")
+  await use.locator('[data-action="custom-send-build"]').click()
+
+  const retry = use.getByRole("button", { name: "Retry sending task", exact: true })
+  await expect(retry).toBeEnabled()
+  await expect(use.locator('[data-action="custom-send-build"]')).toBeDisabled()
+
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Update the documentation checker")
+  await retry.click()
+
+  await expect.poll(() => sends.length).toBe(2)
+  expect(sends[1]?.sessionID).toBe(sends[0]?.sessionID)
+  expect(sends[1]?.body.id).not.toBe(sends[0]?.body.id)
+  const retryText = String(sends[1]?.body.text)
+  expect(retryText).toContain("Update the documentation checker")
+  expect(retryText).toContain("propose_custom_profile dependencies")
+  expect(retryText).toContain(directory)
+  expect(retryText).toContain(existingSkill.relativePath)
+  expect(retryText).toContain(existingSkill.revision)
+})
+
+test("Slice 1 review: blocks silent Profile save when candidate omits a user-selected existing asset", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-omitted-selection"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const existingSkill = {
+    ...SkillAssets.info("e", "Follow strict README style.\n", target),
+    name: "Existing Guidelines",
+    relativePath: "existing-guidelines.md",
+  }
+  const skill = { ...SkillAssets.info("a", undefined, target), name: "Review" }
+  const dependency = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("Review"), triggers: [], tags: [], relativePath: skill.relativePath },
+    source: { messageID: "msg_skill_slice1_omit_assistant", id: "call_skill_slice1_omit" },
+  })
+  // Candidate intentionally omits `existing-guidelines.md` and only carries `Review`.
+  const omittedCandidate = CustomProfileFixture.info("build", {
+    name: "Docs Auditor",
+    relativePath: "docs-auditor.yaml",
+    profile: {
+      bindings: {
+        orchestrator: new Composition.Binding({
+          prompts: [],
+          commands: [],
+          skills: [
+            Schema.decodeUnknownSync(Composition.SkillRef)({
+              kind: "skill",
+              relativePath: skill.relativePath,
+              revision: skill.revision,
+              target,
+            }),
+          ],
+        }),
+      },
+    },
+  })
+  const pending = CustomProfileFixture.proposal(omittedCandidate, [dependency], true)
+  const ready = CustomProfileFixture.proposal(omittedCandidate, [dependency])
+  const savedProfileRequests: (typeof CustomProfileApplyPayload.Type)[] = []
+  let buildSessionID = ""
+  let firstPromptID = ""
+
+  const assets = await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: skill }),
+    catalog: () => ({
+      assets: assets.calls.length > 0 ? [existingSkill, skill] : [existingSkill],
+      invalid: [],
+      target,
+    }),
+    content: (url) => ({
+      status: 200,
+      json: url.searchParams.get("path") === existingSkill.relativePath ? existingSkill : skill,
+    }),
+  })
+
+  const workspace = await mockWorkspace(page, {
+    name: "Slice 1 Omitted Selection",
+    directory,
+    project: { id: "proj_slice1_omit" },
+    sessions: [],
+    profiles: [],
+    onSessionCreate(body) {
+      if (typeof body.id === "string") buildSessionID = body.id
+    },
+    onPrompt(input) {
+      if (typeof input.body.id === "string") firstPromptID = input.body.id
+    },
+    onProfileProposal() {
+      return {
+        status: 200,
+        body: Schema.encodeSync(CustomProfileProposal.Json)(assets.calls.length === 1 ? ready : pending),
+      }
+    },
+    onProfileApply(input) {
+      savedProfileRequests.push(input.body)
+      return CustomProfileFixture.infoAnswer(omittedCandidate)
+    },
+    seed: { tabs: [] },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Omitted Selection" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  await use
+    .locator('[data-slot="custom-build-asset-option"]')
+    .filter({ hasText: "Existing Guidelines (existing-guidelines.md)" })
+    .click()
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build a docs auditor")
+  await use.locator('[data-action="custom-send-build"]').click()
+  await expect.poll(() => Boolean(buildSessionID && firstPromptID)).toBe(true)
+  await expectPath(page, sessionHref(buildSessionID))
+
+  const buildModel = { providerID: "test-provider", id: "test-model" }
+  const usage = { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }
+  const profileMetadata = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.MutableJson))(
+    Schema.encodeSync(CustomProfileProposal.Json)(pending),
+  )
+  await workspace.push([
+    {
+      id: "evt_omit_delivered",
+      type: "session.inbox.delivered",
+      created: 1700000002099,
+      durable: { aggregateID: buildSessionID, seq: 1, version: 1 },
+      data: { sessionID: buildSessionID, inboxID: firstPromptID },
+    },
+    {
+      id: "evt_omit_step1_started",
+      type: "session.step.started",
+      created: 1700000002100,
+      durable: { aggregateID: buildSessionID, seq: 2, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_omit_assistant",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000002100,
+      },
+    },
+    {
+      id: "evt_omit_skill_input_started",
+      type: "session.tool.input.started",
+      created: 1700000002101,
+      durable: { aggregateID: buildSessionID, seq: 2, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_omit_assistant",
+        id: "call_skill_slice1_omit",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_omit_skill_called",
+      type: "session.tool.called",
+      created: 1700000002102,
+      durable: { aggregateID: buildSessionID, seq: 3, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_omit_assistant",
+        id: "call_skill_slice1_omit",
+        input: SkillAssets.body("Review"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_omit_skill_success",
+      type: "session.tool.success",
+      created: 1700000002103,
+      durable: { aggregateID: buildSessionID, seq: 4, version: 2 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_omit_assistant",
+        id: "call_skill_slice1_omit",
+        metadata: { ...SkillAssets.facts(), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_omit_step1_ended",
+      type: "session.step.ended",
+      created: 1700000002104,
+      durable: { aggregateID: buildSessionID, seq: 5, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_skill_slice1_omit_assistant",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+    {
+      id: "evt_omit_step2_started",
+      type: "session.step.started",
+      created: 1700000002200,
+      durable: { aggregateID: buildSessionID, seq: 6, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_omit_assistant",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000002200,
+      },
+    },
+    {
+      id: "evt_omit_profile_input_started",
+      type: "session.tool.input.started",
+      created: 1700000002201,
+      durable: { aggregateID: buildSessionID, seq: 7, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_omit_assistant",
+        id: "call_profile_slice1_omit",
+        name: "propose_custom_profile",
+      },
+    },
+    {
+      id: "evt_omit_profile_called",
+      type: "session.tool.called",
+      created: 1700000002202,
+      durable: { aggregateID: buildSessionID, seq: 8, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_omit_assistant",
+        id: "call_profile_slice1_omit",
+        input: {},
+        executed: true,
+      },
+    },
+    {
+      id: "evt_omit_profile_success",
+      type: "session.tool.success",
+      created: 1700000002203,
+      durable: { aggregateID: buildSessionID, seq: 9, version: 2 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_omit_assistant",
+        id: "call_profile_slice1_omit",
+        metadata: profileMetadata,
+        content: [{ type: "text", text: "Setup proposal ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_omit_step2_ended",
+      type: "session.step.ended",
+      created: 1700000002204,
+      durable: { aggregateID: buildSessionID, seq: 10, version: 1 },
+      data: {
+        sessionID: buildSessionID,
+        assistantMessageID: "msg_profile_slice1_omit_assistant",
+        finish: "stop",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+    {
+      id: "evt_omit_succeeded",
+      type: "session.execution.succeeded",
+      created: 1700000002205,
+      durable: { aggregateID: buildSessionID, seq: 11, version: 1 },
+      data: { sessionID: buildSessionID },
+    },
+  ])
+
+  await openSidePanel(page, "Custom Profile proposals")
+  const profilePanel = page.locator('[data-component="profile-proposals-panel"]')
+  await profilePanel.getByRole("button", { name: "Review dependency candidate", exact: true }).click()
+  const skillPanel = page.locator('[data-component="skill-proposals-panel"]')
+  await skillPanel.getByRole("button", { name: "Review save", exact: true }).click()
+  await skillPanel.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(skillPanel.locator('[data-component="skill-save-result"]')).toBeVisible()
+
+  await openSidePanel(page, "Custom Profile proposals")
+  await profilePanel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+
+  const diffAlert = profilePanel.locator('[data-component="profile-selected-asset-diffs"]')
+  await expect(diffAlert).toBeVisible()
+  await expect(diffAlert).toContainText(existingSkill.relativePath)
+  await expect(profilePanel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
+  expect(savedProfileRequests).toHaveLength(0)
+})
+
+test("Slice 1 recovery: reloading before editing an uncertain first build preserves selected assets and respects explicit removal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-reload-edit"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const existingSkill = {
+    ...SkillAssets.info("e", "Follow strict README style.\n", target),
+    name: "Existing Guidelines",
+    relativePath: "existing-guidelines.md",
+  }
+  const sends: { sessionID: string; body: Record<string, unknown> }[] = []
+  let promptAttempts = 0
+
+  await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: existingSkill }),
+    catalog: () => ({ assets: [existingSkill], invalid: [], target }),
+    content: () => ({ status: 200, json: existingSkill }),
+  })
+  await mockWorkspace(page, {
+    name: "Slice 1 Reload Edit",
+    directory,
+    project: { id: "proj_slice1_reload_edit" },
+    sessions: [],
+    seed: { tabs: [] },
+    onPrompt(input) {
+      sends.push(input)
+    },
+  })
+  await page.route(/\/api\/session\/[^/?]+\/prompt(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    promptAttempts += 1
+    if (promptAttempts <= 2) {
+      const body = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+        route.request().postDataJSON(),
+      )
+      sends.push({
+        sessionID: new URL(route.request().url()).pathname.split("/")[3] ?? "",
+        body,
+      })
+      return route.fulfill({
+        status: 503,
+        headers: { "access-control-allow-origin": "*" },
+        json: { message: "Prompt acknowledgement unavailable" },
+      })
+    }
+    return route.fallback()
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Reload Edit" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  await use
+    .locator('[data-slot="custom-build-asset-option"]')
+    .filter({ hasText: "Existing Guidelines (existing-guidelines.md)" })
+    .click()
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build a documentation assistant")
+  await use.locator('[data-action="custom-send-build"]').click()
+
+  const retry = use.getByRole("button", { name: "Retry sending task", exact: true })
+  await expect(retry).toBeEnabled()
+
+  // Reload: chip is restored from persisted recovery state, and editing only the goal retains the selected asset.
+  await page.reload()
+  await expect(retry).toBeEnabled()
+  await expect(use.locator('[data-build-asset-chip="existing-guidelines.md"]')).toBeVisible()
+  const goal = use.getByRole("textbox", { name: "Task instructions", exact: true })
+  await goal.fill("   ")
+  await expect(retry).toBeDisabled()
+  await goal.fill("Update the documentation checker")
+  await retry.click()
+
+  await expect.poll(() => sends.length).toBe(2)
+  expect(sends[1]?.sessionID).toBe(sends[0]?.sessionID)
+  expect(sends[1]?.body.id).not.toBe(sends[0]?.body.id)
+  const editedAfterReload = String(sends[1]?.body.text)
+  expect(editedAfterReload).toContain("Update the documentation checker")
+  expect(editedAfterReload).toContain(existingSkill.relativePath)
+  expect(editedAfterReload).toContain(existingSkill.revision)
+
+  // Explicitly removing the chip clears it and retries without the removed asset.
+  await use.locator('[data-build-asset-chip="existing-guidelines.md"]').getByRole("button").click()
+  await expect(use.locator('[data-build-asset-chip="existing-guidelines.md"]')).toHaveCount(0)
+  await retry.click()
+
+  await expect.poll(() => sends.length).toBe(3)
+  expect(sends[2]?.sessionID).toBe(sends[0]?.sessionID)
+  expect(sends[2]?.body.id).not.toBe(sends[1]?.body.id)
+  expect(String(sends[2]?.body.text)).not.toContain(existingSkill.relativePath)
+})
+
+test("Slice 1 picker: changing owner scope withdraws previous options immediately while loading", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-scope-switch"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const projectOnly = {
+    ...SkillAssets.info("e", "Project-scoped guidelines.\n", target),
+    name: "Project Only",
+    relativePath: "project-only.md",
+  }
+  const enteredGlobal = Promise.withResolvers<void>()
+  const releaseGlobal = Promise.withResolvers<void>()
+
+  await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: projectOnly }),
+    catalog: async (url) => {
+      if (url.searchParams.get("scope") === "global") {
+        enteredGlobal.resolve()
+        await releaseGlobal.promise
+        return { assets: [], invalid: [], target: { scope: "global", root: "/fixture/global/skills" } }
+      }
+      return { assets: [projectOnly], invalid: [], target }
+    },
+    content: () => ({ status: 200, json: projectOnly }),
+  })
+  await mockWorkspace(page, {
+    name: "Slice 1 Scope Switch",
+    directory,
+    project: { id: "proj_slice1_scope_switch" },
+    sessions: [],
+    seed: { tabs: [] },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Scope Switch" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  const option = use.locator('[data-slot="custom-build-asset-option"]').filter({ hasText: "Project Only" })
+  await expect(option).toBeVisible()
+
+  await use
+    .locator('[data-component="custom-build-asset-picker"]')
+    .getByRole("button", { name: "Global", exact: true })
+    .click()
+  await enteredGlobal.promise
+  await expect(option).toHaveCount(0)
+  releaseGlobal.resolve()
+  await expect(option).toHaveCount(0)
+})
+
+test("Slice 1 picker: disabling asset-skills withdraws Skill options without reading Skill inventory", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-skill-ext-off"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const projectSkill = {
+    ...SkillAssets.info("e", "Project-scoped guidelines.\n", target),
+    name: "Project Only",
+    relativePath: "project-only.md",
+  }
+  let skillListCalls = 0
+
+  await SkillAssets.mock(page, {
+    inspect: () => ({ status: 200, json: { ...SkillAssets.facts(), target } }),
+    apply: () => ({ status: 200, json: projectSkill }),
+    catalog: () => {
+      skillListCalls += 1
+      return { assets: [projectSkill], invalid: [], target }
+    },
+    content: () => ({ status: 200, json: projectSkill }),
+  })
+  await mockWorkspace(page, {
+    name: "Slice 1 Ext Off",
+    directory,
+    project: { id: "proj_slice1_ext_off" },
+    sessions: [],
+    seed: {
+      tabs: [],
+      storage: {
+        "omnixa.web.gui-extensions.v1": [{ id: "asset-skills", enabled: false }],
+      },
+    },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Ext Off" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const before = skillListCalls
+
+  await use.locator('[data-action="custom-toggle-build-assets"]').click()
+  const picker = use.locator('[data-component="custom-build-asset-picker"]')
+  await expect(picker).toBeVisible()
+  await expect(picker.getByRole("button", { name: "Skills", exact: true })).toHaveCount(0)
+  await expect(
+    picker.locator('[data-slot="custom-build-asset-option"]').filter({ hasText: "Project Only" }),
+  ).toHaveCount(0)
+  expect(skillListCalls - before).toBe(0)
+})
+
+test("Slice 1 model rejection: after a definite 400 rejection, switching models sends the newly selected model", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const creates: unknown[] = []
+
+  await mockWorkspace(page, {
+    name: "Slice 1 Model Switch",
+    directory: "/custom/slice1-model-switch",
+    project: { id: "proj_slice1_model_switch" },
+    sessions: [],
+    seed: { tabs: [] },
+    provider: provider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }),
+    onSessionCreate(body) {
+      creates.push(body.model)
+      if (typeof body.model === "object" && body.model !== null && "id" in body.model && body.model.id === "beta") {
+        return undefined
+      }
+      return {
+        status: 400,
+        body: Schema.encodeSync(Schema.toCodecJson(InvalidRequestError))(
+          new InvalidRequestError({
+            field: "model",
+            kind: "meta_model_unavailable",
+            message: "Selected model unavailable",
+          }),
+        ),
+      }
+    },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Model Switch" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const select = use.getByLabel("Composition model", { exact: true })
+
+  await select.click()
+  await page.getByRole("option", { name: /Alpha/ }).click()
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build a docs assistant")
+  const send = use.locator('[data-action="custom-send-build"]')
+  await send.click()
+
+  await expect.poll(() => creates.length).toBe(1)
+  expect(creates[0]).toMatchObject({ id: "alpha" })
+  await expect(send).toBeEnabled()
+  await expect(select).toBeEnabled()
+
+  await select.click()
+  await page.getByRole("option", { name: /Beta/ }).click()
+  await expect(select).toContainText("Beta")
+  await send.click()
+
+  await expect.poll(() => creates.length).toBe(2)
+  expect(creates[1]).toMatchObject({ id: "beta" })
+})
+
+test("Slice 1 review: paged long history loads earlier build origin and blocks silent Profile save", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-paged-provenance"
+  const sessionID = "ses_slice1_paged_provenance"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const selectedSkill = {
+    kind: "skill" as const,
+    relativePath: "original-docs.md",
+    revision: "a".repeat(64),
+    target,
+    consumer: "orchestrator",
+  }
+  const saved = CustomProfileFixture.info("build", { name: "Docs checking", relativePath: "docs-checking.yaml" })
+  const ready = CustomProfileFixture.proposal(saved)
+  const [originUser, proposalAssistant] = CustomProfileFixture.history(ready, "paged")
+  if (originUser?.type !== "user" || proposalAssistant?.type !== "assistant") throw new Error("Expected fixture pair")
+
+  const rows: SessionMessageInfo[] = [
+    {
+      ...originUser,
+      text: customBuildPrompt({
+        target: "Build",
+        task: "Create a docs assistant",
+        directory,
+        composition: initialComposeDraft("build"),
+        selectedAssets: [selectedSkill],
+      }),
+      time: { created: 10 },
+    },
+  ]
+  for (let index = 0; index < 45; index += 1) {
+    const suffix = String(index).padStart(3, "0")
+    const parentID = rows.at(-1)?.id ?? originUser.id
+    rows.push({
+      ...proposalAssistant,
+      id: `msg_paged_assistant_${suffix}`,
+      metadata: { parentID },
+      time: { created: 11 + index * 3, completed: 12 + index * 3 },
+      content: [{ type: "text", text: `Refinement ${index}` }],
+    })
+    rows.push({
+      type: "user",
+      id: `msg_paged_user_${suffix}`,
+      time: { created: 13 + index * 3 },
+      text: `Keep my selected assets; refine the wording, pass ${index}`,
+    })
+  }
+  rows.push({
+    ...proposalAssistant,
+    time: { created: 11 + 45 * 3, completed: 12 + 45 * 3 },
+    metadata: { parentID: rows.at(-1)?.id ?? originUser.id },
+  })
+
+  const writes: unknown[] = []
+  let pagesLoaded = 0
+  const history = pageMessagesFrom({ [sessionID]: rows })
+  await openSession(page, {
+    name: "Slice 1 Paged Provenance",
+    directory,
+    sessions: [{ id: sessionID, title: "Paged build history", mode: "chat", agent: "meta" }],
+    profiles: [],
+    pageMessages(sid, limit, before) {
+      pagesLoaded += 1
+      return history(sid, limit, before)
+    },
+    onProfileProposal: () => ({ status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(ready) }),
+    onProfileApply(input) {
+      writes.push(input.body)
+      return CustomProfileFixture.infoAnswer(saved)
+    },
+  })
+
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(panel.getByRole("heading", { name: saved.name })).toBeVisible()
+  const diffAlert = panel.locator('[data-component="profile-selected-asset-diffs"]')
+  await expect(diffAlert).toBeVisible()
+  await expect(diffAlert).toContainText(selectedSkill.relativePath)
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
+  expect(pagesLoaded).toBeGreaterThan(1)
+  expect(writes).toEqual([])
+})
+
+test("Slice 1 review: per-candidate provenance isolates multiple build inputs and explicit empty selections", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-multi-build"
+  const sessionID = "ses_slice1_multi_build"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const skillA = {
+    kind: "skill" as const,
+    relativePath: "original-docs.md",
+    revision: "a".repeat(64),
+    target,
+    consumer: "orchestrator",
+  }
+  const skillB = {
+    kind: "skill" as const,
+    relativePath: "later-checklist.md",
+    revision: "b".repeat(64),
+    target,
+    consumer: "orchestrator",
+  }
+
+  const buildEntry = (
+    label: string,
+    name: string,
+    relativePath: string,
+    ref: AssetPlacement.BuildAssetReference | undefined,
+    created: number,
+  ) => {
+    const info = CustomProfileFixture.info("build", {
+      name,
+      relativePath,
+      profile:
+        ref && ref.kind === "skill"
+          ? {
+              bindings: {
+                orchestrator: new Composition.Binding({
+                  prompts: [],
+                  commands: [],
+                  skills: [Schema.decodeUnknownSync(Composition.SkillRef)(ref)],
+                }),
+              },
+            }
+          : {},
+    })
+    const ready = CustomProfileFixture.proposal(info)
+    const [u, r] = CustomProfileFixture.history(ready, label)
+    if (u?.type !== "user" || r?.type !== "assistant") throw new Error("Expected fixture pair")
+    return {
+      ready,
+      rows: [
+        {
+          ...u,
+          text: customBuildPrompt({
+            target: "Build",
+            task: `Build ${name}`,
+            directory,
+            composition: initialComposeDraft("build"),
+            selectedAssets: ref ? [ref] : [],
+          }),
+          time: { created },
+        },
+        { ...r, agent: "meta", time: { created: created + 1, completed: created + 2 } },
+      ] as const,
+    }
+  }
+
+  const first = buildEntry("first", "First setup", "first.yaml", skillA, 10)
+  const second = buildEntry("second", "Second setup", "second.yaml", skillB, 20)
+  const empty = buildEntry("empty", "Empty setup", "empty.yaml", undefined, 30)
+  const sets = [first, second, empty]
+
+  await openSession(page, {
+    name: "Slice 1 Multi Build",
+    directory,
+    sessions: [{ id: sessionID, title: "Multiple build inputs", mode: "chat", agent: "meta" }],
+    pageMessages: pageMessagesFrom({ [sessionID]: sets.flatMap((entry) => [...entry.rows]) }),
+    onProfileProposal({ messageID }) {
+      const matched = sets.find((entry) => entry.rows[1].id === messageID)
+      if (!matched) throw new Error(`Unexpected proposal messageID: ${messageID}`)
+      return { status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(matched.ready) }
+    },
+  })
+
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  const review = panel.getByRole("button", { name: "Review save", exact: true })
+  const diffs = panel.locator('[data-component="profile-selected-asset-diffs"]')
+
+  // Third candidate had explicit empty selection `[]` and must NOT inherit skillB or skillA.
+  await expect(panel.getByRole("heading", { name: "Empty setup" })).toBeVisible()
+  await expect(diffs).toHaveCount(0)
+  await expect(review).toBeEnabled()
+
+  // Switching back to First setup must evaluate against skillA only, never polluted by skillB.
+  await panel.getByRole("button", { name: "First setup", exact: true }).click()
+  await expect(panel.getByRole("heading", { name: "First setup" })).toBeVisible()
+  await panel.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await expect(diffs).toHaveCount(0)
+  await expect(review).toBeEnabled()
+})
+
+test("Slice 1 recovery: non-default model and persisted firstInputID survive 503 + reload via Send & build", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-named-model-503"
+  const creates: Record<string, unknown>[] = []
+  const promptIDs: string[] = []
+
+  await mockWorkspace(page, {
+    name: "Slice 1 Named Model 503",
+    directory,
+    project: { id: "proj_slice1_named_model_503" },
+    sessions: [],
+    seed: { tabs: [] },
+    provider: provider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }),
+    onSessionCreate(body, attempt) {
+      creates.push(body)
+      if (attempt === 1) return { status: 503, body: { message: "Acknowledgement unavailable" } }
+      return undefined
+    },
+    onPrompt(input) {
+      promptIDs.push(String(input.body.id))
+    },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Named Model 503" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const select = use.getByLabel("Composition model", { exact: true })
+  const send = use.locator('[data-action="custom-send-build"]')
+
+  await select.click()
+  await page.getByRole("option", { name: /Beta/ }).click()
+  await expect(select).toContainText("Beta")
+  await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Build my documentation assistant")
+  await send.click()
+
+  const retry = use.getByRole("button", { name: "Retry confirmation", exact: true })
+  await expect(retry).toBeVisible()
+  expect(creates[0]?.model).toMatchObject({ providerID: "omnixa", id: "beta" })
+
+  const reserved = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((item) => item.includes("custom.workspace.v1"))
+    const raw = key ? JSON.parse(localStorage.getItem(key) ?? "{}") : {}
+    return {
+      firstInputID: typeof raw?.pendingStart?.firstInputID === "string" ? raw.pendingStart.firstInputID : undefined,
+      modelID: typeof raw?.pendingStart?.model?.id === "string" ? raw.pendingStart.model.id : undefined,
+    }
+  })
+  expect(reserved.firstInputID).toBeTruthy()
+  expect(reserved.modelID).toBe("beta")
+
+  // Reload without editing: model selector displays Beta (disabled), and clicking Send & build replays the exact pendingStart.
+  await page.reload()
+  await expect(retry).toBeVisible()
+  await expect(select).toContainText("Beta")
+  await expect(select.getByRole("button")).toBeDisabled()
+
+  await send.click()
+  await expect.poll(() => creates.length).toBe(2)
+  await expect.poll(() => promptIDs.length).toBe(1)
+  expect(creates[1]).toEqual(creates[0])
+  expect(promptIDs[0]).toBe(reserved.firstInputID)
+})
+
+test("Slice 1 review: undelivered enqueued build input does not override delivered candidate provenance", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-pending-input"
+  const sessionID = "ses_slice1_pending_input"
+  const firstID = "msg_slice1_delivered_origin"
+  const queuedID = "msg_slice1_enqueued_empty"
+  const candidateID = "msg_slice1_candidate_a"
+  const toolID = "call_slice1_candidate_a"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const requiredSkill = {
+    kind: "skill" as const,
+    relativePath: "required-guide.md",
+    revision: "e".repeat(64),
+    target,
+    consumer: "orchestrator",
+  }
+  const saved = CustomProfileFixture.info("build", { name: "Docs draft", relativePath: "docs-draft.yaml" })
+  const ready = CustomProfileFixture.proposal(saved)
+  const originPrompt = buildFirstPromptPayload({
+    sessionID,
+    firstInputID: firstID,
+    directory,
+    text: customBuildPrompt({
+      target: "Build",
+      directory,
+      task: "Build a docs reviewer using my chosen guide.",
+      composition: initialComposeDraft("build"),
+      selectedAssets: [requiredSkill],
+    }),
+    materials: [],
+    selectedBuildAssets: [requiredSkill],
+  })
+  const queuedPrompt = buildFirstPromptPayload({
+    sessionID,
+    firstInputID: queuedID,
+    directory,
+    text: customBuildPrompt({
+      target: "Build",
+      directory,
+      task: "Another build without existing assets",
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    materials: [],
+    selectedBuildAssets: [],
+  })
+  const originRow: SessionMessageInfo = {
+    type: "user",
+    id: firstID,
+    text: originPrompt.text,
+    metadata: originPrompt.metadata,
+    time: { created: 1 },
+  }
+  const writes: unknown[] = []
+
+  const workspace = await openSession(page, {
+    name: "Slice 1 Pending Input",
+    directory,
+    sessions: [{ id: sessionID, title: "Pending build source", agent: "meta", mode: "chat" }],
+    pageMessages: pageMessagesFrom({ [sessionID]: [originRow] }),
+    profiles: [],
+    onProfileProposal: () => ({ status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(ready) }),
+    onProfileApply(input) {
+      writes.push(input.body)
+      return CustomProfileFixture.infoAnswer(saved)
+    },
+  })
+
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(panel.getByRole("heading", { name: "Custom Profile proposals" })).toBeVisible()
+
+  const base = 1700000000000
+  const model = { providerID: "omnixa", id: "test" }
+  const profileMetadata = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.MutableJson))(
+    Schema.encodeSync(CustomProfileProposal.Json)(ready),
+  )
+  // Build B is enqueued with empty selection before A's tool result finishes; B is NOT delivered yet.
+  await workspace.push([
+    {
+      id: "evt_slice1_r4_enqueue",
+      type: "session.inbox.enqueued",
+      created: base + 4,
+      durable: { aggregateID: sessionID, seq: 1, version: 1 },
+      data: {
+        sessionID,
+        inboxID: queuedID,
+        item: {
+          type: "user",
+          delivery: "steer",
+          payload: { text: queuedPrompt.text, metadata: queuedPrompt.metadata },
+        },
+      },
+    },
+    {
+      id: "evt_slice1_r4_started",
+      type: "session.step.started",
+      created: base + 5,
+      durable: { aggregateID: sessionID, seq: 2, version: 1 },
+      data: { sessionID, assistantMessageID: candidateID, started: base + 2, model, agent: "meta" },
+    },
+    {
+      id: "evt_slice1_r4_input",
+      type: "session.tool.input.started",
+      created: base + 6,
+      durable: { aggregateID: sessionID, seq: 3, version: 1 },
+      data: { sessionID, assistantMessageID: candidateID, id: toolID, name: "propose_custom_profile" },
+    },
+    {
+      id: "evt_slice1_r4_called",
+      type: "session.tool.called",
+      created: base + 7,
+      durable: { aggregateID: sessionID, seq: 4, version: 1 },
+      data: { sessionID, assistantMessageID: candidateID, id: toolID, input: {}, executed: true },
+    },
+    {
+      id: "evt_slice1_r4_success",
+      type: "session.tool.success",
+      created: base + 8,
+      durable: { aggregateID: sessionID, seq: 5, version: 2 },
+      data: {
+        sessionID,
+        assistantMessageID: candidateID,
+        id: toolID,
+        metadata: profileMetadata,
+        content: [{ type: "text", text: "Setup proposal ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_slice1_r4_ended",
+      type: "session.step.ended",
+      created: base + 9,
+      durable: { aggregateID: sessionID, seq: 6, version: 1 },
+      data: {
+        sessionID,
+        assistantMessageID: candidateID,
+        finish: "stop",
+        needsContinuation: false,
+        cost: 0,
+        tokens: { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    },
+  ])
+
+  await expect(panel.getByRole("heading", { name: saved.name })).toBeVisible()
+  const diffAlert = panel.locator('[data-component="profile-selected-asset-diffs"]')
+  await expect(diffAlert).toBeVisible()
+  await expect(diffAlert).toContainText(requiredSkill.relativePath)
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
+})
+
+test("Slice 1 review: quoting a build prompt in ordinary chat does not clear structured selected assets", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-chat-quote"
+  const sessionID = "ses_slice1_chat_quote"
+  const firstID = "msg_slice1_quote_origin"
+  const followID = "msg_slice1_quote_follow"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const requiredSkill = {
+    kind: "skill" as const,
+    relativePath: "required-guide.md",
+    revision: "e".repeat(64),
+    target,
+    consumer: "orchestrator",
+  }
+  const saved = CustomProfileFixture.info("build", { name: "Docs draft", relativePath: "docs-draft.yaml" })
+  const ready = CustomProfileFixture.proposal(saved)
+  const originPrompt = buildFirstPromptPayload({
+    sessionID,
+    firstInputID: firstID,
+    directory,
+    text: customBuildPrompt({
+      target: "Build",
+      directory,
+      task: "Build a docs reviewer using my chosen guide.",
+      composition: initialComposeDraft("build"),
+      selectedAssets: [requiredSkill],
+    }),
+    materials: [],
+    selectedBuildAssets: [requiredSkill],
+  })
+  const quotedExample = customBuildPrompt({
+    target: "Build",
+    directory,
+    task: "Example from another task",
+    composition: initialComposeDraft("build"),
+    selectedAssets: [],
+  })
+  const [, proposalAssistant] = CustomProfileFixture.history(ready, "quote")
+  if (proposalAssistant?.type !== "assistant") throw new Error("Expected assistant fixture")
+
+  const rows: SessionMessageInfo[] = [
+    { type: "user", id: firstID, text: originPrompt.text, metadata: originPrompt.metadata, time: { created: 1 } },
+    {
+      ...proposalAssistant,
+      id: "msg_slice1_quote_ack",
+      agent: "meta",
+      metadata: { parentID: firstID },
+      time: { created: 2, completed: 3 },
+      content: [{ type: "text", text: "I will keep that guide." }],
+    },
+    {
+      type: "user",
+      id: followID,
+      text: `Keep the asset I selected. For wording only, follow this example:\n\n${quotedExample}`,
+      time: { created: 4 },
+    },
+    {
+      ...proposalAssistant,
+      id: "msg_slice1_quote_candidate",
+      agent: "meta",
+      metadata: { parentID: followID },
+      time: { created: 5, completed: 6 },
+    },
+  ]
+  const writes: unknown[] = []
+
+  await openSession(page, {
+    name: "Slice 1 Chat Quote",
+    directory,
+    sessions: [{ id: sessionID, title: "Review follow-up", mode: "chat", agent: "meta" }],
+    pageMessages: pageMessagesFrom({ [sessionID]: rows }),
+    profiles: [],
+    onProfileProposal: () => ({ status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(ready) }),
+    onProfileApply(input) {
+      writes.push(input.body)
+      return CustomProfileFixture.infoAnswer(saved)
+    },
+  })
+
+  await openSidePanel(page, "Custom Profile proposals")
+  const panel = page.locator('[data-component="profile-proposals-panel"]')
+  await expect(panel.getByRole("heading", { name: saved.name })).toBeVisible()
+  const diffAlert = panel.locator('[data-component="profile-selected-asset-diffs"]')
+  await expect(diffAlert).toBeVisible()
+  await expect(diffAlert).toContainText(requiredSkill.relativePath)
+  await expect(panel.getByRole("button", { name: "Review save", exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
+})
+
+test("Slice 1 recovery: target selection locks while a 503 build create is pending and unlocks on definite rejection", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice1-lock-target"
+  const prompts: Record<string, unknown>[] = []
+  let attempt = 0
+
+  await mockWorkspace(page, {
+    name: "Slice 1 Target Lock",
+    directory,
+    project: { id: "proj_slice1_target_lock" },
+    sessions: [],
+    seed: { tabs: [] },
+    onSessionCreate() {
+      attempt += 1
+      if (attempt === 1) return { status: 503, body: { message: "Create acknowledgement unavailable" } }
+      if (attempt === 2) {
+        return {
+          status: 400,
+          body: Schema.encodeSync(Schema.toCodecJson(InvalidRequestError))(
+            new InvalidRequestError({ message: "Selected model unavailable" }),
+          ),
+        }
+      }
+      return undefined
+    },
+    onPrompt(input) {
+      prompts.push(input.body)
+    },
+  })
+
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Target Lock" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  const plan = use.getByRole("button", { name: /^Plan\b/ })
+  const send = use.locator('[data-action="custom-send-build"]')
+
+  const goal = use.getByRole("textbox", { name: "Task instructions", exact: true })
+  await goal.fill("Prepare a reusable documentation assistant.")
+  await send.click()
+
+  // After uncertain 503, Plan target card is locked so the UI cannot display Plan while retrying Build.
+  const retry = use.getByRole("button", { name: "Retry confirmation", exact: true })
+  await expect(retry).toBeEnabled()
+  await expect(plan).toBeDisabled()
+  await goal.fill("   ")
+  await expect(send).toBeDisabled()
+  await expect(retry).toBeDisabled()
+  await goal.fill("Prepare a reusable documentation assistant.")
+  await expect(retry).toBeEnabled()
+
+  // After a definite 400 rejection clears pendingStart, target selection unlocks and switches cleanly to Plan.
+  await send.click()
+  await expect(plan).toBeEnabled()
+  await plan.click()
+  await expect(plan).toHaveAttribute("aria-pressed", "true")
+  await send.click()
+
+  await expect.poll(() => prompts.length).toBe(1)
+  const submittedText = String(prompts[0]?.text)
+  expect(submittedText.split("\n")[0]).toContain("for Plan.")
+  expect(submittedText).toContain('"id": "plan"')
+})
+
+for (const change of ["revision update", "removal"] as const) {
+  test(`Slice 1 recovery: external Profile ${change} after 503 reload does not silently replace pending build via Send & build`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 })
+    const directory = "/custom/slice1-profile-drift"
+    const relativePath = "team/drafting.yaml"
+    const revA = "a".repeat(64)
+    const revB = "c".repeat(64)
+    const profileA = CustomProfileFixture.info("build", {
+      name: "Docs Team",
+      relativePath,
+      revision: revA,
+      description: "Original build root profile",
+    })
+    const profileB = CustomProfileFixture.info("plan", {
+      name: "Docs Team",
+      relativePath,
+      revision: revB,
+      description: "Externally updated plan root profile",
+    })
+    let profiles = [profileA]
+    const creates: Record<string, unknown>[] = []
+    const prompts: Record<string, unknown>[] = []
+
+    await mockWorkspace(page, {
+      name: "Slice 1 Profile Drift",
+      directory,
+      project: { id: "proj_slice1_profile_drift" },
+      sessions: [],
+      profiles: () => profiles,
+      seed: { tabs: [] },
+      onSessionCreate(body, attempt) {
+        creates.push(body)
+        if (attempt === 1) return { status: 503, body: { message: "Create acknowledgement unavailable" } }
+        return undefined
+      },
+      onPrompt(input) {
+        prompts.push(input.body)
+      },
+    })
+
+    await page.goto("/")
+    await selectGlobalMode(page, "Custom")
+    await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 1 Profile Drift" }).click()
+    const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+    const card = use.getByRole("button", { name: /Docs Team/ })
+    await card.click()
+    await expect(card).toHaveAttribute("aria-pressed", "true")
+    await use.getByRole("textbox", { name: "Task instructions", exact: true }).fill("Refine our docs reviewer setup")
+    const send = use.locator('[data-action="custom-send-build"]')
+    await send.click()
+
+    await expect(use.getByRole("button", { name: "Retry confirmation", exact: true })).toBeVisible()
+    const reserved = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((item) => item.includes("custom.workspace.v1"))
+      const raw = key ? JSON.parse(localStorage.getItem(key) ?? "{}") : {}
+      return {
+        firstInputID: typeof raw?.pendingStart?.firstInputID === "string" ? raw.pendingStart.firstInputID : undefined,
+        text: typeof raw?.pendingStart?.text === "string" ? raw.pendingStart.text : "",
+      }
+    })
+    expect(reserved.firstInputID).toBeTruthy()
+    expect(reserved.text).toContain(revA)
+    expect(reserved.text).toContain('"id": "build"')
+
+    profiles = change === "revision update" ? [profileB] : []
+    const reread = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return (
+        response.request().method() === "GET" &&
+        url.origin === SERVER &&
+        url.pathname === "/custom-profile/content" &&
+        url.searchParams.get("path") === relativePath &&
+        url.searchParams.get("directory") === directory
+      )
+    })
+    await page.reload()
+    expect((await reread).status()).toBe(change === "revision update" ? 200 : 404)
+    await expect(use.getByRole("button", { name: "Retry confirmation", exact: true })).toBeEnabled()
+    if (change === "revision update") await expect(card).toBeDisabled()
+    if (change === "removal") await expect(card).toHaveCount(0)
+    await expect(send).toBeEnabled()
+    await send.click()
+    await expect.poll(() => creates.length).toBe(2)
+    await expect.poll(() => prompts.length).toBe(1)
+    expect(creates[1]).toEqual(creates[0])
+    expect(prompts[0]?.id).toBe(reserved.firstInputID)
+    expect(String(prompts[0]?.text)).toBe(reserved.text)
+    expect(String(prompts[0]?.text)).toContain(revA)
+    expect(String(prompts[0]?.text)).not.toContain(revB)
+    expect(String(prompts[0]?.text)).not.toContain('"id": "plan"')
+  })
+}

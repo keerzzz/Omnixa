@@ -111,8 +111,9 @@ export const Plugin = {
             propose(input, service).pipe(
               Effect.map((result) => {
                 const pinned =
-                  (input.relativePath !== undefined && input.relativePath.trim() !== "") ||
-                  input.baseRevision !== undefined
+                  result.exists &&
+                  ((input.relativePath !== undefined && input.relativePath.trim() !== "") ||
+                    input.baseRevision !== undefined)
                 return {
                   output: { ...result, revision: result.revision ?? undefined },
                   metadata: pinned ? { ...result, pinned: true } : { ...result },

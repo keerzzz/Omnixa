@@ -2242,6 +2242,10 @@ const dict = {
   "home.custom.use.startTask": "Preview & start task",
   "home.custom.use.confirmStart": "Start task session",
   "home.custom.use.startEmpty": "Create empty session",
+  "home.custom.use.sendAndBuild": "Send & build",
+  "home.custom.use.building": "Starting build session...",
+  "home.custom.use.referenceAssets": "Reference existing assets",
+  "home.custom.use.referenceAssetRemove": "Remove referenced asset {{name}}",
   "home.custom.use.discussChat": "Discuss in Chat",
   "home.custom.use.workUnavailable": "Run in Work (not yet available)",
   "home.custom.use.workUnavailableHint":

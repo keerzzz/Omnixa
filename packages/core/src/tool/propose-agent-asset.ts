@@ -82,7 +82,7 @@ export function propose(
           reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
         })
     }
-    const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+    const pinned = result.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
     const output = {
       relativePath: result.relativePath,
       exists: result.exists,
