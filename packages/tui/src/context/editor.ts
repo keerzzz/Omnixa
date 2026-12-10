@@ -113,10 +113,7 @@ type EditorWebSocketOptions = Readonly<{
   headers?: Readonly<Record<string, string>>
 }>
 
-type EditorWebSocketConstructor = new (
-  url: string,
-  options?: string | string[] | EditorWebSocketOptions,
-) => WebSocket
+type EditorWebSocketConstructor = new (url: string, options?: string | string[] | EditorWebSocketOptions) => WebSocket
 
 export const { use: useEditorContext, provider: EditorContextProvider } = createSimpleContext({
   name: "EditorContext",
