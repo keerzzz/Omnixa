@@ -59,7 +59,7 @@ export const onDone: (
       providerMetadata,
     }),
   )
-  return [{ ...state, lifecycle }, events] satisfies OpenResponses.StepResult
+  return [{ ...state, lifecycle, sawMultiIterationItem: true }, events] satisfies OpenResponses.StepResult
 })
 
 export * as ResponsesHostedTools from "./responses-hosted-tools.js"

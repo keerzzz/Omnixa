@@ -14,7 +14,9 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { SessionMessageTable, SessionTable, TaskTable } from "../session/sql.js"
 import { fromRow } from "../session/info.js"
 import { SessionMessage } from "../session/message.js"
+import { SessionInputEstimate } from "../session/input-estimate.js"
 import { SessionComposition } from "../session/composition.js"
+import { TokenUsage } from "@omnixa/schema/token-usage"
 import { CompositionDigest } from "../composition/digest.js"
 import { WorkflowRunTable, WorkflowStepRunTable } from "../workflow/sql.js"
 import { WorkflowRun } from "../workflow/workflow-run.js"
@@ -30,7 +32,9 @@ import { SessionInbox } from "../session/inbox.js"
 import { Permission } from "@omnixa/schema/permission"
 import { Event } from "@omnixa/schema/event"
 import { EventTable } from "../event/sql"
+import path from "node:path"
 import { ProductModePolicy } from "../product-mode-policy.js"
+import { sameDirectory } from "@omnixa/util/path"
 
 /** The admitted Workflow step owns this deterministic input identity. */
 export const workflowInputID = (stepID: string) =>
@@ -96,6 +100,12 @@ export interface Interface {
   readonly get: (id: MetaAgent.ID) => Effect.Effect<MetaAgent.Info | undefined>
   readonly list: () => Effect.Effect<MetaAgent.Info[]>
   readonly sessions: (metaID: MetaAgent.ID) => Effect.Effect<AttachedSession[]>
+  readonly memberSummaries: (input: {
+    readonly metaID: MetaAgent.ID
+    readonly rootSessionID: SessionSchema.ID
+    readonly directory: string
+    readonly workspaceID?: string
+  }) => Effect.Effect<AttachedSession[]>
   readonly stats: (metaID: MetaAgent.ID) => Effect.Effect<MetaAgent.Stats>
   readonly attach: (input: {
     metaID: MetaAgent.ID
@@ -1061,6 +1071,132 @@ export const layer = Layer.effect(
       )
     })
 
+    const memberSummaries = Effect.fn("MetaAgentService.memberSummaries")(function* (input: {
+      readonly metaID: MetaAgent.ID
+      readonly rootSessionID: SessionSchema.ID
+      readonly directory: string
+      readonly workspaceID?: string
+    }) {
+      const attachedRows = yield* db
+        .select()
+        .from(MetaAgentSessionTable)
+        .where(eq(MetaAgentSessionTable.meta_agent_id, input.metaID))
+        .all()
+        .pipe(Effect.orDie)
+      if (attachedRows.length === 0) return []
+
+      // Deduplicate by unique Session ID so no member is counted twice.
+      const uniqueAttached = new Map<string, typeof MetaAgentSessionTable.$inferSelect>()
+      for (const row of attachedRows) {
+        if (!uniqueAttached.has(row.session_id)) uniqueAttached.set(row.session_id, row)
+      }
+      const candidateIDs = Array.from(uniqueAttached.keys(), (id) => SessionSchema.ID.make(id))
+      const sessionRows = yield* db
+        .select()
+        .from(SessionTable)
+        .where(inArray(SessionTable.id, candidateIDs))
+        .all()
+        .pipe(Effect.orDie)
+
+      const authorized = new Map<string, SessionSchema.Info>()
+      const expectedDirectory = path.resolve(input.directory)
+      for (const row of sessionRows) {
+        const info = fromRow(row)
+        const directoryMatches = sameDirectory(path.resolve(info.location.directory), expectedDirectory)
+        const sameWorkspace = (info.location.workspaceID ?? undefined) === (input.workspaceID ?? undefined)
+        if (!directoryMatches || !sameWorkspace) continue
+        const belongsToRoot =
+          info.id === input.rootSessionID ||
+          info.parentID === input.rootSessionID ||
+          info.controller?.rootSessionID === input.rootSessionID
+        if (!belongsToRoot) continue
+        if (info.controller !== undefined && info.controller.metaAgentID !== input.metaID) continue
+        authorized.set(info.id, info)
+      }
+
+      const authorizedIDs = Array.from(authorized.keys(), (id) => SessionSchema.ID.make(id))
+      const latestAssistantBySession = new Map<string, SessionMessage.Assistant>()
+      if (authorizedIDs.length > 0) {
+        const decodeMsg = Schema.decodeUnknownOption(SessionMessage.Info)
+        // Bounded per-member latest non-historical assistant lookup: never load full assistant histories.
+        for (const memberID of authorizedIDs) {
+          const row = yield* db
+            .select()
+            .from(SessionMessageTable)
+            .where(
+              and(
+                eq(SessionMessageTable.session_id, memberID),
+                eq(SessionMessageTable.type, "assistant"),
+                sql`coalesce(json_extract(${SessionMessageTable.data}, '$.origin.kind'), '') != 'historical'`,
+              ),
+            )
+            .orderBy(desc(SessionMessageTable.seq))
+            .limit(1)
+            .get()
+            .pipe(Effect.orDie)
+          if (!row) continue
+          const decoded = decodeMsg({ ...row.data, id: row.id, type: row.type })
+          if (Option.isNone(decoded) || decoded.value.type !== "assistant") continue
+          if (decoded.value.origin?.kind === "historical") continue
+          latestAssistantBySession.set(memberID, decoded.value)
+        }
+      }
+
+      const results: AttachedSession[] = []
+      for (const [sid, attached] of uniqueAttached) {
+        const info = authorized.get(sid)
+        if (!info) continue
+        const latestAssistant = latestAssistantBySession.get(sid)
+        const lastAttempt = latestAssistant?.attempts?.at(-1)
+        const latestUsage =
+          latestAssistant === undefined
+            ? undefined
+            : latestAssistant.attempts === undefined
+              ? latestAssistant.tokens
+              : lastAttempt?.terminal?.usage
+        const latestWindow =
+          latestAssistant === undefined
+            ? undefined
+            : SessionInputEstimate.resolveWindowSummary(latestUsage, lastAttempt?.terminal?.window)
+        const latestBilled = SessionInputEstimate.buildBilledSummary(latestUsage, lastAttempt?.terminal?.window)
+        const projectedTotal = info.tokens ? TokenUsage.total(info.tokens) : 0
+        const hasRecordedUsage =
+          projectedTotal > 0 || info.cost > 0 || attached.tokens_used !== null || latestUsage !== undefined
+        const recordedTokensTotal = hasRecordedUsage
+          ? projectedTotal > 0
+            ? projectedTotal
+            : (attached.tokens_used ?? 0)
+          : undefined
+        const executingAgent =
+          lastAttempt?.agent ??
+          latestAssistant?.agent ??
+          (info.controller?.kind === "child" ? info.controller.executor.agent : info.agent)
+        const model = lastAttempt?.model ?? latestAssistant?.model
+
+        results.push(
+          new MetaAgent.AttachedSession({
+            sessionID: info.id,
+            role: attached.role,
+            effort: attached.effort ?? undefined,
+            tokensUsed: attached.tokens_used ?? undefined,
+            resultSummary: attached.result_summary ?? undefined,
+            parentID: info.parentID,
+            title: info.title,
+            agent: executingAgent,
+            model,
+            cost: info.cost,
+            unknownPriceAttempts: info.unknownPriceAttempts,
+            missingUsageAttempts: info.missingUsageAttempts,
+            latestWindow,
+            latestCacheReuseRate: latestBilled?.reuseRate,
+            recordedTokensTotal,
+            hasRecordedUsage,
+          }),
+        )
+      }
+      return results
+    })
+
     const stats = Effect.fn("MetaAgentService.stats")(function* (metaID: MetaAgent.ID) {
       const sessionRows = yield* db
         .select()
@@ -1236,6 +1372,7 @@ export const layer = Layer.effect(
       get,
       list,
       sessions,
+      memberSummaries,
       stats,
       attach,
       detach,

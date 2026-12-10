@@ -593,6 +593,14 @@ const Group = HttpApiGroup.make("mock")
     }),
   )
   .add(
+    HttpApiEndpoint.get("toolSummary.get", "/session/:sessionID/tool-summary", {
+      params: SessionParams,
+      query: Query,
+      success: Json,
+      error: TaskErrors,
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("workflow.get", "/session/:sessionID/workflow", {
       params: SessionParams,
       query: Schema.Struct({ ...Query.fields, runID: Schema.optional(Schema.String) }),

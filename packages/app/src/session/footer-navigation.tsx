@@ -1,4 +1,4 @@
-import { createMemo, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { Button } from "@omnixa/ui/button"
@@ -17,12 +17,69 @@ import type { SessionTimelineInteraction } from "./timeline/interaction"
 import { parseCommentNote, readPromptPresentation } from "@/composer/comment-note"
 import "./footer-navigation.css"
 
-export function SessionFooterNavigation(props: {
-  session: SessionModel
-  timeline: SessionTimelineInteraction
-  view?: Accessor<MountedSession>
-  screen?: SessionScreen
-}) {
+export function SessionFooterSlots(props: { view: Accessor<MountedSession>; screen: SessionScreen }) {
+  const footer = useShellFooter()
+  const environmentHost = Symbol()
+  createEffect(() => {
+    if (!footer) return
+
+    onCleanup(footer.setEnvironmentHost(environmentHost))
+  })
+
+  return (
+    <>
+      <Show when={footer}>
+        {(resolved) => (
+          <ExtensionSlot
+            at="session.header"
+            filter={(slot) => slot.placement === "environment"}
+            input={{
+              get session() {
+                return props.view()
+              },
+              get screen() {
+                return props.screen
+              },
+              active: true,
+              environment: {
+                get open() {
+                  return resolved().environmentOpen()
+                },
+                attach: (render) => resolved().attachEnvironment(environmentHost, render),
+                setOpen: resolved().setEnvironmentOpen,
+              },
+            }}
+          />
+        )}
+      </Show>
+      <Show when={footer?.actions()} keyed>
+        {(mount) => (
+          <Portal mount={mount}>
+            <div class="flex min-w-0 items-center gap-1">
+              <SessionControlsProvider expanded>
+                <ExtensionSlot
+                  at="session.header"
+                  filter={(slot) => (slot.placement ?? "actions") === "actions"}
+                  input={{
+                    get session() {
+                      return props.view()
+                    },
+                    get screen() {
+                      return props.screen
+                    },
+                    active: true,
+                  }}
+                />
+              </SessionControlsProvider>
+            </div>
+          </Portal>
+        )}
+      </Show>
+    </>
+  )
+}
+
+export function SessionFooterNavigation(props: { session: SessionModel; timeline: SessionTimelineInteraction }) {
   const footer = useShellFooter()
   const language = useLanguage()
   const [state, setState] = createStore({ open: false, loading: false, failed: false })
@@ -31,12 +88,16 @@ export function SessionFooterNavigation(props: {
   const data = props.session.shared.data
   const messages = props.session.history.visibleUserMessages
   const more = () => data.session.message.more(props.session.identity.sessionID())
+
   const current = createMemo(
     () => props.timeline.activeMessage() ?? (props.timeline.view.pinned() ? messages().at(-1)?.id : undefined),
   )
+
   const index = () => messages().findIndex((message) => message.id === current())
+
   const summary = (message: SessionMessageUser) => {
     const presentation = readPromptPresentation(message.metadata)
+
     const text =
       presentation?.displayText ||
       presentation?.comments.map((item) => item.comment).join(" · ") ||
@@ -45,6 +106,7 @@ export function SessionFooterNavigation(props: {
 
     return text.trim().replace(/\s+/g, " ") || language.t("shell.footer.attachmentInput")
   }
+
   const time = createMemo(
     () =>
       new Intl.DateTimeFormat(language.locale(), {
@@ -54,6 +116,7 @@ export function SessionFooterNavigation(props: {
         minute: "2-digit",
       }),
   )
+
   const choose = (message: SessionMessageUser) => {
     props.timeline.actions.selectMessage(message)
     setState("open", false)
@@ -75,8 +138,10 @@ export function SessionFooterNavigation(props: {
         await data.session.message.loadMore(id, { signal: lifetime.signal })
 
         if (lifetime.signal.aborted || !owner.current()) return
+
         // A newer picker, latest, or keyboard selection owns navigation; the page still hydrates history.
         if (previous && choice !== props.timeline.navigationVersion()) return
+
         if (previous) {
           const position = previous.id
             ? messages().findIndex((message) => message.id === previous.id)
@@ -87,6 +152,7 @@ export function SessionFooterNavigation(props: {
             break
           }
         }
+
         if (!previous && messages()[0]?.id !== first) break
       } while (data.session.message.more(id))
     } catch {
@@ -209,47 +275,22 @@ export function SessionFooterNavigation(props: {
                   <Icon name="chevron-right" size="small" />
                 </Button>
               </Tooltip>
-              <Tooltip value={language.t("session.messages.jumpToLatest")}>
-                <Button
-                  type="button"
-                  variant="ghost-muted"
-                  size="small"
-                  class="session-input-latest"
-                  aria-label={language.t("session.messages.jumpToLatest")}
-                  disabled={props.timeline.view.pinned()}
-                  onClick={props.timeline.actions.resume}
-                >
-                  <Icon name="arrow-down-to-line" size="small" />
-                </Button>
-              </Tooltip>
+              <Show when={!props.timeline.view.pinned()}>
+                <Tooltip value={language.t("session.messages.jumpToLatest")}>
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="small"
+                    class="session-input-latest"
+                    aria-label={language.t("session.messages.jumpToLatest")}
+                    onClick={props.timeline.actions.resume}
+                  >
+                    <Icon name="arrow-down-to-line" size="small" />
+                  </Button>
+                </Tooltip>
+              </Show>
             </nav>
           </Portal>
-        )}
-      </Show>
-      <Show when={footer?.actions()} keyed>
-        {(mount) => (
-          <Show when={props.view && props.screen ? { view: props.view, screen: props.screen } : undefined}>
-            {(mounted) => (
-              <Portal mount={mount}>
-                <div class="flex items-center gap-1">
-                  <SessionControlsProvider expanded>
-                    <ExtensionSlot
-                      at="session.header"
-                      input={{
-                        get session() {
-                          return mounted().view()
-                        },
-                        get screen() {
-                          return mounted().screen
-                        },
-                        active: true,
-                      }}
-                    />
-                  </SessionControlsProvider>
-                </div>
-              </Portal>
-            )}
-          </Show>
         )}
       </Show>
     </>

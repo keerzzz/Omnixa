@@ -363,7 +363,12 @@ const layer = Layer.effect(
         selected.instructions,
         SessionProviderContext.provenance(loaded.model) ?? "local",
       )
-      return { ...loaded, initial: history.initial, messages: history.entries.map((entry) => entry.message) }
+      return {
+        ...loaded,
+        initial: history.initial,
+        initialParts: history.initialParts,
+        messages: history.entries.map((entry) => entry.message),
+      }
     })
 
     const syncCorrections = Effect.fn("SessionRunner.syncCorrections")(
@@ -450,6 +455,15 @@ const layer = Layer.effect(
             toolChoice: stepLimitReached ? "none" : undefined,
             webSocket: "session",
             inputTokens: SessionCompaction.estimatePrompt(loaded),
+            attribution: {
+              agentSystemText:
+                loaded.agent.info.system ||
+                (transcript.system[0]?.text !== loaded.initial ? transcript.system[0]?.text : undefined),
+              initialText: loaded.initial,
+              initialParts: loaded.initialParts,
+              mcpToolNames: loaded.mcpToolNames,
+              sessionMessages: loaded.messages,
+            },
           })
           const outcome = yield* steps
             .attempt({

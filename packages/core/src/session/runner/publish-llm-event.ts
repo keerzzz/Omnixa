@@ -48,6 +48,7 @@ interface StepRecord {
     readonly providerState?: SessionMessage.ProviderState
     readonly tokens: ReturnType<typeof SessionUsage.tokens>
     readonly usage?: ReturnType<typeof SessionUsage.tokens>
+    readonly window?: ReturnType<typeof SessionUsage.window>
   }
   readonly needsContinuation: boolean
 }
@@ -562,6 +563,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           providerState: providerState(event.providerMetadata),
           tokens: SessionUsage.tokens(event.usage),
           usage: event.usage === undefined ? undefined : SessionUsage.tokens(event.usage),
+          window: SessionUsage.window(event.usage),
         }
         if (event.reason.normalized === "content-filter") {
           providerFailed = true

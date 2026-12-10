@@ -4,6 +4,7 @@ import { expect } from "bun:test"
 import { Omnixa } from "@omnixa/client"
 import { Bus } from "@omnixa/core/bus"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
+import { SessionInstanceCacheDiagnostics, SessionInstanceToolSummary } from "@omnixa/protocol/groups/session-instance"
 import { Database } from "@omnixa/core/database/database"
 import { EventTable } from "@omnixa/core/event/sql"
 import { Location } from "@omnixa/core/location"
@@ -25,6 +26,7 @@ import { Event } from "@omnixa/schema/event"
 import { AbsolutePath } from "@omnixa/schema/schema"
 import { Agent } from "@omnixa/schema/agent"
 import { Model } from "@omnixa/core/model"
+import { Money } from "@omnixa/schema/money"
 import { Project } from "@omnixa/schema/project"
 import { Provider } from "@omnixa/core/provider"
 import { SessionEvent } from "@omnixa/schema/session-event"
@@ -37,6 +39,7 @@ import {
   OperationNewRootTarget,
   OperationRequest,
 } from "@omnixa/schema/session-task"
+import { SessionAttempt } from "@omnixa/schema/session-attempt"
 import { SessionMessage } from "@omnixa/schema/session-message"
 import { Workspace } from "@omnixa/schema/workspace"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
@@ -682,6 +685,269 @@ it.live("MC09 cache diagnostics read retained step usage after Session fencing",
     })
     expect((yield* test.request(`/session/${sessionID}/cache-diagnostics`, { directory: other })).status).toBe(404)
     expect(yield* database.db.select().from(EventTable).all()).toEqual(before)
+  }),
+)
+
+it.live("Slice A cache diagnostics read full projected session telemetry without event retention", () =>
+  Effect.gen(function* () {
+    const directory = (yield* tmpdirScoped()).path
+    const other = (yield* tmpdirScoped()).path
+    const test = yield* boot(directory, { events: { persist: false } })
+    const sessionID = yield* test.session
+    const db = Context.get(test.context, Database.Service).db
+
+    const insertMessage = (seq: number, message: SessionMessage.Info) => {
+      const encoded = Schema.encodeSync(SessionMessage.Info)(message)
+      const { id, type, ...data } = encoded
+      return db
+        .insert(SessionMessageTable)
+        .values({
+          id: SessionMessage.ID.make(id),
+          session_id: sessionID,
+          seq,
+          type,
+          time_created: DateTime.toEpochMillis(message.time.created),
+          time_updated: DateTime.toEpochMillis(message.time.created),
+          data,
+        })
+        .run()
+        .pipe(Effect.orDie)
+    }
+
+    // 1 historical forked message must not inflate this fork's own counts or cost.
+    yield* insertMessage(
+      1,
+      SessionMessage.Assistant.make({
+        id: SessionMessage.ID.make("msg_slice_a_hist"),
+        type: "assistant",
+        origin: { kind: "historical" },
+        agent: Agent.ID.make("build"),
+        model: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+        content: [{ type: "text", text: "from parent" }],
+        tokens: { input: 900, output: 100, reasoning: 0, cache: { read: 500, write: 0 } },
+        cost: Money.USD.make(9.99),
+        time: { created: DateTime.makeUnsafe(500), completed: DateTime.makeUnsafe(600) },
+      }),
+    )
+
+    // 1 own user input.
+    yield* insertMessage(
+      2,
+      SessionMessage.User.make({
+        id: SessionMessage.ID.make("msg_slice_a_user"),
+        type: "user",
+        text: "measure context",
+        files: [],
+        agents: [],
+        skills: [],
+        time: { created: DateTime.makeUnsafe(900) },
+      }),
+    )
+
+    // 16 finalized physical attempts across assistants (verify 14-point cap, failed attempt, 440/68.18%, 200ms/40 tok/s).
+    for (let index = 0; index < 15; index++) {
+      const started = 1000 + index * 5000
+      const isLast = index === 14
+      const attemptUsage = isLast
+        ? { input: 100, output: 30, reasoning: 10, cache: { read: 300, write: 40 } }
+        : { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }
+      const failedAttempt = isLast
+        ? [
+            new SessionAttempt.Info({
+              ordinal: 0,
+              attemptID: `gatt_failed_${index}`,
+              agent: Agent.ID.make("build"),
+              selection: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+              model: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+              apiModelID: "claude-opus-4-6",
+              quote: { status: "unknown" },
+              goalRefs: [],
+              transition: "initial",
+              started: started - 500,
+              observations: [],
+              terminal: new SessionAttempt.Terminal({
+                status: "failed",
+                ended: started - 100,
+                outputStarted: false,
+                failure: new SessionAttempt.Failure({ reason: "RateLimit" }),
+              }),
+            }),
+          ]
+        : []
+      const successAttempt = new SessionAttempt.Info({
+        ordinal: failedAttempt.length,
+        attemptID: `gatt_ok_${index}`,
+        agent: Agent.ID.make("build"),
+        selection: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+        model: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+        apiModelID: "claude-opus-4-6",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: failedAttempt.length > 0 ? "retry" : "initial",
+        started,
+        observations: [
+          new SessionAttempt.RecordedObservation({
+            observedAt: started + 200,
+            transport: "http",
+            firstTokenAt: started + 200,
+            event: { id: Event.ID.make(`evt_obs_${index}`), seq: Event.Seq.make(100 + index) },
+          }),
+        ],
+        terminal: new SessionAttempt.Terminal({
+          status: "completed",
+          ended: started + 1500,
+          providerEndedAt: started + 1200,
+          outputStarted: true,
+          finish: "stop",
+          usage: attemptUsage,
+          cost: Money.USD.make(isLast ? 0.12 : 0.01),
+        }),
+      })
+      yield* insertMessage(
+        10 + index,
+        SessionMessage.Assistant.make({
+          id: SessionMessage.ID.make(`msg_slice_a_ast_${index}`),
+          type: "assistant",
+          agent: Agent.ID.make("build"),
+          model: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+          attempts: [...failedAttempt, successAttempt],
+          content: [{ type: "text", text: `reply ${index}` }],
+          tokens: attemptUsage,
+          cost: Money.USD.make(isLast ? 0.12 : 0.01),
+          time: { created: DateTime.makeUnsafe(started), completed: DateTime.makeUnsafe(started + 1500) },
+        }),
+      )
+    }
+
+    const response = yield* test.request(`/session/${sessionID}/cache-diagnostics`)
+    expect(response.status).toBe(200)
+    const body = Schema.decodeUnknownSync(SessionInstanceCacheDiagnostics)(yield* Effect.promise(() => response.json()))
+    expect(body.telemetry).toBeDefined()
+    expect(body.telemetry?.source).toBe("messages")
+    expect(body.telemetry?.counts.userInputs).toBe(1)
+    expect(body.telemetry?.counts.logicalSteps).toBe(15)
+    expect(body.telemetry?.counts.physicalAttempts).toBe(16)
+    expect(body.telemetry?.counts.failedAttempts).toBe(1)
+    expect(body.telemetry?.counts.completedAttempts).toBe(15)
+    expect(body.telemetry?.counts.historicalMessages).toBe(1)
+    expect(body.telemetry?.recentAttempts).toHaveLength(14)
+    const latestPoint = body.telemetry?.recentAttempts.at(-1)
+    expect(latestPoint?.ttftMs).toBe(200)
+    expect(latestPoint?.providerElapsedMs).toBe(1200)
+    expect(latestPoint?.tps).toBe(40)
+    expect(latestPoint?.transport).toBe("http")
+    expect(latestPoint?.reuseRate).toBeCloseTo((300 / 440) * 100, 2)
+    expect(body.telemetry?.speed.latestTtftMs).toBe(200)
+    expect(body.telemetry?.speed.latestTps).toBe(40)
+    // Legacy formula for last step: 300 / (100 + 300) = 75%
+    expect(body.perStep.at(-1)).toMatchObject({
+      assistantMessageID: "msg_slice_a_ast_14",
+      hitRate: 75,
+      cacheRead: 300,
+      cacheWrite: 40,
+    })
+    expect((yield* test.request(`/session/${sessionID}/cache-diagnostics`, { directory: other })).status).toBe(404)
+  }),
+)
+
+it.live("Slice B3 child tool-summary enforces auth, Location, and child scope (404 on root/fork)", () =>
+  Effect.gen(function* () {
+    const directory = (yield* tmpdirScoped()).path
+    const other = (yield* tmpdirScoped()).path
+    const test = yield* boot(directory)
+    const rootID = yield* test.session
+    const sessions = Context.get(test.context, Session.Service)
+    const db = Context.get(test.context, Database.Service).db
+
+    const child = yield* sessions.create({
+      parentID: rootID,
+    })
+    // Forked top-level session without parentID at the same Location must still get 404.
+    const forkTop = yield* sessions.create({
+      location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+    })
+
+    const insertAssistant = (
+      sid: Session.ID,
+      id: string,
+      seq: number,
+      content: SessionMessage.Assistant["content"],
+    ) => {
+      const encoded = Schema.encodeSync(SessionMessage.Info)(
+        SessionMessage.Assistant.make({
+          id: SessionMessage.ID.make(id),
+          type: "assistant",
+          agent: Agent.ID.make("explore"),
+          model: { providerID: Provider.ID.make("anthropic"), id: Model.ID.make("claude-opus-4-6") },
+          content,
+          time: { created: DateTime.makeUnsafe(1000 + seq), completed: DateTime.makeUnsafe(2000 + seq) },
+        }),
+      )
+      const { id: msgID, type, ...data } = encoded
+      return db
+        .insert(SessionMessageTable)
+        .values({
+          id: SessionMessage.ID.make(msgID),
+          session_id: sid,
+          seq,
+          type,
+          time_created: 1000 + seq,
+          time_updated: 2000 + seq,
+          data,
+        })
+        .run()
+        .pipe(Effect.orDie)
+    }
+
+    yield* insertAssistant(child.id, "msg_child_tool_1", 1, [
+      {
+        type: "tool",
+        id: "call_1",
+        name: "read",
+        state: { status: "completed", input: { path: "src/index.ts" }, content: [{ type: "text", text: "ok" }] },
+        time: {
+          created: DateTime.makeUnsafe(1000),
+          ran: DateTime.makeUnsafe(1100),
+          completed: DateTime.makeUnsafe(1300),
+        },
+      },
+      {
+        type: "tool",
+        id: "call_2",
+        name: "shell",
+        state: {
+          status: "completed",
+          input: { command: "SECRET=topsecret bun test --filter foo", workdir: "packages/core" },
+          content: [{ type: "text", text: "passed" }],
+        },
+        time: {
+          created: DateTime.makeUnsafe(1300),
+          ran: DateTime.makeUnsafe(1350),
+          completed: DateTime.makeUnsafe(1550),
+        },
+      },
+    ])
+
+    // Unauthenticated -> 401
+    expect((yield* test.request(`/session/${child.id}/tool-summary`, { authenticated: false })).status).toBe(401)
+    // Top-level root at same Location -> 404
+    expect((yield* test.request(`/session/${rootID}/tool-summary`)).status).toBe(404)
+    // Top-level fork/peer without parentID at same Location -> 404
+    expect((yield* test.request(`/session/${forkTop.id}/tool-summary`)).status).toBe(404)
+    // Valid child from wrong Location -> 404 (no data leak)
+    expect((yield* test.request(`/session/${child.id}/tool-summary`, { directory: other })).status).toBe(404)
+    // Valid child at right Location -> 200 aggregated, sanitized summary
+    const res = yield* test.request(`/session/${child.id}/tool-summary`)
+    expect(res.status).toBe(200)
+    const body = Schema.decodeUnknownSync(Schema.Array(SessionInstanceToolSummary))(
+      yield* Effect.promise(() => res.json()),
+    )
+    expect(Array.isArray(body)).toBe(true)
+    expect(body).toHaveLength(1)
+    expect(body[0]?.agent).toBe("explore")
+    expect(body[0]?.totalCalls).toBe(2)
+    expect(JSON.stringify(body)).not.toContain("topsecret")
+    expect(JSON.stringify(body)).not.toContain("--filter")
   }),
 )
 

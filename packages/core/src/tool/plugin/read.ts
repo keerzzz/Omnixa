@@ -222,7 +222,10 @@ export const Plugin = {
               Effect.map((result) => ({
                 output: result.output,
                 content: toModelContent(result.path, input.offset, result.output),
-                metadata: { truncated: result.output.type === "file" ? false : result.output.truncated },
+                metadata: {
+                  truncated: result.output.type === "file" ? false : result.output.truncated,
+                  type: result.output.type === "list-page" ? "directory" : "file",
+                },
               })),
               Effect.mapError((error) => {
                 if (error instanceof ToolFailure) return error

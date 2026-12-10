@@ -422,6 +422,7 @@ const BASE_ADAPTER: ProviderAdapter = { id: ADAPTER, name: NAME }
 export interface ParserState {
   readonly provider: LLMRequest["model"]["provider"]
   readonly completedCompactions: ReadonlySet<string>
+  readonly sawMultiIterationItem: boolean
   readonly id: string
   readonly name: string
   readonly providerMetadataKey: string
@@ -844,13 +845,18 @@ const fromRequest = (request: LLMRequest) => fromRequestWithAdapter(request, BAS
 // cached-read and cache-write subsets, and `output_tokens` (inclusive total)
 // with a `reasoning_tokens` subset. Pass the totals through and derive the
 // non-cached breakdown.
-export const mapUsage = (usage: OpenResponsesUsage | null | undefined, providerMetadataKey: string) => {
+export const mapUsage = (
+  usage: OpenResponsesUsage | null | undefined,
+  providerMetadataKey: string,
+  windowScope?: "single-iteration" | "multi-iteration",
+) => {
   if (!usage) return undefined
   const cached = usage.input_tokens_details?.cached_tokens
   const cacheWrite = usage.input_tokens_details?.cache_write_tokens
   const reasoning = usage.output_tokens_details?.reasoning_tokens
   const nonCached = ProviderShared.subtractTokens(usage.input_tokens, ProviderShared.sumTokens(cached, cacheWrite))
   return new Usage({
+    windowScope,
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
     nonCachedInputTokens: nonCached,
@@ -1041,9 +1047,15 @@ const reasoningMetadata = (state: ParserState, item: OutputItem) =>
 // `onOutputItemAdded` seeds the per-item entry, while each later part start is
 // also an implicit boundary for the previous part. This keeps the common event
 // lifecycle ordered when a compatible provider omits or delays a part-done event.
+const isMultiIterationItemType = (type: string) =>
+  type !== "message" && type !== "reasoning" && type !== "function_call"
+
 const onOutputItemAdded = (state: ParserState, event: NormalizedEvent): StepResult => {
   const item = event.item
   if (!item) return [state, NO_EVENTS]
+  if (isMultiIterationItemType(item.type)) {
+    return [state.sawMultiIterationItem ? state : { ...state, sawMultiIterationItem: true }, NO_EVENTS]
+  }
   if (item.type === "message") {
     const phase = messagePhase(item.phase)
     // A new message closes earlier messages, including ones that never streamed.
@@ -1192,8 +1204,20 @@ const onOutputItemDone = Effect.fnUntraced(function* (state: ParserState, item: 
       }),
     )
     return [
-      { ...state, lifecycle, completedCompactions: new Set([...state.completedCompactions, item.id]) },
+      {
+        ...state,
+        lifecycle,
+        sawMultiIterationItem: true,
+        completedCompactions: new Set([...state.completedCompactions, item.id]),
+      },
       events,
+    ] satisfies StepResult
+  }
+
+  if (isMultiIterationItemType(item.type)) {
+    return [
+      state.sawMultiIterationItem ? state : { ...state, sawMultiIterationItem: true },
+      NO_EVENTS,
     ] satisfies StepResult
   }
 
@@ -1338,12 +1362,20 @@ const onResponseFinish = Effect.fnUntraced(function* (state: ParserState, event:
     }
     events.push(...pending.events)
   }
+  const hasMultiIterationItem =
+    current.sawMultiIterationItem ||
+    current.completedCompactions.size > 0 ||
+    (event.response?.output ?? []).some((item) => isMultiIterationItemType(item.type))
   const lifecycle = Lifecycle.finish(current.lifecycle, events, {
     reason: {
       normalized: mapFinishReason(event, current.hasFunctionCall),
       raw: event.response?.incomplete_details?.reason,
     },
-    usage: mapUsage(event.response?.usage, current.providerMetadataKey),
+    usage: mapUsage(
+      event.response?.usage,
+      current.providerMetadataKey,
+      hasMultiIterationItem ? undefined : "single-iteration",
+    ),
     model:
       typeof event.response?.model === "string" && event.response.model.length > 0
         ? event.response.model
@@ -1477,6 +1509,7 @@ export const step = (state: ParserState, event: NormalizedEvent) => {
 export const initial = (request: LLMRequest, adapter: ProviderAdapter = BASE_ADAPTER): ParserState => ({
   provider: request.model.provider,
   completedCompactions: new Set<string>(),
+  sawMultiIterationItem: false,
   id: adapter.id,
   name: adapter.name,
   providerMetadataKey: metadataKey(request.model),

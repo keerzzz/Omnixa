@@ -19,6 +19,7 @@ import type {
   LineRange,
   ServerRef,
   MountedSession,
+  SessionCompactionAction,
   SessionScreen,
 } from "@omnixa/gui-extensions/sdk"
 import { useComments } from "@/composer/comments"
@@ -48,8 +49,9 @@ export function createMountedSession(session: SessionModel) {
   const server = useServer()
   const location = useWorkspaceLocation()
   const attachment = useExtensionAttachment()
-  // The composer region owns background tasks and is created after the view.
+  // The composer region owns background tasks and compaction and is created after the view.
   const [background, setBackground] = createSignal<Accessor<readonly BackgroundTask[]>>()
+  const [compactAction, setCompactAction] = createSignal<SessionCompactionAction>()
 
   const serverRef: ServerRef = {
     get id() {
@@ -103,14 +105,14 @@ export function createMountedSession(session: SessionModel) {
     selection: {
       // SAFETY: the file model returns the view cache's selection for the path, which its schema types as a line range.
       get: (path) => file.selectedLines(path) as LineRange | null | undefined,
-      set: (path, range) => void file.setSelectedLines(path, range),
+      set: (path, range) => file.setSelectedLines(path, range),
     },
     scroll: {
       get: (path) => ({
         // SAFETY: the file model returns the view cache's offsets for the path, which its schema types as numbers.
-        top: file.scrollTop(path) as number | undefined,
+        top: file.scrollTop(path),
         // SAFETY: as above.
-        left: file.scrollLeft(path) as number | undefined,
+        left: file.scrollLeft(path),
       }),
       set(path, value) {
         if (value.top !== undefined) file.setScrollTop(path, value.top)
@@ -122,8 +124,8 @@ export function createMountedSession(session: SessionModel) {
       list: file.tree.children,
       state: file.tree.state,
       sync: (path, options) => (options?.force ? file.tree.refresh(path) : file.tree.list(path)),
-      expand: (path, options) => void file.tree.expand(path, options),
-      collapse: (path) => void file.tree.collapse(path),
+      expand: (path, options) => file.tree.expand(path, options),
+      collapse: (path) => file.tree.collapse(path),
     },
   }
 
@@ -142,8 +144,8 @@ export function createMountedSession(session: SessionModel) {
 
       if (path) comments.remove(path, id)
     },
-    focus: { current: comments.focus, set: (value) => void comments.setFocus(value) },
-    active: { current: comments.active, set: (value) => void comments.setActive(value) },
+    focus: { current: comments.focus, set: (value) => comments.setFocus(value) },
+    active: { current: comments.active, set: (value) => comments.setActive(value) },
   }
 
   const composerRef: Composer = {
@@ -151,6 +153,9 @@ export function createMountedSession(session: SessionModel) {
     attach: (part) => composer.context.add(part),
     update: (id, patch) => composer.context.updateComment(id, patch),
     detach: (id) => composer.context.removeComment(id),
+    get compact() {
+      return compactAction()
+    },
   }
 
   // Each object's memos live in its own root, which ends when the next object replaces it: a kept object stops
@@ -262,5 +267,6 @@ export function createMountedSession(session: SessionModel) {
     screen,
     view: mounted,
     bindBackground: (tasks: Accessor<readonly BackgroundTask[]>) => setBackground(() => tasks),
+    bindCompact: (action: SessionCompactionAction) => setCompactAction(() => action),
   }
 }

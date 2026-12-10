@@ -3,11 +3,12 @@ import { createKeyed, type MountedSession } from "../sdk"
 
 const location = (session: MountedSession) => (session.directory ? { directory: session.directory } : undefined)
 
-/** Loads the provider and model catalogs of the routed session's location. */
-export function syncCatalog(session: Accessor<MountedSession>) {
+/** Loads the provider and model catalogs of the routed session's location while enabled. */
+export function syncCatalog(session: Accessor<MountedSession>, enabled?: Accessor<boolean>) {
   // The same target while another session of the same directory is routed, so a session switch loads nothing.
   const target = createMemo(
     () => {
+      if (enabled && !enabled()) return undefined
       const current = session()
 
       return current.server.connected ? { data: current.server.data, ref: location(current) } : undefined

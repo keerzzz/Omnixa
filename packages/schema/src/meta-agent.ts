@@ -4,8 +4,9 @@ import { Schema } from "effect"
 import { Agent } from "./agent.js"
 import { Model } from "./model.js"
 import { ModelGroup } from "./model-group.js"
-import { DateTimeUtcFromMillis, optional } from "./schema.js"
+import { DateTimeUtcFromMillis, NonNegativeInt, optional } from "./schema.js"
 import { MetaAgentID } from "./meta-agent-id.js"
+import { SessionDiagnostics } from "./session-diagnostics.js"
 import { SessionID } from "./session-id.js"
 import { SessionMessage } from "./session-message.js"
 import { DelegationID, ParticipantID } from "./delegation-id.js"
@@ -106,8 +107,19 @@ export class AttachedSession extends Schema.Class<AttachedSession>("MetaAgent.At
   sessionID: SessionID,
   role: Schema.Literals(["orchestrator", "worker", "tool"]),
   effort: optional(Schema.String),
-  tokensUsed: optional(Schema.Number),
+  tokensUsed: optional(Schema.Finite),
   resultSummary: optional(Schema.String),
+  parentID: optional(SessionID),
+  title: optional(Schema.String),
+  agent: optional(Agent.ID),
+  model: optional(Model.Ref),
+  cost: optional(Schema.Finite),
+  unknownPriceAttempts: optional(NonNegativeInt),
+  missingUsageAttempts: optional(NonNegativeInt),
+  latestWindow: optional(SessionDiagnostics.WindowSummary),
+  latestCacheReuseRate: optional(Schema.Finite),
+  recordedTokensTotal: optional(NonNegativeInt),
+  hasRecordedUsage: optional(Schema.Boolean),
 }) {}
 
 export class Stats extends Schema.Class<Stats>("MetaAgent.Stats")({

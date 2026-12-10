@@ -272,7 +272,7 @@ test.describe("timeline history", () => {
     await navigation.getByRole("button", { name: "Jump to latest", exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`${sessionID}$`))
     await expect(picker).toHaveText("Session inputs25/25")
-    await expect(navigation.getByRole("button", { name: "Jump to latest", exact: true })).toBeDisabled()
+    await expect(navigation.getByRole("button", { name: "Jump to latest", exact: true })).toHaveCount(0)
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(picker).toBeVisible()
     await expect(footer.getByRole("button", { name: "View context usage", exact: true })).toBeVisible()

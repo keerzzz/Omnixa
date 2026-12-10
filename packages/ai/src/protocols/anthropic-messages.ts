@@ -497,6 +497,17 @@ interface ParserState {
   readonly providerMetadataKey: string
   readonly tools: ToolStream.State<number>
   readonly reasoningSignatures: Readonly<Record<number, string>>
+  readonly mayHaveInternalIterations: boolean
+  readonly observedMultiIteration: boolean
+  readonly window?: {
+    /** Widest explicit list recognized as ending in this message iteration. */
+    readonly width: number
+    readonly nonCachedInputTokens?: number
+    readonly cacheReadInputTokens?: number
+    readonly cacheWriteInputTokens?: number
+    readonly outputTokens?: number
+  }
+  readonly hasIterationsField: boolean
   readonly usage?: Usage
   readonly responseModel?: string
   readonly pendingFinish?: {
@@ -1120,10 +1131,17 @@ const mapFinishReason = (reason: string | null | undefined): FinishReason => {
 // inclusive `inputTokens` the rest of the contract expects. Extended
 // thinking tokens are included in `output_tokens`; newer responses also
 // expose that subset through `output_tokens_details.thinking_tokens`.
-const mapUsage = (usage: AnthropicUsage | undefined, providerMetadataKey: string): Usage | undefined => {
-  if (!usage) return undefined
-  const iterations = usage.iterations?.length ? usage.iterations : [usage]
-  const last = usage.iterations?.at(-1)
+const mapUsage = (
+  usage: AnthropicUsage,
+  providerMetadataKey: string,
+  observedMultiIteration: boolean,
+  window: ParserState["window"],
+): Usage => {
+  const hasExplicitIterations = (usage.iterations?.length ?? 0) > 0
+  const iterations = hasExplicitIterations ? usage.iterations! : [usage]
+  const last = hasExplicitIterations ? usage.iterations!.at(-1) : undefined
+  const singleIteration =
+    !observedMultiIteration && hasExplicitIterations && usage.iterations!.length === 1 && last?.type === "message"
   const nonCached = ProviderShared.sumTokens(...iterations.map((item) => item.input_tokens ?? undefined))
   const cacheRead = ProviderShared.sumTokens(...iterations.map((item) => item.cache_read_input_tokens ?? undefined))
   const cacheWrite = ProviderShared.sumTokens(
@@ -1135,12 +1153,20 @@ const mapUsage = (usage: AnthropicUsage | undefined, providerMetadataKey: string
     inputTokens,
     outputTokens,
     contextTokens:
-      last?.type === "message"
+      window?.nonCachedInputTokens !== undefined
         ? ProviderShared.sumTokens(
-            last.input_tokens ?? undefined,
-            last.cache_read_input_tokens ?? undefined,
-            last.cache_creation_input_tokens ?? undefined,
+            window.nonCachedInputTokens,
+            window.cacheReadInputTokens,
+            window.cacheWriteInputTokens,
           )
+        : undefined,
+    contextOutputTokens: window?.outputTokens,
+    windowScope: hasExplicitIterations
+      ? singleIteration
+        ? "single-iteration"
+        : "multi-iteration"
+      : observedMultiIteration
+        ? "multi-iteration"
         : undefined,
     nonCachedInputTokens: nonCached,
     cacheReadInputTokens: cacheRead,
@@ -1152,13 +1178,12 @@ const mapUsage = (usage: AnthropicUsage | undefined, providerMetadataKey: string
 }
 
 // Anthropic emits usage on `message_start` and again on `message_delta` — the
-// final delta carries the authoritative totals. Right-biased merge: each
-// field prefers `right` when defined, falls back to `left`. `inputTokens` is
+// final delta carries the authoritative totals. Each billed field prefers
+// `right` when defined, falls back to `left`. `inputTokens` is
 // recomputed from the merged breakdown so the inclusive total stays
 // consistent with `nonCached + cacheRead + cacheWrite`.
-const mergeUsage = (left: Usage | undefined, right: Usage | undefined, providerMetadataKey: string) => {
+const mergeUsage = (left: Usage | undefined, right: Usage, providerMetadataKey: string) => {
   if (!left) return right
-  if (!right) return left
   const nonCachedInputTokens = right.nonCachedInputTokens ?? left.nonCachedInputTokens
   const cacheReadInputTokens = right.cacheReadInputTokens ?? left.cacheReadInputTokens
   const cacheWriteInputTokens = right.cacheWriteInputTokens ?? left.cacheWriteInputTokens
@@ -1168,7 +1193,9 @@ const mergeUsage = (left: Usage | undefined, right: Usage | undefined, providerM
   return new Usage({
     inputTokens,
     outputTokens,
-    contextTokens: right.contextTokens ?? left.contextTokens,
+    contextTokens: right.contextTokens,
+    contextOutputTokens: right.contextOutputTokens,
+    windowScope: right.windowScope ?? left.windowScope,
     nonCachedInputTokens,
     cacheReadInputTokens,
     cacheWriteInputTokens,
@@ -1217,21 +1244,63 @@ type StepResult = readonly [ParserState, ReadonlyArray<LLMEvent>]
 
 const NO_EVENTS: StepResult["1"] = []
 
+function withUsage(state: ParserState, raw: AnthropicUsage | undefined): ParserState {
+  if (!raw) return state
+  const iterations = raw.iterations
+  const width = iterations?.length ?? 0
+  const last = iterations?.at(-1)
+  // Billed-only updates have no new window evidence. After a stop reason, a
+  // shorter list can repeat the same message without narrowing its known width.
+  const sameWindow =
+    width === 0 ||
+    (last?.type === "message" &&
+      state.window !== undefined &&
+      (width === state.window.width || (state.pendingFinish !== undefined && width < state.window.width)))
+  const previousWindow = sameWindow ? state.window : undefined
+  const window =
+    last?.type === "message"
+      ? {
+          width: previousWindow?.width ?? width,
+          nonCachedInputTokens: last.input_tokens ?? previousWindow?.nonCachedInputTokens,
+          cacheReadInputTokens: last.cache_read_input_tokens ?? previousWindow?.cacheReadInputTokens,
+          cacheWriteInputTokens: last.cache_creation_input_tokens ?? previousWindow?.cacheWriteInputTokens,
+          outputTokens: last.output_tokens ?? previousWindow?.outputTokens,
+        }
+      : previousWindow
+  const right = mapUsage(raw, state.providerMetadataKey, state.observedMultiIteration, window)
+  return {
+    ...state,
+    hasIterationsField: state.hasIterationsField || iterations !== undefined,
+    observedMultiIteration: state.observedMultiIteration || right.windowScope === "multi-iteration",
+    window,
+    usage: mergeUsage(state.usage, right, state.providerMetadataKey),
+  }
+}
+
+function nextInternalWindow(state: ParserState): ParserState {
+  return {
+    ...state,
+    mayHaveInternalIterations: true,
+    observedMultiIteration: true,
+    window: undefined,
+    usage:
+      state.usage &&
+      new Usage({
+        ...state.usage,
+        windowScope: "multi-iteration",
+        contextTokens: undefined,
+        contextOutputTokens: undefined,
+      }),
+  }
+}
+
 const onMessageStart = (state: ParserState, event: AnthropicEvent): StepResult => {
-  const usage = mapUsage(event.message?.usage, state.providerMetadataKey)
+  const next = withUsage(state, event.message?.usage)
   const responseModel =
     typeof event.message?.model === "string" && event.message.model.length > 0
       ? event.message.model
       : state.responseModel
-  if (!usage && responseModel === state.responseModel) return [state, NO_EVENTS]
-  return [
-    {
-      ...state,
-      ...(usage ? { usage: mergeUsage(state.usage, usage, state.providerMetadataKey) } : {}),
-      ...(responseModel !== undefined ? { responseModel } : {}),
-    },
-    NO_EVENTS,
-  ]
+  return [responseModel === next.responseModel ? next : { ...next, responseModel }, NO_EVENTS]
 }
 
 const onContentBlockStart = (
@@ -1431,7 +1500,6 @@ const onMessageDelta = (
   state: ParserState,
   event: AnthropicEvent & { readonly delta?: AnthropicStreamDelta },
 ): StepResult => {
-  const usage = mergeUsage(state.usage, mapUsage(event.usage, state.providerMetadataKey), state.providerMetadataKey)
   const pendingFinish = (() => {
     const stopReason = event.delta?.stop_reason
     if (stopReason === null || stopReason === undefined) return state.pendingFinish
@@ -1455,8 +1523,7 @@ const onMessageDelta = (
   })()
   return [
     {
-      ...state,
-      usage,
+      ...withUsage(state, event.usage),
       pendingFinish,
     },
     NO_EVENTS,
@@ -1480,16 +1547,24 @@ const onMessageStop = Effect.fnUntraced(function* (state: ParserState) {
       ),
     lifecycle,
   )
+  const finalUsage =
+    state.usage &&
+    state.usage.windowScope === undefined &&
+    !state.hasIterationsField &&
+    !state.mayHaveInternalIterations &&
+    !state.observedMultiIteration
+      ? new Usage({ ...state.usage, windowScope: "single-iteration" })
+      : state.usage
   const finished = Lifecycle.finish(closed, events, {
     reason: state.pendingFinish?.reason ?? {
       normalized: "unknown",
       raw: undefined,
     },
-    usage: state.usage,
+    usage: finalUsage,
     model: state.responseModel,
     providerMetadata: state.pendingFinish?.providerMetadata,
   })
-  return [{ ...state, lifecycle: finished, tools: result.tools }, events] satisfies StepResult
+  return [{ ...state, usage: finalUsage, lifecycle: finished, tools: result.tools }, events] satisfies StepResult
 })
 
 // Prefix `error.type` so overloads, rate limits, and quota errors are visible
@@ -1558,7 +1633,10 @@ const step = (state: ParserState, event: AnthropicEvent) => {
       const decoded = Schema.decodeUnknownOption(AnthropicCompactionBlock)(event.content_block)
       if (event.index === undefined || Option.isNone(decoded)) return invalidStreamEvent(event)
       return Effect.succeed<StepResult>([
-        { ...state, compactions: { ...state.compactions, [event.index]: decoded.value.content } },
+        {
+          ...nextInternalWindow(state),
+          compactions: { ...state.compactions, [event.index]: decoded.value.content },
+        },
         NO_EVENTS,
       ])
     }
@@ -1573,7 +1651,9 @@ const step = (state: ParserState, event: AnthropicEvent) => {
       if (!block.id)
         return Effect.fail(ProviderShared.eventError(ADAPTER, `Anthropic tool_use missing id at index ${event.index}`))
     }
-    return Effect.succeed(onContentBlockStart(state, { ...event, content_block: block }))
+    const nextState =
+      block.type === "server_tool_use" || isServerToolResultType(block.type) ? nextInternalWindow(state) : state
+    return Effect.succeed(onContentBlockStart(nextState, { ...event, content_block: block }))
   }
   if (event.type === "content_block_delta") {
     if (!ProviderShared.isRecord(event.delta)) return invalidStreamEvent(event)
@@ -1610,14 +1690,28 @@ export const protocol = Protocol.make({
   },
   stream: {
     event: Protocol.jsonEvent(AnthropicEvent),
-    initial: (request) => ({
-      provider: request.model.provider,
-      compactions: {},
-      providerMetadataKey: request.model.route.providerMetadataKey ?? String(request.model.provider),
-      tools: ToolStream.empty<number>(),
-      reasoningSignatures: {},
-      lifecycle: Lifecycle.initial(),
-    }),
+    initial: (request) => {
+      const options = request.providerOptions
+      const management = options?.context_management ?? options?.contextManagement
+      const hasCompactionEdit =
+        ProviderShared.isRecord(management) && Array.isArray(management.edits) && management.edits.length > 0
+      const hasHostedTool = request.tools.some(
+        (tool) =>
+          tool.type === "tool" &&
+          (tool.name === "web_search" || tool.name === "code_execution" || tool.name === "web_fetch"),
+      )
+      return {
+        provider: request.model.provider,
+        compactions: {},
+        providerMetadataKey: request.model.route.providerMetadataKey ?? String(request.model.provider),
+        tools: ToolStream.empty<number>(),
+        reasoningSignatures: {},
+        mayHaveInternalIterations: hasCompactionEdit || hasHostedTool,
+        observedMultiIteration: false,
+        hasIterationsField: false,
+        lifecycle: Lifecycle.initial(),
+      }
+    },
     step,
   },
   supportsEffortUpdates,
