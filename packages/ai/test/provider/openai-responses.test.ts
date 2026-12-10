@@ -2142,6 +2142,7 @@ describe("OpenAI Responses route", () => {
       const usage = new Usage({
         inputTokens: 5,
         outputTokens: 2,
+        windowScope: "single-iteration",
         nonCachedInputTokens: 2,
         cacheReadInputTokens: 1,
         cacheWriteInputTokens: 2,
@@ -4082,6 +4083,7 @@ describe("OpenAI Responses route", () => {
       const usage = new Usage({
         inputTokens: 5,
         outputTokens: 1,
+        windowScope: "single-iteration",
         nonCachedInputTokens: 5,
         cacheReadInputTokens: undefined,
         reasoningTokens: undefined,
