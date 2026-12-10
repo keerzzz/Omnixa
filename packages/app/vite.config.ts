@@ -28,7 +28,7 @@ export default defineConfig({
     icons(channel),
     serviceWorker(fileURLToPath(new URL("./dist", import.meta.url))),
     sentry,
-  ] as any,
+  ],
   server: {
     host: "0.0.0.0",
     allowedHosts: true,
