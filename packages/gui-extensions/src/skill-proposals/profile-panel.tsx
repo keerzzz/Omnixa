@@ -13,7 +13,12 @@ import type definition from "./index"
 import { candidateKey } from "./index"
 import { ProfileProposal } from "./profile-proposal"
 
-type Props = PanelProps & { target: SessionTargetRef; candidateKey?: string }
+type Props = Pick<PanelProps, "session" | "screen"> & {
+  target: SessionTargetRef
+  candidateKey?: string
+  embedded?: boolean
+  onSelectDependency?: (dependency: CustomProfileProposal.Dependency) => void
+}
 
 type Entry = ReturnType<typeof ProfileProposal.list>[number]
 
@@ -80,32 +85,36 @@ function ProfileList(props: Props) {
   )
 
   return (
-    <section data-component="profile-proposals-panel">
-      <header data-slot="proposal-header">
-        <div data-slot="proposal-title-row">
-          <div data-slot="proposal-title-copy">
-            <Icon name="brain" size="small" />
-            <h2>{ctx.t("profiles.panel.title")}</h2>
+    <section data-component="profile-proposals-panel" data-embedded={props.embedded ? "true" : undefined}>
+      <Show when={!props.embedded}>
+        <header data-slot="proposal-header">
+          <div data-slot="proposal-title-row">
+            <div data-slot="proposal-title-copy">
+              <Icon name="brain" size="small" />
+              <h2>{ctx.t("profiles.panel.title")}</h2>
+            </div>
+            <Badge>{entries().length}</Badge>
           </div>
-          <Badge>{entries().length}</Badge>
-        </div>
-        <p data-slot="proposal-description">{ctx.t("profiles.panel.description")}</p>
-      </header>
+          <p data-slot="proposal-description">{ctx.t("profiles.panel.description")}</p>
+        </header>
+      </Show>
       <Show when={entries().length > 0} fallback={<p role="status">{ctx.t("profiles.panel.empty")}</p>}>
-        <nav data-slot="proposal-candidates" aria-label={ctx.t("profiles.panel.candidates")}>
-          <For each={entries()}>
-            {(value) => (
-              <Button
-                size="small"
-                variant="outline"
-                aria-pressed={entry()?.key === value.key}
-                onClick={() => select(value.key)}
-              >
-                {value.name}
-              </Button>
-            )}
-          </For>
-        </nav>
+        <Show when={!props.embedded || entries().length > 1}>
+          <nav data-slot="proposal-candidates" aria-label={ctx.t("profiles.panel.candidates")}>
+            <For each={entries()}>
+              {(value) => (
+                <Button
+                  size="small"
+                  variant="outline"
+                  aria-pressed={entry()?.key === value.key}
+                  onClick={() => select(value.key)}
+                >
+                  {value.name}
+                </Button>
+              )}
+            </For>
+          </nav>
+        </Show>
         <Show when={entry()} keyed fallback={<p role="status">{ctx.t("response.candidateMissing")}</p>}>
           {(value) => <ProfileReview {...props} entry={value} />}
         </Show>
@@ -430,6 +439,11 @@ function ProfileReview(props: Props & { entry: Entry }) {
   }
 
   async function openDependency(dependency: CustomProfileProposal.Dependency) {
+    if (props.onSelectDependency) {
+      props.onSelectDependency(dependency)
+
+      return
+    }
     if (!stored.value || !enabled()) return
 
     const modules = {

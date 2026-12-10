@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Response } from "@playwright/test"
 import type { SessionMessageInfo } from "@omnixa/client/promise"
 import { ApiNotFoundError, ConflictError, InvalidRequestError } from "@omnixa/protocol/errors"
 import type { CustomProfileApplyPayload } from "@omnixa/protocol/groups/custom-profile"
@@ -25,6 +25,7 @@ import { selectGlobalMode } from "../utils/home-mode"
 import { MockNotFound } from "../utils/mock-api"
 import { mockWorkspace, openSession } from "../utils/workspace"
 import { openSidePanel } from "../utils/side-panel"
+import { installSseTransport } from "../utils/sse-transport"
 import { SkillAssets } from "../utils/skill-asset"
 import { buildFirstPromptPayload, customBuildPrompt, initialComposeDraft } from "../../src/home/custom/draft"
 
@@ -3313,3 +3314,1632 @@ for (const change of ["revision update", "removal"] as const) {
     expect(String(prompts[0]?.text)).not.toContain('"id": "plan"')
   })
 }
+
+test("Slice 2 workshop: single-page inline review handles first dependency lost-reply recovery, second dependency CAS conflict, and Profile save", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-workshop-inline"
+  const sessionID = "ses_slice2_workshop_inline"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const stable = {
+    ...SkillAssets.info("a", SkillAssets.body("Stable").content, target),
+    ...SkillAssets.body("Stable"),
+    relativePath: "Stable.md",
+  }
+  const conflictCurrent = {
+    ...SkillAssets.info("b", "External edit before CAS", target),
+    ...SkillAssets.body("Conflicting"),
+    content: "External edit before CAS",
+    relativePath: "Conflicting.md",
+  }
+  const conflictSaved = {
+    ...SkillAssets.info("c", SkillAssets.body("Conflicting").content, target),
+    ...SkillAssets.body("Conflicting"),
+    relativePath: "Conflicting.md",
+  }
+  const dependencies = ["Stable", "Conflicting"].map((name) =>
+    Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+      kind: "skill",
+      scope: "project",
+      consumer: "orchestrator",
+      candidate: { ...SkillAssets.body(name), triggers: [], tags: [], relativePath: name + ".md" },
+      source: { messageID: "msg_skill_s2_" + name + "_assistant", id: "call_skill_s2_" + name },
+    }),
+  )
+  const savedProfile = CustomProfileFixture.info("build", {
+    name: "Workshop Team",
+    relativePath: "team/workshop.yaml",
+    revision: "d".repeat(64),
+  })
+  const pendingBoth = CustomProfileFixture.proposal(savedProfile, dependencies, true)
+  const pendingSecond = Schema.decodeUnknownSync(CustomProfileProposal.Json)({
+    ...Schema.encodeSync(CustomProfileProposal.Output)(pendingBoth),
+    pendingDependencies: [{ dependency: dependencies[1], reason: "not_saved" }],
+  })
+  const readyProfile = CustomProfileFixture.proposal(savedProfile, dependencies, false)
+
+  const state = { stableSaved: false, conflictSaved: false }
+  const profileWrites: (typeof CustomProfileApplyPayload.Type)[] = []
+  const savedProfiles: CustomProfile.Info[] = []
+  const buildUser: SessionMessageInfo = {
+    id: "msg_s2_build_user",
+    type: "user",
+    time: { created: 1700000000001 },
+    text: customBuildPrompt({
+      target: "Build",
+      task: "Build a two-skill workshop team",
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  }
+
+  const api = await SkillAssets.mock(page, {
+    inspect(input) {
+      const request = Schema.decodeUnknownSync(
+        Schema.Struct({ candidate: Schema.Struct({ relativePath: Schema.String }) }),
+      )(input.body)
+      return { status: 200, json: { ...SkillAssets.facts(request.candidate.relativePath), target } }
+    },
+    apply(input) {
+      const parsed = Schema.decodeUnknownSync(
+        Schema.Struct({
+          candidate: Schema.Struct({ relativePath: Schema.String }),
+          overwrite: Schema.optional(Schema.Boolean),
+        }),
+      )(input.body)
+      if (parsed.candidate.relativePath === stable.relativePath) {
+        state.stableSaved = true
+        return { status: 200, json: stable, disconnect: true }
+      }
+      if (!parsed.overwrite) {
+        return {
+          status: 409,
+          json: new ConflictError({ resource: conflictCurrent.relativePath, message: "Changed before CAS" }),
+        }
+      }
+      state.conflictSaved = true
+      return { status: 200, json: conflictSaved }
+    },
+    catalog: () => ({
+      assets: [...(state.stableSaved ? [stable] : []), state.conflictSaved ? conflictSaved : conflictCurrent],
+      invalid: [],
+      target,
+    }),
+    content: (url) => ({
+      status: 200,
+      json:
+        url.searchParams.get("path") === stable.relativePath
+          ? stable
+          : state.conflictSaved
+            ? conflictSaved
+            : conflictCurrent,
+    }),
+  })
+
+  await openSession(page, {
+    name: "Slice 2 Workshop Inline",
+    directory,
+    sessions: [{ id: sessionID, title: "Workshop Build", mode: "chat", agent: "meta" }],
+    profiles: () => savedProfiles,
+    pageMessages: pageMessagesFrom({
+      [sessionID]: [
+        buildUser,
+        ...SkillAssets.history("s2_Stable", SkillAssets.body("Stable"), {
+          ...SkillAssets.facts(stable.relativePath),
+          target,
+        }),
+        ...SkillAssets.history("s2_Conflicting", SkillAssets.body("Conflicting"), {
+          ...SkillAssets.facts(conflictCurrent.relativePath),
+          target,
+        }),
+        ...CustomProfileFixture.history(pendingBoth, "s2_inline"),
+      ],
+    }),
+    onProfileProposal: () => ({
+      status: 200,
+      body: Schema.encodeSync(CustomProfileProposal.Json)(
+        state.conflictSaved ? readyProfile : state.stableSaved ? pendingSecond : pendingBoth,
+      ),
+    }),
+    onProfileApply(input) {
+      profileWrites.push(input.body)
+      savedProfiles.push(savedProfile)
+      return CustomProfileFixture.infoAnswer(savedProfile)
+    },
+    onProfileList: () => CustomProfileFixture.listAnswer(savedProfiles),
+    onProfileContent: () => CustomProfileFixture.infoAnswer(savedProfile),
+  })
+
+  await openSidePanel(page, "Agent Workshop")
+  const workshop = page.locator('[data-component="custom-workshop-panel"]')
+  await expect(workshop).toBeVisible()
+  await expect(workshop.getByText("Build a two-skill workshop team", { exact: true })).toBeVisible()
+
+  // Blueprint vs Advanced view toggle shows engineering metadata only in Advanced mode.
+  await expect(workshop.locator('[data-component="workshop-asset-advanced"]')).toHaveCount(0)
+  await workshop.getByRole("button", { name: "Advanced", exact: true }).click()
+  await expect(workshop.locator('[data-component="workshop-asset-advanced"]')).toContainText("propose_skill_asset")
+  await workshop.getByRole("button", { name: "Blueprint", exact: true }).click()
+  await expect(workshop.locator('[data-component="workshop-asset-advanced"]')).toHaveCount(0)
+
+  // Focus first dependency inline from the embedded Profile review (stays in Agent Workshop).
+  const inlineProfile = workshop.locator('[data-component="workshop-inline-profile-review"]')
+  const inlineAsset = workshop.locator('[data-component="workshop-inline-asset-review"]')
+  await inlineProfile
+    .getByText("skill: Stable — Stable.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  await expect(workshop).toBeVisible()
+  await inlineAsset.getByRole("button", { name: "Review save", exact: true }).click()
+  await inlineAsset.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect(inlineAsset.locator('[data-component="skill-save-result"]')).toBeVisible()
+  expect(api.calls).toHaveLength(1)
+
+  // Reload and reopen Agent Workshop: lost-reply reconciles via read-only GET without duplicate apply.
+  const stableRead = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/skill-asset/content" &&
+      url.searchParams.get("path") === stable.relativePath
+    )
+  })
+  await page.reload()
+  await openSidePanel(page, "Agent Workshop")
+  await workshop
+    .getByRole("group", { name: "Proposed assets", exact: true })
+    .getByRole("button", { name: "skill: Stable", exact: true })
+    .click()
+  await expect(inlineAsset.locator('[data-component="skill-save-result"]')).toBeVisible()
+  expect((await stableRead).status()).toBe(200)
+  expect(api.calls).toHaveLength(1)
+
+  // Refresh Profile inline, focus second dependency inline, hit 409 CAS conflict, and confirm overwrite inline.
+  await inlineProfile.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await inlineProfile
+    .getByText("skill: Conflicting — Conflicting.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  await inlineAsset.getByRole("button", { name: "Review save", exact: true }).click()
+  await inlineAsset.getByRole("button", { name: "Save skill", exact: true }).click()
+  const overwriteGroup = inlineAsset.getByRole("group", { name: "Confirm skill replacement", exact: true })
+  await expect(overwriteGroup).toContainText(conflictCurrent.content)
+  await overwriteGroup.getByRole("button", { name: "Replace skill", exact: true }).click()
+  await expect(inlineAsset.locator('[data-component="skill-save-result"]')).toBeVisible()
+  expect(api.calls).toHaveLength(3)
+
+  // Refresh Profile inline -> Ready -> Save Profile inline on the exact same Workshop page.
+  await inlineProfile.getByRole("button", { name: "Refresh dependencies", exact: true }).click()
+  await inlineProfile.getByRole("button", { name: "Review save", exact: true }).click()
+  await inlineProfile.getByRole("button", { name: "Save Custom Profile", exact: true }).click()
+  await expect(inlineProfile.locator('[data-component="profile-save-result"]')).toBeVisible()
+  expect(profileWrites).toHaveLength(1)
+  expect(profileWrites[0]?.candidate.relativePath).toBe(savedProfile.relativePath)
+
+  // Handoff to Compose from inline Workshop review opens the saved Profile.
+  await inlineProfile.getByRole("button", { name: "Open in Compose", exact: true }).click()
+  await expectPath(page, "/mode/custom")
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expect(compose).toBeVisible()
+  await expect(compose.getByLabel("Profile name")).toHaveValue(savedProfile.name)
+})
+
+test("Slice 2 workshop: auto-open runs only for newly arriving proposals in explicit build sessions and respects dismissal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-auto-open"
+  const chatID = "ses_slice2_ordinary_chat"
+  const historyBuildID = "ses_slice2_history_build"
+  const liveBuildID = "ses_slice2_live_build"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const buildModel = { providerID: "test-provider", id: "test-model" }
+  const usage = { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }
+
+  const makeBuildUser = (id: string, task: string): SessionMessageInfo => ({
+    id,
+    type: "user",
+    time: { created: 1700000000001 },
+    text: customBuildPrompt({
+      target: "Build",
+      task,
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  })
+
+  const workspace = await openSession(page, {
+    name: "Slice 2 Auto Open",
+    directory,
+    sessions: [
+      { id: chatID, title: "Ordinary Chat Meta", mode: "chat", agent: "meta" },
+      { id: historyBuildID, title: "Historical Build", mode: "chat", agent: "meta" },
+      { id: liveBuildID, title: "Live Build", mode: "chat", agent: "meta" },
+    ],
+    pageMessages: pageMessagesFrom({
+      [chatID]: [{ id: "msg_chat_u1", type: "user", time: { created: 1 }, text: "Just chatting in Meta" }],
+      [historyBuildID]: [
+        makeBuildUser("msg_hist_u1", "Already completed build"),
+        ...SkillAssets.history("s2_hist", SkillAssets.body("HistoricalSkill"), {
+          ...SkillAssets.facts("HistoricalSkill.md"),
+          target,
+        }),
+      ],
+      [liveBuildID]: [makeBuildUser("msg_live_u1", "Live workshop build")],
+    }),
+  })
+
+  const workshop = page.locator('[data-component="custom-workshop-panel"]')
+
+  // 1. Ordinary Chat/Meta session receiving a live proposal NEVER auto-opens Agent Workshop.
+  await workspace.push([
+    {
+      id: "evt_chat_step_start",
+      type: "session.step.started",
+      created: 1700000001000,
+      durable: { aggregateID: chatID, seq: 1, version: 1 },
+      data: {
+        sessionID: chatID,
+        assistantMessageID: "msg_chat_a1",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000001000,
+      },
+    },
+    {
+      id: "evt_chat_tool_start",
+      type: "session.tool.input.started",
+      created: 1700000001001,
+      durable: { aggregateID: chatID, seq: 2, version: 1 },
+      data: { sessionID: chatID, assistantMessageID: "msg_chat_a1", id: "call_chat_1", name: "propose_skill_asset" },
+    },
+    {
+      id: "evt_chat_tool_call",
+      type: "session.tool.called",
+      created: 1700000001002,
+      durable: { aggregateID: chatID, seq: 3, version: 1 },
+      data: {
+        sessionID: chatID,
+        assistantMessageID: "msg_chat_a1",
+        id: "call_chat_1",
+        input: SkillAssets.body("ChatSkill"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_chat_tool_ok",
+      type: "session.tool.success",
+      created: 1700000001003,
+      durable: { aggregateID: chatID, seq: 4, version: 2 },
+      data: {
+        sessionID: chatID,
+        assistantMessageID: "msg_chat_a1",
+        id: "call_chat_1",
+        metadata: { ...SkillAssets.facts("ChatSkill.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_chat_step_end",
+      type: "session.step.ended",
+      created: 1700000001004,
+      durable: { aggregateID: chatID, seq: 5, version: 1 },
+      data: {
+        sessionID: chatID,
+        assistantMessageID: "msg_chat_a1",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+  await expect(page.getByText("Just chatting in Meta")).toBeVisible()
+  await expect(workshop).toHaveCount(0)
+
+  // 2. Historical reopen of an explicit build session with existing proposals NEVER auto-opens Agent Workshop.
+  await page.goto(sessionHref(historyBuildID))
+  await expect(page.getByText("Already completed build")).toBeVisible()
+  await expect(workshop).toHaveCount(0)
+
+  // 3. Explicit build session auto-opens Agent Workshop when a new proposal arrives live.
+  await page.goto(sessionHref(liveBuildID))
+  await expect(page.getByText("Live workshop build")).toBeVisible()
+  await expect(workshop).toHaveCount(0)
+
+  await workspace.push([
+    {
+      id: "evt_live_step1_start",
+      type: "session.step.started",
+      created: 1700000002000,
+      durable: { aggregateID: liveBuildID, seq: 1, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a1",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000002000,
+      },
+    },
+    {
+      id: "evt_live_tool1_start",
+      type: "session.tool.input.started",
+      created: 1700000002001,
+      durable: { aggregateID: liveBuildID, seq: 2, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a1",
+        id: "call_live_1",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_live_tool1_call",
+      type: "session.tool.called",
+      created: 1700000002002,
+      durable: { aggregateID: liveBuildID, seq: 3, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a1",
+        id: "call_live_1",
+        input: SkillAssets.body("FirstLive"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_live_tool1_ok",
+      type: "session.tool.success",
+      created: 1700000002003,
+      durable: { aggregateID: liveBuildID, seq: 4, version: 2 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a1",
+        id: "call_live_1",
+        metadata: { ...SkillAssets.facts("FirstLive.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_live_step1_end",
+      type: "session.step.ended",
+      created: 1700000002004,
+      durable: { aggregateID: liveBuildID, seq: 5, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a1",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+  await expect(workshop).toBeVisible()
+  await expect(
+    workshop
+      .getByRole("group", { name: "Proposed assets", exact: true })
+      .getByRole("button", { name: "skill: FirstLive", exact: true }),
+  ).toBeVisible()
+
+  // 4. Closing Agent Workshop records dismissal; a second live proposal does NOT force-reopen it.
+  await page
+    .locator("#review-panel")
+    .getByRole("tab", { name: "Agent Workshop", exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click()
+  await expect(workshop).toHaveCount(0)
+
+  await workspace.push([
+    {
+      id: "evt_live_step2_start",
+      type: "session.step.started",
+      created: 1700000003000,
+      durable: { aggregateID: liveBuildID, seq: 6, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a2",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000003000,
+      },
+    },
+    {
+      id: "evt_live_tool2_start",
+      type: "session.tool.input.started",
+      created: 1700000003001,
+      durable: { aggregateID: liveBuildID, seq: 7, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a2",
+        id: "call_live_2",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_live_tool2_call",
+      type: "session.tool.called",
+      created: 1700000003002,
+      durable: { aggregateID: liveBuildID, seq: 8, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a2",
+        id: "call_live_2",
+        input: SkillAssets.body("SecondLive"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_live_tool2_ok",
+      type: "session.tool.success",
+      created: 1700000003003,
+      durable: { aggregateID: liveBuildID, seq: 9, version: 2 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a2",
+        id: "call_live_2",
+        metadata: { ...SkillAssets.facts("SecondLive.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_live_step2_end",
+      type: "session.step.ended",
+      created: 1700000003004,
+      durable: { aggregateID: liveBuildID, seq: 10, version: 1 },
+      data: {
+        sessionID: liveBuildID,
+        assistantMessageID: "msg_live_a2",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+  await expect(workshop).toHaveCount(0)
+})
+
+test("Slice 2 pluggability: disabling skill-proposals blocks Workshop writes, and disabling custom-workshop preserves manual Custom flows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-pluggability"
+  const sessionID = "ses_slice2_no_review"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const savedProfile = CustomProfileFixture.info("build", {
+    name: "Preserved Team",
+    relativePath: "team/preserved.yaml",
+  })
+
+  // Part A: skill-proposals disabled -> Agent Workshop opens read-only with explicit unavailability notice & zero write controls.
+  await openSession(page, {
+    name: "Slice 2 No Review",
+    directory,
+    sessions: [{ id: sessionID, title: "Build without skill-proposals", mode: "chat", agent: "meta" }],
+    pageMessages: pageMessagesFrom({
+      [sessionID]: [
+        {
+          id: "msg_s2_no_rev_u",
+          type: "user",
+          time: { created: 1 },
+          text: customBuildPrompt({
+            target: "Build",
+            task: "Build safely without proposals extension",
+            directory,
+            composition: initialComposeDraft("build"),
+            selectedAssets: [],
+          }),
+          metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+        },
+        ...SkillAssets.history("s2_no_rev", SkillAssets.body("ReadOnlySkill"), {
+          ...SkillAssets.facts("ReadOnlySkill.md"),
+          target,
+        }),
+      ],
+    }),
+    seed: {
+      storage: {
+        "omnixa.web.gui-extensions.v1": [{ id: "skill-proposals", enabled: false }],
+      },
+    },
+  })
+
+  await openSidePanel(page, "Agent Workshop")
+  const workshop = page.locator('[data-component="custom-workshop-panel"]')
+  await expect(workshop).toBeVisible()
+  await expect(workshop.locator('[data-component="workshop-review-unavailable"]')).toBeVisible()
+  await expect(workshop.locator('[data-component="workshop-inline-asset-review"]')).toHaveCount(0)
+  await expect(workshop.getByRole("button", { name: "Review save", exact: true })).toHaveCount(0)
+
+  // Part B: custom-workshop disabled -> Send & build withdraws from Custom Use Home while saved Profiles and manual Compose remain intact.
+  await page.evaluate(() => {
+    localStorage.setItem("omnixa.web.gui-extensions.v1", JSON.stringify([{ id: "custom-workshop", enabled: false }]))
+  })
+  await mockWorkspace(page, {
+    name: "Slice 2 Workshop Off",
+    directory,
+    project: { id: "proj_slice2_workshop_off" },
+    sessions: [],
+    profiles: [savedProfile],
+    seed: {
+      tabs: [],
+      storage: {
+        "omnixa.web.gui-extensions.v1": [{ id: "custom-workshop", enabled: false }],
+      },
+    },
+  })
+  await page.goto("/")
+  await selectGlobalMode(page, "Custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 2 Workshop Off" }).click()
+  const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
+  await expect(use.getByRole("button", { name: /Preserved Team/ })).toBeVisible()
+  await expect(use.locator('[data-action="custom-send-build"]')).toHaveCount(0)
+  await expect(use.locator('[data-action="custom-toggle-build-assets"]')).toHaveCount(0)
+  await expect(use.getByRole("button", { name: "Preview & start task", exact: true })).toBeVisible()
+  await expect(use.getByRole("button", { name: "Discuss in Chat", exact: true })).toBeVisible()
+  await page.getByRole("tab", { name: "Compose", exact: true }).click()
+  await expect(page.getByRole("region", { name: "Custom composition", exact: true })).toBeVisible()
+})
+
+test("Slice 2 tuning: Profile-backed sessions detect on-disk revision drift and temporary snapshots save as new without mutating history", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-tuning"
+  const profileSessionID = "ses_slice2_profile_session"
+  const tempSessionID = "ses_slice2_temp_session"
+  const revOld = "a".repeat(64)
+  const revNew = "b".repeat(64)
+  const profilePath = "team/tunable.yaml"
+  const latestProfile = CustomProfileFixture.info("plan", {
+    name: "Tunable Team Latest",
+    description: "Updated on disk with plan root",
+    relativePath: profilePath,
+    revision: revNew,
+  })
+
+  const makeSnapshot = (sessionID: string, withProfile: boolean) =>
+    new Composition.SnapshotV2({
+      version: 2,
+      sessionID,
+      digest: Composition.Digest.make(revOld),
+      createdAt: 1700000000000,
+      ...(withProfile ? { profilePath, profileRevision: Composition.Revision.make(revOld) } : {}),
+      data: new Composition.SnapshotDataV2({
+        root: new Composition.BuiltinRoot({
+          source: "builtin",
+          id: "build",
+          revision: Composition.Revision.make(revOld),
+        }),
+        agents: [],
+        executors: [],
+        bindings: {},
+        instructions: [],
+        prompts: [],
+        skills: [],
+        tools: new Composition.SnapshotToolInfo({
+          fingerprints: [],
+          catalogDigest: Composition.Digest.make(revOld),
+          catalog: [],
+        }),
+      }),
+    })
+
+  await openSession(page, {
+    name: "Slice 2 Tuning",
+    directory,
+    sessions: [
+      { id: profileSessionID, title: "Profile-backed run", mode: "custom", agent: "build" },
+      { id: tempSessionID, title: "Temporary snapshot run", mode: "custom", agent: "build" },
+    ],
+    profiles: [latestProfile],
+    compositions: {
+      [profileSessionID]: makeSnapshot(profileSessionID, true),
+      [tempSessionID]: makeSnapshot(tempSessionID, false),
+    },
+    onProfileContent: () => CustomProfileFixture.infoAnswer(latestProfile),
+  })
+
+  // 1. Profile-backed session whose Profile changed on disk displays explicit conflict choices.
+  await openSidePanel(page, "Team configuration")
+  const panel = page.locator('[data-component="session-composition-panel"]')
+  await expect(panel).toBeVisible()
+  await panel.locator('[data-action="composition-tune-profile"]').click()
+  const conflict = panel.locator('[data-component="composition-tune-conflict"]')
+  await expect(conflict).toBeVisible()
+  await expect(conflict.locator('[data-action="composition-open-latest-profile"]')).toBeVisible()
+  await expect(conflict.locator('[data-action="composition-draft-from-snapshot"]')).toBeVisible()
+
+  // Choosing "Open latest Profile" loads the authoritative on-disk Profile in Compose without mutating history.
+  await conflict.locator('[data-action="composition-open-latest-profile"]').click()
+  await expectPath(page, "/mode/custom")
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expect(compose).toBeVisible()
+  await expect(compose.getByLabel("Profile name")).toHaveValue(latestProfile.name)
+
+  // 2. Temporary snapshot session shows MCP transport notice and opens as a new unsaved Compose draft.
+  await page.goto(sessionHref(tempSessionID))
+  await openSidePanel(page, "Team configuration")
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('[data-action="composition-tune-profile"]')).toHaveCount(0)
+  await expect(panel.getByText(/MCP transport/i)).toBeVisible()
+  await panel.locator('[data-action="composition-save-snapshot-as-new"]').click()
+  await expectPath(page, "/mode/custom")
+  await expect(compose).toBeVisible()
+  await expect(compose.getByLabel("Profile name")).toHaveValue("")
+})
+
+test("Slice 2 workshop: selecting an unloaded dependency loads it via paging and never falls back to saving another asset", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-unloaded-dep"
+  const sessionID = "ses_slice2_unloaded_dep"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const requiredDep = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("Required"), triggers: [], tags: [], relativePath: "Required.md" },
+    source: { messageID: "msg_skill_s2req_Required_assistant", id: "call_skill_s2req_Required" },
+  })
+  const absentDep = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("MissingOnly"), triggers: [], tags: [], relativePath: "MissingOnly.md" },
+    source: { messageID: "msg_skill_never_existed", id: "call_skill_never_existed" },
+  })
+  const proposal = CustomProfileFixture.proposal(
+    CustomProfileFixture.info("build", { name: "Paged Dependency Team" }),
+    [requiredDep, absentDep],
+    true,
+  )
+  const proposalAssistant = CustomProfileFixture.history(proposal, "s2_dep_paged").at(-1)
+  if (!proposalAssistant || proposalAssistant.type !== "assistant") throw new Error("Expected assistant proposal")
+
+  const makeBuild = (id: string, created: number): SessionMessageInfo => ({
+    id,
+    type: "user",
+    time: { created },
+    text: customBuildPrompt({
+      target: "Build",
+      task: "Review exact dependency only",
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  })
+  const makeSkill = (key: string, name: string, created: number) =>
+    SkillAssets.history(key, SkillAssets.body(name), { ...SkillAssets.facts(`${name}.md`), target }).map(
+      (row, index) => ({
+        ...row,
+        time: { created: created + index, ...(index ? { completed: created + index + 1 } : {}) },
+      }),
+    )
+  const middle: SessionMessageInfo[] = Array.from({ length: 56 }, (_, index) => ({
+    id: `msg_s2_mid_${String(index).padStart(3, "0")}`,
+    type: "user",
+    time: { created: 20 + index },
+    text: `Middle turn ${index}`,
+  }))
+  const rows: SessionMessageInfo[] = [
+    makeBuild("msg_s2_dep_seed", 1),
+    ...makeSkill("s2req_Required", "Required", 5),
+    ...middle,
+    ...makeSkill("s2req_Unrelated", "Unrelated", 100),
+    makeBuild("msg_s2_dep_latest", 110),
+    { ...proposalAssistant, time: { created: 111, completed: 112 } },
+  ]
+  const basePage = pageMessagesFrom({ [sessionID]: rows })
+  const pagesLoaded: string[][] = []
+  const writes: string[] = []
+
+  await SkillAssets.mock(page, {
+    inspect(input) {
+      const request = Schema.decodeUnknownSync(
+        Schema.Struct({ candidate: Schema.Struct({ relativePath: Schema.String }) }),
+      )(input.body)
+      return { status: 200, json: { ...SkillAssets.facts(request.candidate.relativePath), target } }
+    },
+    apply(call) {
+      const body = Schema.decodeUnknownSync(
+        Schema.Struct({
+          candidate: Schema.Struct({ relativePath: Schema.String, name: Schema.String, content: Schema.String }),
+        }),
+      )(call.body)
+      writes.push(body.candidate.relativePath)
+      return {
+        status: 200,
+        json: {
+          ...SkillAssets.info("a", body.candidate.content, target),
+          ...SkillAssets.body(body.candidate.name),
+          relativePath: body.candidate.relativePath,
+        },
+      }
+    },
+  })
+
+  await openSession(page, {
+    name: "Slice 2 Unloaded Dep",
+    directory,
+    sessions: [{ id: sessionID, title: "Paged Dependency Build", mode: "chat", agent: "meta" }],
+    pageMessages(id, limit, before) {
+      const value = basePage(id, limit, before)
+      pagesLoaded.push(value.items.map((item) => item.id))
+      return value
+    },
+    onProfileProposal: () => ({ status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(proposal) }),
+  })
+
+  await openSidePanel(page, "Agent Workshop")
+  const workshop = page.locator('[data-component="custom-workshop-panel"]')
+  const profile = workshop.locator('[data-component="workshop-inline-profile-review"]')
+  const inlineAsset = workshop.locator('[data-component="workshop-inline-asset-review"]')
+  expect(pagesLoaded.flat()).not.toContain(requiredDep.source.messageID)
+
+  // 1. Selecting an absent dependency shows missing alert and exposes zero write buttons for Unrelated.md.
+  await profile
+    .getByText("skill: MissingOnly — MissingOnly.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  await expect(workshop.locator('[data-component="workshop-dependency-missing"]')).toBeVisible()
+  await expect(inlineAsset).toHaveCount(0)
+  expect(writes).toEqual([])
+
+  // 2. Selecting Required.md resolves the loaded source candidate and saves ONLY Required.md (never Unrelated.md).
+  await profile
+    .getByText("skill: Required — Required.md", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Review dependency candidate", exact: true })
+    .click()
+  await expect(
+    workshop
+      .getByRole("group", { name: "Proposed assets", exact: true })
+      .getByRole("button", { name: "skill: Required", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true")
+  await inlineAsset.getByRole("button", { name: "Review save", exact: true }).click()
+  await inlineAsset.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect.poll(() => writes).toEqual(["Required.md"])
+})
+
+test("Slice 2 workshop: paging older history, widening after narrow completion, and plain Chat idle never steal focus or preload unused panels", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-focus-and-idle"
+  const pagingID = "ses_slice2_paging"
+  const narrowID = "ses_slice2_narrow"
+  const chatID = "ses_slice2_plain_idle"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const buildModel = { providerID: "test-provider", id: "test-model" }
+  const usage = { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }
+  const loadedModules: string[] = []
+
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith("/custom-workshop/panel.tsx") || pathname.endsWith("/skill-proposals/profile-panel.tsx")) {
+      loadedModules.push(pathname)
+    }
+  })
+
+  const makeBuild = (id: string, created: number): SessionMessageInfo => ({
+    id,
+    type: "user",
+    time: { created },
+    text: customBuildPrompt({
+      target: "Build",
+      task: "Check focus and idle boundaries",
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  })
+  const middle: SessionMessageInfo[] = Array.from({ length: 56 }, (_, index) => ({
+    id: `msg_s2_hist_${String(index).padStart(3, "0")}`,
+    type: "user",
+    time: { created: 20 + index },
+    text: `Earlier turn ${index}`,
+  }))
+  const pagingRows: SessionMessageInfo[] = [
+    makeBuild("msg_s2_hist_start", 1),
+    ...SkillAssets.history("s2_archive", SkillAssets.body("ArchiveSkill"), {
+      ...SkillAssets.facts("ArchiveSkill.md"),
+      target,
+    }).map((row, index) => ({ ...row, time: { created: 5 + index, ...(index ? { completed: 6 + index } : {}) } })),
+    ...middle,
+    makeBuild("msg_s2_hist_latest", 100),
+  ]
+
+  const baseMessages = pageMessagesFrom({
+    [chatID]: [{ id: "msg_s2_plain_u1", type: "user", time: { created: 1 }, text: "Plain chat only" }],
+    [pagingID]: pagingRows,
+    [narrowID]: [makeBuild("msg_s2_narrow_u1", 1)],
+  })
+  const pagingResponses: string[][] = []
+
+  const workspace = await openSession(page, {
+    name: "Slice 2 Focus Idle",
+    directory,
+    sessions: [
+      { id: chatID, title: "Plain chat idle", mode: "chat", agent: "meta" },
+      { id: pagingID, title: "Historical paging", mode: "chat", agent: "meta" },
+      { id: narrowID, title: "Narrow completion", mode: "chat", agent: "meta" },
+    ],
+    pageMessages(id, limit, before) {
+      const result = baseMessages(id, limit, before)
+      if (id === pagingID) pagingResponses.push(result.items.map((item) => item.id))
+      return result
+    },
+  })
+
+  // 1. Plain Chat that never opens Agent Workshop never idle-preloads Workshop or Profile panel modules.
+  await expect(page.getByText("Plain chat only", { exact: true })).toBeVisible()
+  await page.evaluate(() => new Promise((resolve) => requestIdleCallback(() => requestAnimationFrame(resolve))))
+  expect(loadedModules).toEqual([])
+
+  // 2. Loading earlier pages containing an old proposal never selects Agent Workshop.
+  await page.goto(sessionHref(pagingID))
+  const nav = page.getByRole("navigation", { name: "Session inputs" })
+  const picker = nav.getByRole("button", { name: /^Session inputs/ })
+  await expect(picker).toBeEnabled()
+  await picker.click()
+  const popup = page.getByRole("dialog", { name: "Session inputs", exact: true })
+  const loadEarlier = popup.getByRole("button", { name: "Load earlier inputs", exact: true })
+  await expect(loadEarlier).toBeVisible()
+  for (let step = 0; step < 12 && !pagingResponses.flat().includes("msg_skill_s2_archive_assistant"); step += 1) {
+    const before = pagingResponses.length
+    await loadEarlier.click()
+    await expect.poll(() => pagingResponses.length).toBeGreaterThan(before)
+  }
+  await expect(page.getByRole("tab", { name: "Agent Workshop", exact: true, selected: true })).toHaveCount(0)
+
+  // 3. A live completion delivered while narrow never steals focus from Review when widened back to desktop.
+  await page.goto(sessionHref(narrowID))
+  await openSidePanel(page, "Review")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole("tablist", { name: "Session view", exact: true })).toBeVisible()
+  await workspace.push([
+    {
+      id: "evt_s2_narrow_step_start",
+      type: "session.step.started",
+      created: 1700000010000,
+      durable: { aggregateID: narrowID, seq: 1, version: 1 },
+      data: {
+        sessionID: narrowID,
+        assistantMessageID: "msg_s2_narrow_a1",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000010000,
+      },
+    },
+    {
+      id: "evt_s2_narrow_tool_start",
+      type: "session.tool.input.started",
+      created: 1700000010001,
+      durable: { aggregateID: narrowID, seq: 2, version: 1 },
+      data: {
+        sessionID: narrowID,
+        assistantMessageID: "msg_s2_narrow_a1",
+        id: "call_s2_narrow_1",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_s2_narrow_tool_call",
+      type: "session.tool.called",
+      created: 1700000010002,
+      durable: { aggregateID: narrowID, seq: 3, version: 1 },
+      data: {
+        sessionID: narrowID,
+        assistantMessageID: "msg_s2_narrow_a1",
+        id: "call_s2_narrow_1",
+        input: SkillAssets.body("NarrowLive"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_s2_narrow_tool_ok",
+      type: "session.tool.success",
+      created: 1700000010003,
+      durable: { aggregateID: narrowID, seq: 4, version: 2 },
+      data: {
+        sessionID: narrowID,
+        assistantMessageID: "msg_s2_narrow_a1",
+        id: "call_s2_narrow_1",
+        metadata: { ...SkillAssets.facts("NarrowLive.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_s2_narrow_step_end",
+      type: "session.step.ended",
+      created: 1700000010004,
+      durable: { aggregateID: narrowID, seq: 5, version: 1 },
+      data: {
+        sessionID: narrowID,
+        assistantMessageID: "msg_s2_narrow_a1",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+  await expect(page.getByRole("button", { name: "Used 1 Assets", exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  await expect(page.getByRole("button", { name: "Toggle review", exact: true })).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Agent Workshop", exact: true, selected: true })).toHaveCount(0)
+})
+
+test("Slice 2 tuning: conflict save-as-new decouples original Profile path, 503 stays retryable without false conflict, and hidden completion unlocks retry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-tuning-edges"
+  const sessionID = "ses_slice2_tuning_edges"
+  const revOld = "a".repeat(64)
+  const revNew = "b".repeat(64)
+  const profilePath = "team/tunable.yaml"
+  const latestProfile = CustomProfileFixture.info("plan", {
+    name: "Latest Team",
+    relativePath: profilePath,
+    revision: revNew,
+  })
+  const snapshot = new Composition.SnapshotV2({
+    version: 2,
+    sessionID,
+    digest: Composition.Digest.make(revOld),
+    createdAt: 1700000000000,
+    profilePath,
+    profileRevision: Composition.Revision.make(revOld),
+    data: new Composition.SnapshotDataV2({
+      root: new Composition.BuiltinRoot({
+        source: "builtin",
+        id: "build",
+        revision: Composition.Revision.make(revOld),
+      }),
+      agents: [],
+      executors: [],
+      bindings: {},
+      instructions: [],
+      prompts: [],
+      skills: [],
+      tools: new Composition.SnapshotToolInfo({
+        fingerprints: [],
+        catalogDigest: Composition.Digest.make(revOld),
+        catalog: [],
+      }),
+    }),
+  })
+  let contentMode: "503" | "latest" = "503"
+
+  await openSession(page, {
+    name: "Slice 2 Tuning Edges",
+    directory,
+    sessions: [{ id: sessionID, title: "Tuning edge checks", mode: "custom", agent: "build" }],
+    profiles: [latestProfile],
+    compositions: { [sessionID]: snapshot },
+    onProfileContent: () =>
+      contentMode === "503"
+        ? { status: 503, body: { message: "Temporary read unavailable" } }
+        : CustomProfileFixture.infoAnswer(latestProfile),
+  })
+
+  await openSidePanel(page, "Team configuration")
+  const panel = page.locator('[data-component="session-composition-panel"]')
+  const tune = panel.locator('[data-action="composition-tune-profile"]')
+  await expect(tune).toBeEnabled()
+
+  // 1. Temporary 503 reports an unreadable error without entering the disk-conflict state.
+  const firstFail = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/custom-profile/content" && response.status() === 503,
+  )
+  await tune.click()
+  await firstFail
+  await expect(panel.getByText("The saved composition profile could not be read.", { exact: true })).toBeVisible()
+  await expect(panel.locator('[data-component="composition-tune-conflict"]')).toHaveCount(0)
+  await expect(tune).toBeEnabled()
+
+  // 2. Switching away while a failed read completes releases the tuning lock when reopening Team configuration.
+  const hold = await holdRoute(page, (url) => url.pathname === "/custom-profile/content", { method: "GET" })
+  const hiddenFail = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/custom-profile/content" && response.status() === 503,
+  )
+  try {
+    await tune.click()
+    await hold.arrived
+    await openSidePanel(page, "Review")
+    await expect(tune).toBeHidden()
+    hold.release()
+    await hiddenFail
+    await openSidePanel(page, "Team configuration")
+    await expect(tune).toBeEnabled()
+  } finally {
+    hold.release()
+  }
+
+  // 3. Confirmed disk revision mismatch offers "Save as new in Compose", which decouples original path and baseRevision.
+  contentMode = "latest"
+  await tune.click()
+  const conflict = panel.locator('[data-component="composition-tune-conflict"]')
+  await expect(conflict).toBeVisible()
+  await conflict.locator('[data-action="composition-draft-from-snapshot"]').click()
+  await expectPath(page, "/mode/custom")
+  const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expect(compose.getByLabel("Profile path", { exact: true })).toHaveValue("")
+  await expect(compose.getByRole("button", { name: "Overwrite profile", exact: true })).toHaveCount(0)
+  await expect(compose.getByRole("button", { name: "Delete profile", exact: true })).toHaveCount(0)
+})
+
+test("Slice 2 tuning: 404 distinguishes missing Profile file (conflict) from missing Location (retryable error)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-404-distinction"
+  const sessionID = "ses_slice2_404_distinction"
+  const revOld = "a".repeat(64)
+  const profilePath = "team/tunable.yaml"
+  const snapshot = new Composition.SnapshotV2({
+    version: 2,
+    sessionID,
+    digest: Composition.Digest.make(revOld),
+    createdAt: 1700000000000,
+    profilePath,
+    profileRevision: Composition.Revision.make(revOld),
+    data: new Composition.SnapshotDataV2({
+      root: new Composition.BuiltinRoot({
+        source: "builtin",
+        id: "build",
+        revision: Composition.Revision.make(revOld),
+      }),
+      agents: [],
+      executors: [],
+      bindings: {},
+      instructions: [],
+      prompts: [],
+      skills: [],
+      tools: new Composition.SnapshotToolInfo({
+        fingerprints: [],
+        catalogDigest: Composition.Digest.make(revOld),
+        catalog: [],
+      }),
+    }),
+  })
+  let missingSubject: "Location" | "Profile" = "Location"
+
+  await openSession(page, {
+    name: "Slice 2 404 Distinction",
+    directory,
+    sessions: [{ id: sessionID, title: "404 classification", mode: "custom", agent: "build" }],
+    compositions: { [sessionID]: snapshot },
+    onProfileContent: () => ({
+      status: 404,
+      body: Schema.encodeSync(ApiNotFoundError)(
+        new ApiNotFoundError({
+          name: "NotFoundError",
+          data: {
+            message:
+              missingSubject === "Location" ? `Location not found: ${directory}` : `Profile not found: ${profilePath}`,
+          },
+        }),
+      ),
+    }),
+  })
+
+  await openSidePanel(page, "Team configuration")
+  const panel = page.locator('[data-component="session-composition-panel"]')
+  const tune = panel.locator('[data-action="composition-tune-profile"]')
+  await expect(tune).toBeEnabled()
+
+  // 1. Missing Location 404 reports an unreadable error without entering disk-conflict choices.
+  const location404 = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/custom-profile/content" && response.status() === 404,
+  )
+  await tune.click()
+  await location404
+  await expect(panel.getByRole("alert").first()).toBeVisible()
+  await expect(panel.locator('[data-component="composition-tune-conflict"]')).toHaveCount(0)
+  await expect(tune).toBeEnabled()
+
+  // 2. Missing Profile file 404 enters the explicit disk-conflict state.
+  missingSubject = "Profile"
+  const profile404 = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/custom-profile/content" && response.status() === 404,
+  )
+  await tune.click()
+  await profile404
+  await expect(panel.locator('[data-component="composition-tune-conflict"]')).toBeVisible()
+})
+
+test("Slice 2 workshop: background completion while viewing another tab never steals focus on revisit, while post-revisit live completion still opens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const directory = "/custom/slice2-visit-identity"
+  const buildID = "ses_slice2_visit_build"
+  const otherID = "ses_slice2_visit_other"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const buildModel = { providerID: "test-provider", id: "test-model" }
+  const usage = { input: 50, output: 10, reasoning: 0, cache: { read: 0, write: 0 } }
+  const buildUser: SessionMessageInfo = {
+    id: "msg_visit_u1",
+    type: "user",
+    time: { created: 1 },
+    text: customBuildPrompt({
+      target: "Build",
+      task: "Track visit identity cleanly",
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  }
+  const rows: SessionMessageInfo[] = [buildUser]
+
+  const workspace = await openSession(page, {
+    name: "Slice 2 Visit Identity",
+    directory,
+    sessions: [
+      { id: buildID, title: "Build revisit", mode: "chat", agent: "meta" },
+      { id: otherID, title: "Other tab", mode: "chat", agent: "meta" },
+    ],
+    pageMessages: pageMessagesFrom({
+      [buildID]: rows,
+      [otherID]: [{ id: "msg_visit_other", type: "user", time: { created: 1 }, text: "Viewing other session" }],
+    }),
+  })
+
+  const tabLink = (id: string) => page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"]`)
+  await openSidePanel(page, "Review")
+  await tabLink(otherID).click()
+  await expect(page.getByText("Viewing other session", { exact: true })).toBeVisible()
+
+  // Complete a proposal in buildID while otherID is foregrounded.
+  const bgPart = SkillAssets.history("s2_visit_bg", SkillAssets.body("BackgroundSkill"), {
+    ...SkillAssets.facts("BackgroundSkill.md"),
+    target,
+  })[1]
+  if (!bgPart || bgPart.type !== "assistant") throw new Error("Expected assistant fixture")
+  rows.push({
+    ...bgPart,
+    id: "msg_visit_bg_a1",
+    time: { created: 1700000020000, completed: 1700000020005 },
+    metadata: { parentID: buildUser.id },
+    content: bgPart.content.map((part) => (part.type === "tool" ? { ...part, id: "call_visit_bg_1" } : part)),
+  })
+  await workspace.push([
+    {
+      id: "evt_visit_bg_start",
+      type: "session.step.started",
+      created: 1700000020000,
+      durable: { aggregateID: buildID, seq: 1, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_bg_a1",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000020000,
+      },
+    },
+    {
+      id: "evt_visit_bg_tool_start",
+      type: "session.tool.input.started",
+      created: 1700000020001,
+      durable: { aggregateID: buildID, seq: 2, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_bg_a1",
+        id: "call_visit_bg_1",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_visit_bg_tool_call",
+      type: "session.tool.called",
+      created: 1700000020002,
+      durable: { aggregateID: buildID, seq: 3, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_bg_a1",
+        id: "call_visit_bg_1",
+        input: SkillAssets.body("BackgroundSkill"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_visit_bg_tool_ok",
+      type: "session.tool.success",
+      created: 1700000020003,
+      durable: { aggregateID: buildID, seq: 4, version: 2 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_bg_a1",
+        id: "call_visit_bg_1",
+        metadata: { ...SkillAssets.facts("BackgroundSkill.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_visit_bg_end",
+      type: "session.step.ended",
+      created: 1700000020004,
+      durable: { aggregateID: buildID, seq: 5, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_bg_a1",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+
+  // Returning to buildID must keep Review selected and never hijack focus to Agent Workshop.
+  await tabLink(buildID).click()
+  await expect(page.getByRole("button", { name: "Used 1 Assets", exact: true })).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Agent Workshop", exact: true, selected: true })).toHaveCount(0)
+  await expect(page.locator("#session-side-panel-review-tab")).toHaveAttribute("aria-selected", "true")
+
+  // A new live completion arriving AFTER returning to buildID still auto-opens Agent Workshop.
+  await workspace.push([
+    {
+      id: "evt_visit_fg_start",
+      type: "session.step.started",
+      created: 1700000021000,
+      durable: { aggregateID: buildID, seq: 6, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_fg_a2",
+        agent: "meta",
+        model: buildModel,
+        started: 1700000021000,
+      },
+    },
+    {
+      id: "evt_visit_fg_tool_start",
+      type: "session.tool.input.started",
+      created: 1700000021001,
+      durable: { aggregateID: buildID, seq: 7, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_fg_a2",
+        id: "call_visit_fg_2",
+        name: "propose_skill_asset",
+      },
+    },
+    {
+      id: "evt_visit_fg_tool_call",
+      type: "session.tool.called",
+      created: 1700000021002,
+      durable: { aggregateID: buildID, seq: 8, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_fg_a2",
+        id: "call_visit_fg_2",
+        input: SkillAssets.body("ForegroundSkill"),
+        executed: true,
+      },
+    },
+    {
+      id: "evt_visit_fg_tool_ok",
+      type: "session.tool.success",
+      created: 1700000021003,
+      durable: { aggregateID: buildID, seq: 9, version: 2 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_fg_a2",
+        id: "call_visit_fg_2",
+        metadata: { ...SkillAssets.facts("ForegroundSkill.md"), target },
+        content: [{ type: "text", text: "Candidate ready" }],
+        executed: true,
+      },
+    },
+    {
+      id: "evt_visit_fg_end",
+      type: "session.step.ended",
+      created: 1700000021004,
+      durable: { aggregateID: buildID, seq: 10, version: 1 },
+      data: {
+        sessionID: buildID,
+        assistantMessageID: "msg_visit_fg_a2",
+        finish: "tool-calls",
+        needsContinuation: false,
+        cost: 0,
+        tokens: usage,
+      },
+    },
+  ])
+  await expect(page.locator('[data-component="custom-workshop-panel"]')).toBeVisible()
+})
+
+test("Slice 2 workshop: dependency paging 503 during disconnect unlocks retry after reconnect and saves exact asset on retry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const transport = await installSseTransport(page, { server: SERVER, retry: 20, manualReconnectHandshake: true })
+  const directory = "/custom/slice2-paging-reconnect"
+  const sessionID = "ses_slice2_paging_reconnect"
+  const target = { scope: "project" as const, root: directory + "/.omnixa/skills" }
+  const dep = Schema.decodeUnknownSync(CustomProfileProposal.Dependency)({
+    kind: "skill",
+    scope: "project",
+    consumer: "orchestrator",
+    candidate: { ...SkillAssets.body("Required"), triggers: [], tags: [], relativePath: "Required.md" },
+    source: { messageID: "msg_skill_s2rec_Required_assistant", id: "call_skill_s2rec_Required" },
+  })
+  const proposal = CustomProfileFixture.proposal(
+    CustomProfileFixture.info("build", { name: "Reconnect Paging Team" }),
+    [dep],
+    true,
+  )
+  const proposalAssistant = CustomProfileFixture.history(proposal, "s2_rec").at(-1)
+  if (!proposalAssistant || proposalAssistant.type !== "assistant") throw new Error("Expected assistant proposal")
+
+  const makeBuild = (id: string, created: number): SessionMessageInfo => ({
+    id,
+    type: "user",
+    time: { created },
+    text: customBuildPrompt({
+      target: "Build",
+      task: "Load dependency across reconnect",
+      directory,
+      composition: initialComposeDraft("build"),
+      selectedAssets: [],
+    }),
+    metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+  })
+  const makeSkill = (key: string, name: string, created: number) =>
+    SkillAssets.history(key, SkillAssets.body(name), { ...SkillAssets.facts(`${name}.md`), target }).map(
+      (row, index) => ({
+        ...row,
+        time: { created: created + index, ...(index ? { completed: created + index + 1 } : {}) },
+      }),
+    )
+  const middle: SessionMessageInfo[] = Array.from({ length: 56 }, (_, index) => ({
+    id: `msg_s2_rec_${String(index).padStart(3, "0")}`,
+    type: "user",
+    time: { created: 20 + index },
+    text: `Reconnect turn ${index}`,
+  }))
+  const rows: SessionMessageInfo[] = [
+    makeBuild("msg_s2_rec_seed", 1),
+    ...makeSkill("s2rec_Required", "Required", 5),
+    ...middle,
+    ...makeSkill("s2rec_Unrelated", "Unrelated", 100),
+    makeBuild("msg_s2_rec_latest", 110),
+    { ...proposalAssistant, time: { created: 111, completed: 112 } },
+  ]
+  const writes: string[] = []
+
+  await SkillAssets.mock(page, {
+    inspect(input) {
+      const request = Schema.decodeUnknownSync(
+        Schema.Struct({ candidate: Schema.Struct({ relativePath: Schema.String }) }),
+      )(input.body)
+      return { status: 200, json: { ...SkillAssets.facts(request.candidate.relativePath), target } }
+    },
+    apply(call) {
+      const body = Schema.decodeUnknownSync(
+        Schema.Struct({
+          candidate: Schema.Struct({ relativePath: Schema.String, name: Schema.String, content: Schema.String }),
+        }),
+      )(call.body)
+      writes.push(body.candidate.relativePath)
+      return {
+        status: 200,
+        json: {
+          ...SkillAssets.info("a", body.candidate.content, target),
+          ...SkillAssets.body(body.candidate.name),
+          relativePath: body.candidate.relativePath,
+        },
+      }
+    },
+  })
+
+  await openSession(page, {
+    name: "Slice 2 Paging Reconnect",
+    directory,
+    sessions: [{ id: sessionID, title: "Reconnect Dependency Build", mode: "chat", agent: "meta" }],
+    pageMessages: pageMessagesFrom({ [sessionID]: rows }),
+    onProfileProposal: () => ({ status: 200, body: Schema.encodeSync(CustomProfileProposal.Json)(proposal) }),
+  })
+  const firstConnection = await transport.waitForConnection()
+  await openSidePanel(page, "Agent Workshop")
+  const workshop = page.locator('[data-component="custom-workshop-panel"]')
+  const missing = workshop.locator('[data-component="workshop-dependency-missing"]')
+  const focus = workshop.getByRole("button", { name: "Review dependency candidate", exact: true })
+  await expect(focus).toBeEnabled()
+
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let faults = 0
+  await page.route(
+    (url) => url.searchParams.has("cursor") && url.pathname.includes("message"),
+    async (route) => {
+      if (route.request().method() !== "GET" || faults > 0) return route.fallback()
+      faults += 1
+      entered.resolve()
+      await release.promise
+      await route.fulfill({
+        status: 503,
+        headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+        body: '{"message":"History page unavailable"}',
+      })
+    },
+  )
+
+  try {
+    await focus.click()
+    await entered.promise
+    await expect(missing).toHaveAttribute("role", "status")
+    const saw503 = page.waitForResponse(
+      (response) => response.status() === 503 && new URL(response.url()).searchParams.has("cursor"),
+    )
+    await transport.disconnect()
+    await transport.waitForConnection({ after: firstConnection.id })
+    release.resolve()
+    await saw503
+    await transport.send({ type: "server.connected", id: "evt_s2_reconnected", data: {} })
+    await expect(missing).toHaveAttribute("role", "alert")
+    const retry = missing.getByRole("button", { name: "Retry loading dependency", exact: true })
+    await expect(retry).toBeVisible()
+    await retry.click()
+  } finally {
+    release.resolve()
+  }
+
+  // After retry succeeds, only Required.md is selected and saved.
+  const inlineAsset = workshop.locator('[data-component="workshop-inline-asset-review"]')
+  await expect(
+    workshop
+      .getByRole("group", { name: "Proposed assets", exact: true })
+      .getByRole("button", { name: "skill: Required", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true")
+  await inlineAsset.getByRole("button", { name: "Review save", exact: true }).click()
+  await inlineAsset.getByRole("button", { name: "Save skill", exact: true }).click()
+  await expect.poll(() => writes).toEqual(["Required.md"])
+})
+
+for (const hidden of ["inactive tab", "background session"] as const) {
+  test(`Slice 2 restoration: a stored workshop in an ${hidden} loads only when selected`, async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 1000 })
+    const sessions = ["first", "second"].map((name) => ({
+      id: `ses_workshop_restore_${name}`,
+      title: name,
+      mode: "chat",
+    }))
+    const [first, second] = sessions
+    await openSession(page, {
+      name: "Workshop restore",
+      sessions,
+      pageMessages: pageMessagesFrom(
+        Object.fromEntries(
+          sessions.map((s) => [
+            s.id,
+            [{ id: `msg_${s.id}`, type: "user", text: `Chat in ${s.title}`, time: { created: 1 } }],
+          ]),
+        ),
+      ),
+    })
+    // Identify the module from a real opening; this also works for hashed production bundle names.
+    const scripts: Response[] = []
+    page.on("response", (response) => {
+      if (response.request().resourceType() === "script") scripts.push(response)
+    })
+    await openSidePanel(page, "Agent Workshop")
+    const workshop = page.locator('[data-component="custom-workshop-panel"]')
+    await expect(workshop).toBeVisible()
+    const chunks = (
+      await Promise.all(
+        scripts.map(async (response) =>
+          (await response.text()).includes("workshop-inline-asset-review") ? response.url() : undefined,
+        ),
+      )
+    ).filter((url): url is string => url !== undefined)
+    expect(chunks).toHaveLength(1)
+    if (hidden === "inactive tab") await openSidePanel(page, "Review")
+    if (hidden === "background session")
+      await page.locator(`[data-titlebar-tab-link][href="${sessionHref(second.id)}"]`).click()
+    const chat = page.getByText(`Chat in ${hidden === "inactive tab" ? first.title : second.title}`, { exact: true })
+    await expect(chat).toBeVisible()
+    await expect(workshop).toBeHidden()
+    const requests: string[] = []
+    page.on("request", (request) => {
+      if (chunks.includes(request.url())) requests.push(request.url())
+    })
+    await page.reload()
+    await expect(chat).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "Prompt", exact: true })).toBeEditable()
+    if (hidden === "inactive tab")
+      await expect(page.locator("#session-side-panel-review-tab")).toHaveAttribute("aria-selected", "true")
+    await expect(workshop).toBeHidden()
+    expect(requests).toEqual([])
+    await openSidePanel(page, "Agent Workshop")
+    await expect(workshop).toBeVisible()
+    expect(requests).toEqual(chunks)
+  })
+}
+
+test("Slice 2 visit lifetime: repeated navigation releases obsolete sets of message IDs", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 })
+  const sessions = ["a", "b"].map((name) => ({
+    id: `ses_workshop_gc_${name}`,
+    title: `Ordinary ${name}`,
+    mode: "chat",
+  }))
+  const rows = (id: string): SessionMessageInfo[] =>
+    Array.from({ length: 40 }, (_, i) => ({
+      type: "user",
+      id: `msg_${id}_${i}`,
+      time: { created: i + 1 },
+      text: `Note ${i} in ${id}`,
+    }))
+  await openSession(page, {
+    name: "Workshop visit lifetime",
+    sessions,
+    pageMessages: pageMessagesFrom(Object.fromEntries(sessions.map((s) => [s.id, rows(s.id)]))),
+  })
+  const visit = async (id: string) => {
+    await page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"]`).click()
+    await expect(page.getByText(`Note 39 in ${id}`, { exact: true })).toBeVisible()
+  }
+  const cdp = await page.context().newCDPSession(page)
+  // Count only sets containing the fixture's first and last IDs, not GC timing or heap size.
+  async function retainedSets() {
+    const group = "workshop-visit-count"
+    await cdp.send("HeapProfiler.collectGarbage")
+    try {
+      const prototype = await cdp.send("Runtime.evaluate", { expression: "Set.prototype", objectGroup: group })
+      if (!prototype.result.objectId) throw new Error("Missing Set prototype")
+      const objects = await cdp.send("Runtime.queryObjects", {
+        prototypeObjectId: prototype.result.objectId,
+        objectGroup: group,
+      })
+      const count = await cdp.send("Runtime.callFunctionOn", {
+        objectId: objects.objects.objectId,
+        returnByValue: true,
+        arguments: [{ value: sessions.map((s) => [`msg_${s.id}_0`, `msg_${s.id}_39`]) }],
+        functionDeclaration: `function(pairs) {
+          return this.filter(set => {
+            try { return pairs.some(([first,last]) => Set.prototype.has.call(set,first) && Set.prototype.has.call(set,last)) }
+            catch { return false } // Proxies may expose Set.prototype without native Set slots.
+          }).length
+        }`,
+      })
+      if (typeof count.result.value !== "number") throw new Error("Could not count retained message sets")
+      return count.result.value
+    } finally {
+      await cdp.send("Runtime.releaseObjectGroup", { objectGroup: group })
+    }
+  }
+  try {
+    await visit(sessions[1].id)
+    await visit(sessions[0].id)
+    const warm = await retainedSets()
+    for (let i = 0; i < 4; i++) {
+      await visit(sessions[1].id)
+      await visit(sessions[0].id)
+    }
+    expect(await retainedSets()).toBeLessThanOrEqual(warm + 1)
+  } finally {
+    await cdp.detach()
+  }
+})

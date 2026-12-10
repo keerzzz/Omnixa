@@ -6,6 +6,7 @@ import { Tooltip } from "@omnixa/ui/tooltip"
 import { errorMessage } from "@omnixa/util/error"
 import { createMemo, createSignal, For, Show, lazy, onCleanup, Suspense } from "solid-js"
 import {
+  bindExtension,
   Command,
   createKeyed,
   createLatest,
@@ -19,6 +20,7 @@ import {
   type PanelTab,
   type Setup,
 } from "../sdk"
+import { ProposalReview, type EmbeddedAssetReviewProps, type EmbeddedProfileReviewProps } from "./contract"
 import { candidateKey } from "./index"
 import type definition from "./index"
 import css from "./panel.css?inline"
@@ -432,6 +434,32 @@ const setup: Setup<typeof definition> = (ctx) => {
   }
 
   onCleanup(onIdle(() => void SkillProposalsPanel.preload()))
+  ctx.provide(ProposalReview, {
+    AssetReview: bindExtension((props: EmbeddedAssetReviewProps) => (
+      <Suspense fallback={<p role="status">{ctx.t("response.loading")}</p>}>
+        <SkillProposalsPanel
+          session={props.session}
+          screen={props.screen}
+          target={props.target}
+          kind={props.kind}
+          candidateKey={props.candidateKey}
+          embedded
+        />
+      </Suspense>
+    )),
+    ProfileReview: bindExtension((props: EmbeddedProfileReviewProps) => (
+      <Suspense fallback={<p role="status">{ctx.t("response.loading")}</p>}>
+        <ProfileProposalsPanel
+          session={props.session}
+          screen={props.screen}
+          target={props.target}
+          candidateKey={props.candidateKey}
+          onSelectDependency={props.onSelectDependency}
+          embedded
+        />
+      </Suspense>
+    )),
+  })
   // Restored side tabs need the chunk as soon as their Location-backed layout becomes available.
   createKeyed(
     () =>

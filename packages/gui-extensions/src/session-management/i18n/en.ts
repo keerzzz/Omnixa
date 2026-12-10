@@ -751,6 +751,15 @@ export default {
   "session.composition.panel.health.broken": "Referenced assets are missing or invalid.",
   "session.composition.panel.upgradeHint":
     "Adopting newer definitions starts a new session; historical snapshots stay unchanged.",
+  "session.composition.panel.tuneProfile": "Tune saved Profile in Compose",
+  "session.composition.panel.saveSnapshotAsNew": "Save as new in Compose",
+  "session.composition.panel.temporaryMcpNotice":
+    "Temporary snapshots do not store MCP transport configurations. Saving as a new Profile keeps this historical session unchanged.",
+  "session.composition.panel.tuneConflictTitle": "Saved Profile changed or was removed",
+  "session.composition.panel.tuneConflictHint":
+    "Choose whether to load the latest saved Profile for review or start a new draft from this snapshot (without MCP transport config). This historical session stays unchanged.",
+  "session.composition.panel.openLatestProfile": "Open latest Profile",
+  "session.composition.panel.tuneError": "Could not open this composition in Compose.",
   "session.composition.panel.actualTitle": "Actual execution participants",
   "session.composition.panel.actualCount": "Execution records: {{count}}",
   "session.composition.panel.actualHint":

@@ -87,6 +87,8 @@ export function CustomUseHome(props: {
   const language = useLanguage()
   const promptAssets = useWorkspaceView("prompt-assets")
   const skillAssets = useWorkspaceView("skill-assets")
+  const workshopView = useWorkspaceView("custom-workshop")
+  const workshopAvailable = () => workshopView.available()
   const lifetime = {
     active: true,
     listRevision: 0,
@@ -356,10 +358,11 @@ export function CustomUseHome(props: {
 
   // Honor WorkspaceView extension availability/reloads and scope/kind switches as the single picker loader.
   createEffect(() => {
+    const workshopEnabled = workshopAvailable()
     const open = state.buildAssetPickerOpen
     const kind = state.buildAssetKind
     const scope = state.buildAssetScope
-    const isAvailable = buildAssetAvailable(kind)
+    const isAvailable = workshopEnabled && buildAssetAvailable(kind)
     const viewIdentity = buildAssetIdentity(kind)
     const active = props.active()
     const hydrated = props.storageReady()
@@ -371,7 +374,13 @@ export function CustomUseHome(props: {
         lifetime.buildAssetRevision += 1
         lifetime.buildAssetAbort.abort()
         lifetime.buildAssetAbort = new AbortController()
-        setState({ buildAssetOptions: [], buildAssetsLoading: false, buildAssetsError: "" })
+        setState({
+          ...(workshopEnabled ? {} : { buildAssetPickerOpen: false }),
+          buildAssetOptions: [],
+          buildAssetsLoading: false,
+          buildAssetsError: "",
+        })
+        if (!workshopEnabled) return
         const fallback = visibleBuildAssetKinds()[0]
         if (fallback && fallback !== kind) setState("buildAssetKind", fallback)
       })
@@ -1117,6 +1126,7 @@ export function CustomUseHome(props: {
   }
 
   function canSendAndBuild() {
+    if (!workshopAvailable()) return false
     const pending = props.workspace.pendingStart
     if (pending) return pending.stage === "creating" && !!pending.build && canRecoverPending()
     return (
@@ -1637,125 +1647,127 @@ export function CustomUseHome(props: {
               </Show>
 
               {/* Optional Existing-Asset Reference Picker for Send & build */}
-              <div class="flex min-w-0 flex-col gap-1.5">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    data-action="custom-toggle-build-assets"
-                    type="button"
-                    size="small"
-                    variant="ghost"
-                    disabled={!ready() || busy()}
-                    aria-expanded={state.buildAssetPickerOpen}
-                    onClick={toggleBuildAssetPicker}
-                  >
-                    {language.t("home.custom.use.referenceAssets")}
-                    <Show when={selectedBuildAssets().length > 0}>
-                      <span> ({selectedBuildAssets().length})</span>
-                    </Show>
-                  </Button>
-                  <For each={selectedBuildAssets()}>
-                    {(item) => (
-                      <span data-slot="custom-chip" data-build-asset-chip={item.relativePath}>
-                        <span>{item.kind}</span>
-                        <bdi class="max-w-[200px] truncate" title={item.relativePath}>
-                          {item.relativePath}
-                        </bdi>
-                        <button
-                          type="button"
-                          class="text-v2-text-text-muted hover:text-v2-text-text-base"
-                          aria-label={language.t("home.custom.use.referenceAssetRemove", { name: item.relativePath })}
-                          disabled={busy()}
-                          onClick={() => toggleBuildAsset(item)}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    )}
-                  </For>
-                </div>
-
-                <Show when={state.buildAssetPickerOpen}>
-                  <div
-                    data-component="custom-build-asset-picker"
-                    class="flex min-w-0 flex-col gap-2 rounded-[6px] border border-v2-border-border-base p-2 text-[12px]"
-                  >
-                    <div class="flex flex-wrap items-center gap-1.5">
-                      <For each={visibleBuildAssetKinds()}>
-                        {(kind) => (
-                          <Button
+              <Show when={workshopAvailable()}>
+                <div class="flex min-w-0 flex-col gap-1.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      data-action="custom-toggle-build-assets"
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      disabled={!ready() || busy()}
+                      aria-expanded={state.buildAssetPickerOpen}
+                      onClick={toggleBuildAssetPicker}
+                    >
+                      {language.t("home.custom.use.referenceAssets")}
+                      <Show when={selectedBuildAssets().length > 0}>
+                        <span> ({selectedBuildAssets().length})</span>
+                      </Show>
+                    </Button>
+                    <For each={selectedBuildAssets()}>
+                      {(item) => (
+                        <span data-slot="custom-chip" data-build-asset-chip={item.relativePath}>
+                          <span>{item.kind}</span>
+                          <bdi class="max-w-[200px] truncate" title={item.relativePath}>
+                            {item.relativePath}
+                          </bdi>
+                          <button
                             type="button"
-                            size="small"
-                            variant={state.buildAssetKind === kind ? "contrast" : "ghost"}
-                            aria-pressed={state.buildAssetKind === kind}
-                            onClick={() => selectBuildAssetKind(kind)}
+                            class="text-v2-text-text-muted hover:text-v2-text-text-base"
+                            aria-label={language.t("home.custom.use.referenceAssetRemove", { name: item.relativePath })}
+                            disabled={busy()}
+                            onClick={() => toggleBuildAsset(item)}
                           >
-                            {language.t(`home.custom.assets.kind.${kind}`)}
-                          </Button>
-                        )}
-                      </For>
-                      <Show
-                        when={
-                          buildAssetAvailable(state.buildAssetKind) &&
-                          (state.buildAssetKind === "skill" ||
-                            state.buildAssetKind === "prompt" ||
-                            state.buildAssetKind === "command")
-                        }
-                      >
-                        <For each={["project", "location", "global"] as const}>
-                          {(scope) => (
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </For>
+                  </div>
+
+                  <Show when={state.buildAssetPickerOpen}>
+                    <div
+                      data-component="custom-build-asset-picker"
+                      class="flex min-w-0 flex-col gap-2 rounded-[6px] border border-v2-border-border-base p-2 text-[12px]"
+                    >
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <For each={visibleBuildAssetKinds()}>
+                          {(kind) => (
                             <Button
                               type="button"
                               size="small"
-                              variant={state.buildAssetScope === scope ? "outline" : "ghost"}
-                              aria-pressed={state.buildAssetScope === scope}
-                              onClick={() => selectBuildAssetScope(scope)}
+                              variant={state.buildAssetKind === kind ? "contrast" : "ghost"}
+                              aria-pressed={state.buildAssetKind === kind}
+                              onClick={() => selectBuildAssetKind(kind)}
                             >
-                              {language.t(`home.custom.assets.scope.${scope}`)}
+                              {language.t(`home.custom.assets.kind.${kind}`)}
                             </Button>
                           )}
                         </For>
-                      </Show>
-                    </div>
-                    <Show when={state.buildAssetsLoading}>
-                      <p role="status" class="text-v2-text-text-muted">
-                        {language.t("home.custom.assets.loading")}
-                      </p>
-                    </Show>
-                    <Show when={state.buildAssetsError}>
-                      <p role="alert">{state.buildAssetsError}</p>
-                    </Show>
-                    <Show
-                      when={
-                        !state.buildAssetsLoading && !state.buildAssetsError && state.buildAssetOptions.length === 0
-                      }
-                    >
-                      <p class="text-v2-text-text-muted">{language.t("home.custom.assets.empty")}</p>
-                    </Show>
-                    <Show when={!state.buildAssetsLoading && state.buildAssetOptions.length > 0}>
-                      <div class="flex flex-wrap gap-1.5">
-                        <For each={state.buildAssetOptions}>
-                          {(option) => {
-                            const selected = () =>
-                              selectedBuildAssets().some((item) => buildAssetKey(item) === option.key)
-                            return (
+                        <Show
+                          when={
+                            buildAssetAvailable(state.buildAssetKind) &&
+                            (state.buildAssetKind === "skill" ||
+                              state.buildAssetKind === "prompt" ||
+                              state.buildAssetKind === "command")
+                          }
+                        >
+                          <For each={["project", "location", "global"] as const}>
+                            {(scope) => (
                               <Button
                                 type="button"
                                 size="small"
-                                data-slot="custom-build-asset-option"
-                                variant={selected() ? "contrast" : "outline"}
-                                aria-pressed={selected()}
-                                onClick={() => toggleBuildAsset(option.ref)}
+                                variant={state.buildAssetScope === scope ? "outline" : "ghost"}
+                                aria-pressed={state.buildAssetScope === scope}
+                                onClick={() => selectBuildAssetScope(scope)}
                               >
-                                {option.label} ({option.path})
+                                {language.t(`home.custom.assets.scope.${scope}`)}
                               </Button>
-                            )
-                          }}
-                        </For>
+                            )}
+                          </For>
+                        </Show>
                       </div>
-                    </Show>
-                  </div>
-                </Show>
-              </div>
+                      <Show when={state.buildAssetsLoading}>
+                        <p role="status" class="text-v2-text-text-muted">
+                          {language.t("home.custom.assets.loading")}
+                        </p>
+                      </Show>
+                      <Show when={state.buildAssetsError}>
+                        <p role="alert">{state.buildAssetsError}</p>
+                      </Show>
+                      <Show
+                        when={
+                          !state.buildAssetsLoading && !state.buildAssetsError && state.buildAssetOptions.length === 0
+                        }
+                      >
+                        <p class="text-v2-text-text-muted">{language.t("home.custom.assets.empty")}</p>
+                      </Show>
+                      <Show when={!state.buildAssetsLoading && state.buildAssetOptions.length > 0}>
+                        <div class="flex flex-wrap gap-1.5">
+                          <For each={state.buildAssetOptions}>
+                            {(option) => {
+                              const selected = () =>
+                                selectedBuildAssets().some((item) => buildAssetKey(item) === option.key)
+                              return (
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  data-slot="custom-build-asset-option"
+                                  variant={selected() ? "contrast" : "outline"}
+                                  aria-pressed={selected()}
+                                  onClick={() => toggleBuildAsset(option.ref)}
+                                >
+                                  {option.label} ({option.path})
+                                </Button>
+                              )
+                            }}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
             </div>
 
             {/* Preview Plan Output */}
@@ -1933,16 +1945,18 @@ export function CustomUseHome(props: {
                 <span role="status">{language.t("home.custom.use.uploading", { filename: state.uploading })}</span>
               </Show>
 
-              <Button
-                data-action="custom-send-build"
-                type="button"
-                size="small"
-                variant="outline"
-                disabled={!canSendAndBuild()}
-                onClick={() => void sendAndBuild()}
-              >
-                {language.t("home.custom.use.sendAndBuild")}
-              </Button>
+              <Show when={workshopAvailable()}>
+                <Button
+                  data-action="custom-send-build"
+                  type="button"
+                  size="small"
+                  variant="outline"
+                  disabled={!canSendAndBuild()}
+                  onClick={() => void sendAndBuild()}
+                >
+                  {language.t("home.custom.use.sendAndBuild")}
+                </Button>
+              </Show>
 
               <Button
                 type="button"

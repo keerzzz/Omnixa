@@ -1,5 +1,11 @@
 import type { Data } from "@omnixa/client/solid"
-import type { LocationRef, OmnixaClient, ProjectListOutput, WorktreeDirectory } from "@omnixa/client/promise"
+import type {
+  CompositionSnapshotV2,
+  LocationRef,
+  OmnixaClient,
+  ProjectListOutput,
+  WorktreeDirectory,
+} from "@omnixa/client/promise"
 import type { Schema } from "effect"
 import type { JSX } from "solid-js"
 import type { Store } from "solid-js/store"
@@ -806,27 +812,36 @@ export interface Sessions {
     }
   }): Promise<void>
   /**
-   * Opens the Compose workspace with a saved Profile, Agent, Workflow, or MCP declaration on the source's server
-   * and captured Location. Reads its complete saved content before staging; a supplied revision must still match.
+   * Opens the Compose workspace with a saved Profile, Agent, Workflow, MCP declaration, or an adopted V2
+   * temporary snapshot on the source's server and captured Location. Saved declarations read their complete
+   * saved content before staging; a supplied revision must still match. Temporary snapshots stage a new
+   * unsaved draft without MCP transport bindings so historical sessions and saved Profiles remain untouched.
    * Existing unsaved Compose edits require the user's replacement confirmation. The user previews and confirms
    * adoption in Compose. This method does not create a Session or execute a declaration.
    *
-   * @param input - The exact source, captured Location, and saved asset reference.
+   * @param input - The exact source, captured Location, and saved asset reference or temporary snapshot.
    */
   compose(input: {
     /** The actual source target on a registered live server; no shell tab is required. */
     readonly source: SessionTargetRef
     /** The source's saved Location, copied before asynchronous work. */
     readonly location: LocationRef
-    /** The saved asset to read completely before staging it in Compose. */
-    readonly asset: {
-      /** The saved declaration family used to read the asset. */
-      readonly kind: "profile" | "agent" | "workflow" | "mcp"
-      /** The exact relative path returned by the selected asset's catalog. */
-      readonly relativePath: string
-      /** Optional expected saved revision; a mismatch rejects staging. */
-      readonly revision?: string
-    }
+    /** The saved asset to read completely before staging it in Compose, or an adopted V2 snapshot for a new draft. */
+    readonly asset:
+      | {
+          /** The saved declaration family used to read the asset. */
+          readonly kind: "profile" | "agent" | "workflow" | "mcp"
+          /** The exact relative path returned by the selected asset's catalog. */
+          readonly relativePath: string
+          /** Optional expected saved revision; a mismatch rejects staging. */
+          readonly revision?: string
+        }
+      | {
+          /** Stages a new unsaved draft copied from an adopted V2 snapshot without MCP transport bindings. */
+          readonly kind: "snapshot"
+          /** The adopted V2 composition snapshot to copy into a new unsaved Compose draft. */
+          readonly snapshot: CompositionSnapshotV2
+        }
   }): Promise<void>
   /**
    * Inserts literal text into an existing target's saved Composer draft at its saved cursor, or appends when

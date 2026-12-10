@@ -265,7 +265,7 @@ SDK icon fields use `IconName` from `@omnixa/ui/icons/catalog`, a dependency-fre
 | [`Slot`](src/sdk/registries.ts)          | window  | Content for `window.sidebar`, `window.bottom`, `session.header`, `session.response.actions`, `session.response.delivery`, `session.composer.actions`, `session.panel.end`, `session.panel.sidebar` |
 | [`Style`](src/sdk/registries.ts)         | window  | CSS imported with `?inline`                                                                                                                                                                        |
 | [`ToolRenderer`](src/sdk/registries.ts)  | window  | Recorded `read` and `patch` presentation, with lifetime owned by the contributing window extension                                                                                                 |
-| [`WorkspaceView`](src/sdk/registries.ts) | window  | Work, Notebook, Home sessions, Session projects, and Prompt/Skill asset pickers, retaining their target and domain owners                                                                          |
+| [`WorkspaceView`](src/sdk/registries.ts) | window  | Work, Notebook, Home sessions, Session projects, Prompt/Skill asset pickers, and Custom Workshop, retaining their target and domain owners                                                         |
 | [`MenubarItem`](src/sdk/main.ts)         | main    | An item of the native app menu                                                                                                                                                                     |
 
 ### Recorded tool presentation
@@ -274,7 +274,7 @@ The built-in [tool results](src/tool-results/renderer.tsx) contributes `read` an
 
 The built-in [Work workbench](src/work-workbench/renderer.tsx), [Assistant Notebook](src/assistant-notebook/renderer.tsx) and [session navigation](src/session-navigation/renderer.tsx) register `WorkspaceView` for `work`, `notebook`, `home-sessions` and `session-projects`. The last contribution for each kind renders its view. `input.content()` mounts the existing view with its live target and navigation actions. Withdrawal unmounts that view and its listeners; restoration mounts it against the existing domain data. The registry does not select a Server or Location. The earlier `window.sidebar` slot retains its replacement semantics; without a slot contribution, the Session sidebar now follows its `session-projects` contribution instead of always restoring the built-in view.
 
-The built-in [Prompt assets](src/asset-prompts/renderer.tsx) and [Skill assets](src/asset-skills/renderer.tsx) register the same view contract for their respective pickers in Custom's asset library and role equipment plus Work's launch and playbook selectors. The App keeps asset reads, target and revision binding, and draft state. Withdrawing a picker hides its category, cancels its pending reads, and discards late replies; saved references remain available to their existing domain owners.
+The built-in [Prompt assets](src/asset-prompts/renderer.tsx) and [Skill assets](src/asset-skills/renderer.tsx) register the same view contract for their respective pickers in Custom's asset library and role equipment plus Work's launch and playbook selectors. The App keeps asset reads, target and revision binding, and draft state. Withdrawing a picker hides its category, cancels its pending reads, and discards late replies; saved references remain available to their existing domain owners. The built-in [Custom Workshop](src/custom-workshop/renderer.tsx) registers `custom-workshop` for Custom's builder entry and aggregates single-page review through `skill-proposals`'s public contract; withdrawing it falls back to manual Compose and the original proposal panels without losing drafts or saved assets.
 
 Grouped reads and file changes follow the same window-local selection as individual cards. Replacement neither reruns a tool nor changes its permissions, queued input or stored result. A different window keeps its own contribution list. The initial surface covers these two proven consumers; other tool presentations retain their existing owner.
 
@@ -771,6 +771,7 @@ export const builtins = Extension.compose(
   sessionNavigation,
   assetPrompts,
   assetSkills,
+  customWorkshop,
 )
 ```
 
@@ -813,6 +814,7 @@ export const builtins = Extension.compose(
   { ...sessionNavigation, renderer: eager(sessionNavigationRenderer) },
   { ...assetPrompts, renderer: eager(assetPromptsRenderer) },
   { ...assetSkills, renderer: eager(assetSkillsRenderer) },
+  { ...customWorkshop, renderer: eager(customWorkshopRenderer) },
 )
 ```
 
