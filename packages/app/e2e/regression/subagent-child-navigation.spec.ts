@@ -164,8 +164,9 @@ test("SC03 views a real child beside its parent, reuses the view, and closes wit
   await expect(view).toBeVisible()
   await expect(view.getByText(childResponse, { exact: true })).toBeVisible()
   await expect(
-    view.locator('[data-slot="session-response-delivery"]').getByRole("button", { name: "Review", exact: true }),
+    view.locator('[data-slot="session-response-delivery"]').getByRole("button", { name: "View diff", exact: true }),
   ).toHaveCount(0)
+  await expect(view.locator('[data-component="review-delivery-summary"]')).toHaveCount(0)
   await expect(
     view
       .locator('[data-slot="session-content-metadata"]')

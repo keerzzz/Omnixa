@@ -9,7 +9,7 @@ import { fileDiff, fileNode, openSession } from "../utils/workspace"
 import { expectSessionTitle } from "../utils/waits"
 import { openSidePanel } from "../utils/side-panel"
 import { assistantMessage, textPart, toolPart, userMessage, userText } from "../utils/timeline"
-import { ConflictError, FileNotFoundError } from "@omnixa/protocol/errors"
+import { ConflictError, FileNotFoundError, UnknownError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
 
 function sha256Hex(value: string) {
@@ -1156,7 +1156,8 @@ test("withdraws each delivery summary, collapses the empty footer, and restores 
   }
 
   await expect(footer).toBeVisible()
-  await expect(actions).toHaveText(["Review", "Work artifact"])
+  await expect(footer.locator('[data-slot="review-delivery-count"]')).toHaveText("1 file changed")
+  await expect(actions).toHaveText(["document.md", "View diff", "Work artifact"])
   await setDisplay(false, "Show Review")
   await expect(footer).toBeVisible()
   await expect(actions).toHaveText(["Work artifact"])
@@ -1169,7 +1170,403 @@ test("withdraws each delivery summary, collapses the empty footer, and restores 
 
   await setDisplay(true, "Show Review", "Show Artifacts")
   await expect(footer).toBeVisible()
-  await expect(actions).toHaveText(["Review", "Work artifact"])
+  await expect(footer.locator('[data-slot="review-delivery-count"]')).toHaveText("1 file changed")
+  await expect(actions).toHaveText(["document.md", "View diff", "Work artifact"])
+})
+
+test("delivery summary focuses the exact file for both filename and View diff actions", async ({ page }) => {
+  const userID = "msg_100_delivery_exact_user"
+
+  await openSession(page, {
+    name: "ReviewDeliveryExact",
+    directory: "/changes/review",
+    project: { id: "proj_delivery_exact", canonical: "/changes/review", worktree: "/changes/review", vcs: "git" },
+    sessions: [{ id: "ses_delivery_exact", title: "ReviewDeliveryExact" }],
+    vcsDiff: [fileDiff("aaa.ts"), fileDiff("src/target.ts")],
+    pageMessages: () => ({
+      items: [
+        userMessage([userText("Update src/target.ts", { id: "prt_delivery_exact_user" })], { id: userID }),
+        {
+          ...assistantMessage(
+            [
+              toolPart(
+                "prt_delivery_exact_edit",
+                "edit",
+                "completed",
+                { path: "src/target.ts", oldString: "before", newString: "after" },
+                { metadata: { files: [fileDiff("src/target.ts")] }, output: "Edited src/target.ts" },
+              ),
+              textPart("prt_delivery_exact_text", "Edited src/target.ts."),
+            ],
+            { id: "msg_101_delivery_exact_assistant", parentID: userID },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    }),
+  })
+
+  const summary = page.locator(`[data-message-id="${userID}"] [data-component="review-delivery-summary"]`)
+  const activeName = page.locator('#review-panel [data-slot="session-review-v2-file-name"]')
+
+  await expect(summary.locator('[data-slot="review-delivery-count"]')).toHaveText("1 file changed")
+  await summary.getByRole("button", { name: "View diff", exact: true }).click()
+  await expect(activeName).toHaveText("target.ts")
+
+  await page.locator("#review-panel").getByRole("button", { name: "aaa.ts" }).click()
+  await expect(activeName).toHaveText("aaa.ts")
+
+  await summary.getByRole("button", { name: "src/target.ts", exact: true }).click()
+  await expect(activeName).toHaveText("target.ts")
+})
+
+function completedDelivery(userID: string, created: number, files: readonly string[]): SessionMessageInfo[] {
+  return [
+    userMessage([userText(`Update ${files.join(", ")}`)], { id: userID, created }),
+    {
+      ...assistantMessage(
+        [
+          ...files.map((path, index) =>
+            toolPart(
+              `prt_${userID}_${index}`,
+              "edit",
+              "completed",
+              { path },
+              {
+                metadata: { files: [fileDiff(path)] },
+              },
+            ),
+          ),
+          textPart(`prt_${userID}_text`, `Updated ${files.join(", ")}.`),
+        ],
+        { id: `${userID}_assistant`, parentID: userID, created: created + 1_000 },
+      ),
+      needsContinuation: false,
+    },
+  ]
+}
+
+function reviewDelivery(page: Page, userID: string) {
+  return page.locator(`[data-message-id="${userID}"] [data-component="review-delivery-summary"]`)
+}
+
+for (const width of [1440, 390]) {
+  test(`delivery summary scopes older changes and reports missing files at ${width}px`, async ({ page }) => {
+    const sessionID = "ses_delivery_history"
+    const past = "msg_100_delivery_past_user"
+    const latest = "msg_200_delivery_now_user"
+    const requests: (string | null)[] = []
+
+    await page.setViewportSize({ width, height: 900 })
+    await openSession(page, {
+      name: "ReviewDeliveryHistory",
+      sessions: [{ id: sessionID, title: "ReviewDeliveryHistory" }],
+      vcsDiff: [fileDiff("working.ts")],
+      pageMessages: () => ({
+        items: [
+          ...completedDelivery(past, 1_700_000_000_000, ["past.ts", "vanished.ts"]),
+          ...completedDelivery(latest, 1_700_000_100_000, ["now.ts"]),
+        ],
+      }),
+    })
+
+    await page.route(
+      (url) => url.pathname === `/api/session/${sessionID}/diff`,
+      (route) => {
+        const from = new URL(route.request().url()).searchParams.get("from")
+        requests.push(from)
+
+        return route.fulfill({ json: { data: [fileDiff(from === past ? "past.ts" : "now.ts")] } })
+      },
+    )
+
+    const summary = reviewDelivery(page, past)
+    const active = page.locator('#review-panel [data-slot="session-review-v2-file-name"]')
+    const narrowFile = page.locator('[data-slot="session-review-list"] [data-file="past.ts"]')
+    const notice = page.locator('[data-slot="review-delivery-missing"]')
+    const views = page.getByRole("tablist", { name: "Session view", exact: true })
+    const historical = page.getByRole("button", { name: "Selected response changes", exact: true })
+
+    await summary.getByRole("button", { name: "Show modified files", exact: true }).click()
+    await summary.getByRole("button", { name: "past.ts", exact: true }).click()
+
+    if (width === 390) {
+      await expect(views.getByRole("tab", { name: "Changes", exact: true })).toHaveAttribute("aria-selected", "true")
+      await expect(narrowFile).toHaveAttribute("data-selected", "")
+      await views.getByRole("tab", { name: "Session", exact: true }).click()
+    } else {
+      await expect(active).toHaveText("past.ts")
+    }
+
+    expect(requests).toContain(past)
+
+    await summary.getByRole("button", { name: "vanished.ts", exact: true }).click()
+    await expect(notice.getByRole("status")).toContainText("vanished.ts")
+    await expect(active).toHaveCount(0)
+    await expect(narrowFile).toHaveCount(0)
+    await notice.getByRole("button", { name: "Show available changes", exact: true }).click()
+    await expect(notice).toHaveCount(0)
+
+    if (width === 390) {
+      await expect(narrowFile).toBeVisible()
+
+      return
+    }
+
+    await expect(active).toHaveText("past.ts")
+    await expect(historical).toBeVisible()
+    const toggle = page.getByRole("button", { name: "Toggle review", exact: true })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await openSidePanel(page, "Review")
+    await expect(historical).toBeVisible()
+    await expect(active).toHaveText("past.ts")
+    await historical.click()
+    await page.getByRole("option", { name: "Last turn changes", exact: true }).click()
+    await expect(active).toHaveText("now.ts")
+    expect(requests.at(-1)).toBeNull()
+  })
+}
+
+for (const action of ["target.ts", "View diff"]) {
+  test(`delivery summary ${action} falls back to the response from a clean worktree`, async ({ page }) => {
+    const sessionID = "ses_delivery_clean"
+    const userID = "msg_100_delivery_clean_user"
+    const requests: (string | null)[] = []
+
+    await openSession(page, {
+      name: "ReviewDeliveryClean",
+      sessions: [{ id: sessionID, title: "ReviewDeliveryClean" }],
+      vcsDiff: [],
+      pageMessages: () => ({ items: completedDelivery(userID, 1_700_000_000_000, ["target.ts"]) }),
+    })
+    await page.route(
+      (url) => url.pathname === `/api/session/${sessionID}/diff`,
+      (route) => {
+        requests.push(new URL(route.request().url()).searchParams.get("from"))
+
+        return route.fulfill({ json: { data: [fileDiff("target.ts")] } })
+      },
+    )
+
+    await reviewDelivery(page, userID).getByRole("button", { name: action, exact: true }).click()
+    await expect(page.locator('#review-panel [data-slot="session-review-v2-file-name"]')).toHaveText("target.ts")
+    expect(requests).toContain(userID)
+  })
+}
+
+test("delivery summary only opens current changes for Mercurial history after explicit opt-in", async ({ page }) => {
+  const a = "msg_100_delivery_hg_old"
+  const b = "msg_200_delivery_hg_new"
+  const working = fileDiff("shared.ts")
+
+  await openSession(page, {
+    name: "ReviewDeliveryMercurial",
+    project: { vcs: "hg" },
+    vcsDiff: [{ ...working, patch: working.patch.replace("'after'", "'WORKING_ONLY'") }],
+    pageMessages: () => ({
+      items: [
+        ...completedDelivery(a, 1_700_000_000_000, ["shared.ts"]),
+        ...completedDelivery(b, 1_700_000_100_000, ["shared.ts"]),
+      ],
+    }),
+  })
+
+  await reviewDelivery(page, a).getByRole("button", { name: "shared.ts", exact: true }).click()
+  const panel = page.locator("#review-panel")
+  const notice = panel.locator('[data-slot="review-delivery-missing"]')
+  const bytes = panel.getByText("WORKING_ONLY", { exact: true })
+
+  await expect(notice.getByRole("status")).toContainText("shared.ts")
+  await expect(bytes).toHaveCount(0)
+  await notice.getByRole("button", { name: "Show current changes", exact: true }).click()
+  await expect(bytes).toBeVisible()
+})
+
+test("delivery summary retries a failed history read at the same user message", async ({ page }) => {
+  const sessionID = "ses_delivery_retry"
+  const a = "msg_100_delivery_retry_old"
+  const b = "msg_200_delivery_retry_new"
+  const requests: (string | null)[] = []
+  const failure = Schema.encodeSync(UnknownError)(new UnknownError({ message: "Snapshot read failed" }))
+  const state = { offline: true }
+
+  await openSession(page, {
+    name: "ReviewDeliveryRetry",
+    sessions: [{ id: sessionID, title: "ReviewDeliveryRetry" }],
+    vcsDiff: [fileDiff("current.ts")],
+    pageMessages: () => ({
+      items: [
+        ...completedDelivery(a, 1_700_000_000_000, ["past.ts"]),
+        ...completedDelivery(b, 1_700_000_100_000, ["current.ts"]),
+      ],
+    }),
+  })
+  await page.route(
+    (url) => url.pathname === `/api/session/${sessionID}/diff`,
+    (route) => {
+      requests.push(new URL(route.request().url()).searchParams.get("from"))
+
+      return state.offline
+        ? route.fulfill({ status: 500, json: failure })
+        : route.fulfill({ json: { data: [fileDiff("past.ts")] } })
+    },
+  )
+
+  await reviewDelivery(page, a).getByRole("button", { name: "past.ts", exact: true }).click()
+  const panel = page.locator("#review-panel")
+  const alert = panel.getByRole("alert")
+
+  await expect(alert).toContainText("Snapshot read failed")
+  await expect(panel.locator('[data-slot="review-delivery-missing"]')).toHaveCount(0)
+  state.offline = false
+  await alert.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(panel.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("past.ts")
+  expect(requests).toEqual([a, a])
+})
+
+test("delivery summary uses the original Location after moving before the next prompt", async ({ page }) => {
+  const sessionID = "ses_delivery_moved"
+  const userID = "msg_100_delivery_move_user"
+  const root = "/changes/review"
+  const original = `${root}/packages/a`
+  const destination = `${root}/packages/b`
+  const projectID = "proj_delivery_moved"
+  const requests: (string | null)[] = []
+
+  await openSession(page, {
+    name: "ReviewDeliveryMoved",
+    directory: destination,
+    project: { id: projectID, worktree: root, canonical: root, vcs: "git" },
+    sessions: [{ id: sessionID, title: "ReviewDeliveryMoved", subpath: "packages/b" }],
+    vcsDiff: [fileDiff("packages/b/src/target.ts")],
+    pageMessages: () => ({
+      items: [
+        ...completedDelivery(userID, 1_700_000_000_000, ["src/target.ts"]),
+        { id: "msg_110_delivery_idle", type: "idle", outcome: "succeeded", time: { created: 1_700_000_010_000 } },
+        {
+          id: "msg_120_delivery_move",
+          type: "location-switched",
+          time: { created: 1_700_000_020_000 },
+          location: { directory: destination },
+          previous: { location: { directory: original }, projectID, subpath: "packages/a" },
+          projectID,
+          subpath: "packages/b",
+        },
+      ],
+    }),
+  })
+  await page.route(
+    (url) => url.pathname === `/api/session/${sessionID}/diff`,
+    (route) => {
+      requests.push(new URL(route.request().url()).searchParams.get("from"))
+
+      return route.fulfill({
+        json: { data: [fileDiff("packages/a/other/target.ts"), fileDiff("packages/a/src/target.ts")] },
+      })
+    },
+  )
+
+  await reviewDelivery(page, userID).getByRole("button", { name: "src/target.ts", exact: true }).click()
+  const panel = page.locator("#review-panel")
+
+  await expect(panel.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("target.ts")
+  await expect(panel.locator('[data-slot="session-review-v2-file-path"]')).toContainText("packages/a/src")
+  expect(requests).toContain(userID)
+})
+
+test("delivery summary maps subfolder session paths to repository Git diff keys directly", async ({ page }) => {
+  const sessionID = "ses_delivery_subfolder"
+  const userID = "msg_100_delivery_subfolder_user"
+  const turnDiffRequests: string[] = []
+
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+
+    if (url.pathname === `/api/session/${sessionID}/diff`) turnDiffRequests.push(url.pathname + url.search)
+  })
+
+  await openSession(page, {
+    name: "ReviewDeliverySubfolder",
+    directory: "/changes/review/packages/app",
+    project: { id: "proj_delivery_subfolder", canonical: "/changes/review", worktree: "/changes/review", vcs: "git" },
+    sessions: [{ id: sessionID, title: "ReviewDeliverySubfolder" }],
+    vcsDiff: [fileDiff("packages/app/aaa.ts"), fileDiff("packages/app/src/target.ts")],
+    pageMessages: () => ({
+      items: [
+        userMessage([userText("Update src/target.ts in subfolder", { id: "prt_subfolder_user" })], { id: userID }),
+        {
+          ...assistantMessage(
+            [
+              toolPart(
+                "prt_subfolder_edit",
+                "edit",
+                "completed",
+                { path: "src/target.ts" },
+                { metadata: { files: [fileDiff("src/target.ts")] } },
+              ),
+              textPart("prt_subfolder_text", "Edited src/target.ts."),
+            ],
+            { id: "msg_101_delivery_subfolder_assistant", parentID: userID },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    }),
+  })
+
+  const summary = page.locator(`[data-message-id="${userID}"] [data-component="review-delivery-summary"]`)
+  const activeName = page.locator('#review-panel [data-slot="session-review-v2-file-name"]')
+
+  await summary.getByRole("button", { name: "src/target.ts", exact: true }).click()
+  await expect(activeName).toHaveText("target.ts")
+  expect(turnDiffRequests).toEqual([])
+})
+
+test("delivery summary deduplicates aliased write paths to a single changed file", async ({ page }) => {
+  const userID = "msg_100_delivery_alias_user"
+
+  await openSession(page, {
+    name: "ReviewDeliveryAlias",
+    directory: "/changes/review",
+    sessions: [{ id: "ses_delivery_alias", title: "ReviewDeliveryAlias" }],
+    vcsDiff: [fileDiff("src/target.ts")],
+    pageMessages: () => ({
+      items: [
+        userMessage([userText("Write the same file via aliased paths", { id: "prt_alias_user" })], { id: userID }),
+        {
+          ...assistantMessage(
+            [
+              toolPart(
+                "prt_alias_write_1",
+                "write",
+                "completed",
+                { path: "src/target.ts", content: "step 0" },
+                { output: "Wrote file successfully: src/target.ts" },
+              ),
+              toolPart(
+                "prt_alias_write_2",
+                "write",
+                "completed",
+                { path: "src/../src/target.ts", content: "step 1" },
+                { output: "Wrote file successfully: src/target.ts" },
+              ),
+              textPart("prt_alias_text", "Updated src/target.ts twice."),
+            ],
+            { id: "msg_101_delivery_alias_assistant", parentID: userID },
+          ),
+          needsContinuation: false,
+        },
+      ],
+    }),
+  })
+
+  const summary = page.locator(`[data-message-id="${userID}"] [data-component="review-delivery-summary"]`)
+
+  await expect(summary.locator('[data-slot="review-delivery-count"]')).toHaveText("1 file changed")
+  await expect(summary.locator('[data-slot="review-delivery-file"]')).toHaveText("src/target.ts")
+  await expect(summary.locator('[data-slot="review-delivery-toggle"]')).toHaveCount(0)
 })
 
 test("names a single change source and keeps the review header rows at 48px", async ({ page }) => {
