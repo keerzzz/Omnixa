@@ -99,14 +99,18 @@ export const Plugin = {
                   session.location.workspaceID !== location.workspaceID
                 )
                   return yield* unableToLoad(input.id)
-                const selected = yield* composition.selectAgent(session.id, context.agent)
+                const selected = yield* composition
+                  .selectAgent(session.id, context.agent)
+                  .pipe(Effect.mapError(() => unableToLoad(input.id)))
                 const frozen = CompositionCatalog.frozenSkills(
                   location.directory,
                   CompositionConsumerView.getSkills(selected.snapshot, selected.scope),
                 )
                 if (Result.isFailure(frozen)) return yield* unableToLoad(input.id, frozen.failure)
                 return frozen.success.find((skill) => skill.id === input.id)
-              }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
+              }).pipe(
+                Effect.mapError((error) => (error instanceof ToolFailure ? error : unableToLoad(input.id, error))),
+              )
               if (!skill) return yield* unableToLoad(input.id)
               return yield* Effect.gen(function* () {
                 yield* permission.assert({
