@@ -368,4 +368,129 @@ describe("MetaAgentService", () => {
       expect(yield* svc.stats(created.id)).toMatchObject({ totalTokens: 5, unknownTokenSessionCount: 0 })
     }),
   )
+
+  it.effect(
+    "memberSummaries filters by root and Location, separates role from executing agent, and enriches latest window",
+    () =>
+      Effect.gen(function* () {
+        const svc = yield* MetaAgentService.Service
+        const { db } = yield* Database.Service
+        const created = yield* svc.create({
+          title: "Members Test",
+          agent: "meta",
+          model: { id: "claude-opus-4-6", providerID: "anthropic" },
+        })
+        const pid = Project.ID.make("proj_members_test")
+        yield* db.insert(ProjectTable).values({
+          id: pid,
+          worktree: AbsolutePath.make("/repo-a"),
+          sandboxes: [],
+          time_created: 1,
+          time_updated: 1,
+        })
+        const rootID = SessionSchema.ID.make("ses_member_root")
+        const childID = SessionSchema.ID.make("ses_member_child")
+        const wrongDirID = SessionSchema.ID.make("ses_member_wrong_dir")
+        const otherRootID = SessionSchema.ID.make("ses_member_other_root")
+        yield* db.insert(SessionTable).values([
+          {
+            id: rootID,
+            project_id: pid,
+            directory: AbsolutePath.make("/repo-a"),
+            title: "Root",
+            slug: rootID,
+            agent: "meta",
+            version: "0",
+            cost: 0.2,
+            time_created: 1,
+            time_updated: 1,
+          },
+          {
+            id: childID,
+            parent_id: rootID,
+            project_id: pid,
+            directory: AbsolutePath.make("/repo-a"),
+            title: "Worker Child",
+            slug: childID,
+            agent: "explore",
+            version: "0",
+            cost: 0.05,
+            time_created: 2,
+            time_updated: 2,
+          },
+          {
+            id: wrongDirID,
+            parent_id: rootID,
+            project_id: pid,
+            directory: AbsolutePath.make("/repo-b"),
+            title: "Wrong Dir Child",
+            slug: wrongDirID,
+            agent: "explore",
+            version: "0",
+            time_created: 3,
+            time_updated: 3,
+          },
+          {
+            id: otherRootID,
+            project_id: pid,
+            directory: AbsolutePath.make("/repo-a"),
+            title: "Other Root",
+            slug: otherRootID,
+            agent: "build",
+            version: "0",
+            time_created: 4,
+            time_updated: 4,
+          },
+        ])
+        yield* svc.attach({ metaID: created.id, sessionID: rootID, role: "orchestrator" })
+        yield* svc.attach({ metaID: created.id, sessionID: childID, role: "worker" })
+        yield* svc.attach({ metaID: created.id, sessionID: wrongDirID, role: "worker" })
+        yield* svc.attach({ metaID: created.id, sessionID: otherRootID, role: "worker" })
+
+        const members = yield* svc.memberSummaries({
+          metaID: created.id,
+          rootSessionID: rootID,
+          directory: "/repo-a",
+        })
+        expect(members.map((m) => m.sessionID)).toEqual([rootID, childID])
+        const worker = members.find((m) => m.sessionID === childID)
+        expect(worker?.role).toBe("worker")
+        expect(worker?.agent).toBe(Agent.ID.make("explore"))
+        expect(worker?.parentID).toBe(rootID)
+        expect(worker?.cost).toBe(0.05)
+
+        // Equivalent non-canonical directory spelling (e.g. "/repo-a/.") matches resolved "/repo-a" and vice versa.
+        const dotRootID = SessionSchema.ID.make("ses_member_dot_root")
+        const dotMeta = yield* svc.create({
+          title: "Dot Dir Meta",
+          agent: "meta",
+          model: { id: "claude-opus-4-6", providerID: "anthropic" },
+        })
+        yield* db.insert(SessionTable).values({
+          id: dotRootID,
+          project_id: pid,
+          directory: AbsolutePath.make("/repo-a/."),
+          title: "Dot Root",
+          slug: dotRootID,
+          agent: "meta",
+          version: "0",
+          cost: 0,
+          time_created: 5,
+          time_updated: 5,
+        })
+        yield* svc.attach({ metaID: dotMeta.id, sessionID: dotRootID, role: "orchestrator" })
+        const dotViaResolved = yield* svc.memberSummaries({
+          metaID: dotMeta.id,
+          rootSessionID: dotRootID,
+          directory: "/repo-a",
+        })
+        const dotViaDot = yield* svc.memberSummaries({
+          metaID: dotMeta.id,
+          rootSessionID: dotRootID,
+          directory: "/repo-a/.",
+        })
+        expect(dotViaResolved.map((m) => m.sessionID)).toEqual([dotRootID])
+        expect(dotViaDot.map((m) => m.sessionID)).toEqual([dotRootID])
+      }),
+  )
 })

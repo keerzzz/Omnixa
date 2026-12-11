@@ -7,6 +7,7 @@ import { ProductMode } from "@omnixa/schema/product-mode"
 import { Provider } from "@omnixa/schema/provider"
 import { optional } from "@omnixa/schema/schema"
 import { Session } from "@omnixa/schema/session"
+import { SessionDiagnostics } from "@omnixa/schema/session-diagnostics"
 import { SessionIdentity } from "@omnixa/schema/session-identity"
 import { SessionInput } from "@omnixa/schema/session-input"
 import { SessionTask } from "@omnixa/schema/session-task"
@@ -246,6 +247,10 @@ export class SessionInstanceToolSummaryEntry extends Schema.Class<SessionInstanc
   count: Schema.Int,
   duration: Schema.Int.pipe(Schema.optional),
   status: Schema.String,
+  kind: Schema.Literals(["read", "write", "edit", "patch", "directory", "command", "tool"]).pipe(optional),
+  command: Schema.String.pipe(optional),
+  directory: Schema.String.pipe(optional),
+  includesWait: Schema.Boolean.pipe(optional),
 }) {}
 
 export class SessionInstanceToolSummary extends Schema.Class<SessionInstanceToolSummary>("SessionInstance.ToolSummary")(
@@ -255,6 +260,9 @@ export class SessionInstanceToolSummary extends Schema.Class<SessionInstanceTool
     tools: Schema.Array(SessionInstanceToolSummaryEntry),
     totalDuration: Schema.Int,
     totalTokens: Schema.Int.pipe(Schema.optional),
+    totalCalls: Schema.Int.pipe(optional),
+    truncated: Schema.Boolean.pipe(optional),
+    activity: optional(SessionDiagnostics.ActivitySummary),
   },
 ) {}
 
@@ -264,23 +272,25 @@ export class SessionInstanceStepCacheStats extends Schema.Class<SessionInstanceS
   "SessionInstance.StepCacheStats",
 )({
   assistantMessageID: Schema.String,
-  hitRate: Schema.Number,
-  cacheRead: Schema.Number,
-  cacheWrite: Schema.Number,
+  hitRate: Schema.Finite,
+  cacheRead: Schema.Finite,
+  cacheWrite: Schema.Finite,
 }) {}
 
 export class SessionInstanceCacheDiagnostics extends Schema.Class<SessionInstanceCacheDiagnostics>(
   "SessionInstance.CacheDiagnostics",
 )({
-  sessionHitRate: Schema.Number,
-  sessionCacheRead: Schema.Number,
-  sessionCacheWrite: Schema.Number,
-  sessionTotalInput: Schema.Number,
+  sessionHitRate: Schema.Finite,
+  sessionCacheRead: Schema.Finite,
+  sessionCacheWrite: Schema.Finite,
+  sessionTotalInput: Schema.Finite,
   confidence: SessionInstanceConfidenceLevel,
   perStep: Schema.Array(SessionInstanceStepCacheStats),
-  globalTotalCalls: Schema.optional(Schema.Number),
-  globalHitRate: Schema.optional(Schema.Number),
-  globalTotalTokens: Schema.optional(Schema.Number),
+  globalTotalCalls: Schema.optional(Schema.Finite),
+  globalHitRate: Schema.optional(Schema.Finite),
+  globalTotalTokens: Schema.optional(Schema.Finite),
+  breakdown: optional(SessionDiagnostics.Breakdown),
+  telemetry: optional(SessionDiagnostics.Telemetry),
 }) {}
 
 const SessionInstanceMessageInfo = Schema.Union([SessionV1.User, SessionV1.Assistant]).annotate({

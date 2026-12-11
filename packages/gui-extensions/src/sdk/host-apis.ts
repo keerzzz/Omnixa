@@ -637,6 +637,33 @@ export interface ComposerModelControl {
   readonly selectable: boolean
 }
 
+/**
+ * Manual V2 context compaction action bound to the owning session screen and its composer-selected model.
+ * Shares the exact same availability rules and admission semantics as the `/compact` session command.
+ */
+export interface SessionCompactionAction {
+  /**
+   * True when `sessionID` is this screen's currently routed, editable session, the server is connected,
+   * the session has user history, and no compaction is already pending or running. Reactive.
+   *
+   * @param sessionID - The session ID to check.
+   */
+  available(sessionID: string): boolean
+  /**
+   * True while a manual compaction request for `sessionID` is pending in the inbox, submitting, or running. Reactive.
+   *
+   * @param sessionID - The session ID to check.
+   */
+  pending(sessionID: string): boolean
+  /**
+   * Admits one V2 manual compaction control item for `sessionID` using this screen's composer-selected model.
+   * Concurrent clicks while submitting or pending are ignored without enqueueing duplicates. Rejects on admission error.
+   *
+   * @param sessionID - The target session ID.
+   */
+  run(sessionID: string): Promise<void>
+}
+
 /** The session screen's composer: the parts attached to the routed session's next prompt. */
 export interface Composer {
   /**
@@ -675,6 +702,11 @@ export interface Composer {
    * @param id - The part's `commentID`.
    */
   detach(id: string): void
+  /**
+   * Manual V2 compaction action bound to this screen's routed session and composer-selected model.
+   * Undefined on read-only embedded views without an interactive composer.
+   */
+  readonly compact?: SessionCompactionAction
 }
 
 /** Work the session moved to the background. */

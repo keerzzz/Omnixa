@@ -177,14 +177,7 @@ export function createSessionContent(input: {
       <>
         <Show when={!embedded && input.visible() && input.session.identity.sessionID()}>
           <Show when={input.session.identity.sessionKey()} keyed>
-            {(_key) => (
-              <SessionFooterNavigation
-                session={input.session}
-                timeline={timeline}
-                view={input.view}
-                screen={input.screen}
-              />
-            )}
+            {(_key) => <SessionFooterNavigation session={input.session} timeline={timeline} />}
           </Show>
         </Show>
         <Show when={timeline.resource.error}>

@@ -79,6 +79,8 @@ export interface Loaded {
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
   readonly model: SessionRunnerModel.Resolved
   readonly initial: string
+  readonly initialParts?: ReadonlyArray<{ readonly key: Instructions.Key; readonly text: string }>
+  readonly mcpToolNames?: ReadonlySet<string>
   readonly messages: ReadonlyArray<SessionMessage.Info>
   readonly tools: Tool.Snapshot
 }
@@ -656,6 +658,8 @@ const layer = Layer.effect(
         agent: selection.agent,
         model: resolved,
         initial: history.initial,
+        initialParts: history.initialParts,
+        mcpToolNames: yield* mcpTools.names(),
         messages: history.entries.map((entry) => entry.message),
         tools: selection.tools,
       }

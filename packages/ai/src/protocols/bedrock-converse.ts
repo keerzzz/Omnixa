@@ -583,6 +583,7 @@ const mapUsage = (usage: BedrockUsageSchema | undefined, providerMetadataKey: st
     usage.cacheWriteInputTokens,
   )
   return new Usage({
+    windowScope: "single-iteration",
     inputTokens,
     outputTokens: usage.outputTokens,
     nonCachedInputTokens: usage.inputTokens,

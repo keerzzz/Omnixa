@@ -232,6 +232,50 @@ const setup: Setup<typeof Review> = (ctx) => {
       }
     })
     ctx.add(Slot, {
+      at: "session.header",
+      order: 5,
+      render(input) {
+        const summary = createMemo(() => {
+          if (layout.narrow() || !input.session.project?.vcs) return undefined
+          const model = modelFor(input.session)
+
+          if (!model || !model.ready()) return undefined
+          const diffs = model.diffs()
+
+          if (diffs.length === 0) return undefined
+          let additions = 0
+          let deletions = 0
+
+          for (const diff of diffs) {
+            additions += diff.additions
+            deletions += diff.deletions
+          }
+
+          return { files: diffs.length, additions, deletions }
+        })
+
+        return (
+          <Show when={summary()}>
+            {(value) => (
+              <Button
+                type="button"
+                size="small"
+                variant="ghost-muted"
+                onClick={() => layout.open(KEY, input.session)}
+                aria-label={`${ctx.plural("tab.count", value().files)} (+${value().additions} −${value().deletions})`}
+                class="hidden lg:inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-12-regular tabular-nums"
+              >
+                <Icon name="review" size="small" />
+                <span>{ctx.plural("tab.count", value().files)}</span>
+                <span class="text-v2-state-fg-success">+{value().additions}</span>
+                <span class="text-v2-state-fg-danger">−{value().deletions}</span>
+              </Button>
+            )}
+          </Show>
+        )
+      },
+    })
+    ctx.add(Slot, {
       at: "session.response.delivery",
       order: 10,
       render(input) {

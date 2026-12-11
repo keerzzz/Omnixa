@@ -32,6 +32,7 @@ import type {
   MetaAgentRead,
   MetaAgentMemoryRecord,
   SessionInstanceCacheDiagnostics,
+  SessionInstanceToolSummary,
   WorkArtifactApplyOutput,
   WorkArtifactApplyInput,
   DelegationResult,
@@ -393,6 +394,11 @@ export interface MockServerConfig {
   projectMemory?: Record<string, MetaAgentMemoryRecord[]>
   cacheDiagnostics?: Record<string, SessionInstanceCacheDiagnostics>
   onCacheRead?: (input: { sessionID: string }) => void | InvalidRequestError | Promise<void | InvalidRequestError>
+  toolSummary?: Record<string, SessionInstanceToolSummary[]>
+  onToolSummaryRead?: (input: {
+    sessionID: string
+    directory?: string
+  }) => void | InvalidRequestError | ApiNotFoundError | Promise<void | InvalidRequestError | ApiNotFoundError>
   workflows?: Record<string, WorkflowAssetWorkflowStatusResponse>
   workflowHistory?: WorkflowAssetWorkflowStatusResponse[]
   onWorkflowRead?: (input: { sessionID: string; runID?: string }) => InvalidRequestError | undefined
@@ -785,7 +791,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
       !/^\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|$)/.test(
         url.pathname,
       ) &&
-      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
+      !/^\/session\/[^/]+\/(?:task(?:\/.*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/]+)?|cache-diagnostics|tool-summary|workflow(?:\/.*)?|work-artifact(?:\/(?:apply|review))?)$/.test(
         url.pathname,
       )
     )
@@ -851,7 +857,7 @@ export async function mockOmnixaServer(page: Page, config: MockServerConfig) {
   // Context routes provide empty defaults after any asset-specific page fixtures have had their chance.
   await page.context().route(/\/(?:prompt|skill|command|agent|workflow|mcp|plugin)-asset(?:\/|\?|$)/, handleRoute)
   await page.route(
-    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
+    /\/api\/|\/(?:memory|agent-task|delegation|agent-asset|prompt-asset|skill-asset|command-asset|workflow-asset|mcp-asset|plugin-asset|custom-composition|custom-profile|work-preset|assistant-preset|schedule|delivery|kb|notebook)(?:\/|\?|$)|\/session\/[^/?]+\/(?:task(?:\/[^?]*)?|identity|composition|custom-profile\/proposal|meta|project-memory(?:\/[^/?]+)?|cache-diagnostics|tool-summary|workflow(?:\/[^?]*)?|work-artifact(?:\/(?:apply|review))?)(?:\?|$)/,
     (route) => {
       // Earlier proposal fixtures keep their asset routes unless this server supplies that kind's inventory.
       const resource = new URL(route.request().url()).pathname.split("/")[1]
@@ -2495,6 +2501,25 @@ function mockHandlers(
               perStep: [],
             }
           )
+        }),
+      )
+      .handle("toolSummary.get", ({ params, query }) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.promise(async () =>
+            config.onToolSummaryRead?.({ sessionID: params.sessionID, directory: query.directory }),
+          )
+
+          if (error) return yield* error
+
+          const target = config.sessions.find((session) => session.id === params.sessionID)
+          if (target && !target.parentID && !(params.sessionID in (config.toolSummary ?? {}))) {
+            return yield* new ApiNotFoundError({
+              name: "NotFoundError",
+              data: { message: "Tool summary is only available for child sessions" },
+            })
+          }
+
+          return config.toolSummary?.[params.sessionID] ?? []
         }),
       )
       .handle("workflow.get", ({ params, query }) =>

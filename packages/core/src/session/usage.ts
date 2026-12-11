@@ -5,7 +5,7 @@ import { Money } from "@omnixa/schema/money"
 import type { TokenUsage } from "@omnixa/schema/token-usage"
 import type { Model } from "@omnixa/schema/model"
 import type { ModelSource } from "@omnixa/schema/model-source"
-import type { SessionAttempt } from "@omnixa/schema/session-attempt"
+import { SessionAttempt } from "@omnixa/schema/session-attempt"
 
 const finite = (value: number) => (Number.isFinite(value) ? value : 0)
 const safe = (value: number | undefined) => Math.max(0, finite(value ?? 0))
@@ -19,6 +19,22 @@ export const tokens = (usage: Usage | undefined): TokenUsage.Info => ({
     write: safe(usage?.cacheWriteInputTokens),
   },
 })
+
+/** Irreducible window boundary provenance preserved from provider normalization. */
+export const window = (usage: Usage | undefined): SessionAttempt.WindowMeasurement | undefined => {
+  if (usage === undefined) return undefined
+  const finalInputTokens =
+    usage.contextTokens !== undefined ? Math.max(0, Math.round(finite(usage.contextTokens))) : undefined
+  const finalOutputTokens =
+    usage.contextOutputTokens !== undefined ? Math.max(0, Math.round(finite(usage.contextOutputTokens))) : undefined
+  return new SessionAttempt.WindowMeasurement({
+    scope: usage.windowScope ?? "unknown",
+    inputMeasured: usage.inputTokens !== undefined,
+    outputMeasured: usage.outputTokens !== undefined,
+    ...(finalInputTokens === undefined ? {} : { finalInputTokens }),
+    ...(finalOutputTokens === undefined ? {} : { finalOutputTokens }),
+  })
+}
 
 // TODO(#35765): Use Copilot's reported billed amount once billing has a dedicated typed runtime contract.
 function price(costs: Model.Info["cost"], usage: TokenUsage.Info) {

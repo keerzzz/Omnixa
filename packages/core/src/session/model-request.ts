@@ -23,7 +23,8 @@ import type {
 } from "@omnixa/plugin/effect/session"
 import type { Agent } from "@omnixa/schema/agent"
 import type { Content } from "@omnixa/schema/tool"
-import { Cause, Clock, Context, Effect, Layer, Option, Result, Stream } from "effect"
+import { isDeepStrictEqual } from "node:util"
+import { Cause, Clock, Context, Effect, Layer, Option, Result, Schema, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { Model } from "../model.js"
@@ -43,7 +44,9 @@ import { toLLMMessages } from "./runner/to-llm-message.js"
 import type { SessionMessage } from "./message.js"
 import { SessionAttempt } from "@omnixa/schema/session-attempt"
 import { CorrectionStore } from "./correction-store.js"
+import { SessionInputEstimate } from "./input-estimate.js"
 import { SessionMagpie } from "./magpie.js"
+import type { Instructions } from "../instructions/index.js"
 
 const IMAGE_BYTES_TRIGGER = 25 * 1024 * 1024 // 25 MiB
 const IMAGE_BYTES_TARGET = 15 * 1024 * 1024 // 15 MiB
@@ -67,6 +70,7 @@ type ExecuteError = Tool.Error | Permission.DeclinedError | QuestionTool.Cancell
 export interface Prepared<Event = SessionRequest> {
   readonly event: Event
   readonly request: LLMRequest
+  readonly inputEstimate?: SessionAttempt.InputEstimate
   readonly options: StreamOptions
   /** Primary attempts attach durable transport facts; auxiliary calls retain the original options. */
   readonly optionsForAttempt?: (
@@ -85,6 +89,26 @@ export interface Prepared<Event = SessionRequest> {
   ) => Effect.Effect<Tool.NormalizedResult, ExecuteError>
 }
 
+const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+
+// Only this witnessed addition preserves our pre-dispatch attribution. Other rewrites remain opaque.
+function onlyExtendsInstructions(original: Uint8Array, sent: Uint8Array) {
+  const decoder = new TextDecoder()
+  const before = decodeBody(decoder.decode(original))
+  const after = decodeBody(decoder.decode(sent))
+  if (Option.isNone(before) || Option.isNone(after)) return false
+  const prev = before.value.instructions ?? ""
+  const next = after.value.instructions
+  if (typeof prev !== "string" || typeof next !== "string" || next.length <= prev.length || !next.startsWith(prev))
+    return false
+  return (
+    Object.keys(after.value).every((key) => key === "instructions" || Object.hasOwn(before.value, key)) &&
+    Object.entries(before.value).every(
+      ([key, value]) => key === "instructions" || isDeepStrictEqual(after.value[key], value),
+    )
+  )
+}
+
 export interface Input {
   readonly session: SessionSchema.Info
   readonly agent: Agent.ID
@@ -98,6 +122,14 @@ export interface Input {
   readonly webSocket?: "session"
   /** Prompt size, measured by the provider or estimated. The default output limit leaves room for it. */
   readonly inputTokens?: { readonly measured: number; readonly estimated: number }
+  /** Optional structural provenance for mutually exclusive nine-category input estimation on primary requests. */
+  readonly attribution?: {
+    readonly agentSystemText?: string
+    readonly initialText?: string
+    readonly initialParts?: ReadonlyArray<{ readonly key: Instructions.Key; readonly text: string }>
+    readonly mcpToolNames?: ReadonlySet<string>
+    readonly sessionMessages?: ReadonlyArray<SessionMessage.Info>
+  }
 }
 
 /** The default output limit: the catalog limit, fitted to the room the prompt leaves in the context window. */
@@ -274,6 +306,31 @@ export const layer = Layer.effect(
       const given = new Map(
         tools.definitions.map((t) => [{ description: t.description, input: { ...t.inputSchema } }, t] as const),
       )
+      const draftMessages =
+        (kind === "primary" || kind === "compaction") && snapshot.current
+          ? [
+              ...messages,
+              Message.make({
+                id: snapshot.current.id,
+                role: "user",
+                content: snapshot.current.text,
+                cacheEligible: false,
+              }),
+            ]
+          : messages
+      const preHookSystem = kind === "primary" ? input.system.map((part) => SystemPart.make(part.text)) : input.system
+      const preHookMessageFingerprints =
+        kind === "primary"
+          ? new Map(draftMessages.map((msg) => [msg, SessionInputEstimate.contentFingerprint(msg.content)] as const))
+          : undefined
+      const preHookMessageFingerprintsByID =
+        kind === "primary"
+          ? new Map(
+              draftMessages
+                .filter((msg): msg is Message & { readonly id: string } => msg.id !== undefined)
+                .map((msg) => [msg.id, SessionInputEstimate.contentFingerprint(msg.content)] as const),
+            )
+          : undefined
       // Hooks see the default output limit and may change or remove it. Titles and generate keep the provider default,
       // because their reasoning is hard to budget.
       const shaped = yield* shape(
@@ -282,10 +339,7 @@ export const layer = Layer.effect(
           model: model.ref,
           connection: model.connection,
           system: input.system,
-          messages:
-            (kind === "primary" || kind === "compaction") && snapshot.current
-              ? [...messages, Message.make({ id: snapshot.current.id, role: "user", content: snapshot.current.text })]
-              : messages,
+          messages: draftMessages,
           options:
             kind === "primary" || kind === "compaction"
               ? { maxTokens: outputLimit(model.limit, kind, input.inputTokens) }
@@ -293,6 +347,21 @@ export const layer = Layer.effect(
         },
         Object.fromEntries(Array.from(given, ([d, t]) => [t.name, d])),
       ).pipe(PluginHooks.withSnapshot(capturedHooks))
+      const hookMutatedIndices =
+        kind === "primary" && preHookMessageFingerprints && preHookMessageFingerprintsByID
+          ? new Set(
+              shaped.messages.flatMap((msg, index) => {
+                const current = SessionInputEstimate.contentFingerprint(msg.content)
+                const beforeByRef = preHookMessageFingerprints.get(msg)
+                if (beforeByRef !== undefined) return beforeByRef === current ? [] : [index]
+                if (msg.id !== undefined) {
+                  const beforeByID = preHookMessageFingerprintsByID.get(msg.id)
+                  if (beforeByID !== undefined) return beforeByID === current ? [] : [index]
+                }
+                return [index]
+              }),
+            )
+          : undefined
       // Match by identity first, then by key. Entries matching neither were invented by a
       // hook and are dropped. `t.name` stays the real name so execution can map renames back.
       const byName = new Map(tools.definitions.map((t) => [t.name, t]))
@@ -306,18 +375,17 @@ export const layer = Layer.effect(
       // Correct only this request; do not rewrite the epoch baseline or a later request's catalog.
       const toolChoice = input.toolChoice ? ToolChoice.make(input.toolChoice) : undefined
       const system = [...shaped.system]
+      let skillOverrideText: string | undefined
       const skill = input.tools?.catalog.find((tool) => tool.name === "skill")
       if (skill && kind !== "title" && toolChoice?.type !== "none") {
         const carrier = skill.placement === "codemode" ? "execute" : "skill"
         if (hooked.get(carrier)?.name !== carrier) {
           const alias = Array.from(hooked).find(([, tool]) => tool.name === carrier)?.[0]
-          system.push(
-            SystemPart.make(
-              alias === undefined
-                ? "Skill loading for this request: unavailable. Do not invoke previously listed skills."
-                : `Skill loading for this request: use ${JSON.stringify(alias)}${skill.placement === "codemode" ? " to access skill through Code Mode" : " to load a skill by ID"}.`,
-            ),
-          )
+          skillOverrideText =
+            alias === undefined
+              ? "Skill loading for this request: unavailable. Do not invoke previously listed skills."
+              : `Skill loading for this request: use ${JSON.stringify(alias)}${skill.placement === "codemode" ? " to access skill through Code Mode" : " to load a skill by ID"}.`
+          system.push(SystemPart.make(skillOverrideText))
         }
       }
       const entries = Object.entries(shaped.options)
@@ -432,6 +500,7 @@ export const layer = Layer.effect(
           url: string | undefined,
           transport: SessionAttempt.Observation["transport"],
           delivery: SessionAttempt.Delivery,
+          bodyChange?: "extended" | "opaque",
         ) =>
           observe === undefined
             ? Effect.void
@@ -448,6 +517,8 @@ export const layer = Layer.effect(
                           ),
                     transport,
                     delivery,
+                    ...(bodyChange ? { requestBodyModified: true } : {}),
+                    ...(bodyChange === "extended" ? { requestBodyPreservesInput: true } : {}),
                   }),
                 )
               })
@@ -455,19 +526,34 @@ export const layer = Layer.effect(
           hasHttpHooks || observe !== undefined
             ? (req, handler) =>
                 Effect.gen(function* () {
-                  const before = hasHttpHooks
+                  const originalWeb = hasHttpHooks ? yield* HttpClientRequest.toWeb(req) : undefined
+                  const originalBodyBytes =
+                    originalWeb?.body !== undefined && originalWeb.body !== null
+                      ? new Uint8Array(yield* Effect.promise(() => originalWeb.clone().arrayBuffer()))
+                      : undefined
+                  const before = originalWeb
                     ? yield* capturedHooks.hooks.trigger("session", "http.request", {
                         ...scope,
-                        request: yield* HttpClientRequest.toWeb(req),
+                        request: originalWeb,
                       })
                     : undefined
                   let sent = before === undefined ? req : HttpClientRequest.fromWeb(before.request)
-                  if (before?.request.body)
+                  const afterBodyBytes =
+                    before?.request.body !== undefined && before.request.body !== null
+                      ? new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer()))
+                      : undefined
+                  if (afterBodyBytes !== undefined)
                     sent = HttpClientRequest.bodyUint8Array(
                       sent,
-                      new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
-                      before.request.headers.get("content-type") ?? undefined,
+                      afterBodyBytes,
+                      before?.request.headers.get("content-type") ?? undefined,
                     )
+                  const bodyChanged =
+                    before !== undefined &&
+                    (originalBodyBytes === undefined || afterBodyBytes === undefined
+                      ? originalBodyBytes !== afterBodyBytes
+                      : originalBodyBytes.byteLength !== afterBodyBytes.byteLength ||
+                        originalBodyBytes.some((byte, idx) => byte !== afterBodyBytes[idx]))
                   const url = Option.getOrUndefined(HttpClientRequest.toUrl(sent))?.href
                   if (url !== undefined) observedGatewayURL = url
                   if (
@@ -502,7 +588,20 @@ export const layer = Layer.effect(
                     return yield* Effect.die(
                       new Error("Provider history is incompatible with the deployment selected by HTTP request hooks"),
                     )
-                  yield* recordTransport(url, "http", "unknown")
+                  const preservesInput =
+                    bodyChanged &&
+                    request.model.route.id.includes("responses") &&
+                    originalWeb?.url === before?.request.url &&
+                    originalWeb?.method === before?.request.method &&
+                    originalBodyBytes !== undefined &&
+                    afterBodyBytes !== undefined &&
+                    onlyExtendsInstructions(originalBodyBytes, afterBodyBytes)
+                  yield* recordTransport(
+                    url,
+                    "http",
+                    "unknown",
+                    preservesInput ? "extended" : bodyChanged ? "opaque" : undefined,
+                  )
                   const res = yield* handler(sent)
                   yield* recordTransport(
                     url,
@@ -650,9 +749,32 @@ export const layer = Layer.effect(
           })
         })
 
+      const toolOriginNames = new Map(Array.from(hooked, ([alias, tool]) => [alias, tool.name] as const))
+      const hasOpaqueBodyOverride = input.request?.body !== undefined && Object.keys(input.request.body).length > 0
+      const inputEstimate =
+        kind === "primary"
+          ? SessionInputEstimate.estimate({
+              request,
+              agentSystemText: input.attribution?.agentSystemText,
+              initialText: input.attribution?.initialText,
+              initialParts: input.attribution?.initialParts,
+              skillOverrideText,
+              tools: input.tools,
+              mcpToolNames: input.attribution?.mcpToolNames,
+              toolOriginNames,
+              hasOpaqueBodyOverride,
+              sessionMessages: input.attribution?.sessionMessages,
+              baseSystem: preHookSystem,
+              baseMessages: input.messages,
+              hookMutatedIndices,
+              correctionMessageID: snapshot.current?.id,
+            })
+          : undefined
+
       return {
         event: shaped,
         request,
+        ...(inputEstimate === undefined ? {} : { inputEstimate }),
         options: optionsForAttempt(),
         optionsForAttempt,
         attributeGatewayAttempts,

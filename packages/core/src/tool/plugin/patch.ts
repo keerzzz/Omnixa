@@ -289,7 +289,10 @@ export const Plugin = {
               Effect.map((output) => ({
                 output,
                 content: toModelContent(output),
-                metadata: { files: output.files },
+                metadata: {
+                  files: output.files,
+                  applied: output.applied.map((item) => ({ type: item.type, resource: item.resource })),
+                },
               })),
               Effect.mapError((error) =>
                 error instanceof ToolFailure ? error : new ToolFailure({ message: "Unable to apply patch", error }),

@@ -577,6 +577,26 @@ export interface TitlebarItem {
   run?(): void
 }
 
+/** Open-state handle for the host footer's single session environment dialog. */
+export interface SessionHeaderEnvironment {
+  /** True while the host footer's environment dialog is open. Reactive. */
+  readonly open: boolean
+  /**
+   * Registers a render function that the host invokes directly inside the footer environment dialog's
+   * component tree while `open` is true, preserving focus and nested overlay dismissal layers.
+   *
+   * @param render - Renders the dialog body content.
+   * @returns A cleanup function that detaches the renderer.
+   */
+  attach(render: () => JSX.Element): () => void
+  /**
+   * Opens or closes the host footer's environment dialog.
+   *
+   * @param open - Target open state.
+   */
+  setOpen(open: boolean): void
+}
+
 /** The places a `Slot` renders, with the input each passes to `render`. */
 export interface SlotMap {
   /** Left project/session navigation, mounted only on session details. Contributions replace the built-in navigation. */
@@ -591,6 +611,12 @@ export interface SlotMap {
     readonly session: MountedSession
     /** The timeline is the one on screen. */
     readonly active: boolean
+    /**
+     * Present when rendered inside the shell footer, exposing the single environment dialog's open state so
+     * `placement: "environment"` contributions can bind commands and render inside it without creating a second trigger.
+     * Undefined in the footer-less timeline header fallback.
+     */
+    readonly environment?: SessionHeaderEnvironment
   }
   /** Lightweight actions beside a plain-text response. Hidden or incomplete groups offer no executable boundary. */
   readonly "session.response.actions": {
@@ -710,6 +736,9 @@ export interface SlotMap {
   }
 }
 
+/** Placement within `session.header` when hosted in the shell footer. */
+export type SessionHeaderPlacement = "actions" | "environment"
+
 /** Content for one of the host's slots, typed by `at`. */
 export type Slot = {
   [At in keyof SlotMap]: {
@@ -717,6 +746,13 @@ export type Slot = {
     readonly at: At
     /** Slot contents render in ascending order. Defaults to 0. */
     readonly order?: number
+    /**
+     * Optional footer placement for `"session.header"` contributions. Defaults to `"actions"`.
+     * - `"actions"`: rendered in the footer's right action strip.
+     * - `"environment"`: rendered inside the footer's single location/environment dialog when hosted in the footer,
+     *   falling back to the timeline header when no footer is mounted.
+     */
+    readonly placement?: At extends "session.header" ? SessionHeaderPlacement : never
     /**
      * Renders the content once; its own reactivity updates it. Input fields are reactive getters, so read
      * `input.session` and a response's `input.source` where you use them: another target arrives without a remount.

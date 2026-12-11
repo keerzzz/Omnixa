@@ -2150,7 +2150,10 @@ test("Review and Details retain diffs on refresh failure and expose an explicit 
   state.error = ""
   await review.getByRole("button", { name: "Retry", exact: true }).click()
   await expect(review.locator('[data-slot="session-review-v2-file-name"]')).toHaveText("retained.ts")
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
   const details = page.locator('[data-component="session-summary-panel"]:visible')
   await expect(details).toContainText("1 Changed file")
   state.error = "Refresh failed"

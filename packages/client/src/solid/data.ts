@@ -181,6 +181,7 @@ type Store = {
     // true root is not yet loaded). The value is a flat deduplicated list of every
     // session ID in that family, including the key itself once its info arrives.
     family: Record<string, string[]>
+    childrenComplete: Record<string, boolean>
     active: Record<string, DataSessionStatus>
     message: Record<string, SessionMessageInfo[]>
     messageCursor: Record<string, string | undefined>
@@ -355,6 +356,7 @@ export function createData(config: CreateDataInput) {
       info: {},
       removed: {},
       family: {},
+      childrenComplete: {},
       active: {},
       message: {},
       messageCursor: {},
@@ -416,6 +418,33 @@ export function createData(config: CreateDataInput) {
   const identityConnection = { client: api(), status: config.connection?.status() }
   let executionSourcePreferencesClient = api()
   let executionSourcePreferencesEpoch = 0
+  const childrenMutationByParent = new Map<string, number>()
+  let unknownParentMutationVersion = 0
+  const childrenScanEpoch = new Map<string, number>()
+  const committedChildrenEpoch = new Map<string, number>()
+  const nextChildrenEpoch = (parentID: string) => {
+    const next = (childrenScanEpoch.get(parentID) ?? 0) + 1
+    childrenScanEpoch.set(parentID, next)
+    return next
+  }
+  const revokeChildrenComplete = (parentID: string) => {
+    childrenMutationByParent.set(parentID, (childrenMutationByParent.get(parentID) ?? 0) + 1)
+    setStore("session", "childrenComplete", parentID, false)
+  }
+  const bumpChildrenMutation = (sessionID: string | undefined) => {
+    if (!sessionID) {
+      unknownParentMutationVersion += 1
+      return
+    }
+    const known = store.session.info[sessionID]
+    if (!known) {
+      unknownParentMutationVersion += 1
+      return
+    }
+    if (known.parentID) {
+      childrenMutationByParent.set(known.parentID, (childrenMutationByParent.get(known.parentID) ?? 0) + 1)
+    }
+  }
   let executionSourcePreferencesInFlightWrites = 0
   let executionSourceCatalogEpoch = 0
   const executionSourceLocationKeys = () => {
@@ -1288,7 +1317,13 @@ export function createData(config: CreateDataInput) {
     sync.forget(`session.facts:${sessionID}`)
     metaOwners.delete(sessionID)
     factOwners.delete(sessionID)
+    childrenMutationByParent.delete(sessionID)
+    childrenScanEpoch.delete(sessionID)
+    committedChildrenEpoch.delete(sessionID)
     messageLoads.delete(sessionID)
+    childrenMutationByParent.delete(sessionID)
+    childrenScanEpoch.delete(sessionID)
+    committedChildrenEpoch.delete(sessionID)
     // Keep unacknowledged submissions until their echo or rollback settles them.
     const pending = store.session.pending[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
     const messages = store.session.message[sessionID]?.filter((item) => outbox.has(item.id)) ?? []
@@ -1312,6 +1347,7 @@ export function createData(config: CreateDataInput) {
         delete draft.identity[sessionID]
         delete draft.meta[sessionID]
         delete draft.facts[sessionID]
+        delete draft.childrenComplete[sessionID]
         if (messages.length) draft.message[sessionID] = messages
         if (pending.length) draft.pending[sessionID] = pending
       }),
@@ -1323,6 +1359,9 @@ export function createData(config: CreateDataInput) {
     store.session.pending[sessionID]?.forEach((item) => outbox.delete(item.id))
     messageIndex.delete(sessionID)
     messageLoads.delete(sessionID)
+    childrenMutationByParent.delete(sessionID)
+    childrenScanEpoch.delete(sessionID)
+    committedChildrenEpoch.delete(sessionID)
     sync.invalidate(`session:${sessionID}`)
     sync.invalidate(`session.family:${sessionID}`)
     sync.invalidate(`session.pending:${sessionID}`)
@@ -1350,6 +1389,9 @@ export function createData(config: CreateDataInput) {
     sync.forget(`session.facts:${sessionID}`)
     metaOwners.delete(sessionID)
     factOwners.delete(sessionID)
+    childrenMutationByParent.delete(sessionID)
+    childrenScanEpoch.delete(sessionID)
+    committedChildrenEpoch.delete(sessionID)
     setStore(
       "session",
       produce((draft) => {
@@ -1373,6 +1415,7 @@ export function createData(config: CreateDataInput) {
         delete draft.identity[sessionID]
         delete draft.meta[sessionID]
         delete draft.facts[sessionID]
+        delete draft.childrenComplete[sessionID]
         for (const [rootID, family] of Object.entries(draft.family)) {
           const next = family.filter((id) => id !== sessionID)
           if (next.length === 0) delete draft.family[rootID]
@@ -1383,6 +1426,17 @@ export function createData(config: CreateDataInput) {
   }
 
   function handleEvent(event: OmnixaEvent) {
+    // Creation and fork carry their membership scope even when the new session is not cached yet.
+    if (
+      event.type.startsWith("session.") &&
+      event.type !== "session.viewed" &&
+      event.type !== "session.created" &&
+      event.type !== "session.forked"
+    ) {
+      const targetID =
+        "sessionID" in event.data && typeof event.data.sessionID === "string" ? event.data.sessionID : undefined
+      bumpChildrenMutation(targetID)
+    }
     if (event.type.startsWith("delegation.") && "delegationID" in event.data) {
       const delegationID = event.data.delegationID
       const parentSessionID = "parentSessionID" in event.data ? event.data.parentSessionID : undefined
@@ -1450,6 +1504,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.created":
         sessionOutbox.delete(event.data.sessionID)
+        if (event.data.parentID) revokeChildrenComplete(event.data.parentID)
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
         // Band-aid: a newly created session starts empty, so live events can be its source of truth.
@@ -1458,6 +1513,14 @@ export function createData(config: CreateDataInput) {
         // hydration can load pending and projected messages atomically.
         sync.complete(`session.pending:${event.data.sessionID}`)
         sync.complete(`session.message:${event.data.sessionID}`)
+        return
+      case "session.forked":
+        sessionOutbox.delete(event.data.sessionID)
+        result.session.invalidate(event.data.sessionID)
+        if (event.data.child === true) {
+          revokeChildrenComplete(event.data.parentID)
+          refresh(() => result.session.sync(event.data.sessionID))
+        }
         return
       case "session.deleted":
         communicationLifecycle(event.data.sessionID, undefined, "removed")
@@ -1942,6 +2005,8 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.attempt.ended":
+        result.session.cache.invalidate(event.data.sessionID)
+        result.session.meta.invalidate(event.data.sessionID)
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
           const attempt = assistant.attempts?.find((item) => item.ordinal === event.data.ordinal)
           if (!attempt || attempt.terminal) return
@@ -1971,6 +2036,8 @@ export function createData(config: CreateDataInput) {
         return
       }
       case "session.step.failed":
+        result.session.cache.invalidate(event.data.sessionID)
+        result.session.meta.invalidate(event.data.sessionID)
         message.editAssistant(event.data.sessionID, event.data.assistantMessageID, (assistant) => {
           assistant.time.completed = event.created
           assistant.finish = event.data.finish ?? "error"
@@ -2170,6 +2237,11 @@ export function createData(config: CreateDataInput) {
         return
       case "session.revert.committed": {
         result.session.invalidate(event.data.sessionID)
+        result.session.cache.invalidate(event.data.sessionID)
+        if (store.session.cache[event.data.sessionID]) {
+          setStore("session", "cache", event.data.sessionID, "value", undefined)
+        }
+        result.session.meta.invalidate(event.data.sessionID)
         // Only the server owns inbox insertion order. Refresh pending before reconciling local input messages.
         result.session.pending.invalidate(event.data.sessionID)
         result.session.message.invalidate(event.data.sessionID)
@@ -2210,6 +2282,8 @@ export function createData(config: CreateDataInput) {
         })
         return
       case "session.compaction.ended":
+        result.session.cache.invalidate(event.data.sessionID)
+        result.session.meta.invalidate(event.data.sessionID)
         message.update(event.data.sessionID, (draft, index) => {
           const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
           const current = draft[position]
@@ -2695,6 +2769,94 @@ export function createData(config: CreateDataInput) {
       },
       family(sessionID: string) {
         return store.session.family[resolveRoot(sessionID)] ?? []
+      },
+      /** True only for the direct parentID query; draining it says nothing about its children's pages. */
+      childrenComplete(sessionID: string) {
+        return store.session.childrenComplete[sessionID] === true
+      },
+      /** The viewer reports all descendants, including leaves whose empty child lists must also be known. */
+      familyComplete(sessionID: string) {
+        if (store.session.childrenComplete[sessionID] !== true) return false
+        const members = store.session.family[resolveRoot(sessionID)] ?? []
+        for (const id of members) {
+          if (id === sessionID || store.session.childrenComplete[id] === true) continue
+          let current = store.session.info[id]?.parentID
+          const seen = new Set<string>([id])
+          while (current && !seen.has(current)) {
+            if (current === sessionID) return false
+            seen.add(current)
+            current = store.session.info[current]?.parentID
+          }
+        }
+        return true
+      },
+      async syncChildrenAll(sessionID: string, options?: { signal?: AbortSignal }) {
+        if (disposed || options?.signal?.aborted) return
+        const client = api()
+        const scanEpoch = nextChildrenEpoch(sessionID)
+        const startParentVer = childrenMutationByParent.get(sessionID) ?? 0
+        const startUnknownVer = unknownParentMutationVersion
+        const seen = new Set<string>()
+        const collected: SessionInfo[] = []
+        let cursor: string | undefined
+        while (true) {
+          if (disposed || api() !== client || options?.signal?.aborted) return
+          const response = await client.session.list({
+            parentID: sessionID,
+            order: "desc",
+            ...(cursor ? { cursor } : {}),
+          })
+          if (disposed || api() !== client || options?.signal?.aborted) return
+          if (response.data.length === 0) break
+          for (const item of response.data) {
+            if (seen.has(item.id)) continue
+            seen.add(item.id)
+            collected.push(item)
+          }
+          const next = response.cursor?.next
+          if (!next || next === cursor) break
+          cursor = next
+        }
+        if (disposed || api() !== client || options?.signal?.aborted) return
+        const mutatedDuringDrain =
+          (childrenMutationByParent.get(sessionID) ?? 0) !== startParentVer ||
+          unknownParentMutationVersion !== startUnknownVer
+        const liveCollected = collected.filter((session) => !store.session.removed[session.id])
+        batch(() => {
+          setStore(
+            "session",
+            "info",
+            produce((draft) => {
+              for (const session of liveCollected) {
+                if ((draft[session.id]?.time.updated ?? -Infinity) > session.time.updated) continue
+                draft[session.id] = {
+                  ...session,
+                  time: {
+                    ...session.time,
+                    message: Math.max(session.time.message ?? 0, draft[session.id]?.time.message ?? 0) || undefined,
+                  },
+                }
+              }
+            }),
+          )
+          for (const session of liveCollected) {
+            sync.complete(`session:${session.id}`)
+            registerSession(session.id)
+          }
+          if (scanEpoch >= (committedChildrenEpoch.get(sessionID) ?? 0)) {
+            committedChildrenEpoch.set(sessionID, scanEpoch)
+            setStore("session", "childrenComplete", sessionID, !mutatedDuringDrain)
+          }
+        })
+      },
+      async toolSummary(sessionID: string, options?: { directory?: string }) {
+        const client = api()
+        const directory =
+          options?.directory ?? store.session.info[sessionID]?.location.directory ?? defaultLocation().directory
+        return client["session-instance"].session.instance.session.toolSummary({
+          sessionID,
+          directory,
+        })
       },
       /** Clear heavy cached data for the root and all known descendants. */
       evict(sessionID: string) {
@@ -3792,13 +3954,15 @@ export function createData(config: CreateDataInput) {
         await sync.run(options?.children ? `session.family:${sessionID}` : `session:${sessionID}`, async (current) => {
           const client = api()
           if (disposed || !current()) return
-          const [info, children] = await Promise.all([
+          const syncEpoch = options?.children ? nextChildrenEpoch(sessionID) : undefined
+          const startParentVer = options?.children ? (childrenMutationByParent.get(sessionID) ?? 0) : 0
+          const startUnknownVer = options?.children ? unknownParentMutationVersion : 0
+          const [info, childrenPage] = await Promise.all([
             client.session.get({ sessionID }),
-            options?.children
-              ? client.session.list({ parentID: sessionID, order: "desc" }).then((response) => response.data)
-              : [],
+            options?.children ? client.session.list({ parentID: sessionID, order: "desc" }) : undefined,
           ])
           if (disposed || api() !== client || !current()) return
+          const children = (childrenPage?.data ?? []).filter((child) => !store.session.removed[child.id])
           const sessions = [info, ...children]
           const accepted = sessions.filter(
             (session) => (store.session.info[session.id]?.time.updated ?? -Infinity) <= session.time.updated,
@@ -3826,12 +3990,21 @@ export function createData(config: CreateDataInput) {
               "session",
               "removed",
               produce((draft) => {
-                for (const session of accepted) delete draft[session.id]
+                delete draft[info.id]
               }),
             )
             for (const session of sessions) {
               sync.complete(`session:${session.id}`)
               registerSession(session.id)
+            }
+            if (childrenPage !== undefined && syncEpoch !== undefined) {
+              if (syncEpoch >= (committedChildrenEpoch.get(info.id) ?? 0)) {
+                committedChildrenEpoch.set(info.id, syncEpoch)
+                const mutatedDuringSync =
+                  (childrenMutationByParent.get(info.id) ?? 0) !== startParentVer ||
+                  unknownParentMutationVersion !== startUnknownVer
+                setStore("session", "childrenComplete", info.id, !childrenPage.cursor?.next && !mutatedDuringSync)
+              }
             }
           })
         })

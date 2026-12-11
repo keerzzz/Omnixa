@@ -11,7 +11,9 @@ import os from "node:os"
 import path from "node:path"
 import { MetaPrompt } from "@omnixa/core/agent/meta/meta-prompt"
 import { MetaAgentMemory } from "@omnixa/core/agent/meta/memory"
-import { AIError, InvalidRequestError, LLMClient, LLMEvent } from "@omnixa/ai"
+import { AIError, InvalidRequestError, LLMClient, LLMEvent, LLMRequest } from "@omnixa/ai"
+import { compileRequest } from "@omnixa/ai/route/client"
+import { Anthropic } from "@omnixa/ai/providers"
 import { TestLLM } from "@omnixa/ai/testing"
 import { Agent } from "@omnixa/core/agent"
 import { AgentAsset } from "@omnixa/core/agent-asset"
@@ -415,6 +417,77 @@ effectTest.live("Meta requests carry current task state instead of stale complet
       ),
     ).toBe(false)
   }),
+)
+
+effectTest.live(
+  "M1 places tail cache breakpoint on the stable history boundary before mutating task and correction snapshots",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* metaSetup()
+      const tasks = yield* SessionTask.Service
+      const anthropic = Anthropic.configure({ apiKey: "test" }).model("claude-sonnet-4-5")
+
+      const plan = yield* tasks.append({
+        sessionID: fixture.root.id,
+        tasks: [{ content: "verify tail breakpoint", status: "in_progress", priority: "high" }],
+      })
+      yield* fixture.llm.push(TestLLM.text("First response", "m1-first"))
+      yield* fixture.sessions.prompt({ sessionID: fixture.root.id, text: "should be POST not GET" })
+      yield* fixture.runs.awaitIdle(fixture.root.id)
+      const firstRequest = (yield* fixture.llm.requests()).at(-1)!
+
+      yield* tasks.patch({ sessionID: fixture.root.id, id: plan[0].id, status: "completed" })
+      yield* fixture.llm.push(TestLLM.text("Second response", "m1-second"))
+      yield* fixture.sessions.prompt({ sessionID: fixture.root.id, text: "Continue after task update" })
+      yield* fixture.runs.awaitIdle(fixture.root.id)
+      const secondRequest = (yield* fixture.llm.requests()).at(-1)!
+
+      const compileForAnthropic = (req: LLMRequest) =>
+        compileRequest(LLMRequest.update(req, { model: anthropic, cache: "auto" }))
+
+      const compiled1 = yield* compileForAnthropic(firstRequest)
+      const compiled2 = yield* compileForAnthropic(secondRequest)
+
+      const WireBody = Schema.Struct({
+        messages: Schema.Array(
+          Schema.Struct({
+            role: Schema.String,
+            content: Schema.Array(
+              Schema.Struct({
+                type: Schema.String,
+                text: Schema.optional(Schema.String),
+                cache_control: Schema.optional(Schema.Unknown),
+              }),
+            ),
+          }),
+        ),
+      })
+      const body1 = Schema.decodeUnknownSync(WireBody)(compiled1.body)
+      const body2 = Schema.decodeUnknownSync(WireBody)(compiled2.body)
+
+      // Neither wire body may leak cacheEligible metadata.
+      expect(JSON.stringify(body1)).not.toContain("cacheEligible")
+      expect(JSON.stringify(body2)).not.toContain("cacheEligible")
+
+      // Both requests end with the refreshed task snapshot and carry the correction snapshot;
+      // neither mutating tail view should steal the auto tail cache_control breakpoint from the stable user message.
+      const parts1 = body1.messages.flatMap((m) => m.content)
+      const stablePart1 = parts1.findLast((p) => p.type === "text" && p.text?.includes("should be POST not GET"))
+      const correctionPart1 = parts1.findLast((p) => p.type === "text" && p.text?.includes("<correction-data>"))
+      const taskPart1 = parts1.at(-1)
+      expect(correctionPart1).toBeDefined()
+      expect(taskPart1?.type === "text" && taskPart1.text?.includes("<session_task_snapshot>")).toBe(true)
+      expect(taskPart1?.cache_control).toBeUndefined()
+      expect(correctionPart1?.cache_control).toBeUndefined()
+      expect(stablePart1?.cache_control).toEqual({ type: "ephemeral" })
+
+      const parts2 = body2.messages.flatMap((m) => m.content)
+      const stablePart2 = parts2.findLast((p) => p.type === "text" && p.text?.includes("Continue after task update"))
+      const taskPart2 = parts2.at(-1)
+      expect(taskPart2?.type === "text" && taskPart2.text?.includes('"completed":1')).toBe(true)
+      expect(taskPart2?.cache_control).toBeUndefined()
+      expect(stablePart2?.cache_control).toEqual({ type: "ephemeral" })
+    }),
 )
 
 effectTest.live("Meta and its child receive global and project protocols through real model requests", () =>

@@ -63505,18 +63505,75 @@
             "type": "string"
           },
           "tokensUsed": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "resultSummary": {
             "type": "string"
+          },
+          "parentID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "title": {
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/Agent.ID"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "cost": {
+            "type": "number"
+          },
+          "unknownPriceAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missingUsageAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "latestWindow": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "$ref": "#/components/schemas/SessionAttempt.WindowScope"
+              },
+              "inputMeasured": {
+                "type": "boolean"
+              },
+              "outputMeasured": {
+                "type": "boolean"
+              },
+              "inputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lastEffectiveInputTokens": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["scope", "inputMeasured", "outputMeasured"],
+            "additionalProperties": false
+          },
+          "latestCacheReuseRate": {
+            "type": "number"
+          },
+          "recordedTokensTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasRecordedUsage": {
+            "type": "boolean"
           }
         },
         "required": ["sessionID", "role"],
@@ -73579,6 +73636,28 @@
             "required": ["reason"],
             "additionalProperties": false
           },
+          "inputEstimate": {
+            "type": "object",
+            "properties": {
+              "categories": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionAttempt.InputCategoryEstimateEncoded"
+                }
+              },
+              "hasOpaqueWindow": {
+                "type": "boolean"
+              },
+              "hasMedia": {
+                "type": "boolean"
+              },
+              "hookModified": {
+                "type": "boolean"
+              }
+            },
+            "required": ["categories"],
+            "additionalProperties": false
+          },
           "started": {
             "type": "integer",
             "minimum": 0
@@ -73616,6 +73695,29 @@
               },
               "usage": {
                 "$ref": "#/components/schemas/TokenUsage.Info"
+              },
+              "window": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "$ref": "#/components/schemas/SessionAttempt.WindowScope"
+                  },
+                  "inputMeasured": {
+                    "type": "boolean"
+                  },
+                  "outputMeasured": {
+                    "type": "boolean"
+                  },
+                  "finalInputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "finalOutputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
               },
               "cost": {
                 "$ref": "#/components/schemas/Money.USD"
@@ -73711,6 +73813,54 @@
         ],
         "additionalProperties": false
       },
+      "SessionAttempt.InputCategoryEstimateEncoded": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SessionAttempt.InputCategoryKey"
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionAttempt.InputCategoryItemEncoded"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["category", "estimatedTokens", "itemCount"],
+        "additionalProperties": false
+      },
+      "SessionAttempt.InputCategoryItemEncoded": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["label", "estimatedTokens"],
+        "additionalProperties": false
+      },
+      "SessionAttempt.InputCategoryKey": {
+        "type": "string",
+        "enum": ["messages", "system", "builtinTools", "skills", "rules", "subagents", "plugins", "mcpTools", "other"]
+      },
       "SessionAttempt.RecordedObservationEncoded": {
         "type": "object",
         "properties": {
@@ -73739,6 +73889,14 @@
           "firstTokenAt": {
             "type": "integer",
             "minimum": 0
+          },
+          "requestBodyModified": {
+            "type": "boolean",
+            "enum": [true]
+          },
+          "requestBodyPreservesInput": {
+            "type": "boolean",
+            "enum": [true]
           },
           "gatewayReport": {
             "type": "object",
@@ -73782,6 +73940,10 @@
         },
         "required": ["observedAt", "event"],
         "additionalProperties": false
+      },
+      "SessionAttempt.WindowScope": {
+        "type": "string",
+        "enum": ["single-iteration", "multi-iteration", "unknown"]
       },
       "SessionBusyErrorEncoded": {
         "type": "object",
@@ -74468,6 +74630,480 @@
           }
         },
         "required": ["sourceSessionID", "boundary", "boundarySeq", "sourceMessageIDs", "digest", "omissions", "file"],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.ActivityCommandEncoded": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionDiagnostics.ActivityStatus"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "includesWait": {
+            "type": "boolean"
+          }
+        },
+        "required": ["label", "status", "count"],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.ActivityFileEncoded": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionDiagnostics.ActivityFileOperation"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/SessionDiagnostics.ActivityStatus"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["path", "operations", "status", "count"],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.ActivityFileOperation": {
+        "type": "string",
+        "enum": ["read", "write", "edit", "patch", "directory"]
+      },
+      "SessionDiagnostics.ActivityStatus": {
+        "type": "string",
+        "enum": ["attempted", "completed", "failed"]
+      },
+      "SessionDiagnostics.ActivityToolEncoded": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "includesWait": {
+            "type": "boolean"
+          }
+        },
+        "required": ["tool", "count", "completed", "failed", "running"],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.AttemptPointEncoded": {
+        "type": "object",
+        "properties": {
+          "assistantMessageID": {
+            "type": "string"
+          },
+          "attemptID": {
+            "type": "string"
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": ["completed", "failed", "cancelled", "interrupted"]
+          },
+          "transition": {
+            "type": "string",
+            "enum": ["initial", "retry", "fallback", "continuation"]
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
+          },
+          "apiModelID": {
+            "type": "string"
+          },
+          "transport": {
+            "type": "string",
+            "enum": ["http", "websocket"]
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ended": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "providerEndedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ttftMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "providerElapsedMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tps": {
+            "type": "number"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheWrite": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reuseRate": {
+            "type": "number"
+          },
+          "windowScope": {
+            "$ref": "#/components/schemas/SessionAttempt.WindowScope"
+          }
+        },
+        "required": [
+          "assistantMessageID",
+          "attemptID",
+          "ordinal",
+          "status",
+          "transition",
+          "model",
+          "apiModelID",
+          "started",
+          "ended"
+        ],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.BreakdownCategoryEncoded": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/SessionAttempt.InputCategoryKey"
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calibratedTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "share": {
+            "type": "number"
+          },
+          "itemCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionAttempt.InputCategoryItemEncoded"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["category", "itemCount"],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.CalibrationStatus": {
+        "type": "string",
+        "enum": ["calibrated", "calibrated-partial", "estimated-uncalibrated", "unattributed-total", "unavailable"]
+      },
+      "SessionDiagnostics.TelemetryCacheEncoded": {
+        "type": "object",
+        "properties": {
+          "normalizedInput": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheWrite": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "freshInput": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reuseRate": {
+            "type": "number"
+          },
+          "newRate": {
+            "type": "number"
+          },
+          "validSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "normalizedInput",
+          "cacheRead",
+          "cacheWrite",
+          "freshInput",
+          "validSampleCount",
+          "totalSampleCount"
+        ],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.TelemetryCountsEncoded": {
+        "type": "object",
+        "properties": {
+          "userInputs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "logicalSteps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "logicalStepCoverage": {
+            "type": "string",
+            "enum": ["complete", "partial"]
+          },
+          "physicalAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cancelledAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "interruptedAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runningAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedToolCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failedToolCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "historicalMessages": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "userInputs",
+          "logicalSteps",
+          "logicalStepCoverage",
+          "physicalAttempts",
+          "completedAttempts",
+          "failedAttempts",
+          "cancelledAttempts",
+          "interruptedAttempts",
+          "runningAttempts",
+          "toolCalls",
+          "completedToolCalls",
+          "failedToolCalls",
+          "historicalMessages"
+        ],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.TelemetrySpeedEncoded": {
+        "type": "object",
+        "properties": {
+          "latestTtftMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ttftSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avgTps": {
+            "type": "number"
+          },
+          "peakTps": {
+            "type": "number"
+          },
+          "latestTps": {
+            "type": "number"
+          },
+          "tpsSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelElapsedMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelElapsedSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolDurationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolDurationIncludesWait": {
+            "type": "boolean"
+          },
+          "toolDurationSampleCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "ttftSampleCount",
+          "tpsSampleCount",
+          "modelElapsedMs",
+          "modelElapsedSampleCount",
+          "toolDurationMs",
+          "toolDurationSampleCount"
+        ],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.TelemetryTokensEncoded": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "output": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasoning": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cacheWrite": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "thinkingShare": {
+            "type": "number"
+          },
+          "costUSD": {
+            "type": "number"
+          },
+          "unknownPriceAttempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missingUsageAttempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "reasoning",
+          "cacheRead",
+          "cacheWrite",
+          "total",
+          "costUSD",
+          "unknownPriceAttempts",
+          "missingUsageAttempts"
+        ],
+        "additionalProperties": false
+      },
+      "SessionDiagnostics.WindowSummaryEncoded": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/SessionAttempt.WindowScope"
+          },
+          "inputMeasured": {
+            "type": "boolean"
+          },
+          "outputMeasured": {
+            "type": "boolean"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastEffectiveInputTokens": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["scope", "inputMeasured", "outputMeasured"],
         "additionalProperties": false
       },
       "SessionGenerateResponse": {
@@ -76080,48 +76716,16 @@
         "type": "object",
         "properties": {
           "sessionHitRate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "sessionCacheRead": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "sessionCacheWrite": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "sessionTotalInput": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "confidence": {
             "type": "string",
@@ -76136,15 +76740,7 @@
           "globalTotalCalls": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               {
                 "type": "null"
@@ -76154,15 +76750,7 @@
           "globalHitRate": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               {
                 "type": "null"
@@ -76172,20 +76760,214 @@
           "globalTotalTokens": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": ["Infinity", "-Infinity", "NaN"]
-                  }
-                ]
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "breakdown": {
+            "type": "object",
+            "properties": {
+              "assistantMessageID": {
+                "type": "string"
+              },
+              "attemptID": {
+                "type": "string"
+              },
+              "ordinal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": ["running", "completed", "failed", "cancelled", "interrupted", "legacy"]
+              },
+              "model": {
+                "$ref": "#/components/schemas/Model.Ref"
+              },
+              "apiModelID": {
+                "type": "string"
+              },
+              "deploymentObserved": {
+                "type": "boolean"
+              },
+              "window": {
+                "$ref": "#/components/schemas/SessionDiagnostics.WindowSummaryEncoded"
+              },
+              "billed": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "output": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reasoning": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheRead": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWrite": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalInput": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reuseRate": {
+                    "type": "number"
+                  },
+                  "newRate": {
+                    "type": "number"
+                  },
+                  "multiIteration": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["input", "output", "reasoning", "cacheRead", "cacheWrite", "totalInput", "total"],
+                "additionalProperties": false
+              },
+              "calibration": {
+                "$ref": "#/components/schemas/SessionDiagnostics.CalibrationStatus"
+              },
+              "categories": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionDiagnostics.BreakdownCategoryEncoded"
+                }
+              },
+              "rawEstimatedTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hasOpaqueWindow": {
+                "type": "boolean"
+              },
+              "hasMedia": {
+                "type": "boolean"
+              },
+              "hookModified": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "assistantMessageID",
+              "status",
+              "model",
+              "deploymentObserved",
+              "window",
+              "calibration",
+              "categories"
+            ],
+            "additionalProperties": false
+          },
+          "telemetry": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": ["messages", "retained-events", "mixed"]
+              },
+              "counts": {
+                "$ref": "#/components/schemas/SessionDiagnostics.TelemetryCountsEncoded"
+              },
+              "cache": {
+                "$ref": "#/components/schemas/SessionDiagnostics.TelemetryCacheEncoded"
+              },
+              "tokens": {
+                "$ref": "#/components/schemas/SessionDiagnostics.TelemetryTokensEncoded"
+              },
+              "speed": {
+                "$ref": "#/components/schemas/SessionDiagnostics.TelemetrySpeedEncoded"
+              },
+              "recentAttempts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionDiagnostics.AttemptPointEncoded"
+                }
+              },
+              "activity": {
+                "type": "object",
+                "properties": {
+                  "totalCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "completedCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failedCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "runningCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalDurationMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "durationIncludesWait": {
+                    "type": "boolean"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SessionDiagnostics.ActivityFileEncoded"
+                    }
+                  },
+                  "filesTruncated": {
+                    "type": "boolean"
+                  },
+                  "commands": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SessionDiagnostics.ActivityCommandEncoded"
+                    }
+                  },
+                  "commandsTruncated": {
+                    "type": "boolean"
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SessionDiagnostics.ActivityToolEncoded"
+                    }
+                  },
+                  "toolsTruncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "totalCalls",
+                  "completedCalls",
+                  "failedCalls",
+                  "runningCalls",
+                  "totalDurationMs",
+                  "files",
+                  "commands",
+                  "tools"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": ["source", "counts", "cache", "tokens", "speed", "recentAttempts"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -77931,37 +78713,13 @@
             "type": "string"
           },
           "hitRate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "cacheRead": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           },
           "cacheWrite": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "enum": ["Infinity", "-Infinity", "NaN"]
-              }
-            ]
+            "type": "number"
           }
         },
         "required": ["assistantMessageID", "hitRate", "cacheRead", "cacheWrite"],
@@ -78013,6 +78771,78 @@
                 "type": "null"
               }
             ]
+          },
+          "totalCalls": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "activity": {
+            "type": "object",
+            "properties": {
+              "totalCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completedCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failedCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "runningCalls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "totalDurationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "durationIncludesWait": {
+                "type": "boolean"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionDiagnostics.ActivityFileEncoded"
+                }
+              },
+              "filesTruncated": {
+                "type": "boolean"
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionDiagnostics.ActivityCommandEncoded"
+                }
+              },
+              "commandsTruncated": {
+                "type": "boolean"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SessionDiagnostics.ActivityToolEncoded"
+                }
+              },
+              "toolsTruncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "totalCalls",
+              "completedCalls",
+              "failedCalls",
+              "runningCalls",
+              "totalDurationMs",
+              "files",
+              "commands",
+              "tools"
+            ],
+            "additionalProperties": false
           }
         },
         "required": ["agent", "engine", "tools", "totalDuration"],
@@ -78049,6 +78879,19 @@
           },
           "status": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["read", "write", "edit", "patch", "directory", "command", "tool"]
+          },
+          "command": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "includesWait": {
+            "type": "boolean"
           }
         },
         "required": ["tool", "count", "status"],

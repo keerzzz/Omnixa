@@ -2,10 +2,11 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  min-height: 40px;
-  padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
+  min-height: 32px;
+  height: 32px;
+  padding: 2px 8px max(2px, env(safe-area-inset-bottom, 0px));
   background: var(--v2-background-bg-deep);
   color: var(--v2-text-text-base);
   font-size: 13px;
@@ -14,33 +15,21 @@
 }
 
 .shell-footer [data-component="button-v2"] {
-  min-height: 32px;
-  height: 32px;
+  min-height: 26px;
+  height: 26px;
   line-height: var(--line-height-compact);
 }
 .shell-footer-toggle {
-  width: 32px;
+  width: 26px;
   flex-shrink: 0;
   padding: 0;
 }
 .shell-footer-environment {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-.shell-footer-connection {
-  display: flex;
-  align-items: center;
   gap: 6px;
+  flex: 1 1 0;
   min-width: 0;
-}
-.shell-footer-server {
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .shell-footer-status {
   width: 6px;
@@ -52,19 +41,21 @@
 .shell-footer-status[data-state="connected"] {
   background: var(--v2-state-fg-success);
 }
-.shell-footer-status[data-state="reconnecting"] {
+.shell-footer-status[data-state="reconnecting"],
+.shell-footer-status[data-state="connecting"] {
   background: var(--v2-state-fg-warning);
 }
-.shell-footer-state,
 .shell-footer-position {
   color: var(--v2-text-text-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .shell-footer-location {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 .shell-footer-location-icon {
   display: none;
@@ -97,13 +88,26 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex-shrink: 0;
+}
+.shell-footer-actions {
+  container-type: normal;
+}
+.shell-footer-environment-popover[data-component="popover-content"] {
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
 }
 .shell-footer-location-detail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-width: min(480px, calc(100vw - 40px));
+  gap: 10px;
+  max-width: min(480px, calc(100vw - 32px));
   overflow-wrap: anywhere;
+}
+.shell-footer-detail-connection {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .shell-footer-detail-branch {
   display: flex;
@@ -114,20 +118,28 @@
   user-select: text;
   overflow-wrap: anywhere;
 }
-.shell-footer-location-detail button {
+.shell-footer-location-detail > button {
   align-self: flex-start;
+}
+.shell-footer-environment-slot:empty {
+  display: none;
+}
+.shell-footer-environment-slot {
+  border-top: 1px solid var(--v2-border-border-weak, var(--border-weak-base));
+  padding-top: 8px;
+}
+.shell-footer-environment-slot [data-component="session-summary-panel"] {
+  width: 100%;
+  max-width: none;
 }
 
 @media (max-width: 1100px) {
-  .shell-footer-state {
+  .shell-footer-position {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-  .shell-footer-server {
-    max-width: 12ch;
   }
   .shell-footer-branch {
     max-width: 12ch;
@@ -135,12 +147,14 @@
 }
 @media (width < 768px) {
   .shell-footer {
-    flex-wrap: wrap;
-    gap: 0 2px;
-    padding-left: max(8px, env(safe-area-inset-left, 0px));
-    padding-right: max(8px, env(safe-area-inset-right, 0px));
+    flex-wrap: nowrap;
+    min-height: 40px;
+    height: auto;
+    gap: 2px;
+    padding: 4px max(6px, env(safe-area-inset-right, 0px)) max(4px, env(safe-area-inset-bottom, 0px))
+      max(6px, env(safe-area-inset-left, 0px));
   }
-  .shell-footer-connection,
+  .shell-footer-status-inline,
   .shell-footer-position,
   .shell-footer-project,
   .shell-footer-branch,
@@ -149,21 +163,21 @@
     display: none;
   }
   .shell-footer-environment {
-    flex: 1 0 auto;
+    flex: 0 0 auto;
   }
   .shell-footer-navigation,
   .shell-footer-actions {
-    flex: none;
+    flex: 0 1 auto;
   }
   .shell-footer-actions {
     margin-inline-start: auto;
   }
   .shell-footer [data-component="button-v2"][data-size="small"] {
-    padding-inline: 5px;
+    padding-inline: 4px;
   }
   .shell-footer-toggle,
   .shell-footer-location {
-    width: 36px;
+    width: 34px;
     padding: 0;
   }
   .shell-footer-location-icon {
@@ -183,9 +197,6 @@
   }
 }
 
-.shell-footer-status[data-state="connecting"] {
-  background: var(--v2-state-fg-warning);
-}
 .shell-footer-actions > [hidden] {
   display: none;
 }

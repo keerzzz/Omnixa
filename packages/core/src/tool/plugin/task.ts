@@ -2650,8 +2650,10 @@ export const Plugin = {
         if (current.length === 0) return
         // Task content is data. Keep this refreshed projection outside durable history and the shared System prefix.
         event.messages.push(
-          Message.user(
-            `<session_task_snapshot>${JSON.stringify({
+          Message.make({
+            role: "user",
+            cacheEligible: false,
+            content: `<session_task_snapshot>${JSON.stringify({
               sessionID: session.id,
               counts: Object.fromEntries(
                 SessionTask.Info.fields.status.literals.map((status) => [
@@ -2669,7 +2671,7 @@ export const Plugin = {
                 hasOutput: task.outputDigest !== undefined,
               })),
             })}</session_task_snapshot>`,
-          ),
+          }),
         )
       }),
     )

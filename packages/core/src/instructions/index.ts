@@ -162,14 +162,16 @@ export function diff(observed: ReadResult, previous?: Values): Effect.Effect<Adm
   return Effect.succeed({ delta, blobs })
 }
 
+export function renderInitialParts(value: List, values: Readonly<Record<string, Schema.Json>>) {
+  return value.flatMap((source) => {
+    if (!Object.hasOwn(values, source.key)) return []
+    const text = source.initial(values[source.key])
+    return text === undefined ? [] : [{ key: source.key, text } as const]
+  })
+}
+
 export function renderInitial(value: List, values: Readonly<Record<string, Schema.Json>>) {
-  return render(
-    value.flatMap((source) => {
-      if (!Object.hasOwn(values, source.key)) return []
-      const text = source.initial(values[source.key])
-      return text === undefined ? [] : [text]
-    }),
-  )
+  return render(renderInitialParts(value, values).map((part) => part.text))
 }
 
 export function renderUpdate(

@@ -242,6 +242,7 @@ const finishReason = (raw: string): FinishReasonDetails => {
 
 const mapUsage = (usage: typeof NativeUsage.Type) =>
   new Usage({
+    windowScope: "single-iteration",
     inputTokens: usage.tokens?.input_tokens,
     outputTokens: usage.tokens?.output_tokens,
     nonCachedInputTokens: ProviderShared.subtractTokens(usage.tokens?.input_tokens, usage.cached_tokens),

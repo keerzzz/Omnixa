@@ -166,8 +166,10 @@ export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(fun
     .transaction(() =>
       Effect.gen(function* () {
         const messages = yield* messageEntries(db, sessionID, boundary)
+        const parts = yield* InstructionState.initialParts(db, sessionID, instructions)
         return {
-          initial: yield* InstructionState.initial(db, sessionID, instructions),
+          initial: parts.map((part) => part.text).join("\n\n"),
+          initialParts: parts,
           entries: messages,
         }
       }),

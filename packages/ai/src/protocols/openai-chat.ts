@@ -909,6 +909,7 @@ const mapUsage = (usage: OpenAIChatEvent["usage"], providerMetadataKey: string):
   const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? undefined
   const nonCached = ProviderShared.subtractTokens(input, ProviderShared.sumTokens(cached, cacheWrite))
   return new Usage({
+    windowScope: "single-iteration",
     inputTokens: input,
     outputTokens: output,
     nonCachedInputTokens: nonCached,

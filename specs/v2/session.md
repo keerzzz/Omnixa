@@ -166,3 +166,17 @@ An advisory wake is not itself crash recovery. Crash recovery is driven by a wri
 A recovered local file write can therefore have an aborted receipt even when its bytes are already on disk. Check the file before retrying; recovery does not redispatch that original call.
 
 Event replay ownership is separate from Session execution ownership. Local execution remains process-owned until clustering introduces an explicit placement and fencing protocol.
+
+## Session Diagnostics And Billing Projections
+
+Cumulative Session billing (`tokens`, `cost`, `unknownPriceAttempts`, `missingUsageAttempts`) is owned by the authoritative `Session` projection (`SessionTable`), which folds primary steps, retries, compactions, title generation, and reverted steps regardless of durable `EventTable` retention (`events.persist`). Public diagnostics (`cache-diagnostics`) read cumulative session billing from the `Session` projection and compute visible-message step/throughput/cache-reuse samples and recorded tool activity via bounded SQL batch scans without retaining full assistant histories in memory.
+
+Per-request context window occupancy (`window`) and nine-category input attribution (`breakdown`) belong strictly to the single latest Physical Attempt (`assistantMessageID`, `attemptID`, `ordinal`, `model`):
+
+- Single-iteration receipts with measured input and output yield a proven same-window occupancy `T = input + cache.read + cache.write + output + reasoning`.
+- Multi-iteration or hosted-tool receipts retain billed totals separately from `window`; ending occupancy `T` is reported only when the final iteration exposes both complete `finalInputTokens` and `finalOutputTokens`.
+- Missing usage, running attempts without a terminal receipt, legacy/unknown window provenance, or stale breakdowns from an earlier assistant/attempt/model never synthesize ending occupancy, remaining headroom, or 80% compaction eligibility.
+- Across a multi-iteration stream, a new internal iteration invalidates the previous ending window. Supplemental usage for the same last iteration updates only the measured components; a cumulative billing update does not erase that window.
+- If an HTTP hook changes the outgoing body, a measured total remains authoritative. Pre-dispatch category weights are usable only with explicit evidence that the original model input was retained. Without such evidence (including older observations), report the measured input as unattributed; never mix removed estimates or labels into a calibrated breakdown.
+- An exhausted child-list cursor proves coverage of the direct parent query, not the entire descendant tree. When displaying descendants, unscanned branches remain discovered-only. Footer rendering does not initiate descendant scans.
+- Child-session tool summaries (`GET /session/:sessionID/tool-summary`) are child-only at the same Location and return `404` for top-level roots or forks.

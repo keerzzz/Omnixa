@@ -109,9 +109,15 @@ type EditorIntegration = Readonly<{
   selection?(directory: string): Promise<unknown>
 }>
 
+type EditorWebSocketOptions = Readonly<{
+  headers?: Readonly<Record<string, string>>
+}>
+
+type EditorWebSocketConstructor = new (url: string, options?: string | string[] | EditorWebSocketOptions) => WebSocket
+
 export const { use: useEditorContext, provider: EditorContextProvider } = createSimpleContext({
   name: "EditorContext",
-  init: (props: { integration?: EditorIntegration; WebSocketImpl?: typeof WebSocket }) => {
+  init: (props: { integration?: EditorIntegration; WebSocketImpl?: EditorWebSocketConstructor }) => {
     const paths = useTuiPaths()
     const editor = props.integration ?? editorIntegration
     const value = process.env.CLAUDE_CODE_SSE_PORT || process.env.OMNIXA_EDITOR_SSE_PORT
@@ -120,7 +126,7 @@ export const { use: useEditorContext, provider: EditorContextProvider } = create
       parsedPort && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : undefined
     const zedTerminal = process.env.ZED_TERM === "true" || process.env.TERM_PROGRAM?.toLowerCase() === "zed"
     const mentionListeners = new Set<(mention: EditorMention) => void>()
-    const WebSocketImpl = props.WebSocketImpl ?? WebSocket
+    const WebSocketImpl = props.WebSocketImpl ?? defaultEditorWebSocket()
     const [store, setStore] = createStore<{
       status: "disabled" | "connecting" | "connected"
       selection: EditorSelection | undefined
@@ -387,14 +393,19 @@ export function editorSelectionKey(selection: EditorSelection | undefined) {
   ].join("\0")
 }
 
-function openEditorSocket(connection: EditorConnection, WebSocketImpl: typeof WebSocket) {
+function defaultEditorWebSocket(): EditorWebSocketConstructor {
+  // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- Bun and Node extend global WebSocket with handshake headers options.
+  return globalThis.WebSocket as unknown as EditorWebSocketConstructor
+}
+
+function openEditorSocket(connection: EditorConnection, WebSocketImpl: EditorWebSocketConstructor) {
   if (!connection.authToken) return new WebSocketImpl(connection.url)
 
   return new WebSocketImpl(connection.url, {
     headers: {
       "x-claude-code-ide-authorization": connection.authToken,
     },
-  } as any)
+  })
 }
 
 function parseMessage(value: unknown) {

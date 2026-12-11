@@ -312,6 +312,21 @@ export type SessionGoalID = string
 
 export type SessionAttemptDelivery = "not-sent" | "rejected" | "ambiguous" | "accepted" | "unknown"
 
+export type SessionAttemptInputCategoryKey =
+  | "messages"
+  | "system"
+  | "builtinTools"
+  | "skills"
+  | "rules"
+  | "subagents"
+  | "plugins"
+  | "mcpTools"
+  | "other"
+
+export type SessionAttemptInputCategoryItem = { label: string; kind?: string; estimatedTokens: number }
+
+export type SessionAttemptWindowScope = "single-iteration" | "multi-iteration" | "unknown"
+
 export type SessionMessageProviderState = { [x: string]: JsonValue }
 
 export type SessionMessageToolStateStreaming = { status: "streaming"; input: string }
@@ -1410,6 +1425,94 @@ export type SessionInstanceStepCacheStats = {
   cacheWrite: number
 }
 
+export type SessionDiagnosticsBilledSummary = {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  totalInput: number
+  total: number
+  reuseRate?: number
+  newRate?: number
+  multiIteration?: boolean
+}
+
+export type SessionDiagnosticsCalibrationStatus =
+  | "calibrated"
+  | "calibrated-partial"
+  | "estimated-uncalibrated"
+  | "unattributed-total"
+  | "unavailable"
+
+export type SessionDiagnosticsTelemetryCounts = {
+  userInputs: number
+  logicalSteps: number
+  logicalStepCoverage: "complete" | "partial"
+  physicalAttempts: number
+  completedAttempts: number
+  failedAttempts: number
+  cancelledAttempts: number
+  interruptedAttempts: number
+  runningAttempts: number
+  toolCalls: number
+  completedToolCalls: number
+  failedToolCalls: number
+  historicalMessages: number
+}
+
+export type SessionDiagnosticsTelemetryCache = {
+  normalizedInput: number
+  cacheRead: number
+  cacheWrite: number
+  freshInput: number
+  reuseRate?: number
+  newRate?: number
+  validSampleCount: number
+  totalSampleCount: number
+}
+
+export type SessionDiagnosticsTelemetryTokens = {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  total: number
+  thinkingShare?: number
+  costUSD: number
+  unknownPriceAttempts: number
+  missingUsageAttempts: number
+}
+
+export type SessionDiagnosticsTelemetrySpeed = {
+  latestTtftMs?: number
+  ttftSampleCount: number
+  avgTps?: number
+  peakTps?: number
+  latestTps?: number
+  tpsSampleCount: number
+  modelElapsedMs: number
+  modelElapsedSampleCount: number
+  toolDurationMs: number
+  toolDurationIncludesWait?: boolean
+  toolDurationSampleCount: number
+}
+
+export type SessionDiagnosticsActivityFileOperation = "read" | "write" | "edit" | "patch" | "directory"
+
+export type SessionDiagnosticsActivityStatus = "attempted" | "completed" | "failed"
+
+export type SessionDiagnosticsActivityTool = {
+  tool: string
+  count: number
+  completed: number
+  failed: number
+  running: number
+  durationMs?: number
+  includesWait?: boolean
+}
+
 export type MetaAgentStats = {
   totalSessions: number
   totalTokens?: number
@@ -1425,10 +1528,14 @@ export type MetaAgentFactCategory = "code_trap" | "protocol" | "api" | "workflow
 
 export type SessionInstanceToolSummaryEntry = {
   tool: string
-  file?: string | undefined
+  file?: string | null
   count: number
-  duration?: number | undefined
+  duration?: number | null
   status: string
+  kind?: "read" | "write" | "edit" | "patch" | "directory" | "command" | "tool"
+  command?: string
+  directory?: string
+  includesWait?: boolean
 }
 
 export type LocationPublicRef = { directory: AbsolutePath }
@@ -1594,14 +1701,6 @@ export type SessionTaskOperationScheduleSource = {
   scheduleID: string
   occurrenceID: string
   revision: number
-}
-
-export type MetaAgentAttachedSession = {
-  sessionID: SessionID
-  role: "orchestrator" | "worker" | "tool"
-  effort?: string
-  tokensUsed?: number | "Infinity" | "-Infinity" | "NaN"
-  resultSummary?: string
 }
 
 export type SessionForkBoundary =
@@ -2040,6 +2139,42 @@ export type SessionAttemptFailure = {
   phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
   delivery?: SessionAttemptDelivery
   recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
+}
+
+export type SessionAttemptInputCategoryEstimate = {
+  category: SessionAttemptInputCategoryKey
+  estimatedTokens: number
+  itemCount: number
+  items?: Array<SessionAttemptInputCategoryItem>
+  truncated?: boolean
+}
+
+export type SessionDiagnosticsBreakdownCategory = {
+  category: SessionAttemptInputCategoryKey
+  estimatedTokens?: number
+  calibratedTokens?: number
+  share?: number
+  itemCount: number
+  items?: Array<SessionAttemptInputCategoryItem>
+  truncated?: boolean
+}
+
+export type SessionAttemptWindowMeasurement = {
+  scope?: SessionAttemptWindowScope
+  inputMeasured?: boolean
+  outputMeasured?: boolean
+  finalInputTokens?: number
+  finalOutputTokens?: number
+}
+
+export type SessionDiagnosticsWindowSummary = {
+  scope: SessionAttemptWindowScope
+  inputMeasured: boolean
+  outputMeasured: boolean
+  inputTokens?: number
+  outputTokens?: number
+  totalTokens?: number
+  lastEffectiveInputTokens?: number
 }
 
 export type SessionMessageAssistantText = { type: "text"; text: string; state?: SessionMessageProviderState }
@@ -3261,16 +3396,19 @@ export type SessionV1RetryPart1 = {
   time: { created: number }
 }
 
-export type SessionInstanceCacheDiagnostics = {
-  sessionHitRate: number
-  sessionCacheRead: number
-  sessionCacheWrite: number
-  sessionTotalInput: number
-  confidence: "high" | "estimated" | "unavailable"
-  perStep: Array<SessionInstanceStepCacheStats>
-  globalTotalCalls?: number | undefined
-  globalHitRate?: number | undefined
-  globalTotalTokens?: number | undefined
+export type SessionDiagnosticsActivityFile = {
+  path: string
+  operations: Array<SessionDiagnosticsActivityFileOperation>
+  status: SessionDiagnosticsActivityStatus
+  count: number
+}
+
+export type SessionDiagnosticsActivityCommand = {
+  label: string
+  status: SessionDiagnosticsActivityStatus
+  count: number
+  durationMs?: number
+  includesWait?: boolean
 }
 
 export type MetaAgentMemoryRecord = {
@@ -3283,14 +3421,6 @@ export type MetaAgentMemoryRecord = {
   sourceStepID?: string
   timeCreated: number | "Infinity" | "-Infinity" | "NaN"
   timeUpdated: number | "Infinity" | "-Infinity" | "NaN"
-}
-
-export type SessionInstanceToolSummary = {
-  agent: string
-  engine: string
-  tools: Array<SessionInstanceToolSummaryEntry>
-  totalDuration: number
-  totalTokens?: number | undefined
 }
 
 export type SessionInboxMovePayload = { projectID: ProjectID; subpath?: RelativePath; location: LocationPublicRef }
@@ -4623,6 +4753,29 @@ export type CompositionSnapshotProviderSDKSource = {
   generation: CompositionDigest
 }
 
+export type SessionDiagnosticsAttemptPoint = {
+  assistantMessageID: string
+  attemptID: string
+  ordinal: number
+  status: "completed" | "failed" | "cancelled" | "interrupted"
+  transition: "initial" | "retry" | "fallback" | "continuation"
+  model: ModelRef
+  apiModelID: string
+  transport?: "http" | "websocket"
+  started: number
+  ended: number
+  providerEndedAt?: number
+  ttftMs?: number
+  providerElapsedMs?: number
+  tps?: number
+  inputTokens?: number
+  cacheRead?: number
+  cacheWrite?: number
+  outputTokens?: number
+  reuseRate?: number
+  windowScope?: SessionAttemptWindowScope
+}
+
 export type ModelSelection = ModelRef | ModelGroupRef
 
 export type SessionIdentityModelRefReady = { status: "ready"; value: SessionIdentityModel | ModelGroupRef }
@@ -5684,6 +5837,50 @@ export type SessionGoalAttempt1 = {
   usage?: TokenUsageInfo
 }
 
+export type SessionAttemptInputEstimate = {
+  categories: Array<SessionAttemptInputCategoryEstimate>
+  hasOpaqueWindow?: boolean
+  hasMedia?: boolean
+  hookModified?: boolean
+}
+
+export type SessionDiagnosticsBreakdown = {
+  assistantMessageID: string
+  attemptID?: string
+  ordinal?: number
+  status: "running" | "completed" | "failed" | "cancelled" | "interrupted" | "legacy"
+  model: ModelRef
+  apiModelID?: string
+  deploymentObserved: boolean
+  window: SessionDiagnosticsWindowSummary
+  billed?: SessionDiagnosticsBilledSummary
+  calibration: SessionDiagnosticsCalibrationStatus
+  categories: Array<SessionDiagnosticsBreakdownCategory>
+  rawEstimatedTotal?: number
+  hasOpaqueWindow?: boolean
+  hasMedia?: boolean
+  hookModified?: boolean
+}
+
+export type MetaAgentAttachedSession = {
+  sessionID: SessionID
+  role: "orchestrator" | "worker" | "tool"
+  effort?: string
+  tokensUsed?: number
+  resultSummary?: string
+  parentID?: SessionID
+  title?: string
+  agent?: AgentID
+  model?: ModelRef
+  cost?: number
+  unknownPriceAttempts?: number
+  missingUsageAttempts?: number
+  latestWindow?: SessionDiagnosticsWindowSummary
+  latestCacheReuseRate?: number
+  recordedTokensTotal?: number
+  hasRecordedUsage?: boolean
+}
+
 export type SessionMessageToolStateCompleted = {
   status: "completed"
   input: { [x: string]: JsonValue }
@@ -6340,6 +6537,21 @@ export type SessionV1OutputFormat = OutputFormatText | OutputFormatJsonSchema
 
 export type SessionV1FilePartSource = SessionV1FileSource | SessionV1SymbolSource | SessionV1ResourceSource
 
+export type SessionDiagnosticsActivitySummary = {
+  totalCalls: number
+  completedCalls: number
+  failedCalls: number
+  runningCalls: number
+  totalDurationMs: number
+  durationIncludesWait?: boolean
+  files: Array<SessionDiagnosticsActivityFile>
+  filesTruncated?: boolean
+  commands: Array<SessionDiagnosticsActivityCommand>
+  commandsTruncated?: boolean
+  tools: Array<SessionDiagnosticsActivityTool>
+  toolsTruncated?: boolean
+}
+
 export type SessionInboxMove = {
   id: SessionMessageID
   sessionID: SessionID
@@ -6786,6 +6998,8 @@ export type SessionAttemptRecordedObservation = {
   outputStarted?: true
   firstOutputAt?: number
   firstTokenAt?: number
+  requestBodyModified?: true
+  requestBodyPreservesInput?: true
   gatewayReport?: {
     source: "response-headers" | "response-stream" | "route-trace"
     provider?: string
@@ -6816,6 +7030,8 @@ export type SessionAttemptObserved = {
       outputStarted?: true
       firstOutputAt?: number
       firstTokenAt?: number
+      requestBodyModified?: true
+      requestBodyPreservesInput?: true
       gatewayReport?: {
         source: "response-headers" | "response-stream" | "route-trace"
         provider?: string
@@ -6847,6 +7063,8 @@ export type V2EventSessionAttemptObserved = {
       outputStarted?: true
       firstOutputAt?: number
       firstTokenAt?: number
+      requestBodyModified?: true
+      requestBodyPreservesInput?: true
       gatewayReport?: {
         source: "response-headers" | "response-stream" | "route-trace"
         provider?: string
@@ -7040,6 +7258,18 @@ export type SessionAttemptStarted = {
       delivery?: SessionAttemptDelivery
       recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
     }
+    inputEstimate?: {
+      categories: Array<{
+        category: SessionAttemptInputCategoryKey
+        estimatedTokens: number
+        itemCount: number
+        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
+        truncated?: boolean
+      }>
+      hasOpaqueWindow?: boolean
+      hasMedia?: boolean
+      hookModified?: boolean
+    }
     started: number
   }
 }
@@ -7091,6 +7321,18 @@ export type V2EventSessionAttemptStarted = {
       delivery?: SessionAttemptDelivery
       recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
     }
+    inputEstimate?: {
+      categories: Array<{
+        category: SessionAttemptInputCategoryKey
+        estimatedTokens: number
+        itemCount: number
+        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
+        truncated?: boolean
+      }>
+      hasOpaqueWindow?: boolean
+      hasMedia?: boolean
+      hookModified?: boolean
+    }
     started: number
   }
 }
@@ -7129,6 +7371,13 @@ export type SessionAttemptEnded = {
       finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
       rawFinish?: string
       usage?: TokenUsageInfo
+      window?: {
+        scope?: SessionAttemptWindowScope
+        inputMeasured?: boolean
+        outputMeasured?: boolean
+        finalInputTokens?: number
+        finalOutputTokens?: number
+      }
       cost?: MoneyUSD
       gatewayAttempts?: Array<{
         ordinal: number
@@ -7200,6 +7449,13 @@ export type V2EventSessionAttemptEnded = {
       finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
       rawFinish?: string
       usage?: TokenUsageInfo
+      window?: {
+        scope?: SessionAttemptWindowScope
+        inputMeasured?: boolean
+        outputMeasured?: boolean
+        finalInputTokens?: number
+        finalOutputTokens?: number
+      }
       cost?: MoneyUSD
       gatewayAttempts?: Array<{
         ordinal: number
@@ -7980,6 +8236,27 @@ export type SessionV1FilePart1 = {
   source?: SessionV1FilePartSource | undefined
 }
 
+export type SessionDiagnosticsTelemetry = {
+  source: "messages" | "retained-events" | "mixed"
+  counts: SessionDiagnosticsTelemetryCounts
+  cache: SessionDiagnosticsTelemetryCache
+  tokens: SessionDiagnosticsTelemetryTokens
+  speed: SessionDiagnosticsTelemetrySpeed
+  recentAttempts: Array<SessionDiagnosticsAttemptPoint>
+  activity?: SessionDiagnosticsActivitySummary
+}
+
+export type SessionInstanceToolSummary = {
+  agent: string
+  engine: string
+  tools: Array<SessionInstanceToolSummaryEntry>
+  totalDuration: number
+  totalTokens?: number | null
+  totalCalls?: number
+  truncated?: boolean
+  activity?: SessionDiagnosticsActivitySummary
+}
+
 export type PathIdentityResult = PathIdentitySame | PathIdentityUnknown
 
 export type SessionExecutorSelected = {
@@ -8520,6 +8797,7 @@ export type SessionAttemptTerminal = {
   finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
   rawFinish?: string
   usage?: TokenUsageInfo
+  window?: SessionAttemptWindowMeasurement
   cost?: MoneyUSD
   gatewayAttempts?: Array<SessionAttemptGatewayAttempt>
   failure?: SessionAttemptFailure
@@ -8662,6 +8940,20 @@ export type SessionV1ToolStateCompleted1 = {
   metadata: { [x: string]: any }
   time: { start: number; end: number; compacted?: number | undefined }
   attachments?: Array<SessionV1FilePart1> | undefined
+}
+
+export type SessionInstanceCacheDiagnostics = {
+  sessionHitRate: number
+  sessionCacheRead: number
+  sessionCacheWrite: number
+  sessionTotalInput: number
+  confidence: "high" | "estimated" | "unavailable"
+  perStep: Array<SessionInstanceStepCacheStats>
+  globalTotalCalls?: number | null
+  globalHitRate?: number | null
+  globalTotalTokens?: number | null
+  breakdown?: SessionDiagnosticsBreakdown
+  telemetry?: SessionDiagnosticsTelemetry
 }
 
 export type SessionIdentityModeDetailWork = {
@@ -9415,6 +9707,7 @@ export type SessionAttemptInfo = {
   goalRefs: Array<SessionGoalAttemptRef>
   transition: "initial" | "retry" | "fallback" | "continuation"
   reason?: SessionAttemptFailure
+  inputEstimate?: SessionAttemptInputEstimate
   started: number
   observations: Array<SessionAttemptRecordedObservation>
   terminal?: SessionAttemptTerminal
@@ -20404,6 +20697,31 @@ export type SessionImportInput = {
               readonly delivery?: "not-sent" | "rejected" | "ambiguous" | "accepted" | "unknown"
               readonly recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
             }
+            readonly inputEstimate?: {
+              readonly categories: ReadonlyArray<{
+                readonly category:
+                  | "messages"
+                  | "system"
+                  | "builtinTools"
+                  | "skills"
+                  | "rules"
+                  | "subagents"
+                  | "plugins"
+                  | "mcpTools"
+                  | "other"
+                readonly estimatedTokens: number
+                readonly itemCount: number
+                readonly items?: ReadonlyArray<{
+                  readonly label: string
+                  readonly kind?: string
+                  readonly estimatedTokens: number
+                }>
+                readonly truncated?: boolean
+              }>
+              readonly hasOpaqueWindow?: boolean
+              readonly hasMedia?: boolean
+              readonly hookModified?: boolean
+            }
             readonly started: number
             readonly observations: ReadonlyArray<{
               readonly observedAt: number
@@ -20424,6 +20742,8 @@ export type SessionImportInput = {
               readonly outputStarted?: true
               readonly firstOutputAt?: number
               readonly firstTokenAt?: number
+              readonly requestBodyModified?: true
+              readonly requestBodyPreservesInput?: true
               readonly gatewayReport?: {
                 readonly source: "response-headers" | "response-stream" | "route-trace"
                 readonly provider?: string
@@ -20446,6 +20766,13 @@ export type SessionImportInput = {
                 readonly output: number
                 readonly reasoning: number
                 readonly cache: { readonly read: number; readonly write: number }
+              }
+              readonly window?: {
+                readonly scope?: "single-iteration" | "multi-iteration" | "unknown"
+                readonly inputMeasured?: boolean
+                readonly outputMeasured?: boolean
+                readonly finalInputTokens?: number
+                readonly finalOutputTokens?: number
               }
               readonly cost?: number
               readonly gatewayAttempts?: ReadonlyArray<{
@@ -21426,6 +21753,31 @@ export type SessionImportInput = {
               readonly delivery?: "not-sent" | "rejected" | "ambiguous" | "accepted" | "unknown"
               readonly recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
             }
+            readonly inputEstimate?: {
+              readonly categories: ReadonlyArray<{
+                readonly category:
+                  | "messages"
+                  | "system"
+                  | "builtinTools"
+                  | "skills"
+                  | "rules"
+                  | "subagents"
+                  | "plugins"
+                  | "mcpTools"
+                  | "other"
+                readonly estimatedTokens: number
+                readonly itemCount: number
+                readonly items?: ReadonlyArray<{
+                  readonly label: string
+                  readonly kind?: string
+                  readonly estimatedTokens: number
+                }>
+                readonly truncated?: boolean
+              }>
+              readonly hasOpaqueWindow?: boolean
+              readonly hasMedia?: boolean
+              readonly hookModified?: boolean
+            }
             readonly started: number
             readonly observations: ReadonlyArray<{
               readonly observedAt: number
@@ -21446,6 +21798,8 @@ export type SessionImportInput = {
               readonly outputStarted?: true
               readonly firstOutputAt?: number
               readonly firstTokenAt?: number
+              readonly requestBodyModified?: true
+              readonly requestBodyPreservesInput?: true
               readonly gatewayReport?: {
                 readonly source: "response-headers" | "response-stream" | "route-trace"
                 readonly provider?: string
@@ -21468,6 +21822,13 @@ export type SessionImportInput = {
                 readonly output: number
                 readonly reasoning: number
                 readonly cache: { readonly read: number; readonly write: number }
+              }
+              readonly window?: {
+                readonly scope?: "single-iteration" | "multi-iteration" | "unknown"
+                readonly inputMeasured?: boolean
+                readonly outputMeasured?: boolean
+                readonly finalInputTokens?: number
+                readonly finalOutputTokens?: number
               }
               readonly cost?: number
               readonly gatewayAttempts?: ReadonlyArray<{
@@ -22448,6 +22809,31 @@ export type SessionImportInput = {
               readonly delivery?: "not-sent" | "rejected" | "ambiguous" | "accepted" | "unknown"
               readonly recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
             }
+            readonly inputEstimate?: {
+              readonly categories: ReadonlyArray<{
+                readonly category:
+                  | "messages"
+                  | "system"
+                  | "builtinTools"
+                  | "skills"
+                  | "rules"
+                  | "subagents"
+                  | "plugins"
+                  | "mcpTools"
+                  | "other"
+                readonly estimatedTokens: number
+                readonly itemCount: number
+                readonly items?: ReadonlyArray<{
+                  readonly label: string
+                  readonly kind?: string
+                  readonly estimatedTokens: number
+                }>
+                readonly truncated?: boolean
+              }>
+              readonly hasOpaqueWindow?: boolean
+              readonly hasMedia?: boolean
+              readonly hookModified?: boolean
+            }
             readonly started: number
             readonly observations: ReadonlyArray<{
               readonly observedAt: number
@@ -22468,6 +22854,8 @@ export type SessionImportInput = {
               readonly outputStarted?: true
               readonly firstOutputAt?: number
               readonly firstTokenAt?: number
+              readonly requestBodyModified?: true
+              readonly requestBodyPreservesInput?: true
               readonly gatewayReport?: {
                 readonly source: "response-headers" | "response-stream" | "route-trace"
                 readonly provider?: string
@@ -22490,6 +22878,13 @@ export type SessionImportInput = {
                 readonly output: number
                 readonly reasoning: number
                 readonly cache: { readonly read: number; readonly write: number }
+              }
+              readonly window?: {
+                readonly scope?: "single-iteration" | "multi-iteration" | "unknown"
+                readonly inputMeasured?: boolean
+                readonly outputMeasured?: boolean
+                readonly finalInputTokens?: number
+                readonly finalOutputTokens?: number
               }
               readonly cost?: number
               readonly gatewayAttempts?: ReadonlyArray<{

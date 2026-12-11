@@ -114,6 +114,11 @@ for (const position of ["top", "bottom"] as const) {
     await views.getByRole("button", { name: "Usage", exact: true }).click()
     await expect(views).toBeHidden()
     await expect(picker).toHaveText("More...")
+    await expect(page.getByRole("tab", { name: "Context Composition", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    await page.getByRole("tab", { name: "Session Stats", exact: true }).click()
     await expect(page.getByText("Total Cost", { exact: true })).toBeVisible()
     const usage = page.locator('[data-slot="session-usage-content"]')
     await expect(usage).toHaveCSS("padding-top", "16px")
@@ -222,6 +227,11 @@ for (const position of ["top", "bottom"] as const) {
 
     await more.click()
     await views.getByRole("button", { name: "Usage", exact: true }).click()
+    await expect(page.getByRole("tab", { name: "Context Composition", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    await page.getByRole("tab", { name: "Session Stats", exact: true }).click()
     await expect(page.getByText("Total Cost", { exact: true })).toBeVisible()
     await openTab(fixture.expected.sourceTitle, more)
     await expect(picker).toHaveText("Session")

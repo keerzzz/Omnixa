@@ -468,6 +468,7 @@ const mapUsage = (usage: MistralEvent["usage"]): Usage | undefined => {
   const cached = input === undefined || reported === undefined ? undefined : Math.max(0, Math.min(input, reported))
   const output = usage.completion_tokens ?? undefined
   return new Usage({
+    windowScope: "single-iteration",
     inputTokens: input,
     outputTokens: output,
     nonCachedInputTokens: ProviderShared.subtractTokens(input, cached),

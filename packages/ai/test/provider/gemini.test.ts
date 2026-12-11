@@ -899,6 +899,7 @@ describe("Gemini route", () => {
       const usage = new Usage({
         inputTokens: 5,
         outputTokens: 3,
+        windowScope: "single-iteration",
         nonCachedInputTokens: 4,
         cacheReadInputTokens: 1,
         reasoningTokens: 1,
@@ -1357,6 +1358,7 @@ describe("Gemini route", () => {
       const usage = new Usage({
         inputTokens: 5,
         outputTokens: 1,
+        windowScope: "single-iteration",
         nonCachedInputTokens: 5,
         cacheReadInputTokens: undefined,
         reasoningTokens: undefined,

@@ -1,3 +1,4 @@
+import { and, asc, eq, gt } from "drizzle-orm"
 import { Session } from "@omnixa/core/session"
 import { SessionComposition } from "@omnixa/core/session/composition"
 import { SessionWorkSnapshot } from "@omnixa/core/session/work-snapshot"
@@ -6,6 +7,9 @@ import { LocationServiceMap } from "@omnixa/core/location-services"
 import { SessionTask } from "@omnixa/core/session/task"
 import { Database } from "@omnixa/core/database/database"
 import { getCacheDiagnostics } from "@omnixa/core/session/cache-diagnostics"
+import { SessionMessage } from "@omnixa/core/session/message"
+import { SessionMessageTable } from "@omnixa/core/session/sql"
+import { ToolSummary } from "@omnixa/core/session/tool-summary"
 import { MetaAgentService } from "@omnixa/core/meta-agent/service"
 import { MetaAgentMemory } from "@omnixa/core/agent/meta/memory"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
@@ -24,9 +28,11 @@ import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import {
   SessionInstanceCacheDiagnostics,
   SessionInstanceStepCacheStats,
+  SessionInstanceToolSummary,
+  SessionInstanceToolSummaryEntry,
 } from "@omnixa/protocol/groups/session-instance"
 import { HttpApiBuilder } from "effect/http-api"
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Api } from "../api"
 import { locationRefForRoute } from "../middleware/workspace-routing"
 
@@ -256,10 +262,17 @@ export const SessionInstanceHandler = HttpApiBuilder.group(Api, "session-instanc
           yield* metas
             .assertOwner(session)
             .pipe(Effect.mapError((error) => new InvalidRequestError({ message: error.message })))
+          const route = locationRefForRoute(session.location)
+          const rootSessionID = session.controller.kind === "root" ? session.id : session.controller.rootSessionID
           return new MetaAgent.Read({
             owner: yield* metas.get(session.controller.metaAgentID),
             controller: session.controller,
-            sessions: yield* metas.sessions(session.controller.metaAgentID),
+            sessions: yield* metas.memberSummaries({
+              metaID: session.controller.metaAgentID,
+              rootSessionID,
+              directory: route.directory,
+              workspaceID: route.workspaceID,
+            }),
             stats: yield* metas.stats(session.controller.metaAgentID),
           })
         }),
@@ -282,7 +295,49 @@ export const SessionInstanceHandler = HttpApiBuilder.group(Api, "session-instanc
           yield* memories.remove(params.id, session.projectID)
         }),
       )
-      .handle("toolSummary", () => failClosed("session-instance", "toolSummary"))
+      .handle("toolSummary", ({ params }) =>
+        Effect.gen(function* () {
+          const session = yield* requireSession(params.sessionID)
+          // Child-only scope: top-level sessions (including forks without parentID) at the same Location return 404.
+          if (session.parentID === undefined) return yield* notFound(`Child session not found: ${params.sessionID}`)
+          if (session.controller !== undefined) {
+            if (session.controller.kind !== "child")
+              return yield* notFound(`Child session not found: ${params.sessionID}`)
+            yield* metas
+              .assertOwner(session)
+              .pipe(Effect.mapError((error) => new InvalidRequestError({ message: error.message })))
+          }
+
+          const decodeMessage = Schema.decodeUnknownOption(SessionMessage.Info)
+          const engine = session.controller?.kind === "child" ? session.controller.source.kind : "subagent"
+          const aggregator = ToolSummary.createSessionAggregator({ engine })
+          let cursor = -1
+          while (true) {
+            const rows = yield* database.db
+              .select()
+              .from(SessionMessageTable)
+              .where(and(eq(SessionMessageTable.session_id, session.id), gt(SessionMessageTable.seq, cursor)))
+              .orderBy(asc(SessionMessageTable.seq))
+              .limit(200)
+              .all()
+              .pipe(Effect.orDie)
+            if (rows.length === 0) break
+            cursor = rows.at(-1)!.seq
+            for (const row of rows) {
+              const decoded = decodeMessage({ ...row.data, id: row.id, type: row.type })
+              if (Option.isSome(decoded)) aggregator.add(decoded.value)
+            }
+          }
+
+          return aggregator.finish().map(
+            (summary) =>
+              new SessionInstanceToolSummary({
+                ...summary,
+                tools: summary.tools.map((entry) => new SessionInstanceToolSummaryEntry(entry)),
+              }),
+          )
+        }),
+      )
       .handle("composition", ({ params }) =>
         Effect.gen(function* () {
           yield* requireSession(params.sessionID)
