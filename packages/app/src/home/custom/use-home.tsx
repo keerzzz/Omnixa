@@ -103,6 +103,7 @@ export function CustomUseHome(props: {
     uploadAbort: new AbortController(),
     buildAssetAbort: new AbortController(),
     summaryElement: undefined as HTMLElement | undefined,
+    assetPickerTrigger: undefined as HTMLButtonElement | undefined,
   }
 
   type BuildAssetKind = "skill" | "prompt" | "command" | "agent" | "workflow"
@@ -634,13 +635,18 @@ export function CustomUseHome(props: {
     }
   }
 
+  function closeBuildAssetPicker(restoreFocus = false) {
+    lifetime.buildAssetRevision += 1
+    lifetime.buildAssetAbort.abort()
+    lifetime.buildAssetAbort = new AbortController()
+    setState({ buildAssetPickerOpen: false, buildAssetOptions: [], buildAssetsLoading: false, buildAssetsError: "" })
+    if (restoreFocus) lifetime.assetPickerTrigger?.focus()
+  }
+
   function toggleBuildAssetPicker() {
     const nextOpen = !state.buildAssetPickerOpen
     if (!nextOpen) {
-      lifetime.buildAssetRevision += 1
-      lifetime.buildAssetAbort.abort()
-      lifetime.buildAssetAbort = new AbortController()
-      setState({ buildAssetPickerOpen: false, buildAssetOptions: [], buildAssetsLoading: false, buildAssetsError: "" })
+      closeBuildAssetPicker()
       return
     }
     const nextKind = buildAssetAvailable(state.buildAssetKind) ? state.buildAssetKind : visibleBuildAssetKinds()[0]
@@ -1263,278 +1269,8 @@ export function CustomUseHome(props: {
 
       <div data-component="custom-use-layout">
         <div data-slot="custom-use-main">
-          <section data-component="custom-team-catalog" aria-label={language.t("home.custom.use.catalogTitle")}>
-            <div data-slot="custom-catalog-heading">
-              <h3>{language.t("home.custom.use.catalogTitle")}</h3>
-              <span>
-                {language.plural("home.custom.use.catalogCount", state.profiles.length + BUILTIN_ROOTS.length)}
-              </span>
-            </div>
-            <div data-slot="custom-catalog-controls">
-              <input
-                type="search"
-                data-slot="custom-input"
-                aria-label={language.t("home.custom.use.search")}
-                placeholder={language.t("home.custom.use.search")}
-                value={state.search}
-                onInput={(event) => setState("search", event.currentTarget.value)}
-              />
-              <Button
-                type="button"
-                size="small"
-                variant="ghost"
-                disabled={!ready() || state.listing}
-                onClick={() => void loadProfiles()}
-              >
-                {language.t(state.listing ? "home.custom.profile.loading" : "home.custom.profile.reload")}
-              </Button>
-              <div role="group" aria-label={language.t("home.custom.use.search")} data-slot="custom-catalog-filters">
-                <For each={["all", "team", "solo", "profiles", "builtin"] as const}>
-                  {(kind) => (
-                    <Button
-                      type="button"
-                      size="small"
-                      variant={state.filter === kind ? "neutral" : "ghost"}
-                      aria-pressed={state.filter === kind}
-                      onClick={() => setState("filter", kind)}
-                    >
-                      {language.t(`home.custom.use.filter.${kind}`)}
-                    </Button>
-                  )}
-                </For>
-              </div>
-            </div>
-            <Show when={state.filter !== "builtin"}>
-              <h4 data-slot="custom-catalog-section">{language.t("home.custom.use.profilesTitle")}</h4>
-              <Show when={state.listError}>
-                <p role="alert" data-slot="custom-alert">
-                  {state.listError}
-                </p>
-              </Show>
-              <Show
-                when={filteredProfiles().length > 0}
-                fallback={
-                  <div data-slot="custom-catalog-empty" role="status">
-                    <Icon name="branch" size="large" />
-                    <p>
-                      {language.t(
-                        !props.owner.directory
-                          ? "home.custom.use.projectEmpty"
-                          : !connected()
-                            ? "home.custom.connection.required"
-                            : state.listing
-                              ? "home.custom.profile.loading"
-                              : state.listError
-                                ? "home.custom.profile.error.list"
-                                : state.search || state.filter === "solo" || state.filter === "team"
-                                  ? "home.custom.use.noMatches"
-                                  : "home.custom.use.profilesEmpty",
-                      )}
-                    </p>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="outline"
-                      onClick={() => props.openCompose(initialComposeDraft("build"))}
-                    >
-                      {language.t("home.custom.compose.newBuiltin")}
-                    </Button>
-                  </div>
-                }
-              >
-                <div data-slot="custom-team-grid">
-                  <For each={filteredProfiles()}>
-                    {(profile) => {
-                      const selected = () =>
-                        props.workspace.selectedUse.kind === "profile" &&
-                        props.workspace.selectedUse.path === profile.relativePath
-                      const info = () => cardInfo(profile)
-                      return (
-                        <article
-                          data-component="custom-team-card"
-                          data-selected={selected()}
-                          ref={(element) => {
-                            visibleCards.set(element, profile)
-                            observer.observe(element)
-                            onCleanup(() => {
-                              observer.unobserve(element)
-                              visibleCards.delete(element)
-                            })
-                          }}
-                        >
-                          <button
-                            type="button"
-                            data-slot="custom-team-select"
-                            aria-pressed={selected()}
-                            disabled={busy() || targetLocked()}
-                            onClick={() => selectTarget({ kind: "profile", path: profile.relativePath })}
-                          >
-                            <div data-slot="custom-team-heading">
-                              <span data-slot="custom-team-icon">
-                                <Icon name="branch" />
-                              </span>
-                              <strong>
-                                <bdi>{profile.name}</bdi>
-                              </strong>
-                            </div>
-                            <span
-                              data-slot="custom-team-status"
-                              data-tone={selected() && state.health ? state.health.status : "neutral"}
-                            >
-                              {language.t(
-                                selected() && state.health
-                                  ? `home.custom.use.status.${state.health.status}`
-                                  : "home.custom.use.status.unchecked",
-                              )}
-                            </span>
-                            <p data-slot="custom-team-description">
-                              {profile.description || language.t("home.custom.use.descriptionEmpty")}
-                            </p>
-                            <Show
-                              when={info()}
-                              fallback={
-                                <p data-slot="custom-team-capabilities">
-                                  {language.t(
-                                    state.profileCards[profile.relativePath]?.error
-                                      ? "home.custom.use.detailsFailed"
-                                      : "home.custom.use.detailsLoading",
-                                  )}
-                                </p>
-                              }
-                            >
-                              {(value) => (
-                                <div data-slot="custom-team-capabilities">
-                                  <span>{language.t("home.custom.use.equipment", equipment(value()))}</span>
-                                  <span>
-                                    {value().profile.workflow?.relativePath ??
-                                      language.t("home.custom.compose.workflowNone")}
-                                  </span>
-                                </div>
-                              )}
-                            </Show>
-                          </button>
-                          <div data-slot="custom-team-footer">
-                            <span>
-                              {selected()
-                                ? language.t("home.custom.use.selected")
-                                : info()
-                                  ? language.t(
-                                      info()!.profile.agents.length > 0
-                                        ? "home.custom.use.filter.team"
-                                        : "home.custom.use.filter.solo",
-                                    )
-                                  : language.t("home.custom.source.profile")}
-                            </span>
-                            <Show when={info()}>
-                              {(value) => (
-                                <span>
-                                  {language.plural("home.custom.use.roles", value().profile.agents.length + 1)}
-                                </span>
-                              )}
-                            </Show>
-                            <Show
-                              when={state.profileCards[profile.relativePath]?.error}
-                              fallback={
-                                <Button
-                                  type="button"
-                                  size="small"
-                                  variant="ghost"
-                                  disabled={busy() || (!selected() && targetLocked())}
-                                  onClick={() => viewConfiguration({ kind: "profile", path: profile.relativePath })}
-                                >
-                                  {language.t("home.custom.use.viewConfig")}
-                                </Button>
-                              }
-                            >
-                              <Button
-                                type="button"
-                                size="small"
-                                variant="ghost"
-                                disabled={!ready()}
-                                onClick={() => void loadCardDetail(profile)}
-                              >
-                                {language.t("home.custom.use.retryDetails")}
-                              </Button>
-                            </Show>
-                          </div>
-                        </article>
-                      )
-                    }}
-                  </For>
-                </div>
-              </Show>
-              <Show when={state.invalidProfiles.length > 0}>
-                <details data-slot="custom-alert">
-                  <summary>
-                    {language.t("home.custom.use.invalidProfiles", { count: state.invalidProfiles.length })}
-                  </summary>
-                  <ul>
-                    <For each={state.invalidProfiles}>
-                      {(entry) => (
-                        <li>
-                          <code>{entry.relativePath}</code> · {entry.errorTag}
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </details>
-              </Show>
-            </Show>
-            <Show when={filteredBuiltins().length > 0}>
-              <h4 data-slot="custom-catalog-section">{language.t("home.custom.use.builtinTitle")}</h4>
-              <div data-slot="custom-team-grid">
-                <For each={filteredBuiltins()}>
-                  {(id: BuiltinRootID) => {
-                    const selected = () =>
-                      props.workspace.selectedUse.kind === "builtin" && props.workspace.selectedUse.id === id
-                    return (
-                      <article data-component="custom-team-card" data-selected={selected()}>
-                        <button
-                          type="button"
-                          data-slot="custom-team-select"
-                          aria-pressed={selected()}
-                          disabled={busy() || targetLocked()}
-                          onClick={() => selectTarget({ kind: "builtin", id })}
-                        >
-                          <div data-slot="custom-team-heading">
-                            <span data-slot="custom-team-icon">
-                              <Icon name="branch" />
-                            </span>
-                            <strong>{language.t(`home.custom.root.${id}`)}</strong>
-                          </div>
-                          <span data-slot="custom-team-status" data-tone="neutral">
-                            {language.t("home.custom.use.zeroAssets")}
-                          </span>
-                          <p data-slot="custom-team-description">{language.t(`home.custom.use.builtin.${id}.desc`)}</p>
-                          <div data-slot="custom-team-capabilities">
-                            <span>{language.t(`home.custom.use.capability.${id}`)}</span>
-                          </div>
-                        </button>
-                        <div data-slot="custom-team-footer">
-                          <span>
-                            {language.t(selected() ? "home.custom.use.selected" : "home.custom.source.builtin")}
-                          </span>
-                          <span>{language.plural("home.custom.use.roles", 1)}</span>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="ghost"
-                            disabled={busy() || (!selected() && targetLocked())}
-                            onClick={() => viewConfiguration({ kind: "builtin", id })}
-                          >
-                            {language.t("home.custom.use.viewConfig")}
-                          </Button>
-                        </div>
-                      </article>
-                    )
-                  }}
-                </For>
-              </div>
-            </Show>
-          </section>
-
-          {/* Step 2: Task Instructions, Materials, Model & Actions */}
-          <div data-component="custom-card">
+          {/* Primary Hero: Build / Task Instructions, Materials, Model & Actions */}
+          <div data-component="custom-hero-composer">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label for="custom-use-task-input" class="font-medium">
                 {language.t("home.custom.use.taskLabel")} · <bdi>{selectedLabel()}</bdi>
@@ -1648,9 +1384,17 @@ export function CustomUseHome(props: {
 
               {/* Optional Existing-Asset Reference Picker for Send & build */}
               <Show when={workshopAvailable()}>
-                <div class="flex min-w-0 flex-col gap-1.5">
+                <div
+                  class="flex min-w-0 flex-col gap-1.5"
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || !state.buildAssetPickerOpen) return
+                    event.preventDefault()
+                    closeBuildAssetPicker(true)
+                  }}
+                >
                   <div class="flex flex-wrap items-center gap-1.5">
                     <Button
+                      ref={(element: HTMLButtonElement) => (lifetime.assetPickerTrigger = element)}
                       data-action="custom-toggle-build-assets"
                       type="button"
                       size="small"
@@ -1687,9 +1431,27 @@ export function CustomUseHome(props: {
 
                   <Show when={state.buildAssetPickerOpen}>
                     <div
+                      role="region"
+                      aria-label={language.t("home.custom.use.assetsDrawerTitle")}
                       data-component="custom-build-asset-picker"
-                      class="flex min-w-0 flex-col gap-2 rounded-[6px] border border-v2-border-border-base p-2 text-[12px]"
+                      class="flex min-w-0 flex-col gap-2 rounded-[6px] border border-v2-border-border-base p-2.5 text-[12px]"
                     >
+                      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-v2-border-border-base pb-1.5">
+                        <strong class="font-medium">{language.t("home.custom.use.assetsDrawerTitle")}</strong>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <Button type="button" size="small" variant="ghost" onClick={props.openAssets}>
+                            {language.t("home.custom.use.assetsDrawerOpenFull")}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            onClick={() => closeBuildAssetPicker(true)}
+                          >
+                            {language.t("home.custom.use.assetsDrawerClose")}
+                          </Button>
+                        </div>
+                      </div>
                       <div class="flex flex-wrap items-center gap-1.5">
                         <For each={visibleBuildAssetKinds()}>
                           {(kind) => (
@@ -1983,6 +1745,276 @@ export function CustomUseHome(props: {
 
             <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.use.workUnavailableHint")}</p>
           </div>
+
+          <section data-component="custom-team-catalog" aria-label={language.t("home.custom.use.catalogTitle")}>
+            <div data-slot="custom-catalog-heading">
+              <h3>{language.t("home.custom.use.catalogTitle")}</h3>
+              <span>
+                {language.plural("home.custom.use.catalogCount", state.profiles.length + BUILTIN_ROOTS.length)}
+              </span>
+            </div>
+            <div data-slot="custom-catalog-controls">
+              <input
+                type="search"
+                data-slot="custom-input"
+                aria-label={language.t("home.custom.use.search")}
+                placeholder={language.t("home.custom.use.search")}
+                value={state.search}
+                onInput={(event) => setState("search", event.currentTarget.value)}
+              />
+              <Button
+                type="button"
+                size="small"
+                variant="ghost"
+                disabled={!ready() || state.listing}
+                onClick={() => void loadProfiles()}
+              >
+                {language.t(state.listing ? "home.custom.profile.loading" : "home.custom.profile.reload")}
+              </Button>
+              <div role="group" aria-label={language.t("home.custom.use.search")} data-slot="custom-catalog-filters">
+                <For each={["all", "team", "solo", "profiles", "builtin"] as const}>
+                  {(kind) => (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant={state.filter === kind ? "neutral" : "ghost"}
+                      aria-pressed={state.filter === kind}
+                      onClick={() => setState("filter", kind)}
+                    >
+                      {language.t(`home.custom.use.filter.${kind}`)}
+                    </Button>
+                  )}
+                </For>
+              </div>
+            </div>
+            <Show when={state.filter !== "builtin"}>
+              <h4 data-slot="custom-catalog-section">{language.t("home.custom.use.profilesTitle")}</h4>
+              <Show when={state.listError}>
+                <p role="alert" data-slot="custom-alert">
+                  {state.listError}
+                </p>
+              </Show>
+              <Show
+                when={filteredProfiles().length > 0}
+                fallback={
+                  <div data-slot="custom-catalog-empty" role="status">
+                    <Icon name="branch" size="large" />
+                    <p>
+                      {language.t(
+                        !props.owner.directory
+                          ? "home.custom.use.projectEmpty"
+                          : !connected()
+                            ? "home.custom.connection.required"
+                            : state.listing
+                              ? "home.custom.profile.loading"
+                              : state.listError
+                                ? "home.custom.profile.error.list"
+                                : state.search || state.filter === "solo" || state.filter === "team"
+                                  ? "home.custom.use.noMatches"
+                                  : "home.custom.use.profilesEmpty",
+                      )}
+                    </p>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="outline"
+                      onClick={() => props.openCompose(initialComposeDraft("build"))}
+                    >
+                      {language.t("home.custom.compose.newBuiltin")}
+                    </Button>
+                  </div>
+                }
+              >
+                <div data-slot="custom-team-grid">
+                  <For each={filteredProfiles()}>
+                    {(profile) => {
+                      const selected = () =>
+                        props.workspace.selectedUse.kind === "profile" &&
+                        props.workspace.selectedUse.path === profile.relativePath
+                      const info = () => cardInfo(profile)
+                      return (
+                        <article
+                          data-component="custom-team-card"
+                          data-selected={selected()}
+                          ref={(element) => {
+                            visibleCards.set(element, profile)
+                            observer.observe(element)
+                            onCleanup(() => {
+                              observer.unobserve(element)
+                              visibleCards.delete(element)
+                            })
+                          }}
+                        >
+                          <button
+                            type="button"
+                            data-slot="custom-team-select"
+                            aria-pressed={selected()}
+                            disabled={busy() || targetLocked()}
+                            onClick={() => selectTarget({ kind: "profile", path: profile.relativePath })}
+                          >
+                            <div data-slot="custom-team-heading">
+                              <span data-slot="custom-team-icon">
+                                <Icon name="branch" />
+                              </span>
+                              <strong>
+                                <bdi>{profile.name}</bdi>
+                              </strong>
+                            </div>
+                            <span
+                              data-slot="custom-team-status"
+                              data-tone={selected() && state.health ? state.health.status : "neutral"}
+                            >
+                              {language.t(
+                                selected() && state.health
+                                  ? `home.custom.use.status.${state.health.status}`
+                                  : "home.custom.use.status.unchecked",
+                              )}
+                            </span>
+                            <p data-slot="custom-team-description">
+                              {profile.description || language.t("home.custom.use.descriptionEmpty")}
+                            </p>
+                            <Show
+                              when={info()}
+                              fallback={
+                                <p data-slot="custom-team-capabilities">
+                                  {language.t(
+                                    state.profileCards[profile.relativePath]?.error
+                                      ? "home.custom.use.detailsFailed"
+                                      : "home.custom.use.detailsLoading",
+                                  )}
+                                </p>
+                              }
+                            >
+                              {(value) => (
+                                <div data-slot="custom-team-capabilities">
+                                  <span>{language.t("home.custom.use.equipment", equipment(value()))}</span>
+                                  <span>
+                                    {value().profile.workflow?.relativePath ??
+                                      language.t("home.custom.compose.workflowNone")}
+                                  </span>
+                                </div>
+                              )}
+                            </Show>
+                          </button>
+                          <div data-slot="custom-team-footer">
+                            <span>
+                              {selected()
+                                ? language.t("home.custom.use.selected")
+                                : info()
+                                  ? language.t(
+                                      info()!.profile.agents.length > 0
+                                        ? "home.custom.use.filter.team"
+                                        : "home.custom.use.filter.solo",
+                                    )
+                                  : language.t("home.custom.source.profile")}
+                            </span>
+                            <Show when={info()}>
+                              {(value) => (
+                                <span>
+                                  {language.plural("home.custom.use.roles", value().profile.agents.length + 1)}
+                                </span>
+                              )}
+                            </Show>
+                            <Show
+                              when={state.profileCards[profile.relativePath]?.error}
+                              fallback={
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="ghost"
+                                  disabled={busy() || (!selected() && targetLocked())}
+                                  onClick={() => viewConfiguration({ kind: "profile", path: profile.relativePath })}
+                                >
+                                  {language.t("home.custom.use.viewConfig")}
+                                </Button>
+                              }
+                            >
+                              <Button
+                                type="button"
+                                size="small"
+                                variant="ghost"
+                                disabled={!ready()}
+                                onClick={() => void loadCardDetail(profile)}
+                              >
+                                {language.t("home.custom.use.retryDetails")}
+                              </Button>
+                            </Show>
+                          </div>
+                        </article>
+                      )
+                    }}
+                  </For>
+                </div>
+              </Show>
+              <Show when={state.invalidProfiles.length > 0}>
+                <details data-slot="custom-alert">
+                  <summary>
+                    {language.t("home.custom.use.invalidProfiles", { count: state.invalidProfiles.length })}
+                  </summary>
+                  <ul>
+                    <For each={state.invalidProfiles}>
+                      {(entry) => (
+                        <li>
+                          <code>{entry.relativePath}</code> · {entry.errorTag}
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </details>
+              </Show>
+            </Show>
+            <Show when={filteredBuiltins().length > 0}>
+              <h4 data-slot="custom-catalog-section">{language.t("home.custom.use.builtinTitle")}</h4>
+              <div data-slot="custom-team-grid">
+                <For each={filteredBuiltins()}>
+                  {(id: BuiltinRootID) => {
+                    const selected = () =>
+                      props.workspace.selectedUse.kind === "builtin" && props.workspace.selectedUse.id === id
+                    return (
+                      <article data-component="custom-team-card" data-selected={selected()}>
+                        <button
+                          type="button"
+                          data-slot="custom-team-select"
+                          aria-pressed={selected()}
+                          disabled={busy() || targetLocked()}
+                          onClick={() => selectTarget({ kind: "builtin", id })}
+                        >
+                          <div data-slot="custom-team-heading">
+                            <span data-slot="custom-team-icon">
+                              <Icon name="branch" />
+                            </span>
+                            <strong>{language.t(`home.custom.root.${id}`)}</strong>
+                          </div>
+                          <span data-slot="custom-team-status" data-tone="neutral">
+                            {language.t("home.custom.use.zeroAssets")}
+                          </span>
+                          <p data-slot="custom-team-description">{language.t(`home.custom.use.builtin.${id}.desc`)}</p>
+                          <div data-slot="custom-team-capabilities">
+                            <span>{language.t(`home.custom.use.capability.${id}`)}</span>
+                          </div>
+                        </button>
+                        <div data-slot="custom-team-footer">
+                          <span>
+                            {language.t(selected() ? "home.custom.use.selected" : "home.custom.source.builtin")}
+                          </span>
+                          <span>{language.plural("home.custom.use.roles", 1)}</span>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            disabled={busy() || (!selected() && targetLocked())}
+                            onClick={() => viewConfiguration({ kind: "builtin", id })}
+                          >
+                            {language.t("home.custom.use.viewConfig")}
+                          </Button>
+                        </div>
+                      </article>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          </section>
         </div>
         <aside
           data-component="custom-composition-sidebar"

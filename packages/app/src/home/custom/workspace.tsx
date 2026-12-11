@@ -306,6 +306,8 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
       })
   }
 
+  const tabButtons: Partial<Record<CustomTab, HTMLButtonElement>> = {}
+
   function handleTabKeyDown(event: KeyboardEvent, index: number) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") return
     event.preventDefault()
@@ -321,7 +323,9 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
 
     const nextTab = tabsOrder[nextIndex]
 
-    if (nextTab) patchWorkspace({ activeTab: nextTab })
+    if (!nextTab) return
+    patchWorkspace({ activeTab: nextTab })
+    queueMicrotask(() => tabButtons[nextTab]?.focus())
   }
 
   return (
@@ -331,6 +335,7 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
           <For each={tabsOrder}>
             {(tab, index) => (
               <button
+                ref={(element) => (tabButtons[tab] = element)}
                 type="button"
                 role="tab"
                 data-slot="custom-tab"
@@ -396,7 +401,10 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
             }}
             setPendingStart={(pending: PendingTaskStart | undefined) => patchWorkspace({ pendingStart: pending })}
             openCompose={(draft) => void openCompose(draft)}
-            openAssets={() => patchWorkspace({ activeTab: "assets" })}
+            openAssets={() => {
+              patchWorkspace({ activeTab: "assets" })
+              queueMicrotask(() => tabButtons.assets?.focus())
+            }}
             openChatDraft={openChatDraft}
             model={() => modelState.model}
             defaultModel={() => modelState.defaultModel}

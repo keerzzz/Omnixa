@@ -2269,7 +2269,14 @@ const dict = {
   "home.custom.use.admitted": "Task admitted to session.",
   "home.custom.use.chatDraftPrompt":
     "Help me design or refine a Custom composition for {{target}}.\n\nSelected location and composition references:\n{{context}}\n\n{{task}}",
+  "home.custom.use.assetsDrawerTitle": "Quick asset library",
+  "home.custom.use.assetsDrawerClose": "Close asset drawer",
+  "home.custom.use.assetsDrawerOpenFull": "Open full Assets library",
   "home.custom.compose.entryTitle": "Composition workspace",
+  "home.custom.compose.stepsLabel": "Manual setup steps",
+  "home.custom.compose.step1": "1. Roles & team",
+  "home.custom.compose.step2": "2. Equipment & tools",
+  "home.custom.compose.step3": "3. Preview & save",
   "home.custom.compose.entryDescription":
     "Assemble root agent, executor members, per-role equipment, workflow, and MCP bindings.",
   "home.custom.compose.newBuiltin": "Start from built-in",
