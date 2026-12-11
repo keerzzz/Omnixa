@@ -21,6 +21,17 @@ import { filesystem, path } from "./effect/app-node-platform.js"
 
 const toError = (err: unknown): Error => (err instanceof globalThis.Error ? err : new globalThis.Error(String(err)))
 
+const brokenPipeCodes = new Set(["EPIPE", "ECONNRESET", "EOF", "ERR_STREAM_DESTROYED"])
+
+const attachInputErrorGuard = (writable: NodeJS.WritableStream) => {
+  writable.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code && brokenPipeCodes.has(err.code)) return
+    // Let active stream consumers such as NodeSink.fromWritable handle non-pipe errors.
+    if (writable.listenerCount("error") > 1) return
+    throw err
+  })
+}
+
 const toTag = (err: NodeJS.ErrnoException): PlatformError.SystemErrorTag => {
   switch (err.code) {
     case "ENOENT":
@@ -187,6 +198,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
         case "input": {
           let sink: Sink.Sink<void, Uint8Array, never, PlatformError.PlatformError> = Sink.drain
           if (node && "write" in node) {
+            attachInputErrorGuard(node)
             sink = fromWritable({
               evaluate: () => node,
               onError: (err) => toPlatformError(`fromWritable(fd${x.fd})`, toError(err), command),
@@ -229,6 +241,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
     Effect.suspend(() => {
       let sink: Sink.Sink<void, unknown, never, PlatformError.PlatformError> = Sink.drain
       if (Predicate.isNotNull(proc.stdin)) {
+        attachInputErrorGuard(proc.stdin)
         sink = fromWritable({
           evaluate: () => proc.stdin!,
           onError: (err) => toPlatformError("fromWritable(stdin)", toError(err), command),
