@@ -192,7 +192,7 @@ const locationLayer = Layer.effect(
       const current = yield* readBytes(target.absolute).pipe(
         Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read the rollback target" })),
       )
-      if (!sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
+      if (!FileMutation.sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
 
       if (previous === null) {
         yield* files
@@ -218,7 +218,7 @@ const locationLayer = Layer.effect(
           () => new RollbackFailedError({ relativePath, reason: "Cannot verify the restored workflow file" }),
         ),
       )
-      if (!sameBytes(restored, previous))
+      if (!FileMutation.sameBytes(restored, previous))
         return yield* new RollbackFailedError({
           relativePath,
           reason: "Restored content does not match the original file",
@@ -282,7 +282,7 @@ const locationLayer = Layer.effect(
                   () => new WriteFailedError({ relativePath, reason: "Cannot read the written workflow file" }),
                 ),
               )
-              if (!sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
+              if (!FileMutation.sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
               yield* registry
                 .reload()
                 .pipe(
@@ -383,8 +383,3 @@ export const node = makeLocationNode({
   layer: locationLayer,
   deps: [FSUtil.node, LocationMutation.node, WorkflowAsset.node, FileMutation.node],
 })
-
-function sameBytes(left: Uint8Array | null, right: Uint8Array | null) {
-  if (left === null || right === null) return left === right
-  return left.length === right.length && left.every((value, index) => value === right[index])
-}

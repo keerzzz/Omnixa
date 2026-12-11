@@ -22,12 +22,6 @@ function failureMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function sameBytes(left: Uint8Array | null, right: Uint8Array | null) {
-  if (left === null || right === null) return left === right
-  if (left.length !== right.length) return false
-  return left.every((byte, index) => byte === right[index])
-}
-
 export const Event = {
   Updated: Bus.ephemeral({
     type: "work.preset.updated",
@@ -604,7 +598,7 @@ const layer = Layer.effect(
       const current = yield* readBytes(target.absolute).pipe(
         Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read rollback target" })),
       )
-      if (!sameBytes(current, expected)) {
+      if (!FileMutation.sameBytes(current, expected)) {
         yield* new ConcurrentModificationError({ relativePath })
         return
       }
@@ -621,7 +615,7 @@ const layer = Layer.effect(
       const restored = yield* readBytes(target.absolute).pipe(
         Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot verify restored preset" })),
       )
-      if (!sameBytes(restored, previous)) {
+      if (!FileMutation.sameBytes(restored, previous)) {
         yield* new RollbackFailedError({
           relativePath,
           reason: "Restored content differs from original preset file",
@@ -688,7 +682,8 @@ const layer = Layer.effect(
                     }),
                 ),
               )
-              if (!sameBytes(readBack, expected)) return yield* new ReadbackMismatchError({ relativePath: validated })
+              if (!FileMutation.sameBytes(readBack, expected))
+                return yield* new ReadbackMismatchError({ relativePath: validated })
               const reScanned = yield* scanScope(input.scope, scopeTarget.root)
               const loaded = reScanned.valid.get(validated)
               if (!loaded || loaded.revision !== writtenRevision || loaded.id !== candidate.id) {

@@ -42,6 +42,73 @@ const openScope = Effect.fnUntraced(function* (directory: string) {
   return Context.get(services, WorkPresetService.Service)
 })
 
+const openInstrumentedScope = Effect.fnUntraced(function* (
+  directory: string,
+  hooks: {
+    readonly targetFile: string
+    readonly onTargetReadAfterWrite: (
+      readIndex: number,
+      baseRead: () => ReturnType<FSUtil.Interface["readFile"]>,
+    ) => ReturnType<FSUtil.Interface["readFile"]>
+  },
+) {
+  const baseFs = yield* FSUtil.Service
+  const project = yield* Project.Service
+  const global = yield* Global.Service
+  const baseServices = yield* Layer.build(
+    AppNodeBuilder.build(LayerNode.group([Location.node, LocationMutation.node, FileMutation.node]), [
+      Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
+      Project.node.replace(Layer.succeed(Project.Service, project)),
+      Global.node.replace(Layer.succeed(Global.Service, global)),
+      FSUtil.node.replace(Layer.succeed(FSUtil.Service, baseFs)),
+    ]),
+  )
+  const baseFiles = Context.get(baseServices, FileMutation.Service)
+  const targetPath = path.resolve(hooks.targetFile)
+  let writesToTarget = 0
+  let postWriteReads = 0
+
+  const fsUtil: FSUtil.Interface = {
+    ...baseFs,
+    readFile: (filePath) => {
+      if (writesToTarget > 0 && path.resolve(filePath) === targetPath) {
+        postWriteReads += 1
+        return hooks.onTargetReadAfterWrite(postWriteReads, () => baseFs.readFile(filePath))
+      }
+      return baseFs.readFile(filePath)
+    },
+  }
+
+  const fileMutation: FileMutation.Interface = {
+    ...baseFiles,
+    writeAtomic: (input) =>
+      baseFiles.writeAtomic(input).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (path.resolve(input.target.absolute) === targetPath) writesToTarget += 1
+          }),
+        ),
+      ),
+  }
+
+  const services = yield* Layer.build(
+    AppNodeBuilder.build(
+      LayerNode.group([Location.node, LocationMutation.node, FileMutation.node, WorkPresetService.node]),
+      [
+        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
+        Project.node.replace(Layer.succeed(Project.Service, project)),
+        Global.node.replace(Layer.succeed(Global.Service, global)),
+        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fsUtil)),
+        FileMutation.node.replace(Layer.succeed(FileMutation.Service, fileMutation)),
+      ],
+    ),
+  )
+  return {
+    service: Context.get(services, WorkPresetService.Service),
+    stats: () => ({ writesToTarget, postWriteReads }),
+  }
+})
+
 function presetMarkdown(options: {
   readonly id: string
   readonly title: string
@@ -443,5 +510,221 @@ describe("WorkPresetService (AC02)", () => {
         const recovered = yield* service.get("write-prd")
         expect(recovered.origin).toBe("builtin")
       }),
+  )
+
+  for (const mode of ["create", "overwrite"] as const) {
+    it.live(
+      `rolls back ${mode === "create" ? "by removing the new file" : "to previous bytes"} when post-write readback bytes differ from written snapshot`,
+      () =>
+        Effect.gen(function* () {
+          const root = yield* tmpdirScoped()
+          const projectDir = path.join(root.path, "repo")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(projectDir, { recursive: true })
+            await initRepo(projectDir)
+          })
+
+          const initialService = yield* openScope(projectDir)
+          const base = yield* initialService.content({ id: "write-prd" })
+          const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
+          const saved =
+            mode === "overwrite"
+              ? yield* initialService.apply({
+                  scope: "location",
+                  relativePath: "custom-work.md",
+                  overwrite: false,
+                  candidate: {
+                    id: base.id,
+                    title: base.title,
+                    category: base.category,
+                    description: base.description,
+                    guided: base.guided,
+                    guidance: "Initial work guidance.",
+                    questions: base.questions,
+                    outputType: base.outputType,
+                    artifact: base.artifact,
+                    recommendedAgent: base.recommendedAgent,
+                    requireReview: false,
+                    linkedAssets: base.linkedAssets,
+                  },
+                })
+              : undefined
+          const previousBytes = saved ? yield* Effect.promise(() => fs.readFile(targetFile)) : undefined
+
+          const faulty = yield* openInstrumentedScope(projectDir, {
+            targetFile,
+            onTargetReadAfterWrite: (readIndex, baseRead) =>
+              readIndex === 1 ? Effect.succeed(new TextEncoder().encode("corrupted readback")) : baseRead(),
+          })
+
+          const err = yield* faulty.service
+            .apply({
+              scope: "location",
+              relativePath: "custom-work.md",
+              ...(saved ? { baseRevision: saved.revision, overwrite: true } : { overwrite: false }),
+              candidate: {
+                id: base.id,
+                title: base.title,
+                category: base.category,
+                description: base.description,
+                guided: base.guided,
+                guidance: "Updated work guidance.",
+                questions: base.questions,
+                outputType: base.outputType,
+                artifact: base.artifact,
+                recommendedAgent: base.recommendedAgent,
+                requireReview: true,
+                linkedAssets: base.linkedAssets,
+              },
+            })
+            .pipe(Effect.flip)
+
+          expect(err._tag).toBe("WorkPresetService.ReadbackMismatch")
+          expect(faulty.stats()).toEqual({ writesToTarget: mode === "create" ? 1 : 2, postWriteReads: 3 })
+          if (previousBytes) {
+            expect(yield* Effect.promise(() => fs.readFile(targetFile))).toEqual(previousBytes)
+            return
+          }
+          expect(yield* Effect.promise(() => Bun.file(targetFile).exists())).toBe(false)
+        }),
+    )
+  }
+
+  it.live("aborts rollback with ConcurrentModification when target bytes changed before rollback", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const projectDir = path.join(root.path, "repo")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(projectDir, { recursive: true })
+        await initRepo(projectDir)
+      })
+
+      const initialService = yield* openScope(projectDir)
+      const base = yield* initialService.content({ id: "write-prd" })
+      const saved = yield* initialService.apply({
+        scope: "location",
+        relativePath: "custom-work.md",
+        overwrite: false,
+        candidate: {
+          id: base.id,
+          title: base.title,
+          category: base.category,
+          description: base.description,
+          guided: base.guided,
+          guidance: "Initial work guidance.",
+          questions: base.questions,
+          outputType: base.outputType,
+          artifact: base.artifact,
+          recommendedAgent: base.recommendedAgent,
+          requireReview: false,
+          linkedAssets: base.linkedAssets,
+        },
+      })
+      const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
+      const externalContent = "---\nid: write-prd\n---\nExternal concurrent edit.\n"
+
+      const faulty = yield* openInstrumentedScope(projectDir, {
+        targetFile,
+        onTargetReadAfterWrite: (readIndex, baseRead) =>
+          readIndex === 1
+            ? Effect.promise(() => fs.writeFile(targetFile, externalContent)).pipe(Effect.andThen(baseRead()))
+            : baseRead(),
+      })
+
+      const err = yield* faulty.service
+        .apply({
+          scope: "location",
+          relativePath: "custom-work.md",
+          baseRevision: saved.revision,
+          overwrite: true,
+          candidate: {
+            id: base.id,
+            title: base.title,
+            category: base.category,
+            description: base.description,
+            guided: base.guided,
+            guidance: "Updated work guidance.",
+            questions: base.questions,
+            outputType: base.outputType,
+            artifact: base.artifact,
+            recommendedAgent: base.recommendedAgent,
+            requireReview: true,
+            linkedAssets: base.linkedAssets,
+          },
+        })
+        .pipe(Effect.flip)
+
+      expect(err._tag).toBe("WorkPresetService.ConcurrentModification")
+      expect(faulty.stats()).toEqual({ writesToTarget: 1, postWriteReads: 2 })
+      expect(yield* Effect.promise(() => fs.readFile(targetFile, "utf8"))).toBe(externalContent)
+    }),
+  )
+
+  it.live("surfaces RollbackFailed when restored bytes do not match previous snapshot", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const projectDir = path.join(root.path, "repo")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(projectDir, { recursive: true })
+        await initRepo(projectDir)
+      })
+
+      const initialService = yield* openScope(projectDir)
+      const base = yield* initialService.content({ id: "write-prd" })
+      const saved = yield* initialService.apply({
+        scope: "location",
+        relativePath: "custom-work.md",
+        overwrite: false,
+        candidate: {
+          id: base.id,
+          title: base.title,
+          category: base.category,
+          description: base.description,
+          guided: base.guided,
+          guidance: "Initial work guidance.",
+          questions: base.questions,
+          outputType: base.outputType,
+          artifact: base.artifact,
+          recommendedAgent: base.recommendedAgent,
+          requireReview: false,
+          linkedAssets: base.linkedAssets,
+        },
+      })
+      const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
+
+      const faulty = yield* openInstrumentedScope(projectDir, {
+        targetFile,
+        onTargetReadAfterWrite: (readIndex, baseRead) =>
+          readIndex === 1 || readIndex === 3
+            ? Effect.succeed(new TextEncoder().encode("corrupted snapshot"))
+            : baseRead(),
+      })
+
+      const err = yield* faulty.service
+        .apply({
+          scope: "location",
+          relativePath: "custom-work.md",
+          baseRevision: saved.revision,
+          overwrite: true,
+          candidate: {
+            id: base.id,
+            title: base.title,
+            category: base.category,
+            description: base.description,
+            guided: base.guided,
+            guidance: "Updated work guidance.",
+            questions: base.questions,
+            outputType: base.outputType,
+            artifact: base.artifact,
+            recommendedAgent: base.recommendedAgent,
+            requireReview: true,
+            linkedAssets: base.linkedAssets,
+          },
+        })
+        .pipe(Effect.flip)
+
+      expect(err._tag).toBe("WorkPresetService.RollbackFailed")
+      expect(faulty.stats()).toEqual({ writesToTarget: 2, postWriteReads: 3 })
+    }),
   )
 })

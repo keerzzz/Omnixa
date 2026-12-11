@@ -269,7 +269,8 @@ export const layer = Layer.effect(
 
 export const node = makeLocationNode({ service: Service, layer, deps: [Environment.node] })
 
-function sameBytes(left: Uint8Array, right: Uint8Array) {
+export function sameBytes(left: Uint8Array | null, right: Uint8Array | null): boolean {
+  if (left === null || right === null) return left === right
   if (left.length !== right.length) return false
   return left.every((byte, index) => byte === right[index])
 }
