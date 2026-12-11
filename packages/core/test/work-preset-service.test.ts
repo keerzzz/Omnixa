@@ -354,4 +354,94 @@ describe("WorkPresetService (AC02)", () => {
         expect(recovered.origin).toBe("builtin")
       }),
   )
+
+  it.live("recovers logical id from raw frontmatter when YAML parsing fails without an identity index", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped()
+      const projectDir = path.join(root.path, "repo")
+      const presetDir = path.join(projectDir, ".omnixa", "work-presets")
+      const relativePath = "unindexed-parse-broken.md"
+      const customFile = path.join(presetDir, relativePath)
+      const ledger = path.join(presetDir, "_identities.json")
+
+      yield* Effect.promise(async () => {
+        await fs.mkdir(presetDir, { recursive: true })
+        await initRepo(projectDir)
+        await fs.writeFile(customFile, "---\nid: write-prd\nbroken: [unclosed\n---\nBroken YAML frontmatter.\n")
+      })
+
+      expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
+
+      const service = yield* openScope(projectDir)
+      const listed = yield* service.list()
+      expect(listed.presets.some((item) => item.id === "write-prd")).toBe(false)
+      expect(listed.invalid).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: "location",
+            relativePath,
+            id: "write-prd",
+            errorTag: "parse_error",
+          }),
+        ]),
+      )
+
+      const getErr = yield* service.get("write-prd").pipe(Effect.flip)
+      expect(getErr._tag).toBe("WorkPresetService.BrokenOverride")
+      const contentErr = yield* service.content({ id: "write-prd" }).pipe(Effect.flip)
+      expect(contentErr._tag).toBe("WorkPresetService.BrokenOverride")
+      const adoptErr = yield* service.resolveForAdoption("write-prd").pipe(Effect.flip)
+      expect(adoptErr._tag).toBe("WorkPresetService.BrokenOverride")
+
+      yield* Effect.promise(() => fs.unlink(customFile))
+      const recovered = yield* service.get("write-prd")
+      expect(recovered.origin).toBe("builtin")
+    }),
+  )
+
+  it.live(
+    "recovers logical id from parsed data.id when schema validation fails and raw frontmatter regex cannot match without an identity index",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tmpdirScoped()
+        const projectDir = path.join(root.path, "repo")
+        const presetDir = path.join(projectDir, ".omnixa", "work-presets")
+        const relativePath = "unindexed-schema-broken.md"
+        const customFile = path.join(presetDir, relativePath)
+        const ledger = path.join(presetDir, "_identities.json")
+
+        yield* Effect.promise(async () => {
+          await fs.mkdir(presetDir, { recursive: true })
+          await initRepo(projectDir)
+          await fs.writeFile(customFile, "---\nid: >-\n  write-prd\ntitle: 123\n---\nBroken schema frontmatter.\n")
+        })
+
+        expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
+
+        const service = yield* openScope(projectDir)
+        const listed = yield* service.list()
+        expect(listed.presets.some((item) => item.id === "write-prd")).toBe(false)
+        expect(listed.invalid).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              scope: "location",
+              relativePath,
+              id: "write-prd",
+              errorTag: "bad_frontmatter",
+            }),
+          ]),
+        )
+
+        const getErr = yield* service.get("write-prd").pipe(Effect.flip)
+        expect(getErr._tag).toBe("WorkPresetService.BrokenOverride")
+        const contentErr = yield* service.content({ id: "write-prd" }).pipe(Effect.flip)
+        expect(contentErr._tag).toBe("WorkPresetService.BrokenOverride")
+        const adoptErr = yield* service.resolveForAdoption("write-prd").pipe(Effect.flip)
+        expect(adoptErr._tag).toBe("WorkPresetService.BrokenOverride")
+
+        yield* Effect.promise(() => fs.unlink(customFile))
+        const recovered = yield* service.get("write-prd")
+        expect(recovered.origin).toBe("builtin")
+      }),
+  )
 })
