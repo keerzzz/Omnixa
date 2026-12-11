@@ -5,17 +5,11 @@ import path from "path"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { LocationMutation } from "../location-mutation"
 import { PLUGINS_DIR } from "../constants"
+import { AssetPath } from "../asset-path"
 import { AssetPlacement } from "../asset-placement"
 
 export { PLUGINS_DIR }
-
-const DISALLOWED_CHARS = /[<>:"/\\|?*]/
-const CONTROL_CHARS = /[\x00-\x1F\x7F]/
-const WINDOWS_RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i
-
-export const SEGMENT_MIN_BYTES = 1
-export const SEGMENT_MAX_BYTES = 240
-export const PATH_MAX_BYTES = 500
+export { PATH_MAX_BYTES, SEGMENT_MAX_BYTES, SEGMENT_MIN_BYTES } from "../asset-path"
 
 export class PathValidationError extends Schema.TaggedError<PathValidationError>()("PluginAsset.PathValidation", {
   reason: Schema.String,
@@ -26,53 +20,18 @@ export class PathValidationError extends Schema.TaggedError<PathValidationError>
   }
 }
 
-function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).length
-}
+const makeError = (fields: { readonly reason: string; readonly path: string }) => new PathValidationError(fields)
 
 export function isValidSegment(segment: string): boolean {
-  if (segment === "" || segment === "." || segment === "..") return false
-  if (CONTROL_CHARS.test(segment)) return false
-  if (DISALLOWED_CHARS.test(segment)) return false
-  if (WINDOWS_RESERVED.test(segment)) return false
-  if (segment.startsWith(" ") || segment.endsWith(" ")) return false
-  if (segment.endsWith(".")) return false
-  const bytes = utf8Bytes(segment)
-  if (bytes < SEGMENT_MIN_BYTES || bytes > SEGMENT_MAX_BYTES) return false
-  return true
+  return AssetPath.isValidSegment(segment)
 }
 
 export function validateRelativePath(relativePath: string): string {
-  const trimmed = relativePath.trim()
-  if (trimmed === "") throw new PathValidationError({ reason: "Path must not be empty", path: relativePath })
-  if (path.isAbsolute(trimmed))
-    throw new PathValidationError({ reason: "Path must not be absolute", path: relativePath })
-
-  const normalized = trimmed.replace(/\\/g, "/")
-  const segments = normalized.split("/")
-  for (const segment of segments) {
-    if (!isValidSegment(segment)) {
-      throw new PathValidationError({ reason: `Invalid path segment: ${segment}`, path: relativePath })
-    }
-  }
-  if (!normalized.endsWith(".plugin.yaml")) {
-    throw new PathValidationError({ reason: "Path must end with .plugin.yaml", path: relativePath })
-  }
-  const bytes = utf8Bytes(normalized)
-  if (bytes > PATH_MAX_BYTES) {
-    throw new PathValidationError({ reason: `Path exceeds ${PATH_MAX_BYTES} UTF-8 bytes`, path: relativePath })
-  }
-  return normalized
+  return AssetPath.validateRelativePath(relativePath, ".plugin.yaml", makeError)
 }
 
 export function nameToRelativePath(name: string): string {
-  const normalized = name.normalize("NFKC").trim()
-  if (normalized === "")
-    throw new PathValidationError({ reason: "Name must not be empty after normalization", path: name })
-  if (!isValidSegment(normalized)) {
-    throw new PathValidationError({ reason: `Name is not a valid file segment: ${normalized}`, path: name })
-  }
-  return path.posix.join(PLUGINS_DIR, `${normalized}.plugin.yaml`)
+  return AssetPath.nameToRelativePath(name, PLUGINS_DIR, ".plugin.yaml", makeError)
 }
 
 export function resolveOwnerRoot(locationDirectory: string): string {
