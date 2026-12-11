@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { CacheHint, LLM, Message } from "../src/index.js"
 import { Auth } from "../src/route.js"
 import { compileRequest } from "../src/route/client.js"
@@ -533,4 +533,208 @@ describe("applyCachePolicy", () => {
     })
     expect(applyCachePolicy(request)).toBe(request)
   })
+
+  it.effect(
+    "M1: skips cacheEligible=false messages across auto, tail>1, effort updates, Qwen, and budget boundaries",
+    () =>
+      Effect.gen(function* () {
+        const WireContentBlock = Schema.Struct({
+          type: Schema.optional(Schema.String),
+          text: Schema.optional(Schema.String),
+          content: Schema.optional(Schema.Unknown),
+          cache_control: Schema.optional(Schema.Unknown),
+        })
+        const WireBody = Schema.Struct({
+          messages: Schema.Array(
+            Schema.Struct({
+              role: Schema.optional(Schema.String),
+              content: Schema.Union([Schema.String, Schema.Array(WireContentBlock)]),
+            }),
+          ),
+        })
+        const wireBlocks = (content: string | readonly (typeof WireContentBlock.Type)[]) =>
+          typeof content === "string" ? [{ text: content, cache_control: undefined }] : content
+
+        // 1. Auto with 2 system parts + 1 tool + effort update + cacheEligible=false tail
+        const autoReq = yield* compileRequest(
+          LLM.request({
+            model: anthropicModel,
+            system: [
+              { type: "text", text: "System A" },
+              { type: "text", text: "System B" },
+            ],
+            tools: [{ name: "t1", description: "t1", inputSchema: { type: "object", properties: {} } }],
+            messages: [
+              Message.user("u1"),
+              Message.assistant("a1"),
+              Message.effort({ effort: "high" }),
+              Message.make({ role: "user", content: "ephemeral view", cacheEligible: false }),
+            ],
+            cache: "auto",
+          }),
+        )
+        expect(JSON.stringify(autoReq.body)).not.toContain("cacheEligible")
+        const autoBody = Schema.decodeUnknownSync(WireBody)(autoReq.body)
+        expect(wireBlocks(autoBody.messages[1]?.content ?? [])[0]?.cache_control).toEqual({ type: "ephemeral" })
+        expect(wireBlocks(autoBody.messages[2]?.content ?? [])[0]?.cache_control).toBeUndefined()
+
+        // 2. Explicit tail: 2 skips ineligible tail and marks the two preceding stable messages
+        const tail2 = yield* compileRequest(
+          LLM.request({
+            model: anthropicModel,
+            system: "Sys",
+            messages: [
+              Message.user("u1"),
+              Message.assistant("a1"),
+              Message.user("u2"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+            cache: { system: true, messages: { tail: 2 } },
+          }),
+        )
+        const tail2Parts = Schema.decodeUnknownSync(WireBody)(tail2.body).messages.flatMap((m) => wireBlocks(m.content))
+        expect(tail2Parts.find((p) => p.text === "a1")?.cache_control).toEqual({ type: "ephemeral" })
+        expect(tail2Parts.find((p) => p.text === "u2")?.cache_control).toEqual({ type: "ephemeral" })
+        expect(tail2Parts.find((p) => p.text === "ephemeral")?.cache_control).toBeUndefined()
+
+        // 3. No eligible message at all: marks nothing on messages and never crashes
+        const noStable = yield* compileRequest(
+          LLM.request({
+            model: anthropicModel,
+            system: "Sys",
+            messages: [Message.make({ role: "user", content: "only ephemeral", cacheEligible: false })],
+            cache: "auto",
+          }),
+        )
+        const noStableBody = Schema.decodeUnknownSync(WireBody)(noStable.body)
+        expect(wireBlocks(noStableBody.messages[0]?.content ?? [])[0]?.cache_control).toBeUndefined()
+
+        // 4. Full manual budget (4 manual hints): auto leaves remaining budget at 0 and marks nothing extra
+        const fullBudget = applyCachePolicy(
+          LLM.request({
+            model: anthropicModel,
+            system: [
+              { type: "text", text: "S1", cache: new CacheHint({ type: "ephemeral" }) },
+              { type: "text", text: "S2", cache: new CacheHint({ type: "ephemeral" }) },
+            ],
+            messages: [
+              Message.make({
+                role: "user",
+                content: [{ type: "text", text: "m1", cache: new CacheHint({ type: "ephemeral" }) }],
+              }),
+              Message.make({
+                role: "assistant",
+                content: [{ type: "text", text: "m2", cache: new CacheHint({ type: "ephemeral" }) }],
+              }),
+              Message.user("stable-unmarked"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+            cache: "auto",
+          }),
+        )
+        const unmarkedPart = fullBudget.messages[2]?.content[0]
+        expect(unmarkedPart && "cache" in unmarkedPart && unmarkedPart.cache !== undefined).toBe(false)
+
+        // 5. Alibaba Qwen skips ineligible tail
+        const qwen = yield* compileRequest(
+          LLM.request({
+            model: Alibaba.configure({ region: "ap-southeast-1", apiKey: "test" }).chat("qwen3.8-max"),
+            system: "Sys",
+            messages: [
+              Message.user("stable"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+          }),
+        )
+        const qwenMsgs = Schema.decodeUnknownSync(WireBody)(qwen.body).messages
+        expect(
+          wireBlocks(
+            qwenMsgs.find((m) => m.role === "user" && wireBlocks(m.content)[0]?.text === "stable")?.content ?? [],
+          )[0]?.cache_control,
+        ).toEqual({
+          type: "ephemeral",
+        })
+        expect(
+          wireBlocks(
+            qwenMsgs.find((m) => m.role === "user" && wireBlocks(m.content)[0]?.text === "ephemeral")?.content ?? [],
+          )[0]?.cache_control,
+        ).toBeUndefined()
+
+        // 5b. Empty tool result normalized by tool-history must preserve cacheEligible=false (never receives cache_control).
+        const emptyToolReq = yield* compileRequest(
+          LLM.request({
+            model: anthropicModel,
+            system: "Sys",
+            messages: [
+              Message.user("run tool"),
+              Message.make({
+                role: "assistant",
+                content: [
+                  { type: "text", text: "calling tool" },
+                  { type: "tool-call", id: "call_empty_1", name: "t1", input: {} },
+                ],
+              }),
+              Message.make({
+                role: "tool",
+                cacheEligible: false,
+                content: [
+                  {
+                    type: "tool-result",
+                    id: "call_empty_1",
+                    name: "t1",
+                    result: { type: "text", value: "" },
+                  },
+                ],
+              }),
+            ],
+            cache: "auto",
+          }),
+        )
+        expect(JSON.stringify(emptyToolReq.body)).not.toContain("cacheEligible")
+        const emptyToolBody = Schema.decodeUnknownSync(WireBody)(emptyToolReq.body)
+        const assistantBlocks = wireBlocks(emptyToolBody.messages[1]?.content ?? [])
+        const toolResultBlocks = wireBlocks(emptyToolBody.messages[2]?.content ?? [])
+        expect(assistantBlocks[0]?.cache_control).toEqual({ type: "ephemeral" })
+        expect(toolResultBlocks[0]?.cache_control).toBeUndefined()
+        expect(toolResultBlocks[0]?.content).toBe("(no tool output)")
+
+        // 6. Non-inline-hint routes (OpenAI / Gemini) and cache: "none" remain untouched
+        const openai = yield* compileRequest(
+          LLM.request({
+            model: openaiModel,
+            messages: [
+              Message.user("stable"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+          }),
+        )
+        expect(JSON.stringify(openai.body)).not.toContain("cache_control")
+        expect(JSON.stringify(openai.body)).not.toContain("cacheEligible")
+
+        const gemini = yield* compileRequest(
+          LLM.request({
+            model: geminiModel,
+            messages: [
+              Message.user("stable"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+          }),
+        )
+        expect(JSON.stringify(gemini.body)).not.toContain("cache_control")
+        expect(JSON.stringify(gemini.body)).not.toContain("cacheEligible")
+
+        const noneReq = applyCachePolicy(
+          LLM.request({
+            model: anthropicModel,
+            messages: [
+              Message.user("stable"),
+              Message.make({ role: "user", content: "ephemeral", cacheEligible: false }),
+            ],
+            cache: "none",
+          }),
+        )
+        const nonePart = noneReq.messages[0]?.content[0]
+        expect(nonePart && "cache" in nonePart && nonePart.cache !== undefined).toBe(false)
+      }),
+  )
 })

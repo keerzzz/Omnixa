@@ -6,24 +6,61 @@ import { Keybind } from "@omnixa/ui/keybind"
 import { Tooltip } from "@omnixa/ui/tooltip"
 import { createMemo, onCleanup, Show, Suspense, type Component, type ParentProps } from "solid-js"
 import { createStore } from "solid-js/store"
-import { Command, createKeyed, createVisitState, useExtension, type MountedSession, type SessionScreen } from "../sdk"
+import {
+  bindExtension,
+  Command,
+  createKeyed,
+  createVisitState,
+  useExtension,
+  type MountedSession,
+  type SessionHeaderEnvironment,
+  type SessionScreen,
+} from "../sdk"
 import type Details from "./index"
 import type { Disclosure, DetailsPanelProps } from "./panel"
 
-/** The session details button of one timeline header. Cached timelines each keep their own. */
+/** The session details contribution of one timeline header or hosted footer environment dialog. */
 export function DetailsHeader(props: {
   session: MountedSession
   screen: SessionScreen
   active: boolean
+  environment?: SessionHeaderEnvironment
   panel: Component<DetailsPanelProps>
   disclosure: Disclosure
 }) {
-  const changes = useExtension<typeof Details>().uses.changes
+  const ctx = useExtension<typeof Details>()
+  const changes = ctx.uses.changes
   const Panel = props.panel
   // Cached timelines stay mounted while hidden; routing away from the session closes its details.
-  const [open, setOpen] = createVisitState(false)
+  const [localOpen, setLocalOpen] = createVisitState(false)
   const [store, setStore] = createStore({ dismissed: false })
   const project = createMemo(() => props.session.project)
+
+  const open = () => (props.environment ? props.environment.open : localOpen())
+
+  const setOpen = (next: boolean) => {
+    if (props.environment) {
+      props.environment.setOpen(next)
+
+      return
+    }
+
+    setLocalOpen(next)
+  }
+
+  // Register details.toggle while active even before the environment popover is opened.
+  ctx.add(Command, (): Command | undefined =>
+    props.active && project()
+      ? {
+          id: "toggle",
+          title: ctx.t("command.toggle"),
+          group: ctx.t("command.category.view"),
+          section: "session",
+          bind: "mod+shift+y",
+          run: () => setOpen(!open()),
+        }
+      : undefined,
+  )
 
   // Review is optional: the changes row offers it only while the review extension is active.
   const review = createMemo(() => {
@@ -48,48 +85,53 @@ export function DetailsHeader(props: {
     ),
   )
 
-  return (
+  const panelContent = (current: NonNullable<ReturnType<typeof project>>) => (
+    <Suspense>
+      <Panel
+        session={props.session}
+        shown={open()}
+        project={current}
+        diffs={current.vcs ? review()?.details()?.data : []}
+        changeLoad={current.vcs ? review()?.details() : undefined}
+        moveDismissed={store.dismissed}
+        onMoveDismiss={() => setStore("dismissed", true)}
+        onReview={review()?.open}
+        disclosure={props.disclosure}
+      />
+    </Suspense>
+  )
+
+  // Bind to this extension's context so rendering directly inside the host popover tree keeps `useExtension()` intact.
+  const BoundEnvironmentBody = bindExtension(() => (
     <Show when={project()}>
-      {(project) => (
-        <DetailsPopover active={props.active} open={open()} onOpenChange={setOpen}>
-          <Suspense>
-            <Panel
-              session={props.session}
-              shown={open()}
-              project={project()}
-              diffs={project().vcs ? review()?.details()?.data : []}
-              changeLoad={project().vcs ? review()?.details() : undefined}
-              moveDismissed={store.dismissed}
-              onMoveDismiss={() => setStore("dismissed", true)}
-              onReview={review()?.open}
-              disclosure={props.disclosure}
-            />
-          </Suspense>
+      {(current) => (
+        <section aria-label={ctx.t("title")} class="w-full">
+          {panelContent(current())}
+        </section>
+      )}
+    </Show>
+  ))
+
+  createKeyed(
+    () => (props.active ? props.environment : undefined),
+    (env) => onCleanup(env.attach(() => <BoundEnvironmentBody />)),
+  )
+
+  return (
+    <Show when={!props.environment && project() ? project() : undefined}>
+      {(current) => (
+        <DetailsPopover open={open()} onOpenChange={setOpen}>
+          {panelContent(current())}
         </DetailsPopover>
       )}
     </Show>
   )
 }
 
-function DetailsPopover(props: ParentProps<{ active: boolean; open: boolean; onOpenChange: (open: boolean) => void }>) {
+function DetailsPopover(props: ParentProps<{ open: boolean; onOpenChange: (open: boolean) => void }>) {
   const expanded = useSessionControlsExpanded()
   const ctx = useExtension()
   const keybinds = ctx.keybinds
-
-  // Cached timelines remain mounted; only the visible details own the command. It leaves with this component.
-  ctx.add(Command, (): Command | undefined =>
-    props.active
-      ? {
-          id: "toggle",
-          title: ctx.t("command.toggle"),
-          group: ctx.t("command.category.view"),
-          section: "session",
-          bind: "mod+shift+y",
-          run: () => props.onOpenChange(!props.open),
-        }
-      : undefined,
-  )
-
   const keybind = () => [...keybinds.keybind(`${ctx.id}.toggle`)]
 
   return (

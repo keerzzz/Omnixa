@@ -126,3 +126,35 @@ export const composerActions: Setup<typeof Fixture> = (ctx) => {
     },
   })
 }
+
+/**
+ * Checks `session.header` footer placement, environment handle, and target-bound composer compaction.
+ *
+ * @param ctx - The existing registry fixture's context.
+ */
+export const headerEnvironmentAndCompact: Setup<typeof Fixture> = (ctx) => {
+  ctx.add(Slot, {
+    at: "session.header",
+    placement: "environment",
+    render(input) {
+      const open: boolean | undefined = input.environment?.open
+      const detach: (() => void) | undefined = input.environment?.attach(() => null)
+      detach?.()
+      input.environment?.setOpen(false)
+      const compactAvailable: boolean | undefined = input.screen.composer.compact?.available(input.session.id)
+      const compactPending: boolean | undefined = input.screen.composer.compact?.pending(input.session.id)
+      void [open, compactAvailable, compactPending]
+
+      return null
+    },
+  })
+
+  // @ts-expect-error placement is only valid for session.header slots.
+  ctx.add(Slot, {
+    at: "window.bottom",
+    placement: "environment",
+    render() {
+      return null
+    },
+  })
+}

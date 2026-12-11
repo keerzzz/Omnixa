@@ -14,7 +14,7 @@ import { fetchSessionExport, saveSessionExport, sessionExportFilename } from "@/
 import { usePlatform } from "@/runtime/platform/platform"
 import type { SessionModel } from "@/session/model"
 import type { SessionRevert } from "@/session/revert"
-import { Command, MenuItem } from "@omnixa/gui-extensions/sdk"
+import { Command, MenuItem, type SessionCompactionAction } from "@omnixa/gui-extensions/sdk"
 import { useExtensionHost } from "@/runtime/extension/host"
 import type { Region } from "@/runtime/extension/panels"
 
@@ -38,6 +38,7 @@ type SessionCommandContext = {
   focusInput: () => void
   // The composer's model, which a compaction runs with.
   model: () => { id: string; providerID: string; variant?: string } | undefined
+  compact?: SessionCompactionAction
 }
 
 const withCategory = (category: string) => {
@@ -248,7 +249,11 @@ export const useSessionCommands = (actions: SessionCommandContext, options?: { r
 
     if (!sessionID) return
 
-    await data.session.compact({ sessionID, model: actions.model() }).catch((cause: unknown) => {
+    const run = actions.compact
+      ? actions.compact.run(sessionID)
+      : data.session.compact({ sessionID, model: actions.model() })
+
+    await run.catch((cause: unknown) => {
       showToast({ title: formatServerError(cause, language.t, language.t("common.requestFailed")) })
     })
   }
@@ -295,7 +300,13 @@ export const useSessionCommands = (actions: SessionCommandContext, options?: { r
       keybind: "mod+alt+shift+k",
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !actions.session.identity.params.id || actions.session.history.visibleUserMessages().length === 0,
+      disabled: (() => {
+        const id = actions.session.identity.params.id
+
+        if (!id || actions.session.history.visibleUserMessages().length === 0) return true
+
+        return actions.compact ? !actions.compact.available(id) : false
+      })(),
       onSelect: compact,
     }),
     sessionCommand({

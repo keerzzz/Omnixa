@@ -512,6 +512,7 @@ const mapUsage = (usage: GeminiUsage | undefined, metadataKey: string) => {
   // inclusive number from a partial breakdown.
   const outputTokens = visible !== undefined ? visible + (thoughts ?? 0) : undefined
   return new Usage({
+    windowScope: "single-iteration",
     inputTokens: promptTokens,
     outputTokens,
     nonCachedInputTokens: nonCached,

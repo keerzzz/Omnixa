@@ -256,7 +256,7 @@ describe("ReadTool", () => {
       })
       expect(settled.status).toBe("completed")
       if (settled.status !== "completed") return
-      expect(settled.metadata).toEqual({ truncated: false })
+      expect(settled.metadata).toEqual({ truncated: false, type: "file" })
       expect(settled.content).toMatchObject([
         { type: "text", text: "Image read successfully" },
         { type: "file", mime: "image/png", uri: `data:image/png;base64,${png}` },
@@ -830,7 +830,7 @@ describe("ReadTool", () => {
         output: { entries: readResult.entries, truncated: true, next: 4 },
       })
       if (result.status !== "completed") return
-      expect(result.metadata).toEqual({ truncated: true })
+      expect(result.metadata).toEqual({ truncated: true, type: "directory" })
       expect(result.content).toEqual([
         {
           type: "text",
@@ -921,7 +921,7 @@ describe("ReadTool", () => {
         output: { type: "text-page", content: "hello", mime: "text/plain", offset: 2, truncated: true, next: 3 },
       })
       if (result.status !== "completed") return
-      expect(result.metadata).toEqual({ truncated: true })
+      expect(result.metadata).toEqual({ truncated: true, type: "file" })
       expect(result.content).toEqual([
         {
           type: "text",

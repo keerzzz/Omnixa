@@ -1,11 +1,37 @@
-import { lazy, onCleanup, Show, Suspense } from "solid-js"
-import { Command, MenuItem, onIdle, Panel, SettingsPage, Slot, usePanel, type PanelTab, type Setup } from "../sdk"
+import { createSignal, lazy, onCleanup, Show, Suspense } from "solid-js"
+import {
+  Command,
+  MenuItem,
+  onIdle,
+  Panel,
+  SettingsPage,
+  Slot,
+  Style,
+  usePanel,
+  type MountedSession,
+  type PanelTab,
+  type Setup,
+} from "../sdk"
 import { Switch } from "@omnixa/ui/switch"
 import type definition from "./index"
+import contextCss from "./context.css?inline"
 import { SessionContextUsage } from "./indicator"
+import type { ContextFocusRequest } from "./tab"
 
 const setup: Setup<typeof definition> = (ctx) => {
+  ctx.add(Style, contextCss)
+
   const visible = () => ctx.stores.display.value.visible
+  const [focusCategory, setFocusCategory] = createSignal<ContextFocusRequest | undefined>(undefined)
+  let focusSeq = 0
+
+  const openSubagents = (session: MountedSession) => {
+    if (!visible() || !session.id) return
+    focusSeq += 1
+    setFocusCategory({ sessionID: session.id, category: "subagents", seq: focusSeq })
+    ctx.layout.open(`${ctx.id}:main`, session)
+  }
+
   ctx.add(SettingsPage, {
     id: "display",
     page: "general",
@@ -86,7 +112,9 @@ const setup: Setup<typeof definition> = (ctx) => {
       ? {
           at: "session.header",
           order: 10,
-          render: (input) => <SessionContextUsage session={input.session} placement="bottom" />,
+          render: (input) => (
+            <SessionContextUsage session={input.session} placement="bottom" onOpenSubagents={openSubagents} />
+          ),
         }
       : undefined,
   )
@@ -124,13 +152,13 @@ const setup: Setup<typeof definition> = (ctx) => {
                 when={panel.placement() !== "mobile"}
                 fallback={
                   <Suspense>
-                    <SessionContextTab session={props.session} />
+                    <SessionContextTab session={props.session} screen={props.screen} focusCategory={focusCategory} />
                   </Suspense>
                 }
               >
                 <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
                   <Suspense>
-                    <SessionContextTab session={props.session} />
+                    <SessionContextTab session={props.session} screen={props.screen} focusCategory={focusCategory} />
                   </Suspense>
                 </div>
               </Show>

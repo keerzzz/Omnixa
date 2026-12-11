@@ -5,7 +5,8 @@ import { isScrollKeyTarget, scrollKey, scrollKeyOwner } from "@omnixa/ui/scroll-
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useNavigate } from "@solidjs/router"
 import { createEffect, createMemo, on, onMount, Show, type Accessor, type JSX } from "solid-js"
-import type { ComposerTarget } from "@omnixa/gui-extensions/sdk"
+import { createStore } from "solid-js/store"
+import type { ComposerTarget, SessionCompactionAction } from "@omnixa/gui-extensions/sdk"
 import { Composer } from "@/composer/composer"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls } from "@/composer/selection"
@@ -224,6 +225,44 @@ export function createActiveSessionRegion(input: {
 
   const composerCommands = useComposerCommands({ register: !content, editor: () => promptRef })
 
+  const [compacting, setCompacting] = createStore<Record<string, boolean>>({})
+
+  const selectedCompactModel = () => {
+    const selection = controls().model.selection
+    const model = selection.current()
+
+    return model ? { id: model.id, providerID: model.provider.id, variant: selection.variant.current() } : undefined
+  }
+
+  const compactPending = (sessionID: string) =>
+    compacting[sessionID] ||
+    data.session.pending.list(sessionID).some((item) => item.type === "compaction") ||
+    data.session.message.list(sessionID).some((item) => item.type === "compaction" && item.status === "running")
+
+  const compactAvailable = (sessionID: string) =>
+    sessionID.length > 0 &&
+    input.session.identity.params.id === sessionID &&
+    !input.session.data.isChild() &&
+    content?.interaction !== "readonly" &&
+    server.connection.status() === "connected" &&
+    input.session.history.visibleUserMessages().length > 0 &&
+    !compactPending(sessionID)
+
+  const compactAction: SessionCompactionAction = {
+    available: compactAvailable,
+    pending: compactPending,
+    run: async (sessionID) => {
+      if (!compactAvailable(sessionID)) return
+      setCompacting(sessionID, true)
+
+      try {
+        await data.session.compact({ sessionID, model: selectedCompactModel() })
+      } finally {
+        setCompacting(sessionID, false)
+      }
+    },
+  }
+
   const sessionCommands = useSessionCommands(
     {
       session: input.session,
@@ -235,12 +274,8 @@ export function createActiveSessionRegion(input: {
       navigateMessageByOffset: input.timeline.actions.navigateMessage,
       revert,
       focusInput: focus,
-      model: () => {
-        const selection = controls().model.selection
-        const model = selection.current()
-
-        return model ? { id: model.id, providerID: model.provider.id, variant: selection.variant.current() } : undefined
-      },
+      model: selectedCompactModel,
+      compact: compactAction,
     },
     { register: !content },
   )
@@ -291,6 +326,7 @@ export function createActiveSessionRegion(input: {
   return {
     active,
     commands: sessionCommands,
+    compact: compactAction,
     drop: {
       active: () => input.visible() && (active()?.drop.active() ?? false),
       input: () => active()?.drop.input(),

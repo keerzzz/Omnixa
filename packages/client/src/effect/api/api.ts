@@ -6742,6 +6742,186 @@ export type SessionInstanceSessionInstanceSessionCacheDiagnosticsOutput = {
   readonly globalTotalCalls?: number | undefined
   readonly globalHitRate?: number | undefined
   readonly globalTotalTokens?: number | undefined
+  readonly breakdown?:
+    | {
+        readonly assistantMessageID: string
+        readonly attemptID?: string | undefined
+        readonly ordinal?: number | undefined
+        readonly status: "running" | "completed" | "failed" | "cancelled" | "interrupted" | "legacy"
+        readonly model: Model.Ref
+        readonly apiModelID?: string | undefined
+        readonly deploymentObserved: boolean
+        readonly window: {
+          readonly scope: "single-iteration" | "multi-iteration" | "unknown"
+          readonly inputMeasured: boolean
+          readonly outputMeasured: boolean
+          readonly inputTokens?: number | undefined
+          readonly outputTokens?: number | undefined
+          readonly totalTokens?: number | undefined
+          readonly lastEffectiveInputTokens?: number | undefined
+        }
+        readonly billed?:
+          | {
+              readonly input: number
+              readonly output: number
+              readonly reasoning: number
+              readonly cacheRead: number
+              readonly cacheWrite: number
+              readonly totalInput: number
+              readonly total: number
+              readonly reuseRate?: number | undefined
+              readonly newRate?: number | undefined
+              readonly multiIteration?: boolean | undefined
+            }
+          | undefined
+        readonly calibration:
+          | "calibrated"
+          | "calibrated-partial"
+          | "estimated-uncalibrated"
+          | "unattributed-total"
+          | "unavailable"
+        readonly categories: ReadonlyArray<{
+          readonly category:
+            | "messages"
+            | "system"
+            | "builtinTools"
+            | "skills"
+            | "rules"
+            | "subagents"
+            | "plugins"
+            | "mcpTools"
+            | "other"
+          readonly estimatedTokens?: number | undefined
+          readonly calibratedTokens?: number | undefined
+          readonly share?: number | undefined
+          readonly itemCount: number
+          readonly items?:
+            | ReadonlyArray<{
+                readonly label: string
+                readonly kind?: string | undefined
+                readonly estimatedTokens: number
+              }>
+            | undefined
+          readonly truncated?: boolean | undefined
+        }>
+        readonly rawEstimatedTotal?: number | undefined
+        readonly hasOpaqueWindow?: boolean | undefined
+        readonly hasMedia?: boolean | undefined
+        readonly hookModified?: boolean | undefined
+      }
+    | undefined
+  readonly telemetry?:
+    | {
+        readonly source: "messages" | "retained-events" | "mixed"
+        readonly counts: {
+          readonly userInputs: number
+          readonly logicalSteps: number
+          readonly logicalStepCoverage: "complete" | "partial"
+          readonly physicalAttempts: number
+          readonly completedAttempts: number
+          readonly failedAttempts: number
+          readonly cancelledAttempts: number
+          readonly interruptedAttempts: number
+          readonly runningAttempts: number
+          readonly toolCalls: number
+          readonly completedToolCalls: number
+          readonly failedToolCalls: number
+          readonly historicalMessages: number
+        }
+        readonly cache: {
+          readonly normalizedInput: number
+          readonly cacheRead: number
+          readonly cacheWrite: number
+          readonly freshInput: number
+          readonly reuseRate?: number | undefined
+          readonly newRate?: number | undefined
+          readonly validSampleCount: number
+          readonly totalSampleCount: number
+        }
+        readonly tokens: {
+          readonly input: number
+          readonly output: number
+          readonly reasoning: number
+          readonly cacheRead: number
+          readonly cacheWrite: number
+          readonly total: number
+          readonly thinkingShare?: number | undefined
+          readonly costUSD: number
+          readonly unknownPriceAttempts: number
+          readonly missingUsageAttempts: number
+        }
+        readonly speed: {
+          readonly latestTtftMs?: number | undefined
+          readonly ttftSampleCount: number
+          readonly avgTps?: number | undefined
+          readonly peakTps?: number | undefined
+          readonly latestTps?: number | undefined
+          readonly tpsSampleCount: number
+          readonly modelElapsedMs: number
+          readonly modelElapsedSampleCount: number
+          readonly toolDurationMs: number
+          readonly toolDurationIncludesWait?: boolean | undefined
+          readonly toolDurationSampleCount: number
+        }
+        readonly recentAttempts: ReadonlyArray<{
+          readonly assistantMessageID: string
+          readonly attemptID: string
+          readonly ordinal: number
+          readonly status: "completed" | "failed" | "cancelled" | "interrupted"
+          readonly transition: "initial" | "retry" | "fallback" | "continuation"
+          readonly model: Model.Ref
+          readonly apiModelID: string
+          readonly transport?: "http" | "websocket" | undefined
+          readonly started: number
+          readonly ended: number
+          readonly providerEndedAt?: number | undefined
+          readonly ttftMs?: number | undefined
+          readonly providerElapsedMs?: number | undefined
+          readonly tps?: number | undefined
+          readonly inputTokens?: number | undefined
+          readonly cacheRead?: number | undefined
+          readonly cacheWrite?: number | undefined
+          readonly outputTokens?: number | undefined
+          readonly reuseRate?: number | undefined
+          readonly windowScope?: ("single-iteration" | "multi-iteration" | "unknown") | undefined
+        }>
+        readonly activity?:
+          | {
+              readonly totalCalls: number
+              readonly completedCalls: number
+              readonly failedCalls: number
+              readonly runningCalls: number
+              readonly totalDurationMs: number
+              readonly durationIncludesWait?: boolean | undefined
+              readonly files: ReadonlyArray<{
+                readonly path: string
+                readonly operations: ReadonlyArray<"read" | "write" | "edit" | "patch" | "directory">
+                readonly status: "attempted" | "completed" | "failed"
+                readonly count: number
+              }>
+              readonly filesTruncated?: boolean | undefined
+              readonly commands: ReadonlyArray<{
+                readonly label: string
+                readonly status: "attempted" | "completed" | "failed"
+                readonly count: number
+                readonly durationMs?: number | undefined
+                readonly includesWait?: boolean | undefined
+              }>
+              readonly commandsTruncated?: boolean | undefined
+              readonly tools: ReadonlyArray<{
+                readonly tool: string
+                readonly count: number
+                readonly completed: number
+                readonly failed: number
+                readonly running: number
+                readonly durationMs?: number | undefined
+                readonly includesWait?: boolean | undefined
+              }>
+              readonly toolsTruncated?: boolean | undefined
+            }
+          | undefined
+      }
+    | undefined
 }
 export type SessionInstanceSessionInstanceSessionCacheDiagnosticsOperation<E = never> = (
   input: SessionInstanceSessionInstanceSessionCacheDiagnosticsInput,
@@ -6794,9 +6974,50 @@ export type SessionInstanceSessionInstanceSessionToolSummaryOutput = ReadonlyArr
     readonly count: number
     readonly duration?: number | undefined
     readonly status: string
+    readonly kind?: "read" | "write" | "edit" | "patch" | "directory" | "command" | "tool" | undefined
+    readonly command?: string | undefined
+    readonly directory?: string | undefined
+    readonly includesWait?: boolean | undefined
   }>
   readonly totalDuration: number
   readonly totalTokens?: number | undefined
+  readonly totalCalls?: number | undefined
+  readonly truncated?: boolean | undefined
+  readonly activity?:
+    | {
+        readonly totalCalls: number
+        readonly completedCalls: number
+        readonly failedCalls: number
+        readonly runningCalls: number
+        readonly totalDurationMs: number
+        readonly durationIncludesWait?: boolean | undefined
+        readonly files: ReadonlyArray<{
+          readonly path: string
+          readonly operations: ReadonlyArray<"read" | "write" | "edit" | "patch" | "directory">
+          readonly status: "attempted" | "completed" | "failed"
+          readonly count: number
+        }>
+        readonly filesTruncated?: boolean | undefined
+        readonly commands: ReadonlyArray<{
+          readonly label: string
+          readonly status: "attempted" | "completed" | "failed"
+          readonly count: number
+          readonly durationMs?: number | undefined
+          readonly includesWait?: boolean | undefined
+        }>
+        readonly commandsTruncated?: boolean | undefined
+        readonly tools: ReadonlyArray<{
+          readonly tool: string
+          readonly count: number
+          readonly completed: number
+          readonly failed: number
+          readonly running: number
+          readonly durationMs?: number | undefined
+          readonly includesWait?: boolean | undefined
+        }>
+        readonly toolsTruncated?: boolean | undefined
+      }
+    | undefined
 }>
 export type SessionInstanceSessionInstanceSessionToolSummaryOperation<E = never> = (
   input: SessionInstanceSessionInstanceSessionToolSummaryInput,

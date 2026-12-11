@@ -104,8 +104,11 @@ const markSystemBoundaries = (system: LLMRequest["system"], hint: CacheHint, bud
   return changed ? next : system
 }
 
-const lastIndexOfRole = (messages: ReadonlyArray<Message>, role: Message["role"]): number =>
-  messages.findLastIndex((m) => m.role === role)
+const isCacheEligible = (message: Message): boolean =>
+  message.cacheEligible !== false && effortUpdate(message) === undefined
+
+const lastEligibleIndexOfRole = (messages: ReadonlyArray<Message>, role: Message["role"]): number =>
+  messages.findLastIndex((m) => m.role === role && isCacheEligible(m))
 
 // Mark the last text part of `messages[index]`. If no text part exists, mark
 // the last content part regardless of type — that's the breakpoint position
@@ -142,18 +145,21 @@ const markMessages = (
 ): ReadonlyArray<Message> => {
   if (messages.length === 0) return messages
   if (strategy === "latest-user-message")
-    return markMessageAt(messages, lastIndexOfRole(messages, "user"), hint, budget)
+    return markMessageAt(messages, lastEligibleIndexOfRole(messages, "user"), hint, budget)
   if (strategy === "latest-assistant")
-    return markMessageAt(messages, lastIndexOfRole(messages, "assistant"), hint, budget)
+    return markMessageAt(messages, lastEligibleIndexOfRole(messages, "assistant"), hint, budget)
   let start = messages.length
   let remaining = strategy.tail
   while (remaining > 0 && start > 0) {
     start -= 1
-    if (effortUpdate(messages[start]!) === undefined) remaining -= 1
+    const msg = messages[start]
+    if (msg && isCacheEligible(msg)) remaining -= 1
   }
   let next = messages
-  for (let i = start; i < messages.length; i++)
-    if (effortUpdate(messages[i]!) === undefined) next = markMessageAt(next, i, hint, budget)
+  for (let i = start; i < messages.length; i++) {
+    const msg = messages[i]
+    if (msg && isCacheEligible(msg)) next = markMessageAt(next, i, hint, budget)
+  }
   return next
 }
 

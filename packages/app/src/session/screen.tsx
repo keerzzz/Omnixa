@@ -1,7 +1,13 @@
 import { ErrorBoundary, Show, Match, Switch, createMemo, createEffect, on, onCleanup, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ResizeHandle } from "@omnixa/ui/resize-handle"
-import { Slot, type BackgroundTask, type MountedSession, type SessionScreen } from "@omnixa/gui-extensions/sdk"
+import {
+  Slot,
+  type BackgroundTask,
+  type MountedSession,
+  type SessionCompactionAction,
+  type SessionScreen,
+} from "@omnixa/gui-extensions/sdk"
 import { useSettings } from "@/settings/model"
 import type { SessionModel } from "@/session/model"
 import { SESSION_PANEL_WIDTH_MIN } from "@/session/session-panel-width"
@@ -19,6 +25,7 @@ import { SideRegion } from "@/runtime/extension/side-region"
 import { SessionReviewToggle } from "./header/session-header-actions"
 import { createAnimatedPresence } from "@/runtime/animated-presence"
 import { createSessionContent } from "./content"
+import { SessionFooterSlots } from "./footer-navigation"
 import { useTabs } from "@/shell/tabs/tabs"
 import { useServer } from "@/runtime/server/current"
 import { useLayout } from "@/shell/state/layout"
@@ -43,6 +50,7 @@ export function SessionScreenView(props: { session: SessionModel }) {
         screen={mounted.screen}
         view={mounted.view}
         bindBackground={mounted.bindBackground}
+        bindCompact={mounted.bindCompact}
       />
     </ExtensionLinks>
   )
@@ -54,6 +62,7 @@ function SessionScreenContent(props: {
   view: Accessor<MountedSession>
   screen: SessionScreen
   bindBackground: (tasks: () => readonly BackgroundTask[]) => void
+  bindCompact: (action: SessionCompactionAction) => void
 }) {
   const session = props.session
   const host = useExtensionHost()
@@ -219,6 +228,7 @@ function SessionScreenContent(props: {
 
   const messagesReady = content.ready
   props.bindBackground(content.composer.requests.background.tasks)
+  props.bindCompact(content.composer.compact)
   useUsageExceededDialogs()
 
   const sessionErrorFallback = (cause: unknown, reset: () => void) => {
@@ -289,6 +299,9 @@ function SessionScreenContent(props: {
 
   return (
     <>
+      <Show when={session.identity.sessionID() ? session.identity.sessionKey() : undefined} keyed>
+        {(_key) => <SessionFooterSlots view={props.view} screen={props.screen} />}
+      </Show>
       <div class="flex-1 min-h-0 min-w-0 flex px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
         <Show when={isDesktop() && session.identity.params.id}>
           <aside

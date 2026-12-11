@@ -36,12 +36,14 @@ const setup: Setup<typeof Details> = (ctx) => {
 
   ctx.add(Slot, {
     at: "session.header",
+    placement: "environment",
     order: 20,
     render: (input) => (
       <DetailsHeader
         session={input.session}
         screen={input.screen}
         active={input.active}
+        environment={input.environment}
         panel={DetailsPanel}
         disclosure={disclosure}
       />

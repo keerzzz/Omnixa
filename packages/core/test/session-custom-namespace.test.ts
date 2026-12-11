@@ -74,7 +74,12 @@ const it = testEffect(
           Layer.mock(McpInstructions.Service, { load: () => Effect.succeed(Instructions.empty) }),
         ),
         McpConnection.node.replace(Layer.mock(McpConnection.Service, { facts: () => Effect.succeed([]) })),
-        McpTool.node.replace(Layer.mock(McpTool.Service, { flush: Effect.void })),
+        McpTool.node.replace(
+          Layer.mock(McpTool.Service, {
+            flush: Effect.void,
+            names: () => Effect.succeed(new Set()),
+          }),
+        ),
         Model.node.replace(Layer.mock(Model.Service, {})),
         SessionRunnerModel.node.replace(Layer.mock(SessionRunnerModel.Service, {})),
         SessionModelRequest.node.replace(Layer.mock(SessionModelRequest.Service, {})),

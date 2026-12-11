@@ -19,6 +19,8 @@ export const name = (server: string, tool: string) => `${namespace(server)}_${to
 export interface Interface {
   /** Wait for the initial MCP tool registration to settle. */
   readonly flush: Effect.Effect<void>
+  /** Currently discovered effective MCP tool names. */
+  readonly names: () => Effect.Effect<ReadonlySet<string>>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/McpTool") {}
@@ -146,7 +148,10 @@ const layer = Layer.effect(
       Stream.runForEach(() => reconcile),
       Effect.forkScoped({ startImmediately: true }),
     )
-    return Service.of({ flush: Effect.asVoid(Fiber.await(initial)) })
+    return Service.of({
+      flush: Effect.asVoid(Fiber.await(initial)),
+      names: () => Effect.sync(() => new Set(discovered.map((tool) => name(tool.server, tool.name)))),
+    })
   }),
 )
 

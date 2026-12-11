@@ -1768,6 +1768,7 @@ describe("Anthropic Messages route", () => {
         }),
       ).pipe(Effect.provide(fixedResponse(body)))
       const usage = new Usage({
+        windowScope: "single-iteration",
         inputTokens: 5,
         outputTokens: 1,
         nonCachedInputTokens: 5,

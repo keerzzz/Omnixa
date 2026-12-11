@@ -58,6 +58,53 @@ export class Failure extends Schema.Class<Failure>("SessionAttempt.Failure")({
   ),
 }) {}
 
+export const InputCategoryKey = Schema.Literals([
+  "messages",
+  "system",
+  "builtinTools",
+  "skills",
+  "rules",
+  "subagents",
+  "plugins",
+  "mcpTools",
+  "other",
+]).annotate({ identifier: "SessionAttempt.InputCategoryKey" })
+export type InputCategoryKey = typeof InputCategoryKey.Type
+
+export class InputCategoryItem extends Schema.Class<InputCategoryItem>("SessionAttempt.InputCategoryItem")({
+  label: Schema.String,
+  kind: Schema.String.pipe(optional),
+  estimatedTokens: NonNegativeInt,
+}) {}
+
+export class InputCategoryEstimate extends Schema.Class<InputCategoryEstimate>("SessionAttempt.InputCategoryEstimate")({
+  category: InputCategoryKey,
+  estimatedTokens: NonNegativeInt,
+  itemCount: NonNegativeInt,
+  items: Schema.Array(InputCategoryItem).pipe(optional),
+  truncated: Schema.Boolean.pipe(optional),
+}) {}
+
+export class InputEstimate extends Schema.Class<InputEstimate>("SessionAttempt.InputEstimate")({
+  categories: Schema.Array(InputCategoryEstimate),
+  hasOpaqueWindow: Schema.Boolean.pipe(optional),
+  hasMedia: Schema.Boolean.pipe(optional),
+  hookModified: Schema.Boolean.pipe(optional),
+}) {}
+
+export const WindowScope = Schema.Literals(["single-iteration", "multi-iteration", "unknown"]).annotate({
+  identifier: "SessionAttempt.WindowScope",
+})
+export type WindowScope = typeof WindowScope.Type
+
+export class WindowMeasurement extends Schema.Class<WindowMeasurement>("SessionAttempt.WindowMeasurement")({
+  scope: WindowScope.pipe(optional),
+  inputMeasured: Schema.Boolean.pipe(optional),
+  outputMeasured: Schema.Boolean.pipe(optional),
+  finalInputTokens: NonNegativeInt.pipe(optional),
+  finalOutputTokens: NonNegativeInt.pipe(optional),
+}) {}
+
 export class Started extends Schema.Class<Started>("SessionAttempt.Started")({
   ordinal: NonNegativeInt,
   attemptID: Schema.String,
@@ -76,6 +123,7 @@ export class Started extends Schema.Class<Started>("SessionAttempt.Started")({
   goalRefs: Schema.Array(SessionGoalID.AttemptRef),
   transition: Schema.Literals(["initial", "retry", "fallback", "continuation"]),
   reason: Failure.pipe(optional),
+  inputEstimate: InputEstimate.pipe(optional),
   started: NonNegativeInt,
 }) {}
 
@@ -89,6 +137,10 @@ export class Observation extends Schema.Class<Observation>("SessionAttempt.Obser
   firstOutputAt: NonNegativeInt.pipe(optional),
   /** First nonempty text, reasoning or tool-input delta received for this physical attempt. */
   firstTokenAt: NonNegativeInt.pipe(optional),
+  /** True when an http.request hook mutated the outbound request body bytes. */
+  requestBodyModified: Schema.Literal(true).pipe(optional),
+  /** The observed hook only extended instructions; the original model input survived dispatch unchanged. */
+  requestBodyPreservesInput: Schema.Literal(true).pipe(optional),
   /** Early gateway headers are diagnostics, independent of the attempt's actual deployment. */
   gatewayReport: Schema.Struct({
     source: Schema.Literals(["response-headers", "response-stream", "route-trace"]),
@@ -129,6 +181,7 @@ export class Terminal extends Schema.Class<Terminal>("SessionAttempt.Terminal")(
   finish: FinishReason.pipe(optional),
   rawFinish: Schema.String.pipe(optional),
   usage: TokenUsage.Info.pipe(optional),
+  window: WindowMeasurement.pipe(optional),
   cost: Money.USD.pipe(optional),
   gatewayAttempts: Schema.Array(GatewayAttempt).pipe(optional),
   failure: Failure.pipe(optional),

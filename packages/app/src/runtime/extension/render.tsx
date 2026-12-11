@@ -42,13 +42,27 @@ export function Contribution(props: { extension: string; children: () => JSX.Ele
   )
 }
 
-export function ExtensionSlot<At extends keyof SlotMap>(props: { at: At; input: SlotMap[At] }) {
+function isSlotAt<At extends keyof SlotMap>(slot: Slot, at: At): slot is Extract<Slot, { at: At }> {
+  return slot.at === at
+}
+
+export function ExtensionSlot<At extends keyof SlotMap>(props: {
+  at: At
+  input: SlotMap[At]
+  filter?: (slot: Extract<Slot, { at: At }>) => boolean
+}) {
   const host = useExtensionHost()
 
   const items = createMemo(() =>
     host
       .items(Slot)
-      .filter((item) => item.value.at === props.at)
+      .filter((item) => {
+        if (!isSlotAt(item.value, props.at)) return false
+
+        if (!props.filter) return true
+
+        return props.filter(item.value)
+      })
       .toSorted((a, b) => (a.value.order ?? 0) - (b.value.order ?? 0)),
   )
 
@@ -79,6 +93,7 @@ export function ExtensionStyles() {
 /** Window-local presentation lifetime; no process-global registration changes when a window disables a renderer. */
 export function useToolRenderers() {
   const host = useExtensionHost()
+
   const renderers = mapArray(
     () => host.items(ToolRenderer),
     (item) => {

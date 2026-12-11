@@ -30,7 +30,7 @@ import {
   sessionKey,
   SERVER,
 } from "../utils/app"
-import { mockServers, type MockServerConfig } from "../utils/mock-server"
+import { currentSession, mockServers, type MockServerConfig } from "../utils/mock-server"
 import { installSseTransport } from "../utils/sse-transport"
 import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { homeModeSessions, waitForHomeModeList } from "../utils/home-mode"
@@ -102,12 +102,11 @@ test("narrow workspace footer keeps location, input navigation and extension act
   const location = footer.getByRole("button", { name: /^Main session location/ })
   const inputs = footer.getByRole("button", { name: "Session inputs", exact: true })
   const context = footer.getByRole("button", { name: "View context usage", exact: true })
-  const details = footer.getByRole("button", { name: "Session details", exact: true })
-  await expect(context).toContainText("$12.34")
-  await expect(details).toBeVisible()
+  await expect(footer.getByRole("button", { name: "Session details", exact: true })).toHaveCount(0)
+  await expect(context).toHaveAccessibleDescription(/Cost\s+\$12\.34/)
   for (const width of [320, 390, 720, 767, 768, 1280]) {
     await page.setViewportSize({ width, height: 700 })
-    for (const control of [location, inputs, context, details]) await expect(control).toBeInViewport({ ratio: 1 })
+    for (const control of [location, inputs, context]) await expect(control).toBeInViewport({ ratio: 1 })
     await expect.poll(() => footer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     if (width < 768) {
       await expect(footer).not.toContainText(
@@ -115,21 +114,26 @@ test("narrow workspace footer keeps location, input navigation and extension act
         { useInnerText: true },
       )
       await expect(inputs).toHaveText("12/12", { useInnerText: true })
-      await expect(context).toHaveText(/^0%\s*\$12\.34$/, { useInnerText: true })
-      await expect(context).toHaveAccessibleDescription(/Context\s+0%.*Cost\s+\$12\.34/)
+      await expect(context).toHaveText(/^—$|^0%$/, { useInnerText: true })
+      await expect(context).toHaveAccessibleDescription(/Context\s+(?:—|0%).*Cost\s+\$12\.34/)
     } else {
       await expect(location.getByText("SmokeProject", { exact: true })).toBeVisible()
       await expect(context).toContainText("Cost $12.34", { useInnerText: true })
+      await expect.poll(async () => Math.round((await footer.boundingBox())?.height ?? 0)).toBeLessThanOrEqual(34)
     }
-    if (width === 390) {
+    if (width === 320 || width === 390) {
       await expect
         .poll(
           async () => {
-            const start = await location.boundingBox()
-            const end = await context.boundingBox()
-            return !!start && !!end && Math.max(start.y, end.y) < Math.min(start.y + start.height, end.y + end.height)
+            const [a, b, c] = await Promise.all([location, inputs, context].map((item) => item.boundingBox()))
+            if (!a || !b || !c) return false
+            const sameRow =
+              Math.max(a.y, c.y) < Math.min(a.y + a.height, c.y + c.height) &&
+              Math.max(a.y, b.y) < Math.min(a.y + a.height, b.y + b.height)
+            const noOverlap = a.x + a.width <= b.x + 1 && b.x + b.width <= c.x + 1
+            return sameRow && noOverlap
           },
-          { message: "Workspace and usage controls share one row at 390px" },
+          { message: `Footer controls share one row without overlap at ${width}px` },
         )
         .toBe(true)
     }
@@ -141,16 +145,12 @@ test("narrow workspace footer keeps location, input navigation and extension act
   await expect(page.getByRole("dialog", { name: "Session inputs", exact: true })).toBeVisible()
   await page.keyboard.press("Escape")
   await location.press("Enter")
-  await expect(page.getByRole("dialog", { name: "Main session location" }).locator("code")).toHaveText(
-    fixture.directory,
-  )
-  await expect(
-    page.getByRole("dialog", { name: "Main session location" }).getByText("main", { exact: true }),
-  ).toBeVisible()
+  const envDialog = page.getByRole("dialog", { name: "Main session location" })
+  await expect(envDialog.locator("code")).toHaveText(fixture.directory)
+  await expect(envDialog.getByText("main", { exact: true }).first()).toBeVisible()
+  await expect(envDialog.getByRole("region", { name: "Session details", exact: true })).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(location).toBeFocused()
-  await details.click()
-  await expect(page.getByRole("dialog", { name: "Session details", exact: true })).toBeVisible()
 })
 
 for (const direction of ["ltr", "rtl"] as const) {
@@ -261,7 +261,7 @@ for (const direction of ["ltr", "rtl"] as const) {
     const filePanel = page.locator("#file-tree-panel")
     const sidePanel = page.locator("#session-side-panel-tabs")
     const exposedSide = page.locator('#session-side-panel-tabs:not([aria-hidden="true"][inert])')
-    const details = page.getByRole("contentinfo").getByRole("button", { name: "Session details", exact: true })
+    const details = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
     await expect(header.getByRole("heading")).toHaveText(fixture.expected.targetTitle)
     await expect(
       header.getByRole("button", { name: /^(Skill|Command|Prompt|Agent|MCP|Plugin|Workflow) proposals$/ }),
@@ -889,7 +889,9 @@ for (const direction of ["ltr", "rtl"] as const) {
     await expect(page.getByRole("menuitem", { name: "Server status", exact: true })).toHaveCount(0)
     await page.keyboard.press("Escape")
     await details.click()
-    const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+    const summary = page
+      .getByRole("dialog", { name: "Main session location" })
+      .getByRole("region", { name: "Session details", exact: true })
     const mcp = summary.getByRole("button", { name: "MCP", exact: true })
     await expect(mcp).toBeVisible()
     await expect(summary.getByRole("button", { name: "Plugins", exact: true })).toBeVisible()
@@ -3398,6 +3400,7 @@ test.describe("session management", () => {
         ended: 1800,
         outputStarted: true,
         usage: { input: 100, output: 30, reasoning: 10, cache: { read: 100, write: 10 } },
+        window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
       }
 
       const latest: SessionMessageAssistant = {
@@ -3460,11 +3463,13 @@ test.describe("session management", () => {
 
       await page.getByRole("button", { name: "View context usage", exact: true }).click()
       if (scenario !== "metrics") {
+        await page.getByRole("tab", { name: "Session Stats", exact: true }).click()
         const totals = page.getByRole("region", { name: "Session totals", exact: true })
         await expect(totals.getByText("Requests Without Usage", { exact: true }).locator("..")).toHaveText(
           "Requests Without Usage—",
         )
         await expect(totals).toContainText("Historical records do not report request coverage.")
+        await page.getByRole("tab", { name: "Context Composition", exact: true }).click()
       }
       const usage = page.getByRole("region", { name: "Recorded usage", exact: true })
       const recorded = usage.getByRole("button", { name: "Recorded usage", exact: true })
@@ -3511,11 +3516,14 @@ test.describe("session management", () => {
 
       if (scenario === "metrics") {
         const context = page.locator('[data-slot="session-usage-content"]')
+        const compositionTab = context.getByRole("tab", { name: "Context Composition", exact: true })
+        const statsTab = context.getByRole("tab", { name: "Session Stats", exact: true })
         const latestUsage = context.getByRole("region", { name: "Latest model request", exact: true })
         const sessionUsage = context.getByRole("region", { name: "Session totals", exact: true })
         const stat = (label: string) => latestUsage.getByText(label, { exact: true }).locator("..")
         const total = (label: string) => sessionUsage.getByText(label, { exact: true }).locator("..")
 
+        await statsTab.click()
         await expect(total("Total Tokens")).toHaveText("Total Tokens3,400")
         await expect(total("Input Tokens")).toHaveText("Input Tokens1,000")
         await expect(total("Output Tokens")).toHaveText("Output Tokens250")
@@ -3525,6 +3533,8 @@ test.describe("session management", () => {
         await expect(total("Requests Without Usage")).toHaveText("Requests Without Usage2")
         await expect(sessionUsage).toContainText("Some requests have no recorded token usage.")
         await expect(sessionUsage).toContainText("Some requests have no recorded price.")
+        await expect(total("Total Cost")).toHaveText("Total Cost$0.37")
+        await compositionTab.click()
 
         const rawMessages = context.getByRole("region", { name: "Raw messages", exact: true })
         const rawToggle = rawMessages.getByRole("button", { name: "Raw messages", exact: true })
@@ -3545,7 +3555,6 @@ test.describe("session management", () => {
         await expect(stat("Context Limit")).toHaveText("Context Limit1,000")
         await expect(stat("Total Tokens")).toHaveText("Total Tokens—")
         await expect(stat("Usage")).toHaveText("Usage—")
-        await expect(total("Total Cost")).toHaveText("Total Cost$0.37")
         await expect(page.getByText("Current physical request result", { exact: true })).toHaveCount(1)
 
         await workspace.push([
@@ -3566,6 +3575,7 @@ test.describe("session management", () => {
         await expect(stat("Cache Read Tokens")).toHaveText("Cache Read Tokens100")
         await expect(stat("Cache Write Tokens")).toHaveText("Cache Write Tokens10")
         await expect(stat("Remaining Context")).toHaveText("Remaining Context750")
+        await statsTab.click()
         await expect(total("Total Tokens")).toHaveText("Total Tokens3,400")
         await expect(total("Total Cost")).toHaveText("Total Cost$0.37")
         await workspace.push([
@@ -3588,6 +3598,7 @@ test.describe("session management", () => {
         await expect(total("Requests Without Usage")).toHaveText("Requests Without Usage0")
         await expect(sessionUsage).not.toContainText("Some requests have no recorded token usage.")
         await expect(sessionUsage).not.toContainText("Some requests have no recorded price.")
+        await compositionTab.click()
         await expect(stat("Total Tokens")).toHaveText("Total Tokens250")
         await expect(page.getByText("Current physical request result", { exact: true })).toHaveCount(1)
 
@@ -3635,7 +3646,9 @@ test.describe("session management", () => {
         await expect(usage.getByRole("alert")).toHaveCount(0)
         await expect(stat("Total Tokens")).toHaveText("Total Tokens250")
         await expect(stat("Model")).toHaveText("ModelCurrent physical model")
+        await statsTab.click()
         await expect(total("Total Cost")).toHaveText("Total Cost$1.25")
+        await compositionTab.click()
         await expect(page.getByText("Current physical request result", { exact: true })).toHaveCount(1)
 
         await page.screenshot({ path: testInfo.outputPath("session-token-usage-desktop.png") })
@@ -3645,8 +3658,10 @@ test.describe("session management", () => {
         await expect(viewUsage).toBeVisible()
         await viewUsage.click()
         await expect(latestUsage).toBeVisible()
+        await statsTab.click()
         await expect(sessionUsage).toBeVisible()
         await expect(total("Total Tokens")).toHaveText("Total Tokens4,700")
+        await compositionTab.click()
         await expect
           .poll(() =>
             latestUsage.evaluate((element) => {
@@ -4203,4 +4218,1155 @@ test("project sessions follow message activity and remain stable while viewed", 
     },
   ])
   await expect(titles).toHaveText([older.title, latest.title, empty.title, copied.title, legacy.title])
+})
+
+test("Context panel enforces hidden zero-requests, dual-view 9-row accordion, child tool summary, and 80% one-click V2 compact", async ({
+  page,
+}, testInfo) => {
+  const sessionID = "ses_context_dual_view"
+  const childID = "ses_context_child_worker"
+  const panelExclusiveRequests: string[] = []
+  const compactRequests: string[] = []
+
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith("/cache-diagnostics") || pathname.endsWith("/meta") || pathname.endsWith("/tool-summary")) {
+      panelExclusiveRequests.push(pathname)
+    }
+    if (pathname.endsWith("/compact") || pathname.endsWith("/summarize")) {
+      compactRequests.push(pathname)
+    }
+  })
+
+  const userMessage: SessionMessageInfo = {
+    id: "msg_dual_user",
+    type: "user",
+    text: "Audit the context panel breakdown",
+    time: { created: 1000 },
+  }
+
+  const provenHighAssistant: SessionMessageAssistant = {
+    id: "msg_dual_asst",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "context-provider", id: "window-1000" },
+    attempts: [
+      {
+        ordinal: 0,
+        attemptID: "att_dual_80",
+        agent: "build",
+        selection: { type: "group", groupID: "context-balanced" },
+        model: { providerID: "context-provider", id: "window-1000" },
+        apiModelID: "window-1000",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 1100,
+        observations: [],
+        terminal: {
+          status: "completed",
+          ended: 1600,
+          outputStarted: true,
+          usage: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+          window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+        },
+      },
+    ],
+    time: { created: 1100, completed: 1600 },
+    tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+    cost: 0.42,
+    content: [{ type: "text", text: "Breakdown ready" }],
+  }
+
+  const workspace = await mockWorkspace(page, {
+    name: "Dual View Session",
+    seed: { tabs: [sessionID] },
+    sessions: [
+      {
+        id: sessionID,
+        title: "Dual View Session",
+        cost: 0.42,
+        tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+        missingUsageAttempts: 0,
+        unknownPriceAttempts: 0,
+      },
+      {
+        id: childID,
+        parentID: sessionID,
+        title: "Worker Subagent",
+        agent: "explore",
+        cost: 0.05,
+        tokens: { input: 120, output: 30, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      { id: "ses_cold_grandchild", parentID: childID, title: "Unlisted grandchild" },
+    ],
+    pageMessages: () => ({ items: [userMessage, provenHighAssistant] }),
+    provider: {
+      all: [
+        {
+          id: "context-provider",
+          name: "Context Provider",
+          models: {
+            "window-1000": { id: "window-1000", name: "Window 1000", limit: { context: 1000, output: 500 } },
+          },
+        },
+      ],
+      connected: ["context-provider"],
+      default: { providerID: "context-provider", modelID: "window-1000" },
+    },
+    cacheDiagnostics: {
+      [sessionID]: {
+        sessionHitRate: 75,
+        sessionCacheRead: 300,
+        sessionCacheWrite: 40,
+        sessionTotalInput: 100,
+        confidence: "high",
+        perStep: [],
+        breakdown: {
+          assistantMessageID: "msg_dual_asst",
+          attemptID: "att_dual_80",
+          ordinal: 0,
+          status: "completed",
+          model: { providerID: "context-provider", id: "window-1000" },
+          apiModelID: "window-1000",
+          deploymentObserved: true,
+          window: {
+            scope: "single-iteration",
+            inputMeasured: true,
+            outputMeasured: true,
+            inputTokens: 700,
+            outputTokens: 100,
+            totalTokens: 800,
+          },
+          billed: {
+            input: 200,
+            output: 100,
+            reasoning: 0,
+            cacheRead: 450,
+            cacheWrite: 50,
+            totalInput: 700,
+            total: 800,
+            reuseRate: 64.29,
+          },
+          calibration: "calibrated",
+          categories: [
+            {
+              category: "messages",
+              estimatedTokens: 300,
+              calibratedTokens: 300,
+              share: 37.5,
+              itemCount: 2,
+              items: [{ label: "user: Audit the context panel", estimatedTokens: 300 }],
+            },
+            {
+              category: "system",
+              estimatedTokens: 120,
+              calibratedTokens: 120,
+              share: 15,
+              itemCount: 1,
+              items: [{ label: "System prompt", estimatedTokens: 120 }],
+            },
+            {
+              category: "builtinTools",
+              estimatedTokens: 80,
+              calibratedTokens: 80,
+              share: 10,
+              itemCount: 2,
+              items: [
+                { label: "read", estimatedTokens: 40 },
+                { label: "edit", estimatedTokens: 40 },
+              ],
+            },
+            {
+              category: "skills",
+              estimatedTokens: 50,
+              calibratedTokens: 50,
+              share: 6.25,
+              itemCount: 1,
+              items: [{ label: "skill-audit", estimatedTokens: 50 }],
+            },
+            {
+              category: "rules",
+              estimatedTokens: 40,
+              calibratedTokens: 40,
+              share: 5,
+              itemCount: 1,
+              items: [{ label: "AGENTS.md", estimatedTokens: 40 }],
+            },
+            {
+              category: "subagents",
+              estimatedTokens: 40,
+              calibratedTokens: 40,
+              share: 5,
+              itemCount: 1,
+              items: [{ label: "Worker subtask summary", estimatedTokens: 40 }],
+            },
+            {
+              category: "plugins",
+              estimatedTokens: 30,
+              calibratedTokens: 30,
+              share: 3.75,
+              itemCount: 1,
+              items: [{ label: "plugin-a", estimatedTokens: 30 }],
+            },
+            {
+              category: "mcpTools",
+              estimatedTokens: 20,
+              calibratedTokens: 20,
+              share: 2.5,
+              itemCount: 1,
+              items: [{ label: "docs_search", estimatedTokens: 20 }],
+            },
+            { category: "other", estimatedTokens: 20, calibratedTokens: 20, share: 2.5, itemCount: 0 },
+          ],
+          rawEstimatedTotal: 700,
+        },
+        telemetry: {
+          source: "messages",
+          counts: {
+            userInputs: 1,
+            logicalSteps: 1,
+            logicalStepCoverage: "complete",
+            physicalAttempts: 1,
+            completedAttempts: 1,
+            failedAttempts: 0,
+            cancelledAttempts: 0,
+            interruptedAttempts: 0,
+            runningAttempts: 0,
+            toolCalls: 2,
+            completedToolCalls: 2,
+            failedToolCalls: 0,
+            historicalMessages: 0,
+          },
+          cache: {
+            normalizedInput: 440,
+            cacheRead: 300,
+            cacheWrite: 40,
+            freshInput: 100,
+            reuseRate: 68.18,
+            newRate: 31.82,
+            validSampleCount: 1,
+            totalSampleCount: 1,
+          },
+          tokens: {
+            input: 100,
+            output: 100,
+            reasoning: 0,
+            cacheRead: 300,
+            cacheWrite: 40,
+            total: 540,
+            thinkingShare: 0,
+            costUSD: 0.42,
+            unknownPriceAttempts: 0,
+            missingUsageAttempts: 0,
+          },
+          speed: {
+            latestTtftMs: 200,
+            ttftSampleCount: 1,
+            avgTps: 40,
+            peakTps: 40,
+            latestTps: 40,
+            tpsSampleCount: 1,
+            modelElapsedMs: 500,
+            modelElapsedSampleCount: 1,
+            toolDurationMs: 120,
+            toolDurationSampleCount: 1,
+          },
+          recentAttempts: [
+            {
+              assistantMessageID: "msg_dual_asst",
+              attemptID: "att_dual_80",
+              ordinal: 0,
+              status: "completed",
+              transition: "initial",
+              model: { providerID: "context-provider", id: "window-1000" },
+              apiModelID: "window-1000",
+              transport: "http",
+              started: 1100,
+              ended: 1600,
+              ttftMs: 200,
+              providerElapsedMs: 500,
+              tps: 40,
+              inputTokens: 100,
+              cacheRead: 300,
+              cacheWrite: 40,
+              outputTokens: 100,
+              reuseRate: 68.18,
+              windowScope: "single-iteration",
+            },
+          ],
+          activity: {
+            totalCalls: 2,
+            completedCalls: 2,
+            failedCalls: 0,
+            runningCalls: 0,
+            totalDurationMs: 120,
+            files: [{ path: "src/app.ts", operations: ["read"], status: "completed", count: 1 }],
+            commands: [{ label: "bun", status: "completed", count: 1 }],
+            tools: [{ tool: "read", count: 1, completed: 1, failed: 0, running: 0 }],
+          },
+        },
+      },
+    },
+    meta: {
+      [sessionID]: {
+        sessions: [
+          {
+            sessionID: childID,
+            role: "worker",
+            title: "Worker Subagent",
+            agent: "explore",
+            recordedTokensTotal: 150,
+            cost: 0.05,
+            latestWindow: {
+              scope: "single-iteration",
+              inputMeasured: true,
+              outputMeasured: true,
+              inputTokens: 120,
+              outputTokens: 30,
+              totalTokens: 150,
+            },
+          },
+        ],
+      },
+    },
+    toolSummary: {
+      [childID]: [
+        {
+          agent: "explore",
+          engine: "subagent",
+          totalDuration: 85,
+          totalCalls: 1,
+          tools: [{ tool: "read", file: "src/worker.ts", count: 1, duration: 85, status: "completed", kind: "read" }],
+        },
+      ],
+    },
+  })
+
+  const direct = workspace.sessions
+    .filter((entry) => entry.id === childID)
+    .map((entry) => currentSession(entry, workspace.directory))
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const cursors: string[] = []
+  const queriedParents: string[] = []
+  let holdNext = false
+  await page.route(
+    (url) => url.pathname === "/api/session" && url.searchParams.has("parentID"),
+    async (route) => {
+      const request = route.request()
+      if (request.method() !== "GET") return route.fallback()
+      const query = new URL(request.url()).searchParams
+      const parent = query.get("parentID")
+      if (parent === "null" || !parent) return route.fallback()
+      queriedParents.push(parent)
+      if (parent !== sessionID) return route.fallback()
+      const cursor = query.get("cursor")
+      if (cursor) {
+        cursors.push(cursor)
+        return route.fulfill({ json: { data: [], cursor: {} } })
+      }
+      if (!holdNext) return route.fulfill({ json: { data: direct, cursor: { next: "visible-next" } } })
+      holdNext = false
+      held.resolve()
+      await release.promise
+      return route.fulfill({ json: { data: direct, cursor: { next: "obsolete-next" } } })
+    },
+  )
+  await page.goto(sessionHref(sessionID))
+  await expectSessionTitle(page, "Dual View Session")
+
+  // Hidden Context panel makes ZERO panel-exclusive requests and zero compact requests.
+  await expect(page.getByText("Breakdown ready", { exact: true })).toBeVisible()
+  expect(panelExclusiveRequests).toEqual([])
+  expect(compactRequests).toEqual([])
+
+  // Open Context panel: default view is Context Composition.
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context.getByRole("tab", { name: "Context Composition", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await expect(context).toContainText("800 / 1,000 (80%)")
+
+  // 8 expandable rows + non-expandable Other & Remaining; single-open accordion.
+  const messagesTrigger = context.locator('[data-category="messages"] [data-slot="context-row-trigger"]')
+  const subagentsTrigger = context.locator('[data-category="subagents"] [data-slot="context-row-trigger"]')
+  await expect(context.locator('[data-category="other"] [data-slot="context-row-trigger"]')).toHaveCount(0)
+  await expect(context.locator('[data-category="remaining"] [data-slot="context-row-trigger"]')).toHaveCount(0)
+
+  await messagesTrigger.click()
+  await expect(messagesTrigger).toHaveAttribute("aria-expanded", "true")
+  await expect(context).toContainText("src/app.ts")
+  await expect(context).toContainText("bun")
+
+  // Opening Subagents closes Messages (single-open) and exposes child tool summary on demand.
+  holdNext = true
+  await subagentsTrigger.click()
+  await held.promise
+  // A page already dispatched can finish after switching to Stats, but it cannot trigger a continuation.
+  const pendingPage = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      url.pathname === "/api/session" &&
+      url.searchParams.get("parentID") === sessionID &&
+      !url.searchParams.has("cursor")
+    )
+  })
+  try {
+    await context.getByRole("tab", { name: "Session Stats", exact: true }).click()
+  } finally {
+    release.resolve()
+  }
+  await (await pendingPage).finished()
+  const finishedDrain = page.waitForResponse(
+    (response) => new URL(response.url()).searchParams.get("cursor") === "visible-next",
+  )
+  await context.getByRole("tab", { name: "Context Composition", exact: true }).click()
+  await (await finishedDrain).finished()
+  expect(cursors).not.toContain("obsolete-next")
+  expect(new Set(queriedParents)).toEqual(new Set([sessionID]))
+  await expect(messagesTrigger).toHaveAttribute("aria-expanded", "false")
+  await expect(subagentsTrigger).toHaveAttribute("aria-expanded", "true")
+  await expect(context).toContainText("Worker Subagent")
+  await expect(context.getByText("Discovered", { exact: true })).toBeVisible()
+  await expect(context.getByText("Unlisted grandchild", { exact: true })).toHaveCount(0)
+  expect(panelExclusiveRequests.some((p) => p.endsWith("/tool-summary"))).toBe(false)
+
+  await context.getByRole("button", { name: "Inspect tool summary", exact: true }).click()
+  await expect(context).toContainText("src/worker.ts")
+  expect(panelExclusiveRequests.filter((p) => p.endsWith("/tool-summary"))).toHaveLength(1)
+
+  // Displaying/expanding never triggered compaction; explicit click dispatches V2 /compact only.
+  expect(compactRequests).toEqual([])
+  const compactButton = context.getByRole("button", { name: "Compact context", exact: true })
+  await expect(compactButton).toBeEnabled()
+  await compactButton.click()
+  await expect.poll(() => compactRequests.length).toBe(1)
+  expect(compactRequests[0]).toMatch(/\/api\/session\/ses_context_dual_view\/compact$/)
+  expect(compactRequests.some((p) => p.endsWith("/summarize"))).toBe(false)
+
+  await page.screenshot({ path: testInfo.outputPath("context-composition-desktop.png"), animations: "disabled" })
+
+  // Switch to Session Stats view and verify normalized cache reuse, speed, and dual SVG charts + numeric table.
+  await context.getByRole("tab", { name: "Session Stats", exact: true }).click()
+  await expect(context).toContainText("68.18%")
+  await expect(context).toContainText("200 ms")
+  await expect(context).toContainText("40 tok/s")
+  await expect(context.getByRole("img", { name: "Cache reuse (%)", exact: true })).toBeVisible()
+  await expect(context.getByRole("img", { name: "Output throughput (tok/s)", exact: true })).toBeVisible()
+  await expect(context.getByRole("table", { name: "Recent attempt values", exact: true })).toBeVisible()
+
+  await page.screenshot({ path: testInfo.outputPath("context-stats-desktop.png"), animations: "disabled" })
+})
+
+test("revokes 80% compact button when a newer unmeasured attempt starts after an 80% request", async ({ page }) => {
+  const sessionID = "ses_stale_window_guard"
+  const compactRequests: string[] = []
+
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith("/compact") || pathname.endsWith("/summarize")) compactRequests.push(pathname)
+  })
+
+  const messageA: SessionMessageAssistant = {
+    id: "msg_req_a",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "context-provider", id: "window-1000" },
+    attempts: [
+      {
+        ordinal: 0,
+        attemptID: "att_req_a",
+        agent: "build",
+        selection: { type: "group", groupID: "context-balanced" },
+        model: { providerID: "context-provider", id: "window-1000" },
+        apiModelID: "window-1000",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 1000,
+        observations: [],
+        terminal: {
+          status: "completed",
+          ended: 1500,
+          outputStarted: true,
+          usage: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+          window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+        },
+      },
+    ],
+    time: { created: 1000, completed: 1500 },
+    tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+    cost: 0.42,
+    content: [{ type: "text", text: "Request A finished at 80%" }],
+  }
+
+  // Request B has started without terminal usage yet while diagnostics cache still holds A's 800/1000 breakdown.
+  const messageB: SessionMessageAssistant = {
+    id: "msg_req_b",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "context-provider", id: "window-1000" },
+    attempts: [
+      {
+        ordinal: 0,
+        attemptID: "att_req_b",
+        agent: "build",
+        selection: { type: "group", groupID: "context-balanced" },
+        model: { providerID: "context-provider", id: "window-1000" },
+        apiModelID: "window-1000",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 2000,
+        observations: [],
+      },
+    ],
+    time: { created: 2000 },
+    content: [],
+  }
+
+  await openSession(page, {
+    name: "Stale Window Guard",
+    sessions: [
+      {
+        id: sessionID,
+        title: "Stale Window Guard",
+        cost: 0.42,
+        tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+      },
+    ],
+    pageMessages: () => ({
+      items: [
+        { id: "msg_u1", type: "user", text: "Start request A", time: { created: 900 } },
+        messageA,
+        { id: "msg_u2", type: "user", text: "Start request B", time: { created: 1900 } },
+        messageB,
+      ],
+    }),
+    provider: {
+      all: [
+        {
+          id: "context-provider",
+          name: "Context Provider",
+          models: {
+            "window-1000": { id: "window-1000", name: "Window 1000", limit: { context: 1000, output: 500 } },
+          },
+        },
+      ],
+      connected: ["context-provider"],
+      default: { providerID: "context-provider", modelID: "window-1000" },
+    },
+    cacheDiagnostics: {
+      [sessionID]: {
+        sessionHitRate: 64.29,
+        sessionCacheRead: 450,
+        sessionCacheWrite: 50,
+        sessionTotalInput: 200,
+        confidence: "high",
+        perStep: [],
+        breakdown: {
+          assistantMessageID: "msg_req_a",
+          attemptID: "att_req_a",
+          ordinal: 0,
+          status: "completed",
+          model: { providerID: "context-provider", id: "window-1000" },
+          apiModelID: "window-1000",
+          deploymentObserved: true,
+          window: {
+            scope: "single-iteration",
+            inputMeasured: true,
+            outputMeasured: true,
+            inputTokens: 700,
+            outputTokens: 100,
+            totalTokens: 800,
+          },
+          calibration: "calibrated",
+          categories: [{ category: "messages", estimatedTokens: 700, calibratedTokens: 700, share: 100, itemCount: 1 }],
+          rawEstimatedTotal: 700,
+        },
+      },
+    },
+  })
+
+  await expect(page.getByText("Request A finished at 80%", { exact: true })).toBeVisible()
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context.getByRole("tab", { name: "Context Composition", exact: true })).toBeVisible()
+
+  // Request B has no measured window yet: stale A breakdown (800/1000) must NOT enable Compact context.
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+  await expect(context).not.toContainText("800 / 1,000 (80%)")
+  expect(compactRequests).toEqual([])
+})
+
+test("keeps Session details in mobile location popover after switching from timeline to Context view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const sessionID = "ses_mobile_env_context"
+  await openSession(page, {
+    name: "Mobile Env Context",
+    sessions: [{ id: sessionID, title: "Mobile Env Context" }],
+    pageMessages: () => ({
+      items: [{ id: "msg_mob_u1", type: "user", text: "Inspect mobile footer", time: { created: 1000 } }],
+    }),
+  })
+
+  const footer = page.getByRole("contentinfo")
+  const locationButton = footer.getByRole("button", { name: "Main session location", exact: true })
+  await expect(locationButton).toBeVisible()
+
+  // On Timeline view, location popover shows Session details.
+  await locationButton.click()
+  await expect(page.getByRole("region", { name: "Session details", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("region", { name: "Session details", exact: true })).toHaveCount(0)
+
+  // Switch to Context view on mobile: location popover must STILL show Session details.
+  await footer.getByRole("button", { name: "View context usage", exact: true }).click()
+  await expect(page.locator('[data-slot="session-usage-content"]')).toBeVisible()
+  await locationButton.click()
+  await expect(page.getByRole("region", { name: "Session details", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("region", { name: "Session details", exact: true })).toHaveCount(0)
+  await expect(locationButton).toBeFocused()
+})
+
+test("revokes 80% compact button immediately when revert removes the latest assistant while diagnostics refresh is in flight", async ({
+  page,
+}) => {
+  const sessionID = "ses_revert_revokes_compact"
+  const compactRequests: string[] = []
+  let cacheReads = 0
+  const holdRefresh = Promise.withResolvers<void>()
+  const stream = await installSseTransport(page, { server: SERVER })
+
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.endsWith("/compact") || pathname.endsWith("/summarize")) compactRequests.push(pathname)
+  })
+
+  const messageA: SessionMessageAssistant = {
+    id: "msg_rev_a",
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "context-provider", id: "window-1000" },
+    attempts: [
+      {
+        ordinal: 0,
+        attemptID: "att_rev_a",
+        agent: "build",
+        selection: { type: "group", groupID: "context-balanced" },
+        model: { providerID: "context-provider", id: "window-1000" },
+        apiModelID: "window-1000",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 1000,
+        observations: [],
+        terminal: {
+          status: "completed",
+          ended: 1500,
+          outputStarted: true,
+          usage: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+          window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+        },
+      },
+    ],
+    time: { created: 1000, completed: 1500 },
+    tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+    cost: 0.42,
+    content: [{ type: "text", text: "Reversible 80% answer" }],
+  }
+
+  let reverted = false
+  await openSession(page, {
+    name: "Revert Window Guard",
+    sessions: [
+      {
+        id: sessionID,
+        title: "Revert Window Guard",
+        cost: 0.42,
+        tokens: { input: 200, output: 100, reasoning: 0, cache: { read: 450, write: 50 } },
+      },
+    ],
+    pageMessages: () => ({
+      items: reverted
+        ? [{ id: "msg_rev_u0", type: "user", text: "Earlier prompt kept after revert", time: { created: 500 } }]
+        : [
+            { id: "msg_rev_u0", type: "user", text: "Earlier prompt kept after revert", time: { created: 500 } },
+            { id: "msg_rev_u1", type: "user", text: "Prompt triggering A", time: { created: 900 } },
+            messageA,
+          ],
+    }),
+    provider: {
+      all: [
+        {
+          id: "context-provider",
+          name: "Context Provider",
+          models: {
+            "window-1000": { id: "window-1000", name: "Window 1000", limit: { context: 1000, output: 500 } },
+          },
+        },
+      ],
+      connected: ["context-provider"],
+      default: { providerID: "context-provider", modelID: "window-1000" },
+    },
+    cacheDiagnostics: {
+      [sessionID]: {
+        sessionHitRate: 64.29,
+        sessionCacheRead: 450,
+        sessionCacheWrite: 50,
+        sessionTotalInput: 200,
+        confidence: "high",
+        perStep: [],
+        breakdown: {
+          assistantMessageID: "msg_rev_a",
+          attemptID: "att_rev_a",
+          ordinal: 0,
+          status: "completed",
+          model: { providerID: "context-provider", id: "window-1000" },
+          apiModelID: "window-1000",
+          deploymentObserved: true,
+          window: {
+            scope: "single-iteration",
+            inputMeasured: true,
+            outputMeasured: true,
+            inputTokens: 700,
+            outputTokens: 100,
+            totalTokens: 800,
+          },
+          calibration: "calibrated",
+          categories: [{ category: "messages", estimatedTokens: 700, calibratedTokens: 700, share: 100, itemCount: 1 }],
+          rawEstimatedTotal: 700,
+        },
+      },
+    },
+    async onCacheRead() {
+      cacheReads += 1
+      if (cacheReads >= 2) await holdRefresh.promise
+    },
+  })
+
+  await stream.waitForConnection()
+  await expect(page.getByText("Reversible 80% answer", { exact: true })).toBeVisible()
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context).toContainText("800 / 1,000 (80%)")
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toBeEnabled()
+
+  // Commit revert deleting msg_rev_u1 and msg_rev_a while the diagnostics refresh stays in flight.
+  reverted = true
+  await stream.send({
+    id: "evt_revert_commit_1",
+    created: 2000,
+    durable: { aggregateID: sessionID, seq: 2, version: 1 },
+    type: "session.revert.committed",
+    data: { sessionID, to: "msg_rev_u1" },
+  })
+
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+  await expect(context).not.toContainText("800 / 1,000 (80%)")
+  expect(compactRequests).toEqual([])
+  holdRefresh.resolve()
+})
+
+test("leaf child session footer does not count an active sibling as an active subagent", async ({ page }) => {
+  const rootID = "ses_leaf_root"
+  const leafID = "ses_leaf_self"
+  const siblingID = "ses_leaf_sibling"
+
+  await openSession(page, {
+    name: "Leaf Sibling Scope",
+    sessionID: rootID,
+    seed: { tabs: [rootID] },
+    sessions: [
+      { id: rootID, title: "Parent Root" },
+      { id: leafID, parentID: rootID, title: "Leaf Worker" },
+      { id: siblingID, parentID: rootID, title: "Active Sibling" },
+    ],
+    sessionStatus: { [siblingID]: { type: "running" } },
+    cacheDiagnostics: {
+      [leafID]: {
+        sessionHitRate: 0,
+        sessionCacheRead: 0,
+        sessionCacheWrite: 0,
+        sessionTotalInput: 100,
+        confidence: "high",
+        perStep: [],
+        breakdown: {
+          assistantMessageID: "msg_leaf_a1",
+          attemptID: "att_leaf_a1",
+          ordinal: 0,
+          status: "completed",
+          model: { providerID: "fixture", id: "fixture" },
+          apiModelID: "fixture",
+          deploymentObserved: true,
+          window: {
+            scope: "single-iteration",
+            inputMeasured: true,
+            outputMeasured: true,
+            inputTokens: 100,
+            outputTokens: 20,
+            totalTokens: 120,
+          },
+          calibration: "calibrated",
+          categories: [
+            { category: "messages", estimatedTokens: 100, calibratedTokens: 100, share: 100, itemCount: 1 },
+            { category: "subagents", estimatedTokens: 0, calibratedTokens: 0, share: 0, itemCount: 0 },
+          ],
+          rawEstimatedTotal: 100,
+        },
+      },
+    },
+    pageMessages: (id) => ({
+      items:
+        id === leafID
+          ? [
+              { id: "msg_leaf_u1", type: "user", text: "Leaf task", time: { created: 1000 } },
+              {
+                id: "msg_leaf_a1",
+                type: "assistant",
+                agent: "explore",
+                model: { providerID: "fixture", id: "fixture" },
+                attempts: [
+                  {
+                    ordinal: 0,
+                    attemptID: "att_leaf_a1",
+                    agent: "explore",
+                    selection: { type: "group", groupID: "default" },
+                    model: { providerID: "fixture", id: "fixture" },
+                    apiModelID: "fixture",
+                    quote: { status: "unknown" },
+                    goalRefs: [],
+                    transition: "initial",
+                    started: 1001,
+                    observations: [],
+                    terminal: {
+                      status: "completed",
+                      ended: 1002,
+                      outputStarted: true,
+                      usage: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+                      window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+                    },
+                  },
+                ],
+                time: { created: 1001, completed: 1002 },
+                tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+                cost: 0,
+                content: [{ type: "text", text: "Leaf answer" }],
+              },
+            ]
+          : [{ id: "msg_root_u1", type: "user", text: "Root task", time: { created: 900 } }],
+    }),
+  })
+
+  const footer = page.getByRole("contentinfo")
+  // Positive control: the running sibling IS counted when viewing the shared root session.
+  await expect(footer.getByRole("button", { name: /1 known active subagent/i })).toBeVisible()
+
+  // Navigate to the leaf child session (no editable composer); active sibling must NOT be counted as its subagent.
+  await page.goto(sessionHref(leafID))
+  await expectSessionTitle(page, "Leaf Worker")
+  await expect(page.getByText("Leaf task", { exact: true })).toBeVisible()
+  await expect(footer.getByRole("button", { name: /active subagent/i })).toHaveCount(0)
+  await footer.getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await context.locator('[data-category="subagents"] [data-slot="context-row-trigger"]').click()
+  await expect(context).toContainText("No child sessions recorded.")
+})
+
+test("forked session ignores copied historical parent receipts for window occupancy and 80% compact", async ({
+  page,
+}) => {
+  const forkID = "ses_fork_none"
+  const compactRequests: unknown[] = []
+
+  await openSession(page, {
+    name: "Fork Historical Guard",
+    sessionID: forkID,
+    sessions: [
+      {
+        id: forkID,
+        title: "Forked Session",
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    ],
+    onCompact: (input) => {
+      compactRequests.push(input)
+    },
+    provider: {
+      all: [
+        {
+          id: "context-provider",
+          name: "Context Provider",
+          models: {
+            "window-5000": { id: "window-5000", name: "Window 5000", limit: { context: 5000, output: 1000 } },
+          },
+        },
+      ],
+      connected: ["context-provider"],
+      default: { providerID: "context-provider", modelID: "window-5000" },
+    },
+    pageMessages: () => ({
+      items: [
+        {
+          id: "msg_fork_u1",
+          type: "user",
+          origin: { kind: "historical" },
+          text: "Inherited parent prompt",
+          time: { created: 900 },
+        },
+        {
+          id: "msg_fork_a1",
+          type: "assistant",
+          origin: { kind: "historical" },
+          agent: "build",
+          model: { providerID: "context-provider", id: "window-5000" },
+          attempts: [
+            {
+              ordinal: 0,
+              attemptID: "att_parent_copied",
+              agent: "build",
+              selection: { type: "group", groupID: "default" },
+              model: { providerID: "context-provider", id: "window-5000" },
+              apiModelID: "window-5000",
+              quote: { status: "unknown" },
+              goalRefs: [],
+              transition: "initial",
+              started: 1000,
+              observations: [],
+              terminal: {
+                status: "completed",
+                ended: 1500,
+                outputStarted: true,
+                usage: { input: 4000, output: 97, reasoning: 0, cache: { read: 0, write: 0 } },
+                window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+              },
+            },
+          ],
+          time: { created: 1000, completed: 1500 },
+          tokens: { input: 4000, output: 97, reasoning: 0, cache: { read: 0, write: 0 } },
+          cost: 0.1,
+          content: [{ type: "text", text: "Copied historical parent reply" }],
+        },
+      ],
+    }),
+    cacheDiagnostics: {
+      [forkID]: {
+        sessionHitRate: 0,
+        sessionCacheRead: 0,
+        sessionCacheWrite: 0,
+        sessionTotalInput: 0,
+        confidence: "unavailable",
+        perStep: [],
+      },
+    },
+  })
+
+  // Historical reply stays visible in the timeline for inspection.
+  await expect(page.getByText("Copied historical parent reply", { exact: true })).toBeVisible()
+  // Context must NOT present the parent's 4,097 / 5,000 (82%) window or expose Compact context.
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context).toContainText("Latest context window unavailable")
+  await expect(context).not.toContainText("4,097")
+  await expect(context.getByRole("button", { name: "Compact context", exact: true })).toHaveCount(0)
+  expect(compactRequests).toEqual([])
+})
+
+test("Context panel distinguishes calibrated-partial HTTP body attribution from complete calibrated attribution", async ({
+  page,
+}) => {
+  const cleanID = "ses_cal_clean"
+  const partialID = "ses_cal_partial"
+  const replacedID = "ses_cal_replaced"
+  const grownID = "ses_cal_grown"
+
+  const makeAssistant = (sessionID: string): SessionMessageAssistant => ({
+    id: `msg_${sessionID}_a`,
+    type: "assistant",
+    agent: "build",
+    model: { providerID: "context-provider", id: "window-8000" },
+    attempts: [
+      {
+        ordinal: 0,
+        attemptID: `att_${sessionID}`,
+        agent: "build",
+        selection: { type: "group", groupID: "default" },
+        model: { providerID: "context-provider", id: "window-8000" },
+        apiModelID: "window-8000",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 1000,
+        observations:
+          sessionID === cleanID
+            ? []
+            : [
+                {
+                  observedAt: 1100,
+                  transport: "http",
+                  delivery: "unknown",
+                  event: { id: `evt_${sessionID}`, seq: 1 },
+                  requestBodyModified: true,
+                  ...(sessionID === partialID ? { requestBodyPreservesInput: true as const } : {}),
+                },
+              ],
+        terminal: {
+          status: "completed",
+          ended: 1500,
+          outputStarted: true,
+          usage: { input: 4096, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+          window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+        },
+      },
+    ],
+    time: { created: 1000, completed: 1500 },
+    tokens: { input: 4096, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0,
+    content: [{ type: "text", text: "Calibrated answer" }],
+  })
+
+  const diagnostics = (
+    assistantMessageID: string,
+    attemptID: string,
+    attribution: Pick<
+      NonNullable<SessionInstanceCacheDiagnostics["breakdown"]>,
+      "calibration" | "categories" | "rawEstimatedTotal"
+    >,
+  ): SessionInstanceCacheDiagnostics => ({
+    sessionHitRate: 0,
+    sessionCacheRead: 0,
+    sessionCacheWrite: 0,
+    sessionTotalInput: 4096,
+    confidence: "high",
+    perStep: [],
+    breakdown: {
+      assistantMessageID,
+      attemptID,
+      ordinal: 0,
+      status: "completed",
+      model: { providerID: "context-provider", id: "window-8000" },
+      apiModelID: "window-8000",
+      deploymentObserved: true,
+      window: {
+        scope: "single-iteration",
+        inputMeasured: true,
+        outputMeasured: true,
+        inputTokens: 4096,
+        outputTokens: 100,
+        totalTokens: 4196,
+      },
+      ...attribution,
+      ...(attribution.calibration === "calibrated-partial" ? { hookModified: true, hasOpaqueWindow: true } : {}),
+    },
+  })
+
+  await openSession(page, {
+    name: "Calibration Disclosure",
+    sessionID: cleanID,
+    sessions: [
+      { id: cleanID, title: "Clean Calibrated" },
+      { id: partialID, title: "Partial Calibrated" },
+      { id: replacedID, title: "Replaced input" },
+      { id: grownID, title: "Replaced smaller input" },
+    ],
+    provider: {
+      all: [
+        {
+          id: "context-provider",
+          name: "Context Provider",
+          models: {
+            "window-8000": { id: "window-8000", name: "Window 8000", limit: { context: 8000, output: 1000 } },
+          },
+        },
+      ],
+      connected: ["context-provider"],
+      default: { providerID: "context-provider", modelID: "window-8000" },
+    },
+    pageMessages: (id) => ({
+      items: [{ id: `msg_${id}_u`, type: "user", text: "Hi", time: { created: 900 } }, makeAssistant(id)],
+    }),
+    cacheDiagnostics: {
+      [cleanID]: diagnostics(`msg_${cleanID}_a`, `att_${cleanID}`, {
+        calibration: "calibrated",
+        rawEstimatedTotal: 4096,
+        categories: [
+          { category: "messages", estimatedTokens: 4096, calibratedTokens: 4096, share: 100, itemCount: 1 },
+          { category: "other", estimatedTokens: 0, calibratedTokens: 0, share: 0, itemCount: 0 },
+        ],
+      }),
+      [partialID]: diagnostics(`msg_${partialID}_a`, `att_${partialID}`, {
+        calibration: "calibrated-partial",
+        rawEstimatedTotal: 8,
+        categories: [
+          { category: "messages", estimatedTokens: 8, calibratedTokens: 8, share: 0.2, itemCount: 1 },
+          { category: "other", estimatedTokens: 0, calibratedTokens: 4088, share: 99.8, itemCount: 0 },
+        ],
+      }),
+      // Older servers could also label removed pre-hook weights as calibrated when the bill grew.
+      [grownID]: diagnostics(`msg_${grownID}_a`, `att_${grownID}`, {
+        calibration: "calibrated-partial",
+        rawEstimatedTotal: 3004,
+        categories: [
+          {
+            category: "system",
+            estimatedTokens: 3000,
+            calibratedTokens: 3000,
+            itemCount: 1,
+            items: [{ label: "Removed prompt", estimatedTokens: 3000 }],
+          },
+          { category: "messages", estimatedTokens: 4, calibratedTokens: 4, itemCount: 1 },
+          { category: "other", estimatedTokens: 0, calibratedTokens: 1092, itemCount: 0 },
+        ],
+      }),
+      // Older servers may send pre-hook estimates alongside unallocated calibrated rows.
+      [replacedID]: diagnostics(`msg_${replacedID}_a`, `att_${replacedID}`, {
+        calibration: "calibrated-partial",
+        rawEstimatedTotal: 12000,
+        categories: [
+          {
+            category: "system",
+            estimatedTokens: 12000,
+            itemCount: 1,
+            items: [{ label: "Removed prompt", estimatedTokens: 12000 }],
+          },
+          { category: "other", calibratedTokens: 4096, share: 100, itemCount: 0 },
+        ],
+      }),
+    },
+  })
+
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  const context = page.locator('[data-slot="session-usage-content"]')
+  await expect(context).toContainText("Calibrated to provider input")
+  await expect(context).toContainText("4,196 / 8,000")
+
+  await page.goto(sessionHref(partialID))
+  await expectSessionTitle(page, "Partial Calibrated")
+  await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+  await expect(context).toContainText("Calibrated total · partial attribution")
+  await expect(context).not.toContainText("Calibrated to provider input")
+  await expect(context).toContainText("4,196 / 8,000")
+  await expect(context.locator('[data-category="other"]')).toContainText("4,088")
+  for (const [id, title, obsolete] of [
+    [grownID, "Replaced smaller input", "3,000"],
+    [replacedID, "Replaced input", "12,000"],
+  ] as const) {
+    await page.goto(sessionHref(id))
+    await expectSessionTitle(page, title)
+    await page.getByRole("contentinfo").getByRole("button", { name: "View context usage", exact: true }).click()
+    await expect(context).toContainText("Calibrated total · partial attribution")
+    await expect(context.locator('[data-category="other"]')).toContainText("4,096")
+    const system = context.locator('[data-category="system"]')
+    await expect(system).toContainText("—")
+    await expect(system).not.toContainText(obsolete)
+    await system.locator('[data-slot="context-row-trigger"]').click()
+    await expect(system).not.toContainText("Removed prompt")
+  }
 })

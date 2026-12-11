@@ -169,6 +169,7 @@ export const make = Effect.gen(function* () {
         goalRefs: goalAttempts,
         transition: input.transition ?? (ordinal === 0 ? "initial" : "retry"),
         reason: input.reason,
+        inputEstimate: input.prepared.inputEstimate,
         started,
       })
       return { started, goalAttempts, quote }
@@ -418,6 +419,7 @@ export const make = Effect.gen(function* () {
           finish: recorded.finish?.finish,
           rawFinish: recorded.finish?.rawFinish,
           usage: recorded.finish?.usage,
+          window: recorded.finish?.window,
           cost:
             gatewayAttempts && gatewayAttempts.length > 0
               ? SessionUsage.summarizeGatewayAttempts(gatewayAttempts, recorded.finish?.usage).cost

@@ -5435,3 +5435,654 @@ test("message hydration keeps live text within its known tool boundaries", async
     setup.dispose()
   }
 })
+
+test("reduces attempt inputEstimate/window live and invalidates cache diagnostics without fetching on failure/compaction", async () => {
+  const sessionID = "ses_slice_a_client"
+  const assistantID = "msg_slice_a_client"
+  let cacheFetches = 0
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === `/session/${sessionID}/cache-diagnostics`) {
+      cacheFetches += 1
+      return Response.json({
+        sessionHitRate: 75,
+        sessionCacheRead: 300,
+        sessionCacheWrite: 40,
+        sessionTotalInput: 100,
+        confidence: "high",
+        perStep: [],
+      })
+    }
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    await setup.data.session.cache.sync(sessionID)
+    expect(cacheFetches).toBe(1)
+
+    setup.emit({
+      id: "evt_attempt_started",
+      type: "session.attempt.started",
+      created: 1000,
+      durable: { seq: 1 },
+      data: {
+        sessionID,
+        assistantMessageID: assistantID,
+        ordinal: 0,
+        attemptID: "gatt_client_1",
+        agent: "build",
+        selection: { providerID: "anthropic", id: "claude-opus-4-6" },
+        model: { providerID: "anthropic", id: "claude-opus-4-6" },
+        apiModelID: "claude-opus-4-6",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        inputEstimate: {
+          categories: [{ category: "messages", estimatedTokens: 120, itemCount: 1 }],
+        },
+        started: 1000,
+      },
+    })
+    setup.emit({
+      id: "evt_attempt_ended",
+      type: "session.attempt.ended",
+      created: 2000,
+      durable: { seq: 2 },
+      data: {
+        sessionID,
+        assistantMessageID: assistantID,
+        ordinal: 0,
+        terminal: {
+          status: "completed",
+          ended: 2000,
+          providerEndedAt: 1800,
+          outputStarted: true,
+          usage: { input: 100, output: 30, reasoning: 10, cache: { read: 100, write: 10 } },
+          window: { scope: "single-iteration", inputMeasured: true, outputMeasured: true },
+        },
+      },
+    })
+
+    const projected = setup.data.session.message.get(sessionID, assistantID)
+    expect(projected?.type).toBe("assistant")
+    if (projected?.type === "assistant") {
+      expect(projected.attempts?.[0]?.inputEstimate?.categories[0]?.estimatedTokens).toBe(120)
+      expect(projected.attempts?.[0]?.terminal?.window).toEqual({
+        scope: "single-iteration",
+        inputMeasured: true,
+        outputMeasured: true,
+      })
+    }
+
+    // Invalidation itself must not trigger any network request.
+    expect(cacheFetches).toBe(1)
+
+    // Subsequent explicit sync re-fetches because session.attempt.ended invalidated the cache entry.
+    await setup.data.session.cache.sync(sessionID)
+    expect(cacheFetches).toBe(2)
+
+    // Step failure also invalidates without eagerly fetching.
+    setup.emit({
+      id: "evt_step_failed",
+      type: "session.step.failed",
+      created: 2100,
+      durable: { seq: 3 },
+      data: {
+        sessionID,
+        assistantMessageID: assistantID,
+        error: { type: "provider.unknown", message: "boom" },
+      },
+    })
+    expect(cacheFetches).toBe(2)
+    await setup.data.session.cache.sync(sessionID)
+    expect(cacheFetches).toBe(3)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("cold subtree coverage requires child pages for every descendant, not just the root", async () => {
+  const parents = { ses_r: undefined, ses_w: "ses_r", ses_s: "ses_r", ses_g: "ses_w" }
+  const rows = Object.entries(parents).map(([id, parentID]) => ({
+    id,
+    parentID,
+    projectID: "proj_1",
+    mode: "coding",
+    agent: "build",
+    location: { directory: "/repo" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated: 20 },
+  }))
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/api/session")
+      return Response.json({
+        data: rows.filter((row) => row.parentID === url.searchParams.get("parentID")),
+        cursor: {},
+      })
+    return Response.json({ data: rows.find((row) => url.pathname === `/api/session/${row.id}`) })
+  })
+  try {
+    const sessions = setup.data.session
+    await sessions.sync("ses_r", { children: true })
+    expect(sessions.family("ses_r")).not.toContain("ses_g")
+    expect(sessions.familyComplete("ses_r")).toBe(false)
+    await sessions.syncChildrenAll("ses_s")
+    expect(sessions.familyComplete("ses_s")).toBe(true)
+    await sessions.syncChildrenAll("ses_w")
+    expect(sessions.family("ses_r")).toContain("ses_g")
+    expect(sessions.familyComplete("ses_r")).toBe(false)
+    await sessions.syncChildrenAll("ses_g")
+    expect(sessions.familyComplete("ses_w")).toBe(true)
+    expect(sessions.familyComplete("ses_r")).toBe(true)
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("marks paginated children as discovered until syncChildrenAll drains >50 children across cursors with dedup", async () => {
+  const rootID = "ses_parent_55"
+  const makeSession = (id: string, parentID?: string) => ({
+    id,
+    mode: "coding" as const,
+    slug: id,
+    version: "test",
+    parentID,
+    projectID: "proj_1",
+    agent: "build",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated: 20 },
+    title: id,
+    location: { directory: "/repo" },
+    permissionTier: "propose" as const,
+  })
+  const page1 = Array.from({ length: 50 }, (_, i) => makeSession(`ses_child_${i + 1}`, rootID))
+  // Include 1 duplicate ID across page boundary + 5 new children (total 55 unique children, #55 active on page 2).
+  const page2 = [
+    makeSession("ses_child_50", rootID),
+    ...Array.from({ length: 5 }, (_, i) => makeSession(`ses_child_${i + 51}`, rootID)),
+  ]
+  const listCalls: string[] = []
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === `/api/session/${rootID}`) {
+      return Response.json({ data: makeSession(rootID) })
+    }
+    if (url.pathname === "/api/session") {
+      const cursor = url.searchParams.get("cursor") ?? ""
+      listCalls.push(cursor)
+      if (!cursor) return Response.json({ data: page1, cursor: { next: "page_2" } })
+      if (cursor === "page_2") return Response.json({ data: page2, cursor: {} })
+      return Response.json({ data: [], cursor: {} })
+    }
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    setup.data.session.setStatus("ses_child_55", "running")
+    // Default sync with children only fetches first page and marks familyComplete = false (discovered only).
+    await setup.data.session.sync(rootID, { children: true })
+    expect(listCalls).toEqual([""])
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+    expect(setup.data.session.family(rootID)).toHaveLength(51) // root + 50 discovered
+
+    // Explicit syncChildrenAll drains cursor to completion, deduplicates ses_child_50, and discovers active child #55.
+    await setup.data.session.syncChildrenAll(rootID)
+    expect(listCalls).toEqual(["", "", "page_2"])
+    expect(setup.data.session.childrenComplete(rootID)).toBe(true)
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+    const family = setup.data.session.family(rootID)
+    expect(family).toHaveLength(56) // root + 55 unique children
+    expect(family).toContain("ses_child_55")
+    expect(setup.data.session.status("ses_child_55")).toBe("running")
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("leaf empty children page never marks root familyComplete and syncChildrenAll still fetches child #51", async () => {
+  const rootID = "ses_root_51"
+  const leafID = "ses_leaf_child_1"
+  const makeSession = (id: string, parentID?: string) => ({
+    id,
+    mode: "coding" as const,
+    slug: id,
+    version: "test",
+    parentID,
+    projectID: "proj_1",
+    agent: "build",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated: 20 },
+    title: id,
+    location: { directory: "/repo" },
+    permissionTier: "propose" as const,
+  })
+  const page1 = [
+    makeSession(leafID, rootID),
+    ...Array.from({ length: 49 }, (_, i) => makeSession(`ses_leaf_child_${i + 2}`, rootID)),
+  ]
+  const page2 = [makeSession("ses_leaf_child_51", rootID)]
+  const listCalls: Array<{ parentID: string; cursor: string }> = []
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === `/api/session/${rootID}`) return Response.json({ data: makeSession(rootID) })
+    if (url.pathname === `/api/session/${leafID}`) return Response.json({ data: makeSession(leafID, rootID) })
+    if (url.pathname === "/api/session") {
+      const parentID = url.searchParams.get("parentID") ?? ""
+      const cursor = url.searchParams.get("cursor") ?? ""
+      listCalls.push({ parentID, cursor })
+      if (parentID === rootID && !cursor) return Response.json({ data: page1, cursor: { next: "p2" } })
+      if (parentID === rootID && cursor === "p2") return Response.json({ data: page2, cursor: {} })
+      return Response.json({ data: [], cursor: {} })
+    }
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    await setup.data.session.sync(rootID, { children: true })
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+    expect(setup.data.session.family(rootID)).toHaveLength(51) // root + 50
+
+    // Opening a leaf child with 0 children of its own must NOT mark root complete.
+    await setup.data.session.sync(leafID, { children: true })
+    expect(setup.data.session.familyComplete(leafID)).toBe(true)
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+    expect(setup.data.session.family(rootID)).not.toContain("ses_leaf_child_51")
+
+    await setup.data.session.syncChildrenAll(rootID)
+    expect(setup.data.session.childrenComplete(rootID)).toBe(true)
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+    expect(setup.data.session.family(rootID)).toContain("ses_leaf_child_51")
+    expect(setup.data.session.family(rootID)).toHaveLength(52) // root + 51
+  } finally {
+    setup.dispose()
+  }
+})
+
+test("syncChildrenAll does not resurrect deleted children and does not mark complete when children mutate mid-drain", async () => {
+  const rootID = "ses_root_mut"
+  const makeSession = (id: string, parentID?: string, updated = 20) => ({
+    id,
+    mode: "coding" as const,
+    slug: id,
+    version: "test",
+    parentID,
+    projectID: "proj_1",
+    agent: "build",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated },
+    title: id,
+    location: { directory: "/repo" },
+    permissionTier: "propose" as const,
+  })
+  const page2Gate = Promise.withResolvers<Response>()
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === `/api/session/${rootID}`) return Response.json({ data: makeSession(rootID) })
+    if (url.pathname === "/api/session") {
+      const cursor = url.searchParams.get("cursor") ?? ""
+      if (!cursor) {
+        return Response.json({
+          data: [makeSession("ses_mut_1", rootID), makeSession("ses_mut_deleted", rootID)],
+          cursor: { next: "p2" },
+        })
+      }
+      return page2Gate.promise
+    }
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    setup.data.session.remember(makeSession(rootID))
+    setup.data.session.remember(makeSession("ses_mut_deleted", rootID))
+
+    const draining = setup.data.session.syncChildrenAll(rootID)
+    await wait(() => true)
+
+    // Delete ses_mut_deleted while page 2 is still in flight.
+    setup.emit({
+      id: "evt_del_child",
+      type: "session.deleted",
+      created: 30,
+      durable: { seq: 1 },
+      data: { sessionID: "ses_mut_deleted" },
+    })
+
+    // Page 2 returns a stale copy of ses_mut_deleted plus ses_mut_2.
+    page2Gate.resolve(
+      Response.json({
+        data: [makeSession("ses_mut_deleted", rootID, 20), makeSession("ses_mut_2", rootID, 25)],
+        cursor: {},
+      }),
+    )
+    await draining
+
+    // Deleted child must NOT be resurrected, and mid-drain mutation keeps familyComplete false (discovered only).
+    expect(setup.data.session.get("ses_mut_deleted")).toBeUndefined()
+    expect(setup.data.session.family(rootID)).not.toContain("ses_mut_deleted")
+    expect(setup.data.session.get("ses_mut_2")).toBeDefined()
+    expect(setup.data.session.familyComplete(rootID)).toBe(false)
+  } finally {
+    page2Gate.resolve(Response.json({ data: [], cursor: {} }))
+    setup.dispose()
+  }
+})
+
+test("syncChildrenAll handles attempt reorder across cursor, ignores unrelated root steps, and rejects stale first-page downgrade", async () => {
+  const rootA = "ses_root_a"
+  const rootB = "ses_root_b"
+  const makeSession = (id: string, parentID?: string, updated = 100) => ({
+    id,
+    mode: "coding" as const,
+    slug: id,
+    version: "test",
+    parentID,
+    projectID: "proj_1",
+    agent: "build",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated },
+    title: id,
+    location: { directory: "/repo" },
+    permissionTier: "propose" as const,
+  })
+
+  // Case 1: Child #51 starts a new attempt while page 2 is held, moving before cursor so page 2 returns empty.
+  const first50 = Array.from({ length: 50 }, (_, i) => makeSession(`ses_a_child_${i + 1}`, rootA, 200 - i))
+  const child51 = makeSession("ses_a_child_51", rootA, 100)
+  let phase: "reorder" | "quiet" = "reorder"
+  const page2Gate = Promise.withResolvers<Response>()
+  const staleFirstPageGate = Promise.withResolvers<Response>()
+  let holdFirstPageOnce = false
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === `/api/session/${rootA}`) return Response.json({ data: makeSession(rootA) })
+    if (url.pathname === `/api/session/${rootB}`) return Response.json({ data: makeSession(rootB) })
+    if (url.pathname === "/api/session") {
+      const parentID = url.searchParams.get("parentID") ?? ""
+      const cursor = url.searchParams.get("cursor") ?? ""
+      if (parentID === rootA) {
+        if (!cursor) {
+          if (holdFirstPageOnce) {
+            holdFirstPageOnce = false
+            return staleFirstPageGate.promise
+          }
+          if (phase === "reorder") return Response.json({ data: first50, cursor: { next: "p2" } })
+          return Response.json({ data: [child51, ...first50.slice(0, 49)], cursor: { next: "p2_quiet" } })
+        }
+        if (cursor === "p2") return page2Gate.promise
+        if (cursor === "p2_quiet") return Response.json({ data: first50[49] ? [first50[49]] : [], cursor: {} })
+      }
+    }
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    setup.data.session.remember(makeSession(rootA))
+    setup.data.session.remember(makeSession(rootB))
+
+    const draining = setup.data.session.syncChildrenAll(rootA)
+    await wait(() => true)
+
+    // Uncached child #51 starts a new attempt (bumping server time_updated past cursor).
+    setup.emit({
+      id: "evt_child51_attempt",
+      type: "session.attempt.started",
+      created: 300,
+      durable: { seq: 1 },
+      data: {
+        sessionID: child51.id,
+        assistantMessageID: "msg_c51",
+        ordinal: 0,
+        attemptID: "att_c51",
+        agent: "explore",
+        selection: { providerID: "test", id: "m" },
+        model: { providerID: "test", id: "m" },
+        apiModelID: "m",
+        quote: { status: "unknown" },
+        goalRefs: [],
+        transition: "initial",
+        started: 300,
+      },
+    })
+    page2Gate.resolve(Response.json({ data: [], cursor: {} }))
+    await draining
+
+    // Must remain incomplete (discovered only) because child #51 crossed the cursor.
+    expect(setup.data.session.family(rootA)).not.toContain(child51.id)
+    expect(setup.data.session.familyComplete(rootA)).toBe(false)
+
+    // Case 2: Unrelated rootB stepping during rootA's quiet drain must NOT prevent rootA from completing.
+    phase = "quiet"
+    const quietDrain = setup.data.session.syncChildrenAll(rootA)
+    setup.emit({
+      id: "evt_rootb_step",
+      type: "session.step.started",
+      created: 310,
+      durable: { seq: 1 },
+      data: {
+        sessionID: rootB,
+        assistantMessageID: "msg_rb",
+        agent: "build",
+        model: { providerID: "test", id: "m" },
+        started: 310,
+      },
+    })
+    await quietDrain
+    expect(setup.data.session.family(rootA)).toContain(child51.id)
+    expect(setup.data.session.family(rootA)).toHaveLength(52) // rootA + 51 children
+    expect(setup.data.session.childrenComplete(rootA)).toBe(true)
+
+    // Case 3: A slow earlier first-page sync settling AFTER a newer complete drain must NOT downgrade familyComplete.
+    setup.data.session.invalidate(rootA)
+    holdFirstPageOnce = true
+    const slowFirstPage = setup.data.session.sync(rootA, { children: true })
+    await wait(() => true)
+    await setup.data.session.syncChildrenAll(rootA)
+    expect(setup.data.session.childrenComplete(rootA)).toBe(true)
+
+    staleFirstPageGate.resolve(Response.json({ data: first50, cursor: { next: "stale_p2" } }))
+    await slowFirstPage
+    expect(setup.data.session.childrenComplete(rootA)).toBe(true)
+  } finally {
+    page2Gate.resolve(Response.json({ data: [], cursor: {} }))
+    staleFirstPageGate.resolve(Response.json({ data: [], cursor: {} }))
+    setup.dispose()
+  }
+})
+
+test.each(["session.created", "session.forked"] as const)(
+  "keeps unaffected child scans complete when %s names the direct parent",
+  async (type) => {
+    const root = { ...session(0), id: "ses_coverage_root" }
+    const worker = { ...root, id: "ses_coverage_worker", parentID: root.id }
+    const sibling = { ...root, id: "ses_coverage_sibling", parentID: root.id }
+    const child = { ...worker, id: "ses_coverage_new", parentID: worker.id, time: { created: 30, updated: 30 } }
+    const rows = [root, worker, sibling]
+    const queriedParents: string[] = []
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const setup = taskFixture(async (request) => {
+      const url = new URL(request.url)
+      if (url.pathname !== "/api/session") {
+        return Response.json({ data: rows.find((row) => url.pathname === `/api/session/${row.id}`) })
+      }
+      if (url.searchParams.has("cursor")) return Response.json({ data: [], cursor: {} })
+
+      // Take each first-page snapshot before the event, but deliver it afterward.
+      const parentID = url.searchParams.get("parentID") ?? ""
+      const data = rows.filter((row) => row.parentID === parentID)
+      queriedParents.push(parentID)
+      if (queriedParents.length === 3) started.resolve()
+      await release.promise
+      return Response.json({ data, cursor: data.length ? { next: "tail" } : {} })
+    })
+
+    try {
+      const sessions = setup.data.session
+      rows.forEach((row) => sessions.remember(row))
+      const scans = Promise.all(rows.map((row) => sessions.syncChildrenAll(row.id)))
+      await Promise.race([started.promise, scans])
+      expect(queriedParents.toSorted()).toEqual([root.id, sibling.id, worker.id])
+
+      rows.push(child)
+      const event = { id: "evt_coverage_new", created: 30 }
+      const durable = { aggregateID: child.id, seq: 0 }
+      const edge = { sessionID: child.id, parentID: worker.id }
+      setup.emit(
+        type === "session.created"
+          ? {
+              ...event,
+              type,
+              durable: { ...durable, version: 1 },
+              data: { ...edge, projectID: child.projectID, location: child.location, slug: child.id, version: "test" },
+            }
+          : {
+              ...event,
+              type,
+              durable: { ...durable, version: 2 },
+              data: { ...edge, child: true, boundary: { type: "through", messageID: "msg_worker_fork" } },
+            },
+      )
+      await wait(() => sessions.family(root.id).includes(child.id))
+      release.resolve()
+      await scans
+
+      expect(sessions.childrenComplete(sibling.id)).toBe(true)
+      expect(sessions.familyComplete(sibling.id)).toBe(true)
+      expect(sessions.childrenComplete(root.id)).toBe(true)
+      expect(sessions.childrenComplete(worker.id)).toBe(false)
+      expect(sessions.familyComplete(root.id)).toBe(false)
+    } finally {
+      release.resolve()
+      setup.dispose()
+    }
+  },
+)
+
+test("session.forked(child:true) after completed scans revokes ancestor completeness and discovers the running child fork", async () => {
+  const root = "ses_cf_root"
+  const worker = "ses_cf_worker"
+  const forkOnline = "ses_cf_fork_online"
+  const forkOffline = "ses_cf_fork_offline"
+  const makeSession = (id: string, parentID?: string, updated = 20) => ({
+    id,
+    mode: "coding" as const,
+    slug: id,
+    version: "test",
+    parentID,
+    projectID: "proj_cf",
+    agent: "build",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 10, updated },
+    title: id,
+    location: { directory: "/repo" },
+    permissionTier: "propose" as const,
+  })
+  const rows = new Map<string, ReturnType<typeof makeSession>>([
+    [root, makeSession(root)],
+    [worker, makeSession(worker, root)],
+  ])
+  let failDirectGetFor: string | undefined
+  const setup = taskFixture((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/api/session") {
+      const parentID = url.searchParams.get("parentID") ?? ""
+      const data = [...rows.values()].filter((item) => item.parentID === parentID)
+      return Response.json({ data, cursor: {} })
+    }
+    const id = url.pathname.slice("/api/session/".length)
+    if (id === failDirectGetFor) return new Response("unavailable", { status: 503 })
+    const item = rows.get(id)
+    if (item && url.pathname === `/api/session/${id}`) return Response.json({ data: item })
+    return Response.json({ data: [], cursor: {} })
+  })
+  try {
+    await setup.data.session.sync(root)
+    await setup.data.session.syncChildrenAll(root)
+    await setup.data.session.syncChildrenAll(worker)
+    expect(setup.data.session.familyComplete(root)).toBe(true)
+    expect(setup.data.session.familyComplete(worker)).toBe(true)
+
+    // Case 1: Child fork arrives while direct session GET fails; neither worker nor quiet root rescan may claim complete=true.
+    rows.set(forkOffline, makeSession(forkOffline, worker, 30))
+    failDirectGetFor = forkOffline
+    setup.emit({
+      id: "evt_cf_fork_offline",
+      type: "session.forked",
+      created: 30,
+      durable: { aggregateID: forkOffline, seq: 0, version: 2 },
+      data: {
+        sessionID: forkOffline,
+        parentID: worker,
+        child: true,
+        boundary: { type: "through", messageID: "msg_w1" },
+      },
+    })
+    setup.emit({
+      id: "evt_cf_run_offline",
+      type: "session.execution.started",
+      created: 31,
+      durable: { aggregateID: forkOffline, seq: 1, version: 1 },
+      data: { sessionID: forkOffline },
+    })
+    await wait(() => true)
+    expect(setup.data.session.status(forkOffline)).toBe("running")
+    expect(setup.data.session.familyComplete(worker)).toBe(false)
+    expect(setup.data.session.familyComplete(root)).toBe(false)
+
+    // Quiet rescan of root alone only lists direct children ([worker]); root MUST stay incomplete because worker is dirty.
+    await setup.data.session.syncChildrenAll(root)
+    expect(setup.data.session.family(root)).not.toContain(forkOffline)
+    expect(setup.data.session.familyComplete(root)).toBe(false)
+
+    // Rescanning the direct parent worker discovers forkOffline and restores completeness on both worker and root.
+    await setup.data.session.syncChildrenAll(worker)
+    expect(setup.data.session.family(root)).toContain(forkOffline)
+    expect(setup.data.session.childrenComplete(worker)).toBe(true)
+    expect(setup.data.session.familyComplete(worker)).toBe(false)
+    await setup.data.session.syncChildrenAll(forkOffline)
+    expect(setup.data.session.familyComplete(worker)).toBe(true)
+    expect(setup.data.session.familyComplete(root)).toBe(true)
+
+    // Case 2: Child fork arrives while direct GET succeeds -> immediately synced & visible under both worker and root.
+    failDirectGetFor = undefined
+    rows.set(forkOnline, makeSession(forkOnline, worker, 40))
+    setup.emit({
+      id: "evt_cf_fork_online",
+      type: "session.forked",
+      created: 40,
+      durable: { aggregateID: forkOnline, seq: 0, version: 2 },
+      data: {
+        sessionID: forkOnline,
+        parentID: worker,
+        child: true,
+        boundary: { type: "through", messageID: "msg_w2" },
+      },
+    })
+    await wait(() => setup.data.session.family(root).includes(forkOnline))
+    expect(setup.data.session.get(forkOnline)?.parentID).toBe(worker)
+    expect(setup.data.session.family(root)).toContain(forkOnline)
+
+    // Case 3: Top-level (non-child) fork from worker does NOT revoke worker/root completeness.
+    await setup.data.session.syncChildrenAll(forkOnline)
+    await setup.data.session.syncChildrenAll(worker)
+    expect(setup.data.session.familyComplete(worker)).toBe(true)
+    expect(setup.data.session.familyComplete(root)).toBe(true)
+    setup.emit({
+      id: "evt_cf_root_fork",
+      type: "session.forked",
+      created: 50,
+      durable: { aggregateID: "ses_cf_top_fork", seq: 0, version: 2 },
+      data: {
+        sessionID: "ses_cf_top_fork",
+        parentID: worker,
+        boundary: { type: "through", messageID: "msg_w3" },
+      },
+    })
+    expect(setup.data.session.familyComplete(worker)).toBe(true)
+    expect(setup.data.session.familyComplete(root)).toBe(true)
+  } finally {
+    setup.dispose()
+  }
+})

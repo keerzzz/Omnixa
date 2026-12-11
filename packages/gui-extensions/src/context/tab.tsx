@@ -1,6 +1,5 @@
-import { createMemo, on, onCleanup, For, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, on, onCleanup, For, Show, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import type { JSX } from "solid-js"
 import { checksum } from "@omnixa/util/encode"
 import { Icon } from "@omnixa/ui/icon"
 import { Button } from "@omnixa/ui/button"
@@ -12,13 +11,57 @@ import { showToast } from "@omnixa/ui/toast"
 import { useI18n } from "@omnixa/ui/context/i18n"
 import { File } from "@omnixa/session-ui/file"
 import { Markdown } from "@omnixa/session-ui/markdown"
-import type { SessionMessageInfo } from "@omnixa/client/promise"
+import type { SessionMessageInfo, SessionInstanceToolSummary } from "@omnixa/client/promise"
 import { TokenUsage } from "@omnixa/schema/token-usage"
-import { createKeyed, useExtension, usePanel, type MountedSession } from "../sdk"
+import { createKeyed, useExtension, usePanel, type MountedSession, type SessionScreen } from "../sdk"
 import { catalogModel, syncCatalog } from "./catalog"
+import { SessionStatsCharts } from "./charts"
 import { fetchSessionExport, sessionExportFilename } from "./export"
 import { createSessionContextFormatter } from "./format"
-import { sessionContextUsage } from "./usage"
+import { breakdownMatchesCurrent, isDescendantSession, sessionContextUsage, sessionWindowMetrics } from "./usage"
+
+export type ContextCategoryKey =
+  | "messages"
+  | "system"
+  | "builtinTools"
+  | "skills"
+  | "rules"
+  | "subagents"
+  | "plugins"
+  | "mcpTools"
+  | "other"
+
+const CATEGORY_ORDER: readonly ContextCategoryKey[] = [
+  "messages",
+  "system",
+  "builtinTools",
+  "skills",
+  "rules",
+  "subagents",
+  "plugins",
+  "mcpTools",
+  "other",
+]
+
+const isExpandableCategory = (key: ContextCategoryKey) => key !== "other"
+
+const CATEGORY_COLORS: Record<ContextCategoryKey, string> = {
+  messages: "var(--ctx-cat-messages)",
+  system: "var(--ctx-cat-system)",
+  builtinTools: "var(--ctx-cat-builtinTools)",
+  skills: "var(--ctx-cat-skills)",
+  rules: "var(--ctx-cat-rules)",
+  subagents: "var(--ctx-cat-subagents)",
+  plugins: "var(--ctx-cat-plugins)",
+  mcpTools: "var(--ctx-cat-mcpTools)",
+  other: "var(--ctx-cat-other)",
+}
+
+export type ContextFocusRequest = {
+  readonly sessionID: string
+  readonly category: ContextCategoryKey
+  readonly seq: number
+}
 
 function Stat(props: { label: string; value: JSX.Element }) {
   return (
@@ -82,13 +125,45 @@ function RawMessage(props: {
 
 const emptyMessages: SessionMessageInfo[] = []
 
-export default function SessionContextTab(props: { session: MountedSession }) {
+type ChildMemberView = {
+  readonly id: string
+  readonly title: string
+  readonly role?: string
+  readonly agent?: string
+  readonly directory?: string
+  readonly running: boolean
+  readonly windowTotal?: number
+  readonly windowLastInput?: number
+  readonly recordedTokens?: number
+  readonly cost?: number
+  readonly unknownPrice?: number
+  readonly missingUsage?: number
+}
+
+function formatDurationMs(ms: number | undefined, formatNumber: (value: number | null | undefined) => string) {
+  if (ms === undefined) return "—"
+
+  if (ms < 1000) return `${formatNumber(ms)} ms`
+
+  return `${formatNumber(Math.round((ms / 1000) * 100) / 100)} s`
+}
+
+export default function SessionContextTab(props: {
+  session: MountedSession
+  screen?: SessionScreen
+  focusCategory?: Accessor<ContextFocusRequest | undefined>
+}) {
   const ctx = useExtension()
   const layout = ctx.layout
   const system = ctx.system
   const i18n = useI18n()
   const data = () => props.session.server.data
   const panel = usePanel()
+  const baseId = createUniqueId()
+
+  const [view, setView] = createSignal<"composition" | "stats">("composition")
+  const [expanded, setExpanded] = createSignal<ContextCategoryKey | undefined>(undefined)
+  const [highlighted, setHighlighted] = createSignal<ContextCategoryKey | undefined>(undefined)
 
   const [metrics, setMetrics] = createStore<{
     owner: symbol | undefined
@@ -99,6 +174,15 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     stepOwner: symbol | undefined
     stepRead: symbol | undefined
     stepError: { owner: symbol | undefined; message: string }
+    compactOwner: symbol | undefined
+    compactQueued: boolean
+    compactError: string
+    childOwner: symbol | undefined
+    childID: string | undefined
+    childRead: symbol | undefined
+    childLoading: boolean
+    childError: string
+    childData: readonly SessionInstanceToolSummary[] | undefined
   }>({
     owner: undefined,
     read: undefined,
@@ -108,6 +192,15 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     stepOwner: undefined,
     stepRead: undefined,
     stepError: { owner: undefined, message: "" },
+    compactOwner: undefined,
+    compactQueued: false,
+    compactError: "",
+    childOwner: undefined,
+    childID: undefined,
+    childRead: undefined,
+    childLoading: false,
+    childError: "",
+    childData: undefined,
   })
 
   const metricOwner = createMemo(
@@ -162,15 +255,71 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     }
   }
 
-  // Fetch only while the Context panel is visible, and revalidate on a recorded completion.
+  // Fetch only while the Context panel is visible, and coalesce lifecycle events into one refresh.
   createKeyed(metricOwner, (owner) => {
     if (!owner) return
+    let active = true
+    let scheduled = false
+
+    const scheduleRefresh = () => {
+      if (!active || scheduled) return
+      scheduled = true
+      queueMicrotask(() => {
+        scheduled = false
+
+        if (!active || !current(owner)) return
+        void readMetrics()
+      })
+    }
+
     void readMetrics()
-    onCleanup(
+
+    const unsubs = [
       owner.data.on("session.step.ended", (event) => {
-        if (event.data.sessionID === owner.id) void readMetrics()
+        if (event.data.sessionID === owner.id) scheduleRefresh()
       }),
-    )
+      owner.data.on("session.attempt.ended", (event) => {
+        if (event.data.sessionID === owner.id && event.data.terminal.status !== "completed") scheduleRefresh()
+      }),
+      owner.data.on("session.step.failed", (event) => {
+        if (event.data.sessionID === owner.id) scheduleRefresh()
+      }),
+      owner.data.on("session.compaction.ended", (event) => {
+        if (event.data.sessionID === owner.id) {
+          if (metrics.compactOwner === owner.key) setMetrics({ compactQueued: false, compactError: "" })
+          scheduleRefresh()
+        }
+      }),
+      owner.data.on("session.revert.committed", (event) => {
+        if (event.data.sessionID === owner.id) scheduleRefresh()
+      }),
+    ]
+
+    onCleanup(() => {
+      active = false
+      unsubs.forEach((off) => off())
+    })
+  })
+
+  // Apply external category focus requests (e.g. from footer active-subagents pill).
+  const focusRequest = createMemo(() => props.focusCategory?.())
+  createKeyed(focusRequest, (req) => {
+    if (!req || req.sessionID !== props.session.id) return
+    setView("composition")
+
+    if (isExpandableCategory(req.category)) setExpanded(req.category)
+  })
+
+  // Drain remaining child session pages only when the Subagents row is expanded while visible.
+  const subagentsDrainOwner = createMemo(() =>
+    view() === "composition" && expanded() === "subagents" ? metricOwner() : undefined,
+  )
+
+  createKeyed(subagentsDrainOwner, (owner) => {
+    if (!owner || owner.data.session.childrenComplete(owner.id)) return
+    const controller = new AbortController()
+    void owner.data.session.syncChildrenAll(owner.id, { signal: controller.signal }).catch(() => undefined)
+    onCleanup(() => controller.abort())
   })
 
   const openStep = async (messageID: string) => {
@@ -191,7 +340,54 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     }
   }
 
-  syncCatalog(() => props.session)
+  const toggleChildTools = async (child: ChildMemberView) => {
+    const owner = metricOwner()
+
+    if (!owner) return
+
+    if (metrics.childOwner === owner.key && metrics.childID === child.id && !metrics.childLoading) {
+      setMetrics({
+        childOwner: undefined,
+        childID: undefined,
+        childRead: undefined,
+        childLoading: false,
+        childError: "",
+        childData: undefined,
+      })
+
+      return
+    }
+
+    const read = Symbol()
+    setMetrics({
+      childOwner: owner.key,
+      childID: child.id,
+      childRead: read,
+      childLoading: true,
+      childError: "",
+      childData: undefined,
+    })
+
+    try {
+      const summaries = await owner.data.session.toolSummary(child.id, {
+        directory: child.directory ?? owner.directory,
+      })
+
+      if (current(owner) && metrics.childRead === read && metrics.childID === child.id) {
+        setMetrics({ childData: summaries, childError: "", childLoading: false })
+      }
+    } catch (error) {
+      if (current(owner) && metrics.childRead === read && metrics.childID === child.id) {
+        setMetrics({
+          childError: error instanceof Error ? error.message : ctx.t("detail.toolsError"),
+          childLoading: false,
+        })
+      }
+    }
+  }
+
+  // Only sync provider/model catalog for this panel while it is visible.
+  syncCatalog(() => props.session, panel.visible)
 
   const info = createMemo(() => (props.session.id ? data().session.get(props.session.id) : undefined))
 
@@ -216,26 +412,254 @@ export default function SessionContextTab(props: { session: MountedSession }) {
   )
 
   const context = createMemo(() => {
-    const current = sessionContextUsage(messages())
+    const currentUsage = sessionContextUsage(messages())
 
-    if (!current) return
-    const entry = catalogModel(props.session, current.model)
+    if (!currentUsage) return undefined
+    const entry = catalogModel(props.session, currentUsage.model)
     const limit = entry?.model?.limit.context
+    const metricsSummary = sessionWindowMetrics(currentUsage, limit)
 
     return {
-      message: current.message,
-      tokens: current.tokens,
-      providerLabel: entry?.provider.name ?? current.model.providerID,
-      modelLabel: entry?.model?.name ?? current.model.id,
-      limit,
-      input: current.tokens?.input,
-      total: current.total,
-      usage: current.total !== undefined && limit ? Math.round((current.total / limit) * 100) : null,
-      remaining: current.total !== undefined && limit !== undefined ? Math.max(0, limit - current.total) : undefined,
+      message: currentUsage.message,
+      attempt: currentUsage.attempt,
+      model: currentUsage.model,
+      tokens: currentUsage.tokens,
+      providerLabel: entry?.provider.name ?? currentUsage.model.providerID,
+      modelLabel: entry?.model?.name ?? currentUsage.model.id,
+      limit: metricsSummary.limit,
+      input: currentUsage.tokens?.input,
+      windowScope: currentUsage.windowScope,
+      windowInput: currentUsage.windowInput,
+      windowOutput: currentUsage.windowOutput,
+      lastEffectiveInput: currentUsage.lastEffectiveInput,
+      billedTotal: currentUsage.billedTotal,
+      total: currentUsage.total,
+      usage: metricsSummary.percent,
+      ratio: metricsSummary.ratio,
+      remaining: metricsSummary.remaining,
+      canCompactAt80: metricsSummary.canCompactAt80,
+      reuseRate: currentUsage.reuseRate,
     }
   })
 
+  const breakdown = createMemo(() => cache()?.breakdown)
+  const telemetry = createMemo(() => cache()?.telemetry)
+
+  const matchedBreakdown = createMemo<ReturnType<typeof breakdown>>(() => {
+    const usage = context()
+    const result = breakdown()
+
+    if (!result || !breakdownMatchesCurrent(usage, result)) return undefined
+
+    // Older servers can mark pre-hook estimates as calibrated even when the dispatched input was replaced.
+    if (!usage?.attempt?.observations.some((obs) => obs.requestBodyModified && !obs.requestBodyPreservesInput))
+      return result
+
+    const input =
+      result.window.scope === "single-iteration" && result.window.inputMeasured ? result.window.inputTokens : undefined
+
+    return {
+      ...result,
+      rawEstimatedTotal: undefined,
+      calibration: input === undefined ? "unavailable" : "calibrated-partial",
+      categories:
+        input === undefined
+          ? []
+          : [{ category: "other", calibratedTokens: input, share: input > 0 ? 100 : undefined, itemCount: 0 }],
+    }
+  })
+
+  const provenTotal = createMemo(() => {
+    const currentUsage = context()
+
+    if (currentUsage?.attempt && currentUsage.attempt.terminal === undefined) return undefined
+    const matched = matchedBreakdown()
+
+    if (matched && matched.status !== "running" && matched.window.totalTokens !== undefined) {
+      return matched.window.totalTokens
+    }
+
+    return currentUsage?.total
+  })
+
+  const windowLimit = createMemo(() => {
+    const diagModel = matchedBreakdown()?.model
+
+    if (diagModel) {
+      const limit = catalogModel(props.session, diagModel)?.model?.limit.context
+
+      if (limit !== undefined && limit > 0) return limit
+    }
+
+    return context()?.limit
+  })
+
+  const windowSummary = createMemo(() => {
+    const total = provenTotal()
+    const limit = windowLimit()
+    const ratio = total !== undefined && limit !== undefined && limit > 0 ? total / limit : undefined
+    const matched = matchedBreakdown()
+
+    return {
+      total,
+      limit,
+      ratio,
+      percent: ratio !== undefined ? Math.round(ratio * 100) : null,
+      remaining: total !== undefined && limit !== undefined ? Math.max(0, limit - total) : undefined,
+      canCompactAt80: ratio !== undefined && ratio >= 0.8,
+      lastEffectiveInput: matched?.window.lastEffectiveInputTokens ?? context()?.lastEffectiveInput,
+      billedTotal: matched?.billed?.total ?? context()?.billedTotal,
+    }
+  })
+
+  const calibrationLabel = createMemo(() => {
+    const status = matchedBreakdown()?.calibration
+
+    if (status === "calibrated") return ctx.t("composition.calibration.calibrated")
+
+    if (status === "calibrated-partial") return ctx.t("composition.calibration.partial")
+
+    if (status === "estimated-uncalibrated") return ctx.t("composition.calibration.estimated")
+
+    if (status === "unattributed-total") return ctx.t("composition.calibration.uncalibrated")
+
+    if (provenTotal() === undefined) return ctx.t("composition.calibration.unproven")
+
+    return ctx.t("composition.calibration.calibrated")
+  })
+
+  const categoryRows = createMemo(() => {
+    const matched = matchedBreakdown()
+    const byKey = new Map((matched?.categories ?? []).map((item) => [item.category, item]))
+    const denom = windowSummary().limit ?? matched?.window.inputTokens ?? matched?.rawEstimatedTotal ?? 0
+
+    return CATEGORY_ORDER.map((key) => {
+      const entry = byKey.get(key)
+
+      const tokens =
+        matched?.calibration === "estimated-uncalibrated" ? entry?.estimatedTokens : entry?.calibratedTokens
+
+      const barShare = tokens !== undefined && denom > 0 ? Math.max(0, Math.min(100, (tokens / denom) * 100)) : 0
+
+      return {
+        key,
+        expandable: isExpandableCategory(key),
+        color: CATEGORY_COLORS[key],
+        tokens,
+        share: entry?.share,
+        barShare,
+        itemCount: tokens === undefined ? 0 : (entry?.itemCount ?? 0),
+        items: tokens === undefined ? [] : (entry?.items ?? []),
+        truncated: tokens !== undefined && entry?.truncated === true,
+      }
+    })
+  })
+
+  const familyComplete = createMemo(() => (props.session.id ? data().session.familyComplete(props.session.id) : false))
+
+  const childMembers = createMemo<readonly ChildMemberView[]>(() => {
+    const currentID = props.session.id
+
+    if (!currentID) return []
+    const isChildPage = info()?.parentID !== undefined
+    const seen = new Map<string, ChildMemberView>()
+
+    for (const attached of meta()?.sessions ?? []) {
+      if (attached.sessionID === currentID) continue
+      const cached = data().session.get(attached.sessionID)
+      const parentID = attached.parentID ?? cached?.parentID
+
+      // Never list top-level roots, parents, or sibling workers as children of the viewed session.
+      if (!parentID) continue
+
+      if (isChildPage && parentID !== currentID && !isDescendantSession(data(), attached.sessionID, currentID)) continue
+
+      seen.set(attached.sessionID, {
+        id: attached.sessionID,
+        title: attached.title ?? cached?.title ?? attached.sessionID,
+        role: attached.role,
+        agent: attached.agent ?? cached?.agent,
+        directory: cached?.location.directory,
+        running: data().session.status(attached.sessionID) === "running",
+        windowTotal: attached.latestWindow?.totalTokens,
+        windowLastInput: attached.latestWindow?.lastEffectiveInputTokens,
+        recordedTokens: attached.recordedTokensTotal ?? attached.tokensUsed,
+        cost: attached.cost ?? cached?.cost,
+        unknownPrice: attached.unknownPriceAttempts ?? cached?.unknownPriceAttempts,
+        missingUsage: attached.missingUsageAttempts ?? cached?.missingUsageAttempts,
+      })
+    }
+
+    for (const memberID of data().session.family(currentID)) {
+      if (memberID === currentID || seen.has(memberID)) continue
+      const session = data().session.get(memberID)
+
+      if (!session?.parentID) continue
+
+      if (session.parentID !== currentID && !isDescendantSession(data(), memberID, currentID)) continue
+
+      const recordedTokens = session.tokens ? TokenUsage.total(session.tokens) : undefined
+      seen.set(memberID, {
+        id: memberID,
+        title: session.title ?? memberID,
+        agent: session.agent,
+        directory: session.location.directory,
+        running: data().session.status(memberID) === "running",
+        recordedTokens,
+        cost: session.cost,
+        unknownPrice: session.unknownPriceAttempts,
+        missingUsage: session.missingUsageAttempts,
+      })
+    }
+
+    return [...seen.values()]
+  })
+
+  const compactAction = () => props.screen?.composer.compact
+
+  const compactPending = createMemo(() => {
+    const id = props.session.id
+
+    if (!id) return false
+
+    return compactAction()?.pending(id) === true
+  })
+
+  const compactAvailable = createMemo(() => {
+    const id = props.session.id
+
+    if (!id) return false
+
+    return compactAction()?.available(id) === true
+  })
+
+  const showCompactButton = createMemo(() => windowSummary().canCompactAt80 && compactAction() !== undefined)
+
+  const handleCompact = async () => {
+    const owner = metricOwner()
+    const action = compactAction()
+
+    if (!owner || !action || !windowSummary().canCompactAt80 || !action.available(owner.id)) return
+    setMetrics({ compactOwner: owner.key, compactError: "", compactQueued: false })
+
+    try {
+      await action.run(owner.id)
+
+      if (current(owner)) setMetrics({ compactOwner: owner.key, compactQueued: true, compactError: "" })
+    } catch (error) {
+      if (current(owner)) {
+        setMetrics({
+          compactOwner: owner.key,
+          compactQueued: false,
+          compactError: error instanceof Error ? error.message : ctx.t("compact.failed"),
+        })
+      }
+    }
+  }
+
   const formatter = createMemo(() => createSessionContextFormatter(i18n.locale()))
+  const formatNumber = (value: number | null | undefined) => formatter().number(value)
+  const formatPercent = (value: number | null | undefined) => formatter().percent(value)
 
   const cost = createMemo(() => {
     const value = info()?.cost
@@ -261,32 +685,15 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     }
   })
 
-  const systemPrompt = createMemo(() => {
-    const system = messages().findLast((message) => message.type === "system")?.text
+  const systemPrompt = createMemo(
+    () =>
+      messages()
+        .findLast((message) => message.type === "system")
+        ?.text.trim() || undefined,
+  )
 
-    if (!system) return
-    const trimmed = system.trim()
-
-    if (!trimmed) return
-
-    return trimmed
-  })
-
-  const providerLabel = createMemo(() => {
-    const c = context()
-
-    if (!c) return "—"
-
-    return c.providerLabel
-  })
-
-  const modelLabel = createMemo(() => {
-    const c = context()
-
-    if (!c) return "—"
-
-    return c.modelLabel
-  })
+  const providerLabel = createMemo(() => context()?.providerLabel ?? "—")
+  const modelLabel = createMemo(() => context()?.modelLabel ?? "—")
 
   const requestStats = [
     { label: "stats.totalTokens", value: () => formatter().number(context()?.total) },
@@ -331,17 +738,16 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     if (!sessionID) return
 
     try {
-      const data = await fetchSessionExport({
+      const exported = await fetchSessionExport({
         sessionID,
         api: props.session.server.client,
       })
 
-      const filename = sessionExportFilename(data.info)
+      const filename = sessionExportFilename(exported.info)
 
-      if (!(await system.save({ name: filename, content: JSON.stringify(data, null, 2) }))) return
+      if (!(await system.save({ name: filename, content: JSON.stringify(exported, null, 2) }))) return
       showToast({
         variant: "success",
-        // Solid resolves JSX accessors under the toast's render owner, not this imperative call site.
         icon: () => <Icon name="circle-check" />,
         title: ctx.t("export.success.title"),
         description: ctx.t("export.success.description", { filename }),
@@ -393,7 +799,6 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     })
   }
 
-  // Restores the stored scroll a frame after the messages change; on mount the viewport ref restores it.
   createKeyed(
     createMemo(on(messages, (list) => list, { defer: true })),
     () => void requestAnimationFrame(restoreScroll),
@@ -404,6 +809,22 @@ export default function SessionContextTab(props: { session: MountedSession }) {
     cancelAnimationFrame(frame)
   })
 
+  const handleTabKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+    event.preventDefault()
+    setView((currentView) => (currentView === "composition" ? "stats" : "composition"))
+  }
+
+  const toggleCategory = (key: ContextCategoryKey) => {
+    if (!isExpandableCategory(key)) return
+    setExpanded((currentKey) => (currentKey === key ? undefined : key))
+  }
+
+  const compositionTabId = `${baseId}-tab-composition`
+  const statsTabId = `${baseId}-tab-stats`
+  const compositionPanelId = `${baseId}-panel-composition`
+  const statsPanelId = `${baseId}-panel-stats`
+
   return (
     <ScrollView
       class="@container h-full"
@@ -413,32 +834,656 @@ export default function SessionContextTab(props: { session: MountedSession }) {
       }}
       onScroll={handleScroll}
     >
-      <div data-slot="session-usage-content" class="px-4 pt-4 pb-6 flex flex-col gap-6 md:px-6 md:pb-10">
-        <section aria-label={ctx.t("usage.latest.title")} class="flex min-w-0 flex-col gap-3">
-          <h3 class="text-13-medium text-text-strong">{ctx.t("usage.latest.title")}</h3>
-          <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.latest.scope")}</p>
-          <div class="grid grid-cols-2 gap-4">
-            <For each={requestStats}>{(stat) => <Stat label={ctx.t(stat.label)} value={stat.value()} />}</For>
+      <div
+        data-component="session-context"
+        data-slot="session-usage-content"
+        class="px-4 pt-4 pb-6 flex flex-col gap-6 md:px-6 md:pb-10"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label={ctx.t("view.label")} data-slot="context-tablist" onKeyDown={handleTabKeyDown}>
+            <button
+              id={compositionTabId}
+              type="button"
+              role="tab"
+              data-slot="context-tab"
+              aria-selected={view() === "composition"}
+              aria-controls={compositionPanelId}
+              tabIndex={view() === "composition" ? 0 : -1}
+              onClick={() => setView("composition")}
+            >
+              {ctx.t("view.composition")}
+            </button>
+            <button
+              id={statsTabId}
+              type="button"
+              role="tab"
+              data-slot="context-tab"
+              aria-selected={view() === "stats"}
+              aria-controls={statsPanelId}
+              tabIndex={view() === "stats" ? 0 : -1}
+              onClick={() => setView("stats")}
+            >
+              {ctx.t("view.stats")}
+            </button>
           </div>
-        </section>
-        <section aria-label={ctx.t("usage.session.title")} class="flex min-w-0 flex-col gap-3">
-          <h3 class="text-13-medium text-text-strong">{ctx.t("usage.session.title")}</h3>
-          <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.scope")}</p>
-          <div class="grid grid-cols-2 gap-4">
-            <For each={cumulativeStats}>{(stat) => <Stat label={ctx.t(stat.label)} value={stat.value()} />}</For>
-          </div>
-          <Show when={info()?.missingUsageAttempts}>
-            <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.partial")}</p>
+          <Show when={!props.session.server.connected}>
+            <span class="text-12-regular text-v2-text-text-muted">{ctx.t("detail.disconnected")}</span>
           </Show>
-          <Show when={info()?.unknownPriceAttempts}>
-            <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.partialCost")}</p>
-          </Show>
-          <Show
-            when={info() && (info()?.missingUsageAttempts === undefined || info()?.unknownPriceAttempts === undefined)}
+        </div>
+
+        <Show when={view() === "composition"}>
+          <div
+            id={compositionPanelId}
+            role="tabpanel"
+            aria-labelledby={compositionTabId}
+            class="flex min-w-0 flex-col gap-6"
           >
-            <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.coverageUnknown")}</p>
-          </Show>
-        </section>
+            <section aria-label={ctx.t("composition.title")} class="flex min-w-0 flex-col gap-3">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div class="flex min-w-0 flex-col gap-0.5">
+                  <h3 class="text-13-medium text-text-strong">
+                    {windowSummary().total !== undefined
+                      ? ctx.t("composition.provenWindow")
+                      : ctx.t("composition.unprovenWindow")}
+                  </h3>
+                  <div class="text-12-regular text-v2-text-text-muted">{calibrationLabel()}</div>
+                </div>
+                <div class="text-end tabular-nums">
+                  <Show
+                    when={windowSummary().total !== undefined}
+                    fallback={
+                      <div class="text-13-medium text-text-strong">
+                        <Show when={windowSummary().lastEffectiveInput !== undefined} fallback="—">
+                          {ctx.t("composition.multiIterationInput")}:{" "}
+                          {formatter().number(windowSummary().lastEffectiveInput)}
+                        </Show>
+                      </div>
+                    }
+                  >
+                    <div class="text-13-medium text-text-strong">
+                      {formatter().number(windowSummary().total)}
+                      <Show when={windowSummary().limit !== undefined}>
+                        {" / "}
+                        {formatter().number(windowSummary().limit)}
+                      </Show>
+                      <Show when={windowSummary().percent !== null}>
+                        {" ("}
+                        {formatter().percent(windowSummary().percent)}
+                        {")"}
+                      </Show>
+                    </div>
+                  </Show>
+                  <Show when={windowSummary().billedTotal !== undefined && windowSummary().total === undefined}>
+                    <div class="text-12-regular text-v2-text-text-muted">
+                      {ctx.t("composition.billedTotal")}: {formatter().number(windowSummary().billedTotal)}
+                    </div>
+                  </Show>
+                </div>
+              </div>
+
+              <Show when={showCompactButton()}>
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-weak-base bg-surface-base px-3 py-2">
+                  <span class="text-12-regular text-text-base">{ctx.t("compact.thresholdNote")}</span>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="outline"
+                    disabled={!compactAvailable()}
+                    onClick={() => void handleCompact()}
+                  >
+                    {compactPending() ? ctx.t("compact.pending") : ctx.t("compact.action")}
+                  </Button>
+                </div>
+              </Show>
+
+              <Show when={metrics.compactOwner === metricOwner()?.key && metrics.compactQueued}>
+                <p role="status" class="text-12-regular text-v2-text-text-muted">
+                  {ctx.t("compact.queued")}
+                </p>
+              </Show>
+
+              <Show when={metrics.compactOwner === metricOwner()?.key ? metrics.compactError : undefined}>
+                {(err) => (
+                  <p role="alert" class="text-12-regular text-text-critical-base">
+                    {err()}
+                  </p>
+                )}
+              </Show>
+
+              <Show
+                when={matchedBreakdown() || windowSummary().total !== undefined}
+                fallback={<p class="text-12-regular text-v2-text-text-muted">{ctx.t("composition.empty")}</p>}
+              >
+                <div data-slot="context-bar" role="group" aria-label={ctx.t("composition.barLabel")}>
+                  <For each={categoryRows()}>
+                    {(row) => (
+                      <Show when={row.barShare > 0}>
+                        <button
+                          type="button"
+                          data-slot="context-bar-segment"
+                          data-interactive={row.expandable ? "true" : "false"}
+                          data-dimmed={highlighted() !== undefined && highlighted() !== row.key ? "true" : "false"}
+                          aria-label={`${ctx.t(`composition.category.${row.key}`)}: ${formatter().number(row.tokens)}`}
+                          style={{
+                            width: `${row.barShare}%`,
+                            "background-color": row.color,
+                          }}
+                          onMouseEnter={() => setHighlighted(row.key)}
+                          onMouseLeave={() => setHighlighted(undefined)}
+                          onFocus={() => setHighlighted(row.key)}
+                          onBlur={() => setHighlighted(undefined)}
+                          onClick={() => toggleCategory(row.key)}
+                        />
+                      </Show>
+                    )}
+                  </For>
+                </div>
+
+                <div class="flex min-w-0 flex-col gap-1">
+                  <For each={categoryRows()}>
+                    {(row) => {
+                      const panelId = `${baseId}-cat-${row.key}`
+                      const isExpanded = () => row.expandable && expanded() === row.key
+                      const isHighlighted = () => highlighted() === row.key
+
+                      return (
+                        <div
+                          data-slot="context-row"
+                          data-category={row.key}
+                          data-expanded={isExpanded() ? "true" : "false"}
+                          data-highlighted={isHighlighted() ? "true" : "false"}
+                          onMouseEnter={() => setHighlighted(row.key)}
+                          onMouseLeave={() => setHighlighted(undefined)}
+                        >
+                          <Show
+                            when={row.expandable}
+                            fallback={
+                              <div data-slot="context-row-static">
+                                <span class="flex min-w-0 items-center gap-2">
+                                  <span data-slot="context-dot" style={{ "background-color": row.color }} />
+                                  <span class="truncate text-text-base">
+                                    {ctx.t(`composition.category.${row.key}`)}
+                                  </span>
+                                </span>
+                                <span class="shrink-0 tabular-nums text-text-strong">
+                                  {formatter().number(row.tokens)}
+                                </span>
+                              </div>
+                            }
+                          >
+                            <button
+                              type="button"
+                              data-slot="context-row-trigger"
+                              aria-expanded={isExpanded()}
+                              aria-controls={panelId}
+                              onClick={() => toggleCategory(row.key)}
+                            >
+                              <span class="flex min-w-0 items-center gap-2">
+                                <span data-slot="context-dot" style={{ "background-color": row.color }} />
+                                <span class="truncate text-text-strong">
+                                  {ctx.t(`composition.category.${row.key}`)}
+                                </span>
+                                <Show when={row.itemCount > 0}>
+                                  <span class="text-12-regular text-v2-text-text-muted tabular-nums">
+                                    ({row.itemCount})
+                                  </span>
+                                </Show>
+                              </span>
+                              <span class="flex shrink-0 items-center gap-2 tabular-nums">
+                                <span class="text-text-strong">{formatter().number(row.tokens)}</span>
+                                <Icon
+                                  name={isExpanded() ? "chevron-down" : "chevron-right"}
+                                  size="small"
+                                  class="text-text-weak"
+                                />
+                              </span>
+                            </button>
+                            <Show when={isExpanded()}>
+                              <div id={panelId} class="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-12-regular">
+                                <Show
+                                  when={row.items.length > 0}
+                                  fallback={
+                                    <Show when={row.key !== "messages" && row.key !== "subagents"}>
+                                      <p class="text-v2-text-text-muted">{ctx.t("composition.emptyDetails")}</p>
+                                    </Show>
+                                  }
+                                >
+                                  <div class="flex flex-col gap-1">
+                                    <Show when={row.key === "subagents"}>
+                                      <div class="text-12-medium text-text-strong">
+                                        {ctx.t("detail.parentSubagentSummary")}
+                                      </div>
+                                    </Show>
+                                    <For each={row.items}>
+                                      {(item) => (
+                                        <div class="flex items-center justify-between gap-2">
+                                          <span class="min-w-0 truncate text-text-base">{item.label}</span>
+                                          <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                            {formatter().number(item.estimatedTokens)}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </For>
+                                    <Show when={row.truncated}>
+                                      <p class="text-v2-text-text-muted">
+                                        {ctx.t("composition.truncated", {
+                                          shown: row.items.length,
+                                          total: row.itemCount,
+                                        })}
+                                      </p>
+                                    </Show>
+                                  </div>
+                                </Show>
+
+                                <Show when={row.key === "messages"}>
+                                  <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
+                                    <div class="text-12-medium text-text-strong">
+                                      {ctx.t("detail.recordedActivity")}
+                                    </div>
+                                    <p class="text-v2-text-text-muted">{ctx.t("detail.recordedActivityScope")}</p>
+                                    <Show
+                                      when={(() => {
+                                        const activity = telemetry()?.activity
+
+                                        return activity && (activity.files.length > 0 || activity.commands.length > 0)
+                                          ? activity
+                                          : undefined
+                                      })()}
+                                      fallback={<p class="text-v2-text-text-muted">{ctx.t("detail.noActivity")}</p>}
+                                    >
+                                      {(activity) => (
+                                        <>
+                                          <Show when={activity().files.length > 0}>
+                                            <div class="flex flex-col gap-1">
+                                              <div class="text-12-medium text-text-base">{ctx.t("detail.files")}</div>
+                                              <For each={activity().files}>
+                                                {(file) => (
+                                                  <div class="flex items-center justify-between gap-2">
+                                                    <span class="min-w-0 truncate text-text-base">{file.path}</span>
+                                                    <span class="shrink-0 text-v2-text-text-muted">
+                                                      {file.operations.join("/")} ({file.count})
+                                                    </span>
+                                                  </div>
+                                                )}
+                                              </For>
+                                            </div>
+                                          </Show>
+                                          <Show when={activity().commands.length > 0}>
+                                            <div class="flex flex-col gap-1">
+                                              <div class="text-12-medium text-text-base">
+                                                {ctx.t("detail.commands")}
+                                              </div>
+                                              <For each={activity().commands}>
+                                                {(cmd) => (
+                                                  <div class="flex items-center justify-between gap-2">
+                                                    <span class="min-w-0 truncate text-text-base">{cmd.label}</span>
+                                                    <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                                      ×{cmd.count}
+                                                    </span>
+                                                  </div>
+                                                )}
+                                              </For>
+                                            </div>
+                                          </Show>
+                                        </>
+                                      )}
+                                    </Show>
+                                  </div>
+                                </Show>
+
+                                <Show when={row.key === "subagents"}>
+                                  <div class="flex flex-col gap-2 border-t border-border-weak-base pt-2">
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="text-12-medium text-text-strong">
+                                        {ctx.t("detail.childSessions")}
+                                      </span>
+                                      <span class="text-12-regular text-v2-text-text-muted">
+                                        {familyComplete()
+                                          ? ctx.t("detail.childComplete")
+                                          : ctx.t("detail.childDiscovered")}
+                                      </span>
+                                    </div>
+                                    <p class="text-v2-text-text-muted">{ctx.t("detail.childSessionsScope")}</p>
+                                    <Show
+                                      when={childMembers().length > 0}
+                                      fallback={<p class="text-v2-text-text-muted">{ctx.t("detail.noChildren")}</p>}
+                                    >
+                                      <div class="flex flex-col gap-2">
+                                        <For each={childMembers()}>
+                                          {(child) => {
+                                            const toolsOpen = () =>
+                                              metrics.childOwner === metricOwner()?.key && metrics.childID === child.id
+
+                                            return (
+                                              <div class="flex flex-col gap-1.5 rounded-md border border-border-weak-base p-2">
+                                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                                  <div class="min-w-0 truncate font-medium text-text-strong">
+                                                    {child.title}
+                                                  </div>
+                                                  <span class="text-12-regular text-v2-text-text-muted">
+                                                    {child.running
+                                                      ? ctx.t("detail.childRunning")
+                                                      : ctx.t("detail.childIdle")}
+                                                  </span>
+                                                </div>
+                                                <div class="flex flex-wrap gap-x-3 gap-y-1 text-v2-text-text-muted tabular-nums">
+                                                  <Show when={child.role}>
+                                                    <span>
+                                                      {ctx.t("detail.childRole")}: {child.role}
+                                                    </span>
+                                                  </Show>
+                                                  <Show when={child.agent}>
+                                                    <span>
+                                                      {ctx.t("detail.childAgent")}: {child.agent}
+                                                    </span>
+                                                  </Show>
+                                                  <span>
+                                                    {ctx.t("detail.childWindow")}:{" "}
+                                                    {child.windowTotal !== undefined
+                                                      ? formatter().number(child.windowTotal)
+                                                      : child.windowLastInput !== undefined
+                                                        ? `${ctx.t("composition.multiIterationInput")} ${formatter().number(child.windowLastInput)}`
+                                                        : "—"}
+                                                  </span>
+                                                  <span>
+                                                    {ctx.t("detail.childRecordedTokens")}:{" "}
+                                                    {formatter().number(child.recordedTokens)}
+                                                  </span>
+                                                  <Show when={child.cost !== undefined}>
+                                                    <span>
+                                                      {ctx.t("detail.childCost")}: {usd().format(child.cost ?? 0)}
+                                                    </span>
+                                                  </Show>
+                                                </div>
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                  <Button
+                                                    type="button"
+                                                    size="small"
+                                                    variant="ghost"
+                                                    onClick={() =>
+                                                      ctx.sessions.open({ source: props.session, sessionID: child.id })
+                                                    }
+                                                  >
+                                                    {ctx.t("detail.openSession")}
+                                                  </Button>
+                                                  <Button
+                                                    type="button"
+                                                    size="small"
+                                                    variant="ghost"
+                                                    disabled={!metricOwner()}
+                                                    onClick={() => void toggleChildTools(child)}
+                                                  >
+                                                    {toolsOpen()
+                                                      ? ctx.t("detail.hideTools")
+                                                      : ctx.t("detail.inspectTools")}
+                                                  </Button>
+                                                </div>
+                                                <Show when={toolsOpen()}>
+                                                  <div class="mt-1 flex flex-col gap-1 border-t border-border-weak-base pt-2">
+                                                    <Show when={metrics.childLoading}>
+                                                      <p class="text-v2-text-text-muted">
+                                                        {ctx.t("detail.loadingTools")}
+                                                      </p>
+                                                    </Show>
+                                                    <Show when={metrics.childError}>
+                                                      {(err) => <p role="alert">{err()}</p>}
+                                                    </Show>
+                                                    <Show when={!metrics.childLoading && !metrics.childError}>
+                                                      <Show
+                                                        when={(metrics.childData?.length ?? 0) > 0}
+                                                        fallback={
+                                                          <p class="text-v2-text-text-muted">
+                                                            {ctx.t("detail.noTools")}
+                                                          </p>
+                                                        }
+                                                      >
+                                                        <For each={metrics.childData ?? []}>
+                                                          {(summary) => (
+                                                            <div class="flex flex-col gap-1">
+                                                              <div class="flex items-center justify-between gap-2 text-text-strong">
+                                                                <span>
+                                                                  {summary.agent} ({summary.engine})
+                                                                </span>
+                                                                <span class="tabular-nums text-v2-text-text-muted">
+                                                                  {ctx.t("detail.toolCalls")}:{" "}
+                                                                  {formatter().number(
+                                                                    summary.totalCalls ?? summary.tools.length,
+                                                                  )}
+                                                                </span>
+                                                              </div>
+                                                              <For each={summary.tools}>
+                                                                {(entry) => (
+                                                                  <div class="flex items-center justify-between gap-2 text-text-base">
+                                                                    <span class="min-w-0 truncate">
+                                                                      {entry.tool}
+                                                                      <Show when={entry.command}>
+                                                                        {` (${entry.command})`}
+                                                                      </Show>
+                                                                      <Show when={entry.file}>
+                                                                        {` · ${entry.file}`}
+                                                                      </Show>
+                                                                      <Show when={!entry.file && entry.directory}>
+                                                                        {` · ${entry.directory}`}
+                                                                      </Show>
+                                                                    </span>
+                                                                    <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                                                                      {entry.status}
+                                                                      <Show
+                                                                        when={
+                                                                          entry.duration !== undefined &&
+                                                                          entry.duration !== null
+                                                                        }
+                                                                      >
+                                                                        {` · ${formatDurationMs(entry.duration ?? undefined, formatNumber)}`}
+                                                                      </Show>
+                                                                      <Show when={entry.includesWait}>
+                                                                        {` (${ctx.t("detail.includesWait")})`}
+                                                                      </Show>
+                                                                    </span>
+                                                                  </div>
+                                                                )}
+                                                              </For>
+                                                            </div>
+                                                          )}
+                                                        </For>
+                                                      </Show>
+                                                    </Show>
+                                                  </div>
+                                                </Show>
+                                              </div>
+                                            )
+                                          }}
+                                        </For>
+                                      </div>
+                                    </Show>
+                                  </div>
+                                </Show>
+                              </div>
+                            </Show>
+                          </Show>
+                        </div>
+                      )
+                    }}
+                  </For>
+
+                  <Show when={windowSummary().remaining !== undefined}>
+                    <div data-slot="context-row" data-category="remaining">
+                      <div data-slot="context-row-static">
+                        <span class="flex min-w-0 items-center gap-2">
+                          <span data-slot="context-dot" style={{ "background-color": "var(--ctx-cat-remaining)" }} />
+                          <span class="truncate text-v2-text-text-muted">{ctx.t("composition.remaining")}</span>
+                        </span>
+                        <span class="shrink-0 tabular-nums text-v2-text-text-muted">
+                          {formatter().number(windowSummary().remaining)}
+                        </span>
+                      </div>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+            </section>
+
+            <section aria-label={ctx.t("usage.latest.title")} class="flex min-w-0 flex-col gap-3">
+              <h3 class="text-13-medium text-text-strong">{ctx.t("usage.latest.title")}</h3>
+              <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.latest.scope")}</p>
+              <div class="grid grid-cols-2 gap-4">
+                <For each={requestStats}>{(stat) => <Stat label={ctx.t(stat.label)} value={stat.value()} />}</For>
+              </div>
+            </section>
+          </div>
+        </Show>
+
+        <Show when={view() === "stats"}>
+          <div id={statsPanelId} role="tabpanel" aria-labelledby={statsTabId} class="flex min-w-0 flex-col gap-6">
+            <Show when={telemetry()}>
+              {(tel) => (
+                <>
+                  <section aria-label={ctx.t("stats.counts.title")} class="flex min-w-0 flex-col gap-3">
+                    <h3 class="text-13-medium text-text-strong">{ctx.t("stats.counts.title")}</h3>
+                    <div class="grid grid-cols-2 gap-4">
+                      <Stat
+                        label={ctx.t("stats.counts.userInputs")}
+                        value={formatter().number(tel().counts.userInputs)}
+                      />
+                      <Stat label={ctx.t("stats.counts.steps")} value={formatter().number(tel().counts.logicalSteps)} />
+                      <Stat
+                        label={ctx.t("stats.counts.attempts")}
+                        value={formatter().number(tel().counts.physicalAttempts)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.counts.completed")}
+                        value={formatter().number(tel().counts.completedAttempts)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.counts.failed")}
+                        value={formatter().number(tel().counts.failedAttempts)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.counts.cancelled")}
+                        value={formatter().number(tel().counts.cancelledAttempts)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.counts.interrupted")}
+                        value={formatter().number(tel().counts.interruptedAttempts)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.counts.toolCalls")}
+                        value={formatter().number(tel().counts.toolCalls)}
+                      />
+                    </div>
+                    <Show when={tel().counts.logicalStepCoverage === "partial"}>
+                      <p class="text-12-regular text-v2-text-text-muted">{ctx.t("stats.counts.partialHistory")}</p>
+                    </Show>
+                  </section>
+
+                  <section aria-label={ctx.t("stats.cache.title")} class="flex min-w-0 flex-col gap-3">
+                    <h3 class="text-13-medium text-text-strong">{ctx.t("stats.cache.title")}</h3>
+                    <div class="grid grid-cols-2 gap-4">
+                      <Stat
+                        label={ctx.t("stats.cache.reuseRate")}
+                        value={(() => {
+                          const rate = tel().cache.reuseRate
+
+                          return rate !== undefined ? formatter().percent(Math.round(rate * 100) / 100) : "—"
+                        })()}
+                      />
+                      <Stat
+                        label={ctx.t("stats.cache.normalizedInput")}
+                        value={formatter().number(tel().cache.normalizedInput)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.tokens.thinkingShare")}
+                        value={(() => {
+                          const share = tel().tokens.thinkingShare
+
+                          return share !== undefined ? formatter().percent(Math.round(share * 100) / 100) : "—"
+                        })()}
+                      />
+                      <Stat
+                        label={ctx.t("stats.tokens.unknownPrice")}
+                        value={formatter().number(tel().tokens.unknownPriceAttempts)}
+                      />
+                    </div>
+                  </section>
+
+                  <section aria-label={ctx.t("stats.speed.title")} class="flex min-w-0 flex-col gap-3">
+                    <h3 class="text-13-medium text-text-strong">{ctx.t("stats.speed.title")}</h3>
+                    <div class="grid grid-cols-2 gap-4">
+                      <Stat
+                        label={ctx.t("stats.speed.latestTtft")}
+                        value={formatDurationMs(tel().speed.latestTtftMs, formatNumber)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.speed.avgTps")}
+                        value={(() => {
+                          const value = tel().speed.avgTps
+
+                          return value !== undefined ? `${formatter().number(Math.round(value * 10) / 10)} tok/s` : "—"
+                        })()}
+                      />
+                      <Stat
+                        label={ctx.t("stats.speed.peakTps")}
+                        value={(() => {
+                          const value = tel().speed.peakTps
+
+                          return value !== undefined ? `${formatter().number(Math.round(value * 10) / 10)} tok/s` : "—"
+                        })()}
+                      />
+                      <Stat
+                        label={ctx.t("stats.speed.latestTps")}
+                        value={(() => {
+                          const value = tel().speed.latestTps
+
+                          return value !== undefined ? `${formatter().number(Math.round(value * 10) / 10)} tok/s` : "—"
+                        })()}
+                      />
+                      <Stat
+                        label={ctx.t("stats.speed.modelElapsed")}
+                        value={formatDurationMs(tel().speed.modelElapsedMs, formatNumber)}
+                      />
+                      <Stat
+                        label={ctx.t("stats.speed.toolDuration")}
+                        value={
+                          tel().speed.toolDurationIncludesWait
+                            ? `${formatDurationMs(tel().speed.toolDurationMs, formatNumber)} (${ctx.t("detail.includesWait")})`
+                            : formatDurationMs(tel().speed.toolDurationMs, formatNumber)
+                        }
+                      />
+                    </div>
+                  </section>
+
+                  <SessionStatsCharts
+                    attempts={tel().recentAttempts}
+                    formatNumber={formatNumber}
+                    formatPercent={formatPercent}
+                  />
+                </>
+              )}
+            </Show>
+
+            <section aria-label={ctx.t("usage.session.title")} class="flex min-w-0 flex-col gap-3">
+              <h3 class="text-13-medium text-text-strong">{ctx.t("usage.session.title")}</h3>
+              <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.scope")}</p>
+              <div class="grid grid-cols-2 gap-4">
+                <For each={cumulativeStats}>{(stat) => <Stat label={ctx.t(stat.label)} value={stat.value()} />}</For>
+              </div>
+              <Show when={info()?.missingUsageAttempts}>
+                <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.partial")}</p>
+              </Show>
+              <Show when={info()?.unknownPriceAttempts}>
+                <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.partialCost")}</p>
+              </Show>
+              <Show
+                when={
+                  info() && (info()?.missingUsageAttempts === undefined || info()?.unknownPriceAttempts === undefined)
+                }
+              >
+                <p class="text-12-regular text-v2-text-text-muted">{ctx.t("usage.session.coverageUnknown")}</p>
+              </Show>
+            </section>
+          </div>
+        </Show>
+
         <section aria-label={ctx.t("usage.session.info")} class="min-w-0">
           <Collapsible variant="ghost">
             <Collapsible.Trigger type="button">
@@ -452,6 +1497,7 @@ export default function SessionContextTab(props: { session: MountedSession }) {
             </Collapsible.Content>
           </Collapsible>
         </section>
+
         <section aria-label={ctx.t("recorded.title")} class="min-w-0">
           <Collapsible variant="ghost">
             <Collapsible.Trigger type="button">
@@ -547,19 +1593,29 @@ export default function SessionContextTab(props: { session: MountedSession }) {
                   )}
                 </Show>
                 <Show when={meta()?.stats}>
-                  {(stats) => (
+                  {(metaStats) => (
                     <div class="grid grid-cols-1 @[32rem]:grid-cols-2 gap-4">
                       <Stat
                         label={ctx.t("recorded.metaTokens")}
                         value={
-                          stats().totalTokens === undefined
+                          metaStats().totalTokens === undefined
                             ? ctx.t("recorded.unknown")
-                            : formatter().number(stats().totalTokens)
+                            : formatter().number(metaStats().totalTokens)
                         }
                       />
-                      <Stat label={ctx.t("recorded.knownTokens")} value={formatter().number(stats().recordedTokens)} />
-                      <Stat label={ctx.t("recorded.unknownSessions")} value={stats().unknownTokenSessionCount} />
-                      <Stat label={ctx.t("recorded.attempts")} value={ctx.t("recorded.unknown")} />
+                      <Stat
+                        label={ctx.t("recorded.knownTokens")}
+                        value={formatter().number(metaStats().recordedTokens)}
+                      />
+                      <Stat label={ctx.t("recorded.unknownSessions")} value={metaStats().unknownTokenSessionCount} />
+                      <Stat
+                        label={ctx.t("recorded.attempts")}
+                        value={
+                          telemetry()?.counts.physicalAttempts !== undefined
+                            ? formatter().number(telemetry()?.counts.physicalAttempts)
+                            : ctx.t("recorded.unknown")
+                        }
+                      />
                     </div>
                   )}
                 </Show>

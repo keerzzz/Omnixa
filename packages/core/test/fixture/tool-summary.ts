@@ -8,6 +8,7 @@ export function makeToolCall(overrides: {
   status?: "pending" | "running" | "completed" | "error"
   input?: Record<string, unknown>
   created?: number
+  ran?: number
   completed?: number
 }): SessionMessage.AssistantTool {
   const now = Date.now()
@@ -38,7 +39,7 @@ export function makeToolCall(overrides: {
     id: `tool_${overrides.name}_${now}`,
     name: overrides.name,
     state: makeState(),
-    time: { created, ran: completed, completed },
+    time: { created, ...(overrides.ran === undefined ? {} : { ran: overrides.ran }), completed },
   })
 }
 
@@ -67,6 +68,7 @@ export function makeToolCallPlain(overrides: {
   status?: "pending" | "running" | "completed" | "error"
   input?: Record<string, unknown>
   created?: number
+  ran?: number
   completed?: number
 }) {
   const now = Date.now()
@@ -97,7 +99,7 @@ export function makeToolCallPlain(overrides: {
     id: `tool_${overrides.name}_${now}`,
     name: overrides.name,
     state: makeState(),
-    time: { created, ran: completed, completed },
+    time: { created, ...(overrides.ran === undefined ? {} : { ran: overrides.ran }), completed },
   }
 }
 

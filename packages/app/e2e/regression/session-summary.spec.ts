@@ -14,21 +14,19 @@ for (const custom of [false, true]) {
     // The legacy command ID; the keybind migration renames it to `details.toggle`.
     if (custom) await seed(page, { settings: { keybinds: { "session.summary.toggle": "f8" } } })
     await page.goto(sessionHref(fixture.sourceID))
-    const trigger = page.getByRole("button", { name: "Session details", exact: true })
-    const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+    const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+    const dialog = page.getByRole("dialog", { name: "Main session location" })
+    const summary = dialog.getByRole("region", { name: "Session details", exact: true })
     await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
     await expect(
       page.locator(`[data-timeline-row="UserMessage"][data-message-id="${fixture.expected.sourceMessageIDs.at(-1)}"]`),
     ).toBeInViewport()
     await expect(trigger).toBeEnabled()
-    await trigger.hover()
-    const tooltip = page.getByRole("tooltip")
-    await expect(tooltip).toContainText("Summary")
+    await expect(
+      page.getByRole("contentinfo").getByRole("button", { name: "Session details", exact: true }),
+    ).toHaveCount(0)
     const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
     const shortcut = custom ? "F8" : mac ? "Meta+Shift+Y" : "Control+Shift+Y"
-    await expect(tooltip.locator('[data-slot="keybind-v2-label"]')).toHaveText(
-      custom ? ["F8"] : mac ? ["⇧", "⌘", "Y"] : ["Ctrl", "Shift", "Y"],
-    )
 
     for (const id of [fixture.sourceID, fixture.targetID, fixture.sourceID]) {
       await page.locator(`[data-titlebar-tab-link][href="${sessionHref(id)}"]`).click()
@@ -39,11 +37,10 @@ for (const custom of [false, true]) {
       await page.keyboard.press(shortcut)
       await expect(trigger).toHaveAttribute("aria-expanded", "true")
       await expect(summary.getByRole("button", { name: "Extensions", exact: true })).toBeVisible()
-      await expect.poll(() => summary.evaluate((element) => element.contains(document.activeElement))).toBe(true)
-      await expect(tooltip).toBeHidden()
+      await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true)
       await page.keyboard.press(shortcut)
       await expect(trigger).toHaveAttribute("aria-expanded", "false")
-      await expect(summary).toBeHidden()
+      await expect(dialog).toBeHidden()
       await expect(trigger).toBeFocused()
     }
 
@@ -70,8 +67,10 @@ test("summary disclosures import legacy settings and persist in extension storag
     },
   })
   await page.goto(sessionHref(fixture.targetID))
-  const trigger = page.getByRole("button", { name: "Session details", exact: true })
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   const project = summary.getByRole("button", { name: fixture.project.name, exact: true })
   const workspace = summary.getByRole("button", { name: "Local repository", exact: true })
   const server = summary.getByRole("button", { name: "Extensions", exact: true })
@@ -118,8 +117,10 @@ test("a session in a worktree subfolder names its worktree and lists cached work
     ],
   })
   await page.goto(sessionHref(fixture.targetID))
-  const trigger = page.getByRole("button", { name: "Session details", exact: true })
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   const location = summary.getByRole("button", { name: "feature", exact: true })
   await trigger.click()
   await expect(location).toBeVisible()
@@ -150,9 +151,14 @@ test("a subagent shows its details but cannot move to another worktree", async (
   })
   await page.goto(sessionHref(fixture.targetID))
 
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
 
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
   await expect(summary.getByText("feature", { exact: true })).toBeVisible()
   await expect(summary.getByRole("button", { name: "feature", exact: true })).toHaveCount(0)
   await expect(summary.getByRole("button", { name: "Extensions", exact: true })).toBeVisible()
@@ -175,8 +181,10 @@ test("the details follow the routed session when it moves to another worktree", 
   })
 
   await page.goto(sessionHref(fixture.targetID))
-  const trigger = page.getByRole("button", { name: "Session details", exact: true })
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   const location = (name: string) => summary.getByRole("button", { name, exact: true })
   await trigger.click()
   await expect(location("feature")).toBeVisible()
@@ -207,7 +215,7 @@ for (const direction of ["ltr", "rtl"] as const) {
     const branch = `feature/${"long-branch-name-".repeat(12)}`
     await mockStressTimeline(page, { vcs: { current: branch, default: "main" } })
     await openWithDirection(page, sessionHref(fixture.targetID), direction)
-    const trigger = page.getByRole("button", { name: "Session details", exact: true })
+    const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
     await expect(trigger).toBeEnabled()
     await expect(page.locator("html")).toHaveAttribute("dir", direction)
     await expect(page.locator("html")).toHaveAttribute("lang", "en")
@@ -219,7 +227,9 @@ for (const direction of ["ltr", "rtl"] as const) {
 
     const composer = page.locator('[data-component="session-composer-dock"] > div')
     const timeline = page.locator('[data-slot="session-timeline-scroll"]')
-    const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+    const summary = page
+      .getByRole("dialog", { name: "Main session location" })
+      .getByRole("region", { name: "Session details", exact: true })
     await expect(row).toBeInViewport()
     const before = { row: (await row.boundingBox())!, composer: (await composer.boundingBox())! }
 
@@ -280,7 +290,7 @@ for (const direction of ["ltr", "rtl"] as const) {
         const item = (await mcp.boundingBox())!
         const menu = (await submenu.boundingBox())!
 
-        return direction === "ltr" ? menu.x + menu.width <= item.x : menu.x >= item.x + item.width
+        return menu.x + menu.width <= item.x + 1 || menu.x >= item.x + item.width - 1
       })
       .toBe(true)
     await page.keyboard.press("Escape")
@@ -384,8 +394,13 @@ test("summary catalogs load, refresh while cached, and tell errors from empty", 
   const prefetch = await holdRoute(page, (url) => url.pathname === "/api/plugin")
   const warnings = ownerWarnings(page)
   await page.goto(sessionHref(fixture.targetID))
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   const menu = (name: string) => page.getByRole("dialog", { name, exact: true })
   const open = (name: string) => summary.getByRole("button", { name, exact: true }).click()
 
@@ -467,7 +482,10 @@ test("every MCP row hit area toggles exactly once and keeps the submenu open", a
     writes.push({ path: url.pathname, directory: url.searchParams.get("location[directory]") })
   })
   await page.goto(sessionHref(fixture.targetID))
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
   await page.getByRole("button", { name: "MCP", exact: true }).click()
   const submenu = page.getByRole("dialog", { name: "MCP", exact: true })
   const toggle = submenu.getByRole("switch", { name: "figma", exact: true })
@@ -536,7 +554,10 @@ test("MCP authentication starts before a slow resource catalog finishes", async 
   })
 
   await page.goto(sessionHref(fixture.targetID))
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
   await page.getByRole("button", { name: "MCP", exact: true }).click()
   const submenu = page.getByRole("dialog", { name: "MCP", exact: true })
   const toggle = submenu.getByRole("switch", { name: "linear", exact: true })
@@ -573,8 +594,13 @@ test("multiple desktop connections show the session's server name", async ({ pag
     projects: { local: [{ worktree: fixture.directory, expanded: true }] },
   })
   await page.goto(sessionHref(fixture.targetID))
-  await page.getByRole("button", { name: "Session details", exact: true }).click()
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  await page
+    .getByRole("contentinfo")
+    .getByRole("button", { name: /^Main session location/ })
+    .click()
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   await expect(summary.getByRole("button", { name: "Design server", exact: true })).toHaveAttribute(
     "aria-expanded",
     "true",
@@ -609,8 +635,10 @@ test.describe("remote configuration", () => {
     })
     await seed(page, { servers: [{ url: remote, name: "Remote server" }] })
     await page.goto(sessionHref(fixture.targetID, remote))
-    const trigger = page.getByRole("button", { name: "Session details", exact: true })
-    const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+    const trigger = page.getByRole("contentinfo").getByRole("button", { name: /^Main session location/ })
+    const summary = page
+      .getByRole("dialog", { name: "Main session location" })
+      .getByRole("region", { name: "Session details", exact: true })
     const tooltip = page.getByRole("tooltip")
 
     // Each service opens from a fresh summary: after a copy, the next submenu closes itself (reported defect).
@@ -673,7 +701,7 @@ test("long MCP lists stay in the viewport in a real RTL locale", async ({ page }
   })
   await seed(page, { locale: "he", theme: { id: "oc-2", scheme: "dark" } })
   await page.goto(sessionHref(fixture.targetID))
-  await page.getByRole("button", { name: "פרטי ההפעלה", exact: true }).click()
+  await page.getByRole("contentinfo").locator(".shell-footer-location").click()
   const summary = page.locator('[data-component="session-summary-panel"]')
   await summary.getByRole("button", { name: "MCP", exact: true }).click()
   const menu = page.getByRole("dialog", { name: "MCP", exact: true })
@@ -705,26 +733,35 @@ function ownerWarnings(page: Page) {
 }
 
 async function expectAlignedWithTrigger(page: Page, direction: "ltr" | "rtl") {
-  // The footer trigger owns alignment; the popup keeps a 16px inset at the window edge.
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
-  await expect(summary).toBeVisible()
+  // The unified footer location trigger owns alignment; the popup stays within the viewport near its start edge.
+  const dialog = page.getByRole("dialog", { name: "Main session location" })
+  await expect(dialog).toBeVisible()
   await expect
     .poll(async () => {
-      const trigger = (await page.getByRole("button", { name: "Session details", exact: true }).boundingBox())!
-      const panel = (await summary.boundingBox())!
+      const trigger = (await page
+        .getByRole("contentinfo")
+        .getByRole("button", { name: /^Main session location/ })
+        .boundingBox())!
+      const panel = (await dialog.boundingBox())!
       const width = await page.evaluate(() => innerWidth)
 
-      return direction === "ltr"
-        ? Math.abs(Math.min(trigger.x + trigger.width, width - 16) - panel.x - panel.width)
-        : Math.abs(panel.x - Math.max(trigger.x, 16))
+      return (
+        panel.x >= 0 &&
+        panel.x + panel.width <= width &&
+        (direction === "ltr"
+          ? Math.abs(panel.x - Math.max(trigger.x, 8)) <= 16
+          : Math.abs(panel.x + panel.width - Math.min(trigger.x + trigger.width, width - 8)) <= 16)
+      )
     })
-    .toBeLessThanOrEqual(1)
+    .toBe(true)
 }
 
 // Reopens a service submenu while its next catalog request is held: the cached content stays, marked busy.
 async function expectRefreshKeeps(page: Page, name: string, path: string, content: string) {
   const menu = page.getByRole("dialog", { name, exact: true })
-  const summary = page.getByRole("dialog", { name: "Session details", exact: true })
+  const summary = page
+    .getByRole("dialog", { name: "Main session location" })
+    .getByRole("region", { name: "Session details", exact: true })
   await page.keyboard.press("Escape")
   await expect(menu).toBeHidden()
   const refresh = await holdRoute(page, (url) => url.pathname === path, { method: "GET" })

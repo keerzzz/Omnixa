@@ -161,8 +161,8 @@ export const reset = Effect.fn("InstructionState.reset")(function* (db: Database
     .pipe(Effect.orDie)
 })
 
-/** Renders the epoch baseline shown at the start of every model request. */
-export const initial = Effect.fn("InstructionState.initial")(function* (
+/** Renders the epoch baseline parts with their owning instruction keys. */
+export const initialParts = Effect.fn("InstructionState.initialParts")(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   instructions: Instructions.List,
@@ -170,7 +170,16 @@ export const initial = Effect.fn("InstructionState.initial")(function* (
   const state = yield* find(db, sessionID)
   if (!state) return yield* Effect.die(new Error(`Instruction state not found during assembly: ${sessionID}`))
   const blobs = yield* loadBlobs(db, Object.values(state.initial_values))
-  return Instructions.renderInitial(instructions, dereference(state.initial_values, blobs))
+  return Instructions.renderInitialParts(instructions, dereference(state.initial_values, blobs))
+})
+
+/** Renders the epoch baseline shown at the start of every model request. */
+export const initial = Effect.fn("InstructionState.initial")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  instructions: Instructions.List,
+) {
+  return (yield* initialParts(db, sessionID, instructions)).map((part) => part.text).join("\n\n")
 })
 
 /** The current instruction values, used to seed a fork's baseline. */

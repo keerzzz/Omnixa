@@ -65,6 +65,10 @@ export type FinishReason = Schema.Schema.Type<typeof FinishReason>
 export class Usage extends Schema.Class<Usage>("AI.Usage")({
   /** Effective input size of the final message iteration, when reported; not billed totals. */
   contextTokens: Schema.optional(Schema.Number),
+  /** Effective output size (including reasoning) of the same final message iteration as `contextTokens`, when reported. */
+  contextOutputTokens: Schema.optional(Schema.Number),
+  /** Window boundary provenance established at the protocol normalization boundary. */
+  windowScope: Schema.optional(Schema.Literals(["single-iteration", "multi-iteration"])),
   inputTokens: Schema.optional(Schema.Number),
   outputTokens: Schema.optional(Schema.Number),
   nonCachedInputTokens: Schema.optional(Schema.Number),

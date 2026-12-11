@@ -436,6 +436,55 @@ describe("SessionModelRequest HTTP hooks", () => {
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
+  it.effect("records retained input only for a proven instructions extension on the same Responses dispatch", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
+      )
+      const url = "https://responses.test/v1/responses"
+      const original = { input: [{ role: "user", content: "original" }], instructions: "system" }
+      for (const sample of [
+        { body: { ...original, instructions: "system\nextra" }, preserved: true },
+        { body: { input: [{ role: "user", content: "replacement" }] }, preserved: false },
+        { body: { ...original, instructions: "system\nextra", previous_response_id: "prior" }, preserved: false },
+      ]) {
+        const hook = yield* hooks.register("session", "http.request", (event) =>
+          Effect.sync(() => {
+            event.request = new Request(event.request, { body: JSON.stringify(sample.body) })
+          }),
+        )
+        const prepared = yield* requests.primary({
+          session,
+          agent: Agent.ID.make("build"),
+          model: SessionRunnerModel.resolved(OpenAIResponses.route.model({ id: "test", provider: "test" }), {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 10000, output: 1000 },
+          }),
+          system: [],
+          messages: [],
+        })
+        const seen: SessionAttempt.Observation[] = []
+        const http = prepared.optionsForAttempt?.((observation) =>
+          Effect.sync(() => {
+            seen.push(observation)
+          }),
+        ).http
+        if (!http) return yield* Effect.die(new Error("Missing attempt observer"))
+        yield* http(
+          HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(JSON.stringify(original), "application/json")),
+          (sent) => Effect.succeed(HttpClientResponse.fromWeb(sent, new Response("{}"))),
+        )
+        expect(seen.map((o) => o.delivery)).toEqual(["unknown", "accepted"])
+        expect(seen[0]?.requestBodyModified).toBe(true)
+        expect(seen[0]?.requestBodyPreservesInput).toBe(sample.preserved ? true : undefined)
+        yield* hook.dispose
+      }
+      return undefined
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
   it.effect("P3 keeps a concurrent title rejection out of the primary's durable attempt observations", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service
@@ -977,6 +1026,66 @@ describe("SessionModelRequest HTTP hooks", () => {
         "send:primary:create",
         "receive:primary:created",
       ])
+    }),
+  )
+
+  it.effect("flags same-object in-place context hook mutations without corrupting the pre-hook baseline", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const transport = SessionModelTransport.Service.of({
+        bind: () => ({ execute: () => Effect.die(new Error("WebSocket not used")) }),
+        close: () => Effect.void,
+        closeAll: Effect.void,
+      })
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+      )
+      const model = SessionRunnerModel.resolved(OpenAIChat.route.model({ id: "gpt-5.5", provider: "test" }), {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [],
+        limit: { context: 200_000, output: 32_000 },
+      })
+
+      // Positive control: untouched message retains user attribution and hookModified stays unset.
+      const cleanMessage = Message.make({ id: "msg_inplace_clean", role: "user", content: "Short user prompt." })
+      const cleanPrepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model,
+        system: [],
+        messages: [cleanMessage],
+      })
+      const cleanCats = new Map((cleanPrepared.inputEstimate?.categories ?? []).map((c) => [c.category, c]))
+      expect(cleanPrepared.inputEstimate?.hookModified).toBeUndefined()
+      expect(cleanCats.get("messages")?.estimatedTokens).toBeGreaterThan(0)
+      expect(cleanCats.get("other")?.estimatedTokens).toBe(0)
+
+      // In-place mutation: hook mutates the existing text part in place without replacing Message or part references.
+      const registration = yield* hooks.register("session", "context", (event) =>
+        Effect.sync(() => {
+          const first = event.messages[0]?.content[0]
+          if (first && first.type === "text") {
+            ;(first as { text: string }).text = "x".repeat(4000)
+          }
+        }),
+      )
+      try {
+        const mutableMessage = Message.make({ id: "msg_inplace_mut", role: "user", content: "Original prompt" })
+        const mutatedPrepared = yield* requests.primary({
+          session,
+          agent: Agent.ID.make("build"),
+          model,
+          system: [],
+          messages: [mutableMessage],
+        })
+        const mutatedCats = new Map((mutatedPrepared.inputEstimate?.categories ?? []).map((c) => [c.category, c]))
+        expect(mutatedPrepared.inputEstimate?.hookModified).toBe(true)
+        expect(mutatedCats.get("messages")?.estimatedTokens).toBe(0)
+        expect(mutatedCats.get("other")?.estimatedTokens).toBeGreaterThanOrEqual(900)
+      } finally {
+        yield* registration.dispose
+      }
     }),
   )
 })
