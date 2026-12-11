@@ -177,6 +177,7 @@ const contextLayer = Layer.unwrap(
               flush: Effect.sync(() => {
                 fixture.flushes++
               }),
+              names: () => Effect.succeed(new Set()),
             }),
           ),
           Model.node.replace(

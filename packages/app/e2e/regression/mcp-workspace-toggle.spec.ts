@@ -42,7 +42,10 @@ async function open(page: Page, input: { surface: Surface } & Pick<MockServerCon
 
   const show = async () => {
     if (input.surface === "dialog") return page.keyboard.press("Control+;")
-    await page.getByRole("button", { name: "Session details", exact: true }).click()
+    await page
+      .getByRole("contentinfo")
+      .getByRole("button", { name: /^Main session location/ })
+      .click()
     await page.getByRole("button", { name: "MCP", exact: true }).click()
   }
 
@@ -136,14 +139,17 @@ for (const surface of ["popover", "dialog"] as const) {
     ])
     expect(view.requests.every((request) => request.directory === workspace)).toBe(true)
 
-    if (surface === "popover") await page.keyboard.press("Escape")
+    if (surface === "popover") {
+      await page.keyboard.press("Escape")
+      await page.keyboard.press("Escape")
+    }
 
     if (surface === "dialog") await view.panel.getByRole("button", { name: "Close", exact: true }).click()
     await expect(view.panel).toBeHidden()
     await toast.getByRole("button", { name: "Dismiss", exact: true }).click()
     await expect(toast).toBeHidden()
     state.fail = false
-    await expect(page.getByRole("dialog", { name: "Session details", exact: true })).toBeHidden()
+    await expect(page.getByRole("dialog", { name: /^Main session location/ })).toBeHidden()
     await view.show()
     await reset()
     await expect(view.toggle).not.toBeChecked()
