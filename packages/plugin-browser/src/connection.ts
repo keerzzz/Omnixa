@@ -22,9 +22,17 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
   ctx: Pick<Context, "agent" | "rpc" | "session" | "location" | "event">,
 ) {
   const browsers = new Map<Session.ID, Attachment>()
-  // Appended after config, so every agent hides the browser until an attachment allows it.
+  // Appended after config, so every agent hides the browser until an attachment allows it, and external Chrome
+  // (`extension:desktop:*`) defaults to explicit approval even under agents that grant `*:* allow`.
   yield* ctx.agent.transform((editor) =>
-    editor.list().forEach((agent) => agent.permissions.push({ action: "browser", resource: "*", effect: "deny" })),
+    editor.list().forEach((agent) => {
+      agent.permissions.push(
+        { action: "browser", resource: "*", effect: "deny" },
+        { action: "browser.origin", resource: "extension:*", effect: "ask" },
+        { action: "browser.tab.claim", resource: "extension:*", effect: "ask" },
+        { action: "browser.sensitive", resource: "extension:*", effect: "ask" },
+      )
+    }),
   )
   // Each attachment adds and removes its own allow, so a replaced attachment keeps the new one's.
   const grant = (sessionID: Session.ID) =>
@@ -58,7 +66,18 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
       if (!browser) return
       browsers.delete(sessionID)
       browser.tunnels.dispose()
+      yield* rpc.events
+        .emit("control", { type: "release", connectionID: browser.connectionID, reason: "attachment_closed" })
+        .pipe(Effect.ignore)
       yield* Deferred.succeed(browser.closed, reason)
+    })
+  const release = (sessionID: Session.ID, reason: Browser.ReleaseReason) =>
+    Effect.gen(function* () {
+      const browser = browsers.get(sessionID)
+      if (!browser) return
+      yield* rpc.events
+        .emit("control", { type: "release", connectionID: browser.connectionID, reason })
+        .pipe(Effect.ignore)
     })
   yield* Effect.addFinalizer(() => {
     active = false
@@ -157,8 +176,19 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
     })
     .pipe(Effect.orDie)
   yield* ctx.event.subscribe().pipe(
-    Stream.filter((event) => event.type === "session.deleted" || event.type === "session.moved"),
-    Stream.runForEach((event) => close(event.data.sessionID)),
+    Stream.runForEach((event) => {
+      if (event.type === "session.deleted" || event.type === "session.moved") return close(event.data.sessionID)
+      if (event.type === "session.idle") return release(event.data.sessionID, "session_idle")
+      if (event.type === "session.status" && event.data.status.type === "idle")
+        return release(event.data.sessionID, "session_idle")
+      if (
+        event.type === "session.execution.succeeded" ||
+        event.type === "session.execution.failed" ||
+        event.type === "session.execution.interrupted"
+      )
+        return release(event.data.sessionID, "session_terminal")
+      return Effect.void
+    }),
     Effect.forkScoped({ startImmediately: true }),
   )
 
@@ -176,9 +206,63 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
           message:
             "[browser.tab_unavailable] This tab is closed or does not belong to the connected session. Call browser.tabs.list({}) and use an exact returned tabID. If no tabs exist, use browser.tabs.open({}). Never substitute a request ID, file ID, or element ref for tabID.",
         })
+      const backend: Browser.Backend = tab?.backend ?? browser.state.backend ?? "iab"
+      const networkHost: Browser.NetworkHost =
+        tab?.networkHost ?? browser.state.networkHost ?? (backend === "extension" ? "desktop" : "server")
+      const verifyConsistency = (expected: {
+        readonly generation?: number
+        readonly origin?: string
+        readonly requireClaimed?: boolean
+      }) =>
+        Effect.gen(function* () {
+          const current = browsers.get(sessionID)
+          if (!current || current !== browser || current.connectionID !== browser.connectionID) {
+            yield* new Tool.Error({
+              message:
+                "[browser.target_drifted] Browser attachment changed or closed while waiting for approval. Call browser.tabs.list({}) and re-observe before retrying.",
+            })
+            return
+          }
+          if (!("tabID" in action)) return
+          const latest = current.state.tabs.find((item) => item.id === action.tabID)
+          if (!latest) {
+            yield* new Tool.Error({
+              message:
+                "[browser.target_drifted] Target browser tab closed while waiting for approval. Call browser.tabs.list({}) before retrying.",
+            })
+            return
+          }
+          const latestBackend: Browser.Backend = latest.backend ?? current.state.backend ?? "iab"
+          if (expected.requireClaimed && latestBackend === "extension" && latest.claimed === false) {
+            yield* new Tool.Error({
+              message:
+                "[browser.tab_unclaimed] Target external browser tab is not claimed. Call browser.tabs.claim({tabID}) to request explicit user authorization first.",
+            })
+            return
+          }
+          if (expected.generation !== undefined && latest.generation !== expected.generation) {
+            yield* new Tool.Error({
+              message:
+                "[browser.target_drifted] Target browser tab navigated or reloaded while waiting for approval (generation changed). Call browser.snapshot({tabID}) and re-verify before acting.",
+            })
+            return
+          }
+          const latestOrigin = originOf(latest.url)
+          if (expected.origin !== undefined && latestOrigin !== expected.origin) {
+            yield* new Tool.Error({
+              message:
+                "[browser.target_drifted] Target browser tab origin changed while waiting for approval. Re-observe the page before acting.",
+            })
+          }
+        })
       // Keep the selected attachment and document, even while permissions or file IO wait.
       return {
+        connectionID: browser.connectionID,
+        state: browser.state,
+        backend,
+        networkHost,
         tab,
+        verifyConsistency,
         inspect: () =>
           request(rpc, browser, action, tab, [], { inspect: true }).pipe(
             Effect.flatMap((result) => Schema.decodeUnknownEffect(Browser.Target)(result.value)),
@@ -199,6 +283,12 @@ export const make = Effect.fn("BrowserConnection.make")(function* (
     }),
   }
 })
+
+function originOf(url: string) {
+  if (!URL.canParse(url)) return undefined
+  const parsed = new URL(url)
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined
+}
 
 const request = Effect.fn("BrowserConnection.request")(function* (
   rpc: RpcRegistration<typeof Browser.Definition>,

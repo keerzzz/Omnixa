@@ -49,6 +49,21 @@ type RpcEvent = Event.Payload & {
   readonly data: Readonly<Record<string, unknown>>
 }
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => event.type.startsWith("rpc.")
+
+/**
+ * Plugins may only request permissions under their own registered namespace:
+ * - built-in `"omnixa.<ns>"` plugins own `<ns>` / `<ns>.*` as well as `omnixa.<ns>` / `omnixa.<ns>.*`
+ * - any other plugin `<id>` owns `<id>` / `<id>.*`
+ */
+function isPluginActionAllowed(pluginID: string, action: string) {
+  if (!action || action.includes("*") || action.includes("?")) return false
+  if (action === pluginID || action.startsWith(`${pluginID}.`)) return true
+  if (pluginID.startsWith("omnixa.")) {
+    const short = pluginID.slice("omnixa.".length)
+    if (short.length > 0 && (action === short || action.startsWith(`${short}.`))) return true
+  }
+  return false
+}
 export const make = Effect.fn("PluginHost.make")(function* (
   plugin: Pick<Interface, "list">,
   pluginID: string = "test",
@@ -119,6 +134,34 @@ export const make = Effect.fn("PluginHost.make")(function* (
   )
 
   // Keep the instance graph's inferred types independent of Session handles.
+  const assertPermissionFor =
+    (ownerID: string): Plugin.Context["permission"]["assert"] =>
+    (input) => {
+      if (!isPluginActionAllowed(ownerID, input.action)) {
+        return Effect.fail(
+          new Error(`Plugin '${ownerID}' is not authorized to assert permission action '${input.action}'`),
+        )
+      }
+      return permission
+        .assert({
+          sessionID: input.sessionID,
+          agent: input.agent,
+          action: input.action,
+          resources: [...input.resources],
+          save: input.save ? [...input.save] : [...input.resources],
+          metadata: input.metadata ?? {},
+          source: input.source,
+          requireExplicitAsk: input.requireExplicitAsk,
+        })
+        .pipe(
+          Effect.mapError((error) => {
+            if (error instanceof Permission.CorrectedError) return new Error(error.feedback)
+            if (error instanceof Error) return error
+            return new Error(String(error))
+          }),
+        )
+    }
+
   const context: Plugin.Context = {
     app,
     location: locationInfo(),
@@ -505,6 +548,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
     },
     permission: {
       hook: (name, callback) => hooks.register("permission", name, callback),
+      assert: assertPermissionFor(pluginID),
       list: (input) => permission.forSession(input.sessionID),
       get: (input) =>
         permission
@@ -691,6 +735,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
       permission: {
         ...context.permission,
         hook: (name, callback) => hooks.register("permission", name, callback, undefined, producer),
+        assert: assertPermissionFor(pluginID),
       },
       shell: {
         ...context.shell,

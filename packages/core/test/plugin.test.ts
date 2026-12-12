@@ -23,6 +23,7 @@ import { SessionTable } from "@omnixa/core/session/sql"
 import { Tool } from "@omnixa/core/tool"
 import { Session } from "@omnixa/core/session"
 import { SessionSchema } from "@omnixa/core/session/schema"
+import { Permission } from "@omnixa/core/permission"
 import { ModelGroup } from "@omnixa/schema/model-group"
 import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { fromPromise } from "@omnixa/plugin/promise/adapter"
@@ -845,4 +846,106 @@ it.effect("refreshes expired OAuth credentials through the context during activa
     ).toEqual(refreshed)
     expect(refreshes).toEqual([expired])
   }),
+)
+
+capturedPluginTest.live(
+  "PermissionDomain.assert enforces plugin namespace scope and prevents browser:* allow from swallowing fine-grained browser actions",
+  () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const sessions = yield* Session.Service
+      const location = yield* Location.Service
+      const session = yield* sessions.create({
+        location: { directory: location.directory, workspaceID: location.workspaceID },
+        permissions: [
+          { action: "browser", resource: "*", effect: "allow" },
+          { action: "browser.origin", resource: "extension:desktop:https://allowed.example", effect: "allow" },
+          { action: "browser.origin", resource: "extension:desktop:https://denied.example", effect: "deny" },
+          { action: "browser.tab.claim", resource: "*", effect: "deny" },
+          { action: "browser.sensitive", resource: "*", effect: "deny" },
+        ],
+      })
+
+      const outcomes: Record<string, string> = {}
+      yield* plugins.activate([
+        {
+          id: "omnixa.browser",
+          revision: "perm-assert-test",
+          effect: (ctx) =>
+            Effect.gen(function* () {
+              // 1. Allowed fine-grained browser.origin passes.
+              yield* ctx.permission.assert({
+                sessionID: session.id,
+                action: "browser.origin",
+                resources: ["extension:desktop:https://allowed.example"],
+              })
+              outcomes.allowedOrigin = "ok"
+
+              // 2. Denied browser.origin is NOT swallowed by `browser:* allow`.
+              const deniedOrigin = yield* ctx.permission
+                .assert({
+                  sessionID: session.id,
+                  action: "browser.origin",
+                  resources: ["extension:desktop:https://denied.example"],
+                })
+                .pipe(Effect.flip)
+              outcomes.deniedOrigin = deniedOrigin.message
+
+              // 3. Denied browser.tab.claim & browser.sensitive are NOT swallowed by `browser:* allow`.
+              const deniedClaim = yield* ctx.permission
+                .assert({
+                  sessionID: session.id,
+                  action: "browser.tab.claim",
+                  resources: ["extension:desktop:https://allowed.example:tab_1"],
+                })
+                .pipe(Effect.flip)
+              outcomes.deniedClaim = deniedClaim.message
+
+              const deniedSensitive = yield* ctx.permission
+                .assert({
+                  sessionID: session.id,
+                  action: "browser.sensitive",
+                  resources: ["extension:desktop:https://allowed.example:evaluate"],
+                  requireExplicitAsk: true,
+                })
+                .pipe(Effect.flip)
+              outcomes.deniedSensitive = deniedSensitive.message
+
+              // 4. Cross-namespace and wildcard actions are rejected at PluginHost boundary.
+              const crossNs = yield* ctx.permission
+                .assert({
+                  sessionID: session.id,
+                  action: "shell",
+                  resources: ["*"],
+                })
+                .pipe(Effect.flip)
+              outcomes.crossNs = crossNs.message
+
+              const wildcardAction = yield* ctx.permission
+                .assert({
+                  sessionID: session.id,
+                  action: "browser.*",
+                  resources: ["*"],
+                })
+                .pipe(Effect.flip)
+              outcomes.wildcardAction = wildcardAction.message
+            }).pipe(Effect.orDie),
+        },
+      ])
+
+      expect(outcomes.allowedOrigin).toBe("ok")
+      expect(outcomes.deniedOrigin).toContain("Permission denied")
+      expect(outcomes.deniedClaim).toContain("Permission denied")
+      expect(outcomes.deniedSensitive).toContain("Permission denied")
+      expect(outcomes.crossNs).toContain("not authorized to assert permission action 'shell'")
+      expect(outcomes.wildcardAction).toContain("not authorized to assert permission action 'browser.*'")
+
+      // Confirm pure rule evaluation independently: `browser:* allow` does not match `browser.origin`.
+      const rule = Permission.evaluate(
+        "browser.origin",
+        "extension:desktop:https://example.com",
+        [{ action: "browser", resource: "*", effect: "allow" }],
+      )
+      expect(rule.effect).toBe("ask")
+    }),
 )

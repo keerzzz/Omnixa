@@ -15,10 +15,22 @@ export interface PermissionEvaluation {
   message?: string
 }
 
+export interface PermissionAssertInput {
+  readonly sessionID: Session.ID
+  readonly agent?: Agent.ID
+  readonly action: string
+  readonly resources: ReadonlyArray<string>
+  readonly save?: ReadonlyArray<string>
+  readonly metadata?: Record<string, unknown>
+  readonly source?: Permission.Source
+  readonly requireExplicitAsk?: boolean
+}
+
 export interface PermissionHooks {
   readonly evaluate: PermissionEvaluation
 }
 
 export type PermissionDomain = Pick<PermissionApi, "list" | "get" | "reply"> & {
   readonly hook: Hooks<PermissionHooks>
+  readonly assert: (input: PermissionAssertInput) => Promise<void>
 }
