@@ -236,7 +236,7 @@ const locationLayer = Layer.effect(
       const current = yield* readBytes(prepared.target.absolute).pipe(
         Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read the rollback target" })),
       )
-      if (!sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
+      if (!FileMutation.sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
 
       if (previous === null) {
         yield* files
@@ -253,7 +253,7 @@ const locationLayer = Layer.effect(
           () => new RollbackFailedError({ relativePath, reason: "Cannot verify the restored skill file" }),
         ),
       )
-      if (!sameBytes(restored, previous))
+      if (!FileMutation.sameBytes(restored, previous))
         return yield* new RollbackFailedError({
           relativePath,
           reason: "Restored content differs from the original skill file",
@@ -332,7 +332,7 @@ const locationLayer = Layer.effect(
                     new WriteFailedError({ relativePath, reason: `Readback failed: ${failureMessage(error)}` }),
                 ),
               )
-              if (!sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
+              if (!FileMutation.sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
               yield* prepared.owner
                 .reload()
                 .pipe(Effect.mapError((error) => new WriteFailedError({ relativePath, reason: failureMessage(error) })))
@@ -440,9 +440,4 @@ function candidatePath(input: Candidate, reviewed: boolean) {
   }
   const relativePath = SkillAssetPath.validateRelativePath(input.relativePath)
   return { relativePath, inPlaceOnly: relativePath !== derivedPath }
-}
-
-function sameBytes(left: Uint8Array | null, right: Uint8Array | null) {
-  if (left === null || right === null) return left === right
-  return left.length === right.length && left.every((value, index) => value === right[index])
 }

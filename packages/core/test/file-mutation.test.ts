@@ -1,6 +1,6 @@
 import fs from "fs/promises"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -239,6 +239,22 @@ describe("FileMutation", () => {
       }),
     ),
   )
+
+  test("sameBytes compares nullable snapshots and subarrays by byte content", () => {
+    expect(FileMutation.sameBytes(null, null)).toBe(true)
+    expect(FileMutation.sameBytes(null, new Uint8Array(0))).toBe(false)
+    expect(FileMutation.sameBytes(new Uint8Array(0), null)).toBe(false)
+    expect(FileMutation.sameBytes(new Uint8Array(0), new Uint8Array(0))).toBe(true)
+    expect(FileMutation.sameBytes(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3]))).toBe(true)
+    expect(FileMutation.sameBytes(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2]))).toBe(false)
+    expect(FileMutation.sameBytes(new Uint8Array([1, 2, 3]), new Uint8Array([9, 2, 3]))).toBe(false)
+    expect(FileMutation.sameBytes(new Uint8Array([1, 2, 3]), new Uint8Array([1, 9, 3]))).toBe(false)
+    expect(FileMutation.sameBytes(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 9]))).toBe(false)
+
+    const backing = new Uint8Array([0, 10, 20, 30, 40])
+    expect(FileMutation.sameBytes(backing.subarray(1, 4), new Uint8Array([10, 20, 30]))).toBe(true)
+    expect(FileMutation.sameBytes(backing.subarray(1, 4), backing.subarray(2, 5))).toBe(false)
+  })
 })
 
 function instrumentWrites(
