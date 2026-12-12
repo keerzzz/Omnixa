@@ -57,8 +57,12 @@ export const register = Effect.fn("BrowserTools.register")(function* (
       action.type === "files.upload" || action.type === "files.drop"
         ? yield* BrowserFiles.read(action.paths, ctx.location.directory)
         : []
+    // Only pass the extension target contract to backend=extension.
+    // Built-in IAB (`chromium.ts`) validates `command.target` strictly against its own
+    // internal `inspect()` key `[generation, revision, selected]`; passing an extension-formatted
+    // target object breaks normal IAB snapshot/navigate/click/screenshot operations.
     const consistency: Browser.Target | undefined =
-      resources.length > 0 || target.tab
+      target.backend === "extension" && (resources.length > 0 || target.tab)
         ? {
             resources,
             key: `${target.connectionID}:${target.tab?.generation ?? 0}:${tabOrigin ?? destinationOrigin ?? "about:blank"}`,

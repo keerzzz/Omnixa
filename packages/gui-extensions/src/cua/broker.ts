@@ -54,6 +54,7 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
   const platform = options.platform ?? process.platform
   let phase: BrokerPhase = "idle"
   let generation = 0
+  let operationEpoch = 0
   let lease: CuaLease | undefined
   let currentStateID: string | undefined
   let inFlightActionID: string | undefined
@@ -94,6 +95,7 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
 
   const stopLease = async (reason: string, killHelper: boolean) => {
     generation++
+    operationEpoch++
     phase = "stopped"
     lease = undefined
     currentStateID = undefined
@@ -125,6 +127,7 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
 
       // Preempt any prior lease cleanly by bumping generation and aborting any prior in-flight action.
       generation++
+      operationEpoch++
       inFlightAbort?.abort()
       inFlightAbort = undefined
       inFlightActionID = undefined
@@ -179,6 +182,7 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
 
       const observedGeneration = lease.leaseGeneration
       const observedLeaseID = lease.leaseID
+      const observedEpoch = ++operationEpoch
       try {
         const snapshot = await env.helper.observe(input.signal)
         if (!lease || lease.leaseGeneration !== observedGeneration || lease.leaseID !== observedLeaseID) {
@@ -186,6 +190,13 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
             ok: false,
             code: "CONTROL_STOPPED",
             message: "CUA lease was stopped or preempted while observing.",
+          }
+        }
+        if (operationEpoch !== observedEpoch) {
+          return {
+            ok: false,
+            code: "STALE_STATE",
+            message: "Observation was superseded by a newer observation or in-flight action; stale result discarded.",
           }
         }
         const stateID = `state_${crypto.randomUUID()}`
@@ -276,9 +287,11 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
         return notSent(actionID, "CONTROL_STOPPED", "Action was cancelled before dispatch.", tier)
       }
 
-      // Atomically lock stateID and transition Ready -> InFlight before touching the Helper.
+      // Atomically lock stateID, advance operationEpoch (invalidating any late concurrent observe),
+      // and transition Ready -> InFlight before touching the Helper.
       const boundGeneration = lease.leaseGeneration
       const boundLeaseID = lease.leaseID
+      operationEpoch++
       currentStateID = undefined
       inFlightActionID = actionID
       phase = "in_flight"

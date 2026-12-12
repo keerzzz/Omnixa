@@ -584,6 +584,34 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
     ).rejects.toThrow("Tab generation changed")
     expect(cdpLog.length).toBe(cdpCountBeforeDrift)
 
+    // 4b. R11: Same-URL top-level reload (new loaderId) advances generation, clears stale refs,
+    //     and rejects commands still carrying the pre-reload generation.
+    const genBeforeReload = backend.state().tabs.find((t) => t.id === userTabID)?.generation
+    ws.send(
+      JSON.stringify({
+        type: "event",
+        event: {
+          type: "debugger.event",
+          chromeTabId: 101,
+          method: "Page.frameNavigated",
+          params: { frame: { id: "main", loaderId: "loader_reload_2", url: "https://app.example/dashboard" } },
+        },
+      }),
+    )
+    await new Promise((r) => setTimeout(r, 30))
+    const genAfterReload = backend.state().tabs.find((t) => t.id === userTabID)?.generation
+    expect(genAfterReload).toBe((genBeforeReload ?? 0) + 1)
+    await expect(
+      backend.execute(
+        {
+          action: { type: "evaluate", tabID: userTabID, script: "1" },
+          generation: genBeforeReload,
+          files: [],
+        },
+        signal,
+      ),
+    ).rejects.toThrow("Tab generation changed")
+
     // 5. Intentional release detaches cleanly to detached_idle and permits later on-demand re-attach.
     const attachesBeforeRelease = attachCalls
     await backend.releaseAll("session_idle")

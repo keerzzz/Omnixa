@@ -528,45 +528,105 @@ fn format_measurement(before: &X11State, after: &X11State) -> String {
     )
 }
 
-// Minimal JSON string/int field extractors (zero external crate dependency for Phase 3-Spike).
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{}\":\"", key);
-    let start = json.find(&pattern)? + pattern.len();
-    let bytes = json.as_bytes();
-    let mut i = start;
+fn decode_json_string_at(slice: &str) -> Option<(String, usize)> {
+    let mut chars = slice.char_indices().peekable();
+    let (_, first) = chars.next()?;
+    if first != '"' {
+        return None;
+    }
     let mut out = String::new();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' && i + 1 < bytes.len() {
-            let next = bytes[i + 1];
-            match next {
-                b'"' => out.push('"'),
-                b'\\' => out.push('\\'),
-                b'n' => out.push('\n'),
-                b'r' => out.push('\r'),
-                b't' => out.push('\t'),
-                other => out.push(other as char),
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '"' {
+            return Some((out, idx + 1));
+        }
+        if ch == '\\' {
+            let (_, esc) = chars.next()?;
+            match esc {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                '/' => out.push('/'),
+                'b' => out.push('\u{0008}'),
+                'f' => out.push('\u{000C}'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'u' => {
+                    let mut hex = String::with_capacity(4);
+                    for _ in 0..4 {
+                        hex.push(chars.next()?.1);
+                    }
+                    let unit = u16::from_str_radix(&hex, 16).ok()?;
+                    if (0xD800..=0xDBFF).contains(&unit) {
+                        // High surrogate: consume trailing \uXXXX low surrogate.
+                        let (_, slash) = chars.next()?;
+                        let (_, u_ch) = chars.next()?;
+                        if slash != '\\' || u_ch != 'u' {
+                            return None;
+                        }
+                        let mut low_hex = String::with_capacity(4);
+                        for _ in 0..4 {
+                            low_hex.push(chars.next()?.1);
+                        }
+                        let low = u16::from_str_radix(&low_hex, 16).ok()?;
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            return None;
+                        }
+                        let cp = 0x10000 + (((unit as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
+                        out.push(char::from_u32(cp)?);
+                    } else {
+                        out.push(char::from_u32(unit as u32)?);
+                    }
+                }
+                other => out.push(other),
             }
-            i += 2;
             continue;
         }
-        if b == b'"' {
-            return Some(out);
+        out.push(ch);
+    }
+    None
+}
+
+// Proper UTF-8 & JSON escape field extractor (preserves multi-byte UTF-8 and \uXXXX escapes).
+fn extract_json_string(json: &str, key: &str) -> Option<String> {
+    let mut pos = 0;
+    while pos < json.len() {
+        let slice = &json[pos..];
+        let rel = slice.find('"')?;
+        let quote_pos = pos + rel;
+        let (parsed, consumed) = decode_json_string_at(&json[quote_pos..])?;
+        let after_key = quote_pos + consumed;
+        let rest = json[after_key..].trim_start();
+        if parsed == key && rest.starts_with(':') {
+            let val_slice = rest[1..].trim_start();
+            if val_slice.starts_with('"') {
+                return decode_json_string_at(val_slice).map(|(v, _)| v);
+            }
+            return None;
         }
-        out.push(b as char);
-        i += 1;
+        pos = after_key;
     }
     None
 }
 
 fn extract_json_i32(json: &str, key: &str) -> Option<i32> {
-    let pattern = format!("\"{}\":", key);
-    let start = json.find(&pattern)? + pattern.len();
-    let rest = json[start..].trim_start();
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '-')
-        .unwrap_or(rest.len());
-    rest[..end].parse::<i32>().ok()
+    let mut pos = 0;
+    while pos < json.len() {
+        let slice = &json[pos..];
+        let rel = slice.find('"')?;
+        let quote_pos = pos + rel;
+        let (parsed, consumed) = decode_json_string_at(&json[quote_pos..])?;
+        let after_key = quote_pos + consumed;
+        let rest = json[after_key..].trim_start();
+        if parsed == key && rest.starts_with(':') {
+            let val_slice = rest[1..].trim_start();
+            let end = val_slice
+                .find(|c: char| !c.is_ascii_digit() && c != '-')
+                .unwrap_or(val_slice.len());
+            return val_slice[..end].parse::<i32>().ok();
+        }
+        pos = after_key;
+    }
+    None
 }
 
 fn write_line(stream: &mut UnixStream, line: &str) -> io::Result<()> {

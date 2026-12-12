@@ -238,12 +238,37 @@ browserPluginIt.live(
       expect(unclaimed.status === "error" ? unclaimed.message : "").toContain("[browser.tab_unclaimed]")
       expect(receivedCommands).toHaveLength(0)
 
-      // 2. Explicit tabs.claim passes via browser.tab.claim and reaches RPC.
+      // 2. Explicit tabs.claim passes via browser.tab.claim and reaches RPC (with extension target metadata).
       const claimRes = yield* runBrowserTool("browser.tabs.claim", { tabID: extTabID })
       expect(claimRes).toMatchObject({ status: "completed" })
       expect(receivedCommands.map((c) => c.action.type)).toEqual(["tabs.claim"])
+      expect(receivedCommands[0]?.target).toBeDefined()
 
-      // Update state to claimed tab; now sensitive evaluate is denied by browser.sensitive (NOT swallowed by browser:* allow).
+      // 2b. Built-in IAB backend must NOT receive the extension target format (preserves chromium.ts inspect() contract).
+      const iabTabID = Browser.TabID.make(`tab_${crypto.randomUUID()}`)
+      const iabTab: Browser.Tab = {
+        id: iabTabID,
+        url: "https://allowed.internal/iab",
+        title: "IAB Page",
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        generation: 1,
+        backend: "iab",
+        networkHost: "server",
+        claimed: true,
+      }
+      yield* rpc.state({
+        ...attachment,
+        state: { tabs: [iabTab], focusedTabID: iabTabID, backend: "iab", networkHost: "server" },
+      })
+      const iabClick = yield* runBrowserTool("browser.click", { tabID: iabTabID, ref: "@e1" })
+      expect(iabClick).toMatchObject({ status: "completed" })
+      const iabCommand = receivedCommands.find((c) => c.action.type === "click")
+      expect(iabCommand).toBeDefined()
+      expect(iabCommand?.target).toBeUndefined()
+
+      // Update state to claimed extension tab; now sensitive evaluate is denied by browser.sensitive (NOT swallowed by browser:* allow).
       yield* rpc.state({
         ...attachment,
         state: { tabs: [claimedTab], focusedTabID: extTabID, backend: "extension", networkHost: "desktop" },
@@ -252,7 +277,7 @@ browserPluginIt.live(
       expect(deniedSensitive.status).toBe("error")
       expect(deniedSensitive.status === "error" ? deniedSensitive.message : "").toContain("[browser.permission_denied]")
       expect(deniedSensitive.status === "error" ? deniedSensitive.message : "").toContain("browser.sensitive")
-      expect(receivedCommands).toHaveLength(1)
+      expect(receivedCommands).toHaveLength(2)
 
       // 3. Denied origin is blocked by browser.origin (NOT swallowed by browser:* allow).
       const deniedNav = yield* runBrowserTool("browser.navigate", {
@@ -261,7 +286,7 @@ browserPluginIt.live(
       })
       expect(deniedNav.status).toBe("error")
       expect(deniedNav.status === "error" ? deniedNav.message : "").toContain("browser.origin")
-      expect(receivedCommands).toHaveLength(1)
+      expect(receivedCommands).toHaveLength(2)
 
       // 4. Post-approval target drift: tab navigates to another origin while approval ask is pending -> rejected with 0 RPC dispatch.
       yield* rpc.state({
@@ -300,7 +325,7 @@ browserPluginIt.live(
       const driftResult = yield* Fiber.join(driftCall)
       expect(driftResult.status).toBe("error")
       expect(driftResult.status === "error" ? driftResult.message : "").toContain("[browser.target_drifted]")
-      expect(receivedCommands).toHaveLength(1)
+      expect(receivedCommands).toHaveLength(2)
 
       // 5. V2 session idle and execution terminal events emit intentional release control signals.
       yield* bus.publish(SessionStatusEvent.Status, { sessionID: session.id, status: { type: "idle" } })

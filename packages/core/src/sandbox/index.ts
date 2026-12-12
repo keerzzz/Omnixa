@@ -285,18 +285,26 @@ export const layer = Layer.effect(
           })
         : undefined
 
-      const wrapped = SandboxOS.wrapCommand({
-        backend,
-        policy: current,
-        command: input.command,
-        args: input.args,
-        cwd: input.cwd,
-        env: scrubbed,
-        workspaceRoots: workspaceRoots(),
-        home: global.home,
-        proxySocketPath: proxy?.socketPath,
-        proxyPort: proxy?.port,
-      })
+      const wrapped = yield* Effect.try({
+        try: () =>
+          SandboxOS.wrapCommand({
+            backend,
+            policy: current,
+            command: input.command,
+            args: input.args,
+            cwd: input.cwd,
+            env: scrubbed,
+            workspaceRoots: workspaceRoots(),
+            home: global.home,
+            proxySocketPath: proxy?.socketPath,
+            proxyPort: proxy?.port,
+          }),
+        catch: (cause) =>
+          new UnavailableError({
+            reason: cause instanceof Error ? cause.message : String(cause),
+            managedLocked: current.managedLocked,
+          }),
+      }).pipe(Effect.tapError(() => (proxy ? Effect.promise(() => proxy.dispose()).pipe(Effect.ignore) : Effect.void)))
 
       return {
         executionID: input.executionID,

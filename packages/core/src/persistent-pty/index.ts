@@ -1,5 +1,6 @@
 export * as PersistentPty from "./index.js"
 
+import { existsSync } from "node:fs"
 import path from "node:path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
@@ -8,6 +9,7 @@ import { Session } from "@omnixa/schema/session"
 import { Bus } from "../bus.js"
 import { Pty } from "@omnixa/schema/pty"
 import { Global } from "@omnixa/util/global"
+import type { Sandbox } from "../sandbox/index.js"
 import { ShellSelect } from "../shell/select.js"
 import {
   makeDaemonTransport,
@@ -70,6 +72,12 @@ export interface Interface {
       readonly env: Readonly<Record<string, string>>
       readonly cols?: number
       readonly rows?: number
+      /** Optional Location-scoped Sandbox binding so persistent terminals inherit OS sandbox + UDS egress isolation. */
+      readonly sandbox?: {
+        readonly service: Sandbox.Interface
+        readonly context?: Sandbox.ExecutionContext
+        readonly executionID?: string
+      }
     },
   ) => Effect.Effect<Info, UnavailableError>
   readonly write: (
@@ -136,8 +144,16 @@ const makeLayer = (options: Options = {}) =>
         options.handoff,
       ).pipe(Effect.mapError(unavailable))
       const removing = new Set<Pty.ID>()
+      const sandboxDisposers = new Map<Pty.ID, () => Effect.Effect<void>>()
       // Controller activity selects a terminal; observer reads and pane visibility do not.
       const current = new Map<Session.ID, Pty.ID>()
+
+      const disposeSandbox = (id: Pty.ID) => {
+        const dispose = sandboxDisposers.get(id)
+        if (!dispose) return Effect.void
+        sandboxDisposers.delete(id)
+        return dispose().pipe(Effect.ignore)
+      }
 
       const list = Effect.fn("PersistentPty.list")(function* (sessionID?: Session.ID) {
         const response = yield* optionalRequest(daemon, { op: "list" })
@@ -158,23 +174,63 @@ const makeLayer = (options: Options = {}) =>
         sessionID: Session.ID,
         input: Parameters<Interface["create"]>[1],
       ) {
+        if (process.platform === "win32") {
+          return yield* new UnavailableError({
+            message: "Persistent terminal daemon is unavailable on Windows (omnixa-pty does not support win32).",
+          })
+        }
+        const rawProgram = input.command ?? ShellSelect.environment(global.bin)
+        const cwd = input.cwd ?? path.resolve("/")
+        const prepared = input.sandbox
+          ? yield* input.sandbox.service
+              .prepareProcess({
+                executionID: input.sandbox.executionID ?? `pty_${crypto.randomUUID()}`,
+                command: rawProgram,
+                args: input.args,
+                cwd,
+                env: input.env,
+                context: input.sandbox.context,
+              })
+              .pipe(Effect.mapError(unavailable))
+          : undefined
+
+        const useCleanEnv = prepared?.sandboxed === true
+        const envBin = existsSync("/usr/bin/env") ? "/usr/bin/env" : "env"
+        const launchProgram = useCleanEnv ? envBin : (prepared ? prepared.command : rawProgram)
+        const launchArgs = useCleanEnv
+          ? [
+              "-i",
+              ...Object.entries(prepared.env).map(([key, value]) => `${key}=${value}`),
+              prepared.command,
+              ...prepared.args,
+            ]
+          : prepared
+            ? prepared.args
+            : input.args
+
         const response = yield* request(
           daemon,
           {
             op: "create",
-            program: input.command ?? ShellSelect.environment(global.bin),
-            args: input.args,
-            cwd: input.cwd ?? path.resolve("/"),
+            program: launchProgram,
+            args: launchArgs,
+            cwd,
             title: input.title,
             group_id: sessionID,
-            env: input.env,
+            env: useCleanEnv ? {} : (prepared ? prepared.env : input.env),
             cols: input.cols ?? 80,
             rows: input.rows ?? 24,
           },
           true,
+        ).pipe(
+          Effect.tapError(() => (prepared ? prepared.dispose().pipe(Effect.ignore) : Effect.void)),
         )
-        if (response.type !== "created") return yield* unexpected(response)
+        if (response.type !== "created") {
+          if (prepared) yield* prepared.dispose().pipe(Effect.ignore)
+          return yield* unexpected(response)
+        }
         const terminal = toInfo(response.terminal)
+        if (prepared) sandboxDisposers.set(terminal.id, prepared.dispose)
         yield* bus.publish(Added, { sessionID, terminal })
         return terminal
       })
@@ -295,6 +351,7 @@ const makeLayer = (options: Options = {}) =>
         const response = yield* request(daemon, { op: "terminate", id: fromID(id) })
         if (response.type !== "ok") return yield* unexpected(response)
         if (current.get(terminal.sessionID) === id) current.delete(terminal.sessionID)
+        yield* disposeSandbox(id)
         yield* bus.publish(Removed, { sessionID: terminal.sessionID, ptyID: id })
         return undefined
       })
@@ -302,6 +359,9 @@ const makeLayer = (options: Options = {}) =>
       const shutdown = Effect.fn("PersistentPty.shutdown")(function* () {
         const response = yield* daemon.shutdown.pipe(Effect.mapError(unavailable))
         current.clear()
+        const disposals = Array.from(sandboxDisposers.values())
+        sandboxDisposers.clear()
+        yield* Effect.forEach(disposals, (dispose) => dispose().pipe(Effect.ignore), { concurrency: "unbounded" })
         if (!response) return
         if (response.type !== "ok") return yield* unexpected(response)
       })

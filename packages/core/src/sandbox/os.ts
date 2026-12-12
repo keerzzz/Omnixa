@@ -30,8 +30,14 @@ export interface WrappedCommand {
 }
 
 const SYSTEM_RO_MOUNTS = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/opt"] as const
-const MAX_MASK_SCAN_DEPTH = 4
-const MAX_MASK_ENTRIES = 256
+const MAX_MASK_ENTRIES = 4_096
+
+export class MaskEnforcementError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "SandboxMaskEnforcementError"
+  }
+}
 
 function isExecutable(filepath: string) {
   try {
@@ -116,17 +122,34 @@ function collectWorkspaceMasks(
 ) {
   const deniedRead: Array<{ readonly path: string; readonly isDir: boolean }> = []
   const deniedWrite: Array<{ readonly path: string; readonly isDir: boolean }> = []
+  const visitedDirs = new Set<string>()
+  const hasAnyDenyRules =
+    policy.filesystem.denyRead.length > 0 ||
+    (policy.mode === "workspace-write" && policy.filesystem.denyWrite.length > 0)
 
-  const walk = (dir: string, depth: number) => {
-    if (depth > MAX_MASK_SCAN_DEPTH || deniedRead.length + deniedWrite.length >= MAX_MASK_ENTRIES) return
+  if (!hasAnyDenyRules) return { deniedRead, deniedWrite }
+
+  const walk = (dir: string) => {
+    const dirStat = safeStat(dir)
+    if (dirStat) {
+      const dirKey = `${dirStat.dev}:${dirStat.ino}`
+      if (visitedDirs.has(dirKey)) return
+      visitedDirs.add(dirKey)
+    }
     let entries: fs.Dirent[]
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
+    } catch (error) {
+      throw new MaskEnforcementError(
+        `Cannot scan workspace directory '${dir}' to enforce sandbox denyRead/denyWrite masks: ${error instanceof Error ? error.message : String(error)}`,
+      )
     }
     for (const entry of entries) {
-      if (entry.name === ".git" || entry.name === "node_modules") continue
+      if (deniedRead.length + deniedWrite.length >= MAX_MASK_ENTRIES) {
+        throw new MaskEnforcementError(
+          `Workspace '${root}' exceeds ${MAX_MASK_ENTRIES} sandbox denyRead/denyWrite mask entries; refusing to launch with incomplete masks.`,
+        )
+      }
       const full = path.join(dir, entry.name)
       const isSymlink = entry.isSymbolicLink()
       const resolved = isSymlink ? safeRealpath(full) : full
@@ -149,11 +172,11 @@ function collectWorkspaceMasks(
       ) {
         deniedWrite.push({ path: full, isDir })
       }
-      if (!isSymlink && isDir) walk(full, depth + 1)
+      if (!isSymlink && isDir) walk(full)
     }
   }
 
-  walk(root, 0)
+  walk(root)
   return { deniedRead, deniedWrite }
 }
 
@@ -174,17 +197,29 @@ function resolveConcretePaths(patterns: readonly string[], workspaceRoots: reado
   return Array.from(out)
 }
 
-function runtimeDirsUnderHome(executables: readonly string[], home: string) {
-  const normalizedHome = SandboxPolicy.slash(safeRealpath(home)).replace(/\/+$/, "")
-  const dirs = new Set<string>()
+function isUnderAnyPrefix(target: string, prefixes: readonly string[]) {
+  const normalized = SandboxPolicy.slash(target)
+  return prefixes.some((prefix) => {
+    const clean = SandboxPolicy.slash(prefix).replace(/\/+$/, "")
+    return normalized === clean || normalized.startsWith(`${clean}/`)
+  })
+}
+
+function runtimeBinaryMounts(executables: readonly string[], workspaceRoots: readonly string[]) {
+  const coveredPrefixes = [...SYSTEM_RO_MOUNTS, ...workspaceRoots]
+  const mounts = new Set<string>()
   for (const exe of executables) {
-    const resolved = safeRealpath(exe)
-    const normalized = SandboxPolicy.slash(resolved)
-    if (!normalized.startsWith(`${normalizedHome}/`)) continue
-    // Mount the immediate directory containing the runtime binary (never the whole $HOME).
-    dirs.add(path.dirname(resolved))
+    if (!exe || !path.isAbsolute(exe)) continue
+    const candidates = [path.resolve(exe), safeRealpath(exe)]
+    for (const candidate of candidates) {
+      if (!safeStat(candidate)) continue
+      if (isUnderAnyPrefix(candidate, coveredPrefixes)) continue
+      // Mount only the exact runtime executable file read-only so isolated $HOME or worktree caches
+      // (such as .cache/bun/bin/bun) stay executable without exposing sibling files.
+      mounts.add(candidate)
+    }
   }
-  return Array.from(dirs)
+  return Array.from(mounts)
 }
 
 function buildLinuxBwrapCommand(input: WrapInput): WrappedCommand {
@@ -213,11 +248,11 @@ function buildLinuxBwrapCommand(input: WrapInput): WrappedCommand {
   bwrapArgs.push("--tmpfs", realHome)
   if (input.home !== realHome) bwrapArgs.push("--tmpfs", input.home)
 
-  // Mount runtime binary directories under $HOME read-only (for example ~/.bun/bin or ~/.nvm/.../bin)
-  // only when not matched by denyRead.
-  for (const dir of runtimeDirsUnderHome([process.execPath, input.command], realHome)) {
-    if (!SandboxPolicy.isReadDenied(dir, realRoots, input.policy, realHome)) {
-      bwrapArgs.push("--ro-bind", dir, dir)
+  // Mount required runtime executables read-only (e.g. bun in .cache/bun/bin or ~/.nvm/.../bin)
+  // when outside standard system mounts and workspace roots, only if not matched by denyRead.
+  for (const runtimePath of runtimeBinaryMounts([process.execPath, input.command], realRoots)) {
+    if (!SandboxPolicy.isReadDenied(runtimePath, realRoots, input.policy, realHome)) {
+      bwrapArgs.push("--ro-bind", runtimePath, runtimePath)
     }
   }
 

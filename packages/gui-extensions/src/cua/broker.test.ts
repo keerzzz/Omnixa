@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import crypto from "node:crypto"
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
@@ -42,6 +43,123 @@ beforeAll(() => {
     throw new Error(`Failed to build omnixa-cua-helper: ${build.stderr}`)
   }
 })
+
+async function findMatchingPids(rootPid: number | undefined, sessionTag?: string): Promise<Set<number>> {
+  const entries = await readdir("/proc").catch(() => [])
+  const stats = new Map<number, { state: string; ppid: number; pgrp: number; sid: number }>()
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue
+    const pid = Number(name)
+    if (pid <= 1 || pid === process.pid) continue
+    const raw = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => undefined)
+    if (!raw) continue
+    const rparen = raw.lastIndexOf(")")
+    if (rparen === -1) continue
+    const fields = raw.slice(rparen + 2).trim().split(/\s+/)
+    const state = fields[0] ?? ""
+    const ppid = Number(fields[1] ?? NaN)
+    const pgrp = Number(fields[2] ?? NaN)
+    const sid = Number(fields[3] ?? NaN)
+    if (Number.isNaN(ppid) || Number.isNaN(pgrp) || Number.isNaN(sid)) continue
+    stats.set(pid, { state, ppid, pgrp, sid })
+  }
+
+  const matched = new Set<number>()
+  if (rootPid !== undefined && stats.has(rootPid)) {
+    matched.add(rootPid)
+  }
+  const tagNeedle = sessionTag ? `OMNIXA_CUA_TEST_SESSION_TAG=${sessionTag}` : undefined
+  for (const [pid, info] of stats) {
+    if (rootPid !== undefined && (info.pgrp === rootPid || info.sid === rootPid)) {
+      matched.add(pid)
+      continue
+    }
+    if (tagNeedle) {
+      const envRaw = await readFile(`/proc/${pid}/environ`, "utf8").catch(() => "")
+      if (envRaw.split("\0").includes(tagNeedle)) {
+        matched.add(pid)
+      }
+    }
+  }
+
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const [pid, info] of stats) {
+      if (matched.has(pid)) continue
+      if (matched.has(info.ppid)) {
+        matched.add(pid)
+        changed = true
+      }
+    }
+  }
+
+  const alive = new Set<number>()
+  for (const pid of matched) {
+    const info = stats.get(pid)
+    if (info && info.state !== "Z") alive.add(pid)
+  }
+  return alive
+}
+
+async function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      proc.off("exit", done)
+      proc.off("close", done)
+      resolve()
+    }
+    const timer = setTimeout(done, timeoutMs)
+    proc.once("exit", done)
+    proc.once("close", done)
+  })
+}
+
+async function terminateProcessTree(proc: ChildProcess, sessionTag?: string): Promise<void> {
+  const rootPid = proc.pid
+  if (rootPid !== undefined) {
+    try {
+      process.kill(-rootPid, "SIGTERM")
+    } catch {
+      // Process group may already have exited.
+    }
+  }
+  if (proc.exitCode === null && proc.signalCode === null) {
+    try {
+      proc.kill("SIGTERM")
+    } catch {
+      // Already exited.
+    }
+  }
+  await waitForExit(proc, 250)
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const alive = await findMatchingPids(rootPid, sessionTag)
+    if (alive.size === 0 && (proc.exitCode !== null || proc.signalCode !== null)) {
+      return
+    }
+    if (rootPid !== undefined) {
+      try {
+        process.kill(-rootPid, "SIGKILL")
+      } catch {
+        // Already exited.
+      }
+    }
+    for (const pid of alive) {
+      try {
+        process.kill(pid, "SIGKILL")
+      } catch {
+        // Already exited.
+      }
+    }
+    await waitForExit(proc, 50)
+  }
+}
 
 async function fileExists(target: string) {
   try {
@@ -226,6 +344,90 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
     expect(broker.leaseGeneration()).toBeGreaterThan(genBeforeKill)
     expect(helperKillCalls).toBe(1)
   })
+
+  test("R07: late concurrent observe() cannot overwrite in_flight or allow a second concurrent action into helper", async () => {
+    const executions: string[] = []
+    const observeResolvers: Array<() => void> = []
+    let releaseAction: (() => void) | undefined
+
+    const stubSnapshot: DesktopSnapshot = {
+      focusWindow: 2002,
+      pointer: { x: 0, y: 0 },
+      nodes: [],
+    }
+
+    const helper: CuaHelperTransport = {
+      observe: () =>
+        new Promise<DesktopSnapshot>((resolve) => {
+          observeResolvers.push(() => resolve(stubSnapshot))
+        }),
+      execute: async (actionID) => {
+        executions.push(actionID)
+        await new Promise<void>((resolve) => {
+          releaseAction = resolve
+        })
+        return { ok: true, dispatched: true }
+      },
+      kill: async () => {
+        releaseAction?.()
+      },
+    }
+
+    const broker = createCuaBroker({ platform: "linux", helper })
+    const leaseRes = broker.acquireLease({ connectionID: "conn_r07", attribution: rootAttribution })
+    if (!leaseRes.ok) throw new Error("Expected lease")
+
+    // Start two concurrent observations; second settles AFTER first + act(A1) enters in_flight.
+    const obsA = broker.observe({
+      connectionID: "conn_r07",
+      leaseID: leaseRes.lease.leaseID,
+      attribution: rootAttribution,
+    })
+    const obsB = broker.observe({
+      connectionID: "conn_r07",
+      leaseID: leaseRes.lease.leaseID,
+      attribution: rootAttribution,
+    })
+
+    // Resolve the second observation first so it becomes current ready state; keep the earlier one pending.
+    observeResolvers[1]?.()
+    const settledB = await obsB
+    expect(settledB.ok).toBe(true)
+    if (!settledB.ok) throw new Error("Expected obsB to succeed")
+
+    // Start A1 -> broker moves to in_flight.
+    const act1 = broker.act({
+      actionID: "A1",
+      connectionID: "conn_r07",
+      leaseID: leaseRes.lease.leaseID,
+      stateID: settledB.observation.stateID,
+      attribution: rootAttribution,
+      action: { kind: "xtest_click", tier: "tier3_xtest", x: 10, y: 10 },
+    })
+    expect(broker.phase()).toBe("in_flight")
+
+    // Late observation resolves while A1 is in_flight -> MUST be rejected as STALE_STATE and MUST NOT overwrite in_flight.
+    observeResolvers[0]?.()
+    const lateObs = await obsA
+    expect(lateObs.ok).toBe(false)
+    if (!lateObs.ok) expect(lateObs.code).toBe("STALE_STATE")
+    expect(broker.phase()).toBe("in_flight")
+
+    // Attempting A2 while A1 is still in_flight is rejected with CONCURRENT_ACTION.
+    const act2 = await broker.act({
+      actionID: "A2",
+      connectionID: "conn_r07",
+      leaseID: leaseRes.lease.leaseID,
+      stateID: settledB.observation.stateID,
+      attribution: rootAttribution,
+      action: { kind: "xtest_click", tier: "tier3_xtest", x: 20, y: 20 },
+    })
+    expect(act2).toMatchObject({ ok: false, code: "CONCURRENT_ACTION", actionSent: false })
+    expect(executions).toEqual(["A1"])
+
+    releaseAction?.()
+    expect((await act1).ok).toBe(true)
+  })
 })
 
 describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent", () => {
@@ -319,6 +521,99 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
     })
     expect(retry).toMatchObject({ ok: false, code: "STALE_STATE", dispatchStatus: "not_sent", actionSent: false })
   })
+
+  test("R08: same-tick immediate AbortSignal cancel after execute reports possibly_sent (dispatched=true)", async () => {
+    if (process.platform !== "linux") return
+
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "omnixa-cua-r08-"))
+    cleanups.push(() => rm(tmpDir, { recursive: true, force: true }))
+    const markerPath = path.join(tmpDir, "received-cancel.log")
+
+    const helper = await launchCuaHelper({
+      binaryPath: BINARY_PATH,
+      extraArgs: ["--test-drop-after-receive", markerPath],
+    })
+    cleanups.push(() => helper.kill())
+
+    const controller = new AbortController()
+    const pending = helper.execute(
+      "act_cancel_same_tick",
+      { kind: "xtest_click", tier: "tier3_xtest", x: 10, y: 10 },
+      controller.signal,
+    )
+    // Abort synchronously in the very same tick right after sock.write queued the frame.
+    controller.abort()
+    const res = await pending
+    expect(res.dispatched).toBe(true)
+  })
+
+  test("R14: Rust helper preserves UTF-8 Chinese actionID and fields without byte corruption (isolated D-Bus)", async () => {
+    if (process.platform !== "linux") return
+    const hasDbus = spawnSync("which", ["dbus-run-session"]).status === 0
+    if (!hasDbus) return
+
+    // Launch a self-contained isolated D-Bus + AT-SPI2 bus so this test never depends on an external desktop session.
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "omnixa-cua-r14-"))
+    cleanups.push(() => rm(tmpDir, { recursive: true, force: true }))
+    const addrFile = path.join(tmpDir, "dbus-addr.txt")
+    const sessionTag = `r14-${crypto.randomUUID()}`
+    const dbusProc = spawn(
+      "dbus-run-session",
+      [
+        "--",
+        "sh",
+        "-c",
+        `[ -x /usr/libexec/at-spi-bus-launcher ] && /usr/libexec/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 & sleep 0.25; printf '%s' "$DBUS_SESSION_BUS_ADDRESS" > "${addrFile}"; sleep 15`,
+      ],
+      {
+        detached: true,
+        env: {
+          ...process.env,
+          OMNIXA_CUA_TEST_SESSION_TAG: sessionTag,
+        },
+        stdio: "ignore",
+      },
+    )
+    cleanups.push(async () => {
+      await terminateProcessTree(dbusProc, sessionTag)
+    })
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (await fileExists(addrFile)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    expect(await fileExists(addrFile)).toBe(true)
+    const isolatedDbus = (await readFile(addrFile, "utf8")).trim()
+
+    const helper = await launchCuaHelper({
+      binaryPath: BINARY_PATH,
+      env: {
+        ...process.env,
+        DISPLAY: "",
+        WAYLAND_DISPLAY: "",
+        DBUS_SESSION_BUS_ADDRESS: isolatedDbus,
+      },
+    })
+    cleanups.push(() => helper.kill())
+
+    const chineseActionID = "act_review_中文"
+    const res = await helper.execute(chineseActionID, {
+      kind: "atspi_click",
+      tier: "tier1_atspi",
+      appName: "测试应用",
+      role: "push button",
+      name: "确定按钮",
+    })
+    // Response MUST match the exact UTF-8 actionID and preserve Chinese characters intact.
+    expect(res.dispatched).toBe(true)
+    expect(res.code).toBe("ACTION_FAILED")
+    expect(res.message).toContain("测试应用")
+    expect(res.message).toContain("确定按钮")
+
+    // Verify full isolated D-Bus + AT-SPI2 process tree exits completely before temp dir removal.
+    await helper.kill()
+    await terminateProcessTree(dbusProc, sessionTag)
+    expect((await findMatchingPids(dbusProc.pid, sessionTag)).size).toBe(0)
+  })
 })
 
 describe("Phase 3-Spike real Linux Xvfb + AT-SPI2 + GTK3 empirical tier measurement", () => {
@@ -340,11 +635,14 @@ describe("Phase 3-Spike real Linux Xvfb + AT-SPI2 + GTK3 empirical tier measurem
       }
     }
     const display = `:${displayNum}`
+    const xvfbTag = `xvfb-${crypto.randomUUID()}`
     const xvfb = spawn("Xvfb", [display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"], {
+      detached: true,
+      env: { ...process.env, OMNIXA_CUA_TEST_SESSION_TAG: xvfbTag },
       stdio: "ignore",
     })
     cleanups.push(async () => {
-      if (xvfb.exitCode === null) xvfb.kill("SIGKILL")
+      await terminateProcessTree(xvfb, xvfbTag)
     })
 
     // Wait for Xvfb socket.
@@ -417,22 +715,25 @@ Gtk.main()
 `,
     )
 
+    const sessionTag = `spike-${crypto.randomUUID()}`
     const sessionProc: ChildProcess = spawn(
       "dbus-run-session",
       ["--", "python3", fixtureScript, eventsLog, readyFile],
       {
+        detached: true,
         env: {
           ...process.env,
           DISPLAY: display,
           NO_AT_BRIDGE: "0",
           ACCESSIBILITY_ENABLED: "1",
           GTK_A11Y: "atspi",
+          OMNIXA_CUA_TEST_SESSION_TAG: sessionTag,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
     )
     cleanups.push(async () => {
-      if (sessionProc.exitCode === null) sessionProc.kill("SIGKILL")
+      await terminateProcessTree(sessionProc, sessionTag)
     })
 
     for (let attempt = 0; attempt < 60; attempt++) {

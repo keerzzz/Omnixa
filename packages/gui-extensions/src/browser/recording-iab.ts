@@ -11,24 +11,29 @@ const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 let recorder = null;
 let chunks = [];
+let pending = Promise.resolve();
 let stoppedPromise = null;
 let resolveStopped = null;
 
 window.__omnixaStart = (bitrate) => {
   chunks = [];
+  pending = Promise.resolve();
   stoppedPromise = new Promise((resolve) => { resolveStopped = resolve; });
   const stream = canvas.captureStream(15);
   const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp8") ? "video/webm;codecs=vp8" : "video/webm";
   recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate });
-  recorder.ondataavailable = async (event) => {
+  recorder.ondataavailable = (event) => {
     if (!event.data || event.data.size === 0) return;
-    const buffer = await event.data.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    chunks.push(btoa(binary));
+    const blob = event.data;
+    pending = pending.then(async () => {
+      const buffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      chunks.push(btoa(binary));
+    });
   };
   recorder.onstop = () => {
     if (resolveStopped) resolveStopped();
@@ -59,10 +64,22 @@ window.__omnixaDrain = () => {
 };
 
 window.__omnixaStop = async () => {
+  const withDeadline = (promise, ms, label) => {
+    let timer = null;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timed out waiting for " + label)), ms);
+      }),
+    ]).finally(() => {
+      if (timer !== null) clearTimeout(timer);
+    });
+  };
   if (recorder && recorder.state !== "inactive") {
     recorder.stop();
-    await Promise.race([stoppedPromise, new Promise((r) => setTimeout(r, 2500))]);
+    await withDeadline(stoppedPromise, 2500, "MediaRecorder stop");
   }
+  await withDeadline(pending, 2500, "final recording chunk conversion");
   return window.__omnixaDrain();
 };
 </script></body></html>`

@@ -201,34 +201,42 @@ export async function launchCuaHelper(input: {
     }
 
     return new Promise((resolve) => {
-      let written = false
-      const onAbort = () => {
+      // Conservative dispatch boundary: once we hand bytes to `sock.write`, the kernel may deliver
+      // the frame to the Helper even if the caller aborts synchronously on the same tick.
+      let dispatched = false
+      let settled = false
+      const finish = (result: {
+        readonly dispatched: boolean
+        readonly response?: Schema.Schema.Type<typeof HelperResponseSchema>
+        readonly error?: string
+      }) => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener("abort", onAbort)
         pending.delete(id)
-        resolve({ dispatched: written, error: "Request cancelled while waiting for Helper response." })
+        resolve(result)
+      }
+      const onAbort = () => {
+        finish({ dispatched, error: "Request cancelled while waiting for Helper response." })
       }
       signal?.addEventListener("abort", onAbort, { once: true })
 
       pending.set(id, {
-        resolve: (response) => {
-          signal?.removeEventListener("abort", onAbort)
-          resolve({ dispatched: true, response })
-        },
-        reject: (error) => {
-          signal?.removeEventListener("abort", onAbort)
-          resolve({ dispatched: written, error: error.message })
-        },
+        resolve: (response) => finish({ dispatched: true, response }),
+        reject: (error) => finish({ dispatched, error: error.message }),
       })
 
       const encoded = `${JSON.stringify({ id, ...payload })}\n`
-      sock.write(encoded, (writeErr) => {
-        if (writeErr) {
-          signal?.removeEventListener("abort", onAbort)
-          pending.delete(id)
-          resolve({ dispatched: false, error: writeErr.message })
-          return
-        }
-        written = true
-      })
+      dispatched = true
+      try {
+        sock.write(encoded, (writeErr) => {
+          if (writeErr) {
+            finish({ dispatched: false, error: writeErr.message })
+          }
+        })
+      } catch (writeErr) {
+        finish({ dispatched: false, error: writeErr instanceof Error ? writeErr.message : String(writeErr) })
+      }
     })
   }
 

@@ -60,6 +60,7 @@ interface TrackedTab {
   canGoBack: boolean
   canGoForward: boolean
   generation: number
+  lastLoaderId?: string
   claimed: boolean
   debuggerState: DebuggerState
   refs: Map<string, number>
@@ -309,8 +310,13 @@ export function createExtensionBackend(input: {
     if (method === "Page.frameNavigated") {
       const frame = isRecord(params.frame) ? params.frame : undefined
       if (frame && !frame.parentId && typeof frame.url === "string") {
-        if (tab.url !== frame.url) {
+        const loaderId = typeof frame.loaderId === "string" ? frame.loaderId : undefined
+        // Every top-level document commit (including same-URL reloads with a new loaderId)
+        // replaces the document identity and must advance generation + invalidate stale refs.
+        const isDuplicateLoader = loaderId !== undefined && tab.lastLoaderId === loaderId && tab.url === frame.url
+        if (!isDuplicateLoader) {
           tab.url = frame.url
+          tab.lastLoaderId = loaderId
           tab.generation++
           tab.refs.clear()
           tab.diagnostics.clear()

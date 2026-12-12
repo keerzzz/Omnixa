@@ -67,6 +67,7 @@ import { ManagedPolicy } from "../managed-policy.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
 import { Npm } from "@omnixa/util/npm"
+import { PersistentPty } from "../persistent-pty.js"
 import { Permission } from "../permission.js"
 import { Reference } from "../reference.js"
 import { WebSearch } from "../websearch.js"
@@ -218,6 +219,7 @@ const services = [
   ModelsDev.Service,
   Mcp.Service,
   Npm.Service,
+  PersistentPty.Service,
   Permission.Service,
   ExecutionSourceRegistry.Service,
   Form.Service,
@@ -313,6 +315,7 @@ export const requirements = LayerNode.group([
   ModelsDev.node,
   Mcp.node,
   Npm.node,
+  PersistentPty.node,
   Permission.node,
   ExecutionSourceRegistry.node,
   Form.node,

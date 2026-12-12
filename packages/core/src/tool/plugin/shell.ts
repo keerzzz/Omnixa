@@ -11,7 +11,11 @@ import { Config } from "../../config.js"
 import { Environment } from "../../environment/index.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
+import { Location } from "../../location.js"
 import { Permission } from "../../permission.js"
+import { PersistentPty } from "../../persistent-pty.js"
+import { PersistentPtyRunner } from "../../persistent-pty/runner.js"
+import { Sandbox } from "../../sandbox/index.js"
 import { NonNegativeInt } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -58,6 +62,13 @@ export const Input = Schema.Struct({
   background: Schema.optionalKey(Schema.Boolean).annotate({
     description:
       "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion.",
+  }),
+  persistent: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Run inside a session-scoped persistent PTY that preserves working directory and environment across commands. Reuses PersistentPty.Service inside the active OS sandbox (unavailable on Windows; cannot be combined with background:true).",
+  }),
+  stdin: Schema.optionalKey(Schema.String).annotate({
+    description: "Optional standard input string to send after the command when persistent:true is set.",
   }),
 })
 
@@ -115,6 +126,11 @@ export const Plugin = {
     const compatibleShell = shellSelect.resolve({ priority: "compat" })
     const permission = yield* Permission.Service
     const config = yield* Config.Service
+    const location = yield* Effect.serviceOption(Location.Service)
+    const persistentPty = yield* Effect.serviceOption(PersistentPty.Service)
+    const sandbox = yield* Effect.serviceOption(Sandbox.Service)
+    const persistentRunner = persistentPty._tag === "Some" ? PersistentPtyRunner.create(persistentPty.value) : undefined
+    if (persistentRunner) yield* Scope.addFinalizer(scope, persistentRunner.dispose().pipe(Effect.ignore))
 
     const prepare = Effect.fn("ShellTool.prepare")(function* (invocation: ShellCreateBefore, context: Tool.Context) {
       const source = {
@@ -201,6 +217,72 @@ export const Plugin = {
           execute: (input, context) =>
             Effect.gen(function* () {
               const timeout = input.background === true ? (input.timeout ?? 0) : (input.timeout ?? DEFAULT_TIMEOUT_MS)
+              if (input.persistent === true) {
+                if (input.background === true) {
+                  return yield* Effect.fail(
+                    new Error("persistent:true cannot be combined with background:true."),
+                  )
+                }
+                const workspaceID =
+                  (location._tag === "Some" ? location.value.workspaceID : undefined) ?? ctx.location.workspaceID
+                if (workspaceID !== undefined) {
+                  return yield* Effect.fail(
+                    new Error(
+                      `persistent:true is not supported for workspace placement '${workspaceID}' yet. Omit persistent:true to execute inside the bound workspace Environment.`,
+                    ),
+                  )
+                }
+                if (!persistentRunner) {
+                  return yield* Effect.fail(
+                    new Error("Persistent terminal service is unavailable in this runtime."),
+                  )
+                }
+                const shellPath = yield* compatibleShell
+                const invocation: ShellCreateBefore = {
+                  command: input.command,
+                  cwd: input.workdir ?? ctx.location.directory,
+                  shell: shellPath,
+                  timeout,
+                  env: {
+                    AGENT: "1",
+                    OMNIXA: "1",
+                    AI_AGENT: "omnixa",
+                    OMNIXA_SESSION_ID: context.sessionID,
+                  },
+                }
+                const finalTimeout = yield* prepare(invocation, context)
+                const cleanEnv = Object.fromEntries(
+                  Object.entries(invocation.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                )
+                const runResult = yield* persistentRunner.run({
+                  sessionID: context.sessionID,
+                  command: invocation.command,
+                  cwd: invocation.cwd,
+                  env: cleanEnv,
+                  shell: invocation.shell,
+                  stdin: input.stdin,
+                  timeoutMs: finalTimeout,
+                  sandbox: sandbox._tag === "Some" ? sandbox.value : undefined,
+                  sandboxContext: {
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    messageID: context.messageID,
+                    toolCallID: context.id,
+                    permission,
+                  },
+                })
+                return {
+                  output: runResult.timeout
+                    ? `${runResult.output}\n\nCommand exceeded timeout of ${finalTimeout} ms. Retry with a larger timeout if the command is expected to take longer.`
+                    : runResult.output,
+                  ...(runResult.exitCode !== undefined ? { exit: runResult.exitCode } : {}),
+                  shellID: runResult.ptyID,
+                  truncated: false,
+                  ...(runResult.timeout ? { timeout: true } : {}),
+                  status: "completed" as const,
+                }
+              }
+
               let finalTimeout = timeout
               const info = yield* shell.create(
                 {

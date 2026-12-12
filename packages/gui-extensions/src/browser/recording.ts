@@ -44,6 +44,7 @@ interface ActiveRecording {
   bytes: number
   writeChain: Promise<void>
   failed?: Error
+  starting?: Promise<void>
   aborting?: Promise<void>
   finalizing?: Promise<RecordingResult>
   aborted: boolean
@@ -83,6 +84,7 @@ export function createBrowserRecording(input: {
     rec.aborting = (async () => {
       clearTimeout(rec.timer)
       rec.timer = undefined
+      if (rec.starting) await rec.starting.catch(() => undefined)
       const session = rec.session
       rec.session = undefined
       if (session) await session.abort().catch(() => undefined)
@@ -94,6 +96,11 @@ export function createBrowserRecording(input: {
   const finalize = (rec: ActiveRecording, autoStopped: boolean): Promise<RecordingResult> => {
     if (rec.finalizing) return rec.finalizing
     rec.finalizing = (async () => {
+      // If stop() was called while startCapture() is still in flight, join the same startup
+      // lifecycle first so we never orphan a late-returning capture session.
+      if (rec.starting) {
+        await rec.starting.catch(() => undefined)
+      }
       clearTimeout(rec.timer)
       rec.timer = undefined
 
@@ -175,15 +182,14 @@ export function createBrowserRecording(input: {
       const maxBytes = Math.min(Browser.MAX_FILE_BYTES, input.maxBytes ?? Browser.MAX_FILE_BYTES)
       const resources = new Set(input.source())
       const file = input.files.add("recording.webm", "video/webm", [...resources])
-      const handle = await open(file.path, "w", 0o600)
 
+      // Synchronously claim `active` BEFORE any `await` so concurrent `start()` calls are rejected deterministically.
       const rec: ActiveRecording = {
         id: crypto.randomUUID(),
         file,
         started: performance.now(),
         maxBytes,
         resources,
-        handle,
         bytes: 0,
         writeChain: Promise.resolve(),
         aborted: false,
@@ -214,31 +220,56 @@ export function createBrowserRecording(input: {
         void abortRecording(rec, failure)
       }
 
-      try {
-        const session = await input.startCapture({ videoBitsPerSecond, onChunk, onError })
-        if (disposed || signal?.aborted || rec.aborted) {
-          await session.abort().catch(() => undefined)
-          const cancelReason =
-            rec.failed ??
-            (signal?.aborted
-              ? new Error(
-                  "Browser operation was cancelled. Inspect the tab before deciding to repeat an action; cancellation does not undo changes already made.",
-                )
-              : new Error("Browser tab was closed while starting video recording."))
+      const startup = (async () => {
+        try {
+          rec.handle = await open(file.path, "w", 0o600)
+          if (disposed || signal?.aborted || rec.aborted || active !== rec) {
+            const cancelReason =
+              rec.failed ??
+              (signal?.aborted
+                ? new Error(
+                    "Browser operation was cancelled. Inspect the tab before deciding to repeat an action; cancellation does not undo changes already made.",
+                  )
+                : new Error("Browser tab was closed while starting video recording."))
+            rec.aborted = true
+            rec.failed ??= cancelReason
+            await closeAndDeletePartial(rec)
+            if (active === rec) active = undefined
+            throw cancelReason
+          }
+          const session = await input.startCapture({ videoBitsPerSecond, onChunk, onError })
+          if (disposed || signal?.aborted || rec.aborted || active !== rec) {
+            await session.abort().catch(() => undefined)
+            const cancelReason =
+              rec.failed ??
+              (signal?.aborted
+                ? new Error(
+                    "Browser operation was cancelled. Inspect the tab before deciding to repeat an action; cancellation does not undo changes already made.",
+                  )
+                : new Error("Browser tab was closed while starting video recording."))
+            rec.aborted = true
+            rec.failed ??= cancelReason
+            await closeAndDeletePartial(rec)
+            if (active === rec) active = undefined
+            throw cancelReason
+          }
+          rec.session = session
+          if (!rec.finalizing) {
+            rec.timer = setTimeout(() => {
+              void finalize(rec, true).catch(() => undefined)
+            }, durationMs)
+          }
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error(String(error))
+          rec.aborted = true
+          rec.failed ??= failure
           await closeAndDeletePartial(rec)
           if (active === rec) active = undefined
-          throw cancelReason
+          throw failure
         }
-        rec.session = session
-        rec.timer = setTimeout(() => {
-          void finalize(rec, true).catch(() => undefined)
-        }, durationMs)
-      } catch (error) {
-        const failure = error instanceof Error ? error : new Error(String(error))
-        await abortRecording(rec, failure)
-        if (active === rec) active = undefined
-        throw failure
-      }
+      })()
+      rec.starting = startup
+      await startup
     },
     async stop(signal?: AbortSignal): Promise<RecordingResult> {
       const rec = active

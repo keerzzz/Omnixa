@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, Exit, Layer, Stream } from "effect"
-import { HttpClient, HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { Document, Info as ConfigInfo } from "@omnixa/schema/config"
 import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
@@ -725,5 +725,259 @@ describe.if(hasWorkingBwrap)("Linux bwrap real kernel sandbox & UDS egress proxy
         const backend = SandboxOS.detectBackend(SandboxPolicy.resolve([doc({ mode: "workspace-write" }, "global")]))
         expect(backend.available).toBe(true)
       }),
+  )
+})
+
+describe("Sandbox redirect, mask & runtime contract regressions", () => {
+  it.live("R02: WebFetch blocks HTTP 302 redirects from an allowed loopback server to a denied target with 0 hits", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = path.join(tmp.path, "home")
+      const work = path.join(tmp.path, "work")
+      yield* Effect.promise(() => Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]))
+
+      let deniedHits = 0
+      const deniedServer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch: () => {
+              deniedHits++
+              return new Response("SECRET_DENIED_BODY", { headers: { "content-type": "text/plain" } })
+            },
+          }),
+        ),
+        (srv) => Effect.sync(() => srv.stop(true)),
+      )
+      const allowedServer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch: () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: `http://localhost:${deniedServer.port}/secret` },
+              }),
+          }),
+        ),
+        (srv) => Effect.sync(() => srv.stop(true)),
+      )
+
+      const webFetchToolNode = makeLocationNode({
+        name: "test/webfetch-redirect",
+        layer: Layer.effectDiscard(registerToolPlugin(WebFetchTool.Plugin)),
+        deps: [Tool.node, Permission.node, Sandbox.node, LayerNodePlatform.httpClient],
+      })
+      const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, webFetchToolNode]), [
+        Global.node.replace(fakeGlobal(home)),
+        Location.node.replace(
+          Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
+        ),
+        Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
+        Image.node.replace(imagePassthrough),
+        Config.node.replace(
+          Config.testLayer([
+            doc(
+              {
+                mode: "off",
+                network: {
+                  mode: "allowlist",
+                  allowedDomains: ["127.0.0.1"],
+                  deniedDomains: ["localhost"],
+                  strictAllowlist: true,
+                },
+              },
+              "global",
+            ),
+          ]),
+        ),
+      ])
+
+      yield* Effect.gen(function* () {
+        const tools = yield* Tool.Service
+        const webfetch = (yield* tools.list()).find((t) => t.name === "webfetch")
+        if (!webfetch) throw new Error("Expected webfetch tool")
+        const exit = yield* webfetch
+          .execute(
+            { url: `http://127.0.0.1:${allowedServer.port}/redirect`, format: "text" },
+            {
+              sessionID: Session.ID.make("ses_wf_redirect"),
+              ...toolIdentity,
+              id: Tool.CallID.make("call_wf_1"),
+              progress: () => Effect.void,
+            },
+          )
+          .pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(deniedHits).toBe(0)
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
+  it.live("F05: WebFetch cancels and aborts intermediate 302 response streams before fetching the final hop", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const home = path.join(tmp.path, "home-f05")
+      const work = path.join(tmp.path, "work-f05")
+      yield* Effect.promise(() => Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]))
+
+      let firstAborted = false
+      let firstCancelled = false
+      let firstRedirectMode: string | undefined
+      let firstReleasedBeforeSecondHop = false
+      let callIndex = 0
+
+      const controlledFetch: typeof globalThis.fetch = Object.assign(
+        async (_input: string | URL | Request, init?: RequestInit) => {
+          const hop = callIndex++
+          if (hop === 0) {
+            firstRedirectMode = init?.redirect
+            init?.signal?.addEventListener("abort", () => {
+              firstAborted = true
+            })
+            const body = new ReadableStream<Uint8Array>({
+              start() {
+                // Keep stream open until explicitly cancelled by redirect release.
+              },
+              cancel() {
+                firstCancelled = true
+              },
+            })
+            return new Response(body, {
+              status: 302,
+              headers: { location: "http://allowed.example.test/final" },
+            })
+          }
+          firstReleasedBeforeSecondHop = firstAborted && firstCancelled
+          return new Response("FINAL_OK_BODY", {
+            status: 200,
+            headers: { "content-type": "text/plain" },
+          })
+        },
+        { preconnect: globalThis.fetch.preconnect },
+      )
+
+      const webFetchToolNode = makeLocationNode({
+        name: "test/webfetch-f05",
+        layer: Layer.effectDiscard(registerToolPlugin(WebFetchTool.Plugin)),
+        deps: [Tool.node, Permission.node, Sandbox.node, LayerNodePlatform.httpClient],
+      })
+      const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, webFetchToolNode]), [
+        Global.node.replace(fakeGlobal(home)),
+        Location.node.replace(
+          Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
+        ),
+        Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
+        Image.node.replace(imagePassthrough),
+        LayerNodePlatform.httpClient.replace(FetchHttpClient.layer),
+        Config.node.replace(
+          Config.testLayer([
+            doc(
+              {
+                mode: "off",
+                network: {
+                  mode: "allowlist",
+                  allowedDomains: ["allowed.example.test"],
+                  deniedDomains: [],
+                  strictAllowlist: true,
+                },
+              },
+              "global",
+            ),
+          ]),
+        ),
+      ])
+
+      yield* Effect.gen(function* () {
+        const tools = yield* Tool.Service
+        const webfetch = (yield* tools.list()).find((t) => t.name === "webfetch")
+        if (!webfetch) throw new Error("Expected webfetch tool")
+        const res = yield* webfetch.execute(
+          { url: "http://allowed.example.test/start", format: "text" },
+          {
+            sessionID: Session.ID.make("ses_wf_f05"),
+            ...toolIdentity,
+            id: Tool.CallID.make("call_wf_f05"),
+            progress: () => Effect.void,
+          },
+        )
+        expect(res.content).toContain("FINAL_OK_BODY")
+        expect(firstRedirectMode).toBe("manual")
+        expect(firstCancelled).toBe(true)
+        expect(firstAborted).toBe(true)
+        expect(firstReleasedBeforeSecondHop).toBe(true)
+      }).pipe(Effect.provide(layer), Effect.provideService(FetchHttpClient.Fetch, controlledFetch))
+    }),
+  )
+
+  it.live("R03 & R15: bwrap wrapper masks deep and .git denyRead files and mounts non-$HOME runtime executables", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const isolatedHome = path.join(tmp.path, "isolated-home")
+      const work = path.join(tmp.path, "workspace")
+      const deepFile = path.join(work, "a", "b", "c", "d", "e", "private.txt")
+      const gitEnv = path.join(work, ".git", "secret.env")
+      yield* Effect.promise(() =>
+        Promise.all([
+          fs.mkdir(isolatedHome, { recursive: true }),
+          fs.mkdir(path.dirname(deepFile), { recursive: true }),
+          fs.mkdir(path.dirname(gitEnv), { recursive: true }),
+        ]),
+      )
+      yield* Effect.promise(() =>
+        Promise.all([
+          fs.writeFile(deepFile, "DEEP_FIXTURE"),
+          fs.writeFile(gitEnv, "GIT_ENV_SECRET"),
+        ]),
+      )
+
+      const policy = SandboxPolicy.resolve([
+        doc(
+          {
+            mode: "workspace-write",
+            filesystem: {
+              denyRead: ["**/private.txt", "**/*.env"],
+            },
+          },
+          "global",
+        ),
+      ])
+
+      const wrapped = SandboxOS.wrapCommand({
+        backend: { available: true, kind: "bwrap", binary: "/usr/bin/bwrap" },
+        policy,
+        command: "/bin/sh",
+        args: ["-c", "echo ok"],
+        cwd: work,
+        env: {},
+        workspaceRoots: [work],
+        home: isolatedHome,
+        proxySocketPath: path.join(tmp.path, "proxy.sock"),
+      })
+
+      // R03: Deep path (depth > 4) and .git file are both explicitly masked with /dev/null.
+      const realDeep = yield* Effect.promise(() => fs.realpath(deepFile))
+      const realGitEnv = yield* Effect.promise(() => fs.realpath(gitEnv))
+      const hasNullBind = (target: string) =>
+        wrapped.args.some(
+          (arg, i) => arg === "--ro-bind" && wrapped.args[i + 1] === "/dev/null" && wrapped.args[i + 2] === target,
+        )
+      expect(hasNullBind(realDeep)).toBe(true)
+      expect(hasNullBind(realGitEnv)).toBe(true)
+
+      // R15: Runtime executable outside isolatedHome & standard system dirs is explicitly read-only bound.
+      const realExec = yield* Effect.promise(() => fs.realpath(process.execPath))
+      const underSystem = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/opt"].some(
+        (prefix) => realExec === prefix || realExec.startsWith(`${prefix}/`),
+      )
+      if (!underSystem) {
+        const hasExecBind = wrapped.args.some(
+          (arg, i) => arg === "--ro-bind" && wrapped.args[i + 1] === realExec && wrapped.args[i + 2] === realExec,
+        )
+        expect(hasExecBind).toBe(true)
+      }
+    }),
   )
 })

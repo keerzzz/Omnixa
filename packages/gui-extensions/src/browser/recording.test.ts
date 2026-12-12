@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { stat } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
+import path from "node:path"
 import { Browser } from "@omnixa/plugin-browser/rpc"
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js"
 import { createCdpEventHub, type CdpTransport } from "./cdp-core"
@@ -225,5 +226,227 @@ describe("Bounded 5 MiB IAB .webm recording lifecycle", () => {
     expect(abortCalls).toBe(2)
     expect(await exists(`${files.directory}/${secondEntry.id}/recording.webm`)).toBe(false)
     await expect(recording.start()).rejects.toThrow("closed")
+  })
+
+  test("R12: rejects concurrent recording.start() before first await without leaking a second capture", async () => {
+    const { cdp } = createMockCdp()
+    const files = createBrowserFiles(() => ["https://app.local/"])
+    await files.ready
+    cleanups.push(() => files.dispose())
+
+    let captureCreated = 0
+    let activeCaptures = 0
+    const recording = createBrowserRecording({
+      cdp,
+      files,
+      source: () => ["https://app.local/"],
+      startCapture: async () => {
+        captureCreated++
+        activeCaptures++
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return {
+          stop: async () => {
+            activeCaptures--
+          },
+          abort: async () => {
+            activeCaptures--
+          },
+        }
+      },
+    })
+
+    const [first, second] = await Promise.allSettled([recording.start(), recording.start()])
+    expect(first.status).toBe("fulfilled")
+    expect(second.status).toBe("rejected")
+    expect(captureCreated).toBe(1)
+
+    await recording.dispose()
+    expect(activeCaptures).toBe(0)
+  })
+
+  test("F02: stop() or dispose() interleaved during pending startCapture never orphans a live capture", async () => {
+    const { cdp } = createMockCdp()
+    const files = createBrowserFiles(() => ["https://app.local/"])
+    await files.ready
+    cleanups.push(() => files.dispose())
+
+    // Case A: stop() called while startCapture() is pending joins startup and stops the session cleanly.
+    let live = 0
+    let stops = 0
+    let aborts = 0
+    const enteredA = Promise.withResolvers<void>()
+    let resolveCaptureA:
+      | ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void)
+      | undefined
+    const recordingA = createBrowserRecording({
+      cdp,
+      files,
+      source: () => ["https://app.local/"],
+      startCapture: (opts) =>
+        new Promise((resolve) => {
+          enteredA.resolve()
+          resolveCaptureA = (session) => {
+            opts.onChunk(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+            resolve(session)
+          }
+        }),
+    })
+    const startA = recordingA.start()
+    await enteredA.promise
+    const stopA = recordingA.stop()
+    live++
+    resolveCaptureA?.({
+      stop: async () => {
+        stops++
+        live--
+      },
+      abort: async () => {
+        aborts++
+        live--
+      },
+    })
+    await startA
+    const resA = await stopA
+    expect(resA.autoStopped).toBe(false)
+    expect(recordingA.isRecording()).toBe(false)
+    expect(live).toBe(0)
+    expect(stops).toBe(1)
+
+    // Case B: dispose() called while startCapture() is pending aborts the late-returning capture.
+    const enteredB = Promise.withResolvers<void>()
+    let resolveCaptureB:
+      | ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void)
+      | undefined
+    const recordingB = createBrowserRecording({
+      cdp,
+      files,
+      source: () => ["https://app.local/"],
+      startCapture: () =>
+        new Promise((resolve) => {
+          enteredB.resolve()
+          resolveCaptureB = resolve
+        }),
+    })
+    const startBError = recordingB.start().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    )
+    await enteredB.promise
+    const disposeB = recordingB.dispose()
+    live++
+    resolveCaptureB?.({
+      stop: async () => {
+        stops++
+        live--
+      },
+      abort: async () => {
+        aborts++
+        live--
+      },
+    })
+    const errB = await startBError
+    expect(errB?.message).toContain("closed")
+    await disposeB
+    expect(recordingB.isRecording()).toBe(false)
+    expect(live).toBe(0)
+    expect(aborts).toBe(1)
+
+    // Case C: dispose() called immediately before open() finishes prevents startCapture() from ever running.
+    let captureCCalls = 0
+    const recordingC = createBrowserRecording({
+      cdp,
+      files,
+      source: () => ["https://app.local/"],
+      startCapture: async () => {
+        captureCCalls++
+        return { stop: async () => undefined, abort: async () => undefined }
+      },
+    })
+    const startCError = recordingC.start().then(
+      () => undefined,
+      (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+    )
+    await recordingC.dispose()
+    const errC = await startCError
+    expect(errC?.message).toContain("closed")
+    expect(captureCCalls).toBe(0)
+  })
+
+  test("R13 & F03: IAB recorder awaits delayed tail Blob.arrayBuffer() and rejects if tail conversion exceeds deadline", async () => {
+    const source = await readFile(path.join(import.meta.dir, "recording-iab.ts"), "utf8")
+    const match = source.match(/<script>([\s\S]*?)<\/script>/)
+    if (!match?.[1]) throw new Error("Expected embedded recorder script in recording-iab.ts")
+    const scriptBody = match[1]
+
+    const runScript = (delayMs: number, customSetTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>) => {
+      let fakeRecorder:
+        | {
+            state: string
+            ondataavailable?: (ev: { data: { size: number; arrayBuffer: () => Promise<ArrayBuffer> } }) => void
+            onstop?: () => void
+            start: () => void
+            stop: () => void
+          }
+        | undefined
+
+      const fakeWindow: Record<string, unknown> = {}
+      const fakeDocument = {
+        getElementById: () => ({
+          getContext: () => ({ drawImage: () => undefined }),
+          captureStream: () => ({}),
+        }),
+      }
+      class FakeMediaRecorder {
+        static isTypeSupported() {
+          return true
+        }
+        state = "inactive"
+        ondataavailable?: (ev: { data: { size: number; arrayBuffer: () => Promise<ArrayBuffer> } }) => void
+        onstop?: () => void
+        constructor() {
+          fakeRecorder = this
+        }
+        start() {
+          this.state = "recording"
+        }
+        stop() {
+          this.state = "inactive"
+          const tailBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])
+          this.ondataavailable?.({
+            data: {
+              size: tailBytes.byteLength,
+              arrayBuffer: () =>
+                delayMs < 0
+                  ? new Promise<ArrayBuffer>(() => undefined)
+                  : new Promise((resolve) => setTimeout(() => resolve(tailBytes.buffer.slice(0)), delayMs)),
+            },
+          })
+          // onstop fires synchronously BEFORE the delayed arrayBuffer() settles.
+          this.onstop?.()
+        }
+      }
+
+      const runner = new Function("window", "document", "MediaRecorder", "setTimeout", scriptBody)
+      runner(fakeWindow, fakeDocument, FakeMediaRecorder, customSetTimeout ?? setTimeout)
+      const startFn = fakeWindow.__omnixaStart
+      const stopFn = fakeWindow.__omnixaStop
+      if (typeof startFn !== "function" || typeof stopFn !== "function") {
+        throw new Error("Expected recorder start/stop functions on window")
+      }
+      startFn(500_000)
+      expect(fakeRecorder?.state).toBe("recording")
+      return (): Promise<unknown> => Promise.resolve(stopFn())
+    }
+
+    // 1. Short delay completes within deadline and includes the tail chunk.
+    const drained = await runScript(30)()
+    expect(Array.isArray(drained)).toBe(true)
+    if (!Array.isArray(drained)) throw new Error("Expected array")
+    expect(drained).toHaveLength(1)
+    expect(Array.from(Buffer.from(String(drained[0]), "base64"))).toEqual([0x1a, 0x45, 0xdf, 0xa3])
+
+    // 2. F03: Tail conversion hanging past deadline MUST reject instead of returning incomplete 0 chunks.
+    const fastTimeout = (fn: () => void) => setTimeout(fn, 25)
+    await expect(runScript(-1, fastTimeout)()).rejects.toThrow("Timed out waiting for final recording chunk conversion")
   })
 })
