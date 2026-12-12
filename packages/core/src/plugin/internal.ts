@@ -71,6 +71,7 @@ import { Permission } from "../permission.js"
 import { Reference } from "../reference.js"
 import { WebSearch } from "../websearch.js"
 import { Ripgrep } from "../ripgrep.js"
+import { Sandbox } from "../sandbox/index.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
@@ -224,6 +225,7 @@ const services = [
   Reference.Service,
   WebSearch.Service,
   Ripgrep.Service,
+  Sandbox.Service,
   Session.Service,
   SessionStore.Service,
   SessionComposition.Service,
@@ -318,6 +320,7 @@ export const requirements = LayerNode.group([
   Reference.node,
   WebSearch.node,
   Ripgrep.node,
+  Sandbox.node,
   Session.node,
   SessionStore.node,
   SessionComposition.node,

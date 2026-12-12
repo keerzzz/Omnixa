@@ -60,6 +60,7 @@ export const AssertInput = Schema.Struct({
   id: ID.pipe(Schema.optional),
   ...RequestFields,
   agent: Agent.ID.pipe(Schema.optional),
+  requireExplicitAsk: Schema.Boolean.pipe(Schema.optional),
 }).annotate({ identifier: "Permission.AssertInput" })
 export type AssertInput = typeof AssertInput.Type
 
@@ -280,7 +281,7 @@ const layer = Layer.effect(
     const configured = Effect.fnUntraced(function* (
       sessionID: SessionSchema.ID,
       agentID?: Agent.ID,
-      options?: { readonly ignoreSaved?: boolean },
+      options?: { readonly ignoreSaved?: boolean; readonly ignoreMasterOverride?: boolean },
     ) {
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionErrors.NotFoundError({ sessionID })
@@ -305,7 +306,7 @@ const layer = Layer.effect(
         tier: session.permissionTier ?? PermissionTier.Default,
         parentID: session.parentID,
         attended: session.attended,
-        masterPermissionEnabled: yield* override.get(sessionID),
+        masterPermissionEnabled: options?.ignoreMasterOverride ? false : yield* override.get(sessionID),
       }
       const ordered = PermissionEffective.usesOrderedConfiguration(input)
       const ignoreSaved = options?.ignoreSaved === true
@@ -523,8 +524,12 @@ const layer = Layer.effect(
     })
 
     const evaluateInput = Effect.fnUntraced(function* (input: AssertInput) {
-      const ignoreSaved = getInternal(input)?.kind === "mcp"
-      const configuration = yield* configured(input.sessionID, input.agent, { ignoreSaved })
+      const explicitAsk = input.requireExplicitAsk === true
+      const ignoreSaved = explicitAsk || getInternal(input)?.kind === "mcp"
+      const configuration = yield* configured(input.sessionID, input.agent, {
+        ignoreSaved,
+        ignoreMasterOverride: explicitAsk,
+      })
       if (
         configuration.boundChild &&
         (input.action === "task" ||
@@ -558,11 +563,21 @@ const layer = Layer.effect(
         effect,
       })
       // Hooks can introduce a new ask after configuration was clamped for unattended execution.
-      return yield* applyAssistantCeiling(configuration.session, configuration.attended, input, {
-        effect: !configuration.attended && event.effect === "ask" ? ("deny" as const) : event.effect,
+      const baseEffect: Permission.Effect = explicitAsk
+        ? event.effect === "deny"
+          ? "deny"
+          : configuration.attended
+            ? "ask"
+            : "deny"
+        : !configuration.attended && event.effect === "ask"
+          ? "deny"
+          : event.effect
+      const ceiling = yield* applyAssistantCeiling(configuration.session, configuration.attended, input, {
+        effect: baseEffect,
         message: event.message,
         rules,
       })
+      return explicitAsk ? { ...ceiling, skipGrants: true } : ceiling
     })
 
     function request(input: AssertInput, message?: string, omitSave = false): Request {

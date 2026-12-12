@@ -11,6 +11,7 @@ import { Location } from "@omnixa/core/location"
 import { FileAccess } from "@omnixa/core/file-access"
 import { Permission } from "@omnixa/core/permission"
 import { Ripgrep } from "@omnixa/core/ripgrep"
+import { Sandbox } from "@omnixa/core/sandbox/index"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
 import { GlobTool } from "@omnixa/core/tool/plugin/glob"
@@ -30,7 +31,7 @@ const globToolNode = makeLocationNode({
 const grepToolNode = makeLocationNode({
   name: "test/grep-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(GrepTool.Plugin)),
-  deps: [Tool.node, Environment.node, Ripgrep.node, Location.node, FileAccess.node, Permission.node],
+  deps: [Tool.node, Environment.node, Ripgrep.node, Location.node, FileAccess.node, Permission.node, Sandbox.node],
 })
 const sessionID = Session.ID.make("ses_search_tool_test")
 

@@ -5,7 +5,10 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { LayerNodePlatform } from "@omnixa/util/effect/app-node-platform"
+import { Location } from "@omnixa/core/location"
 import { Permission } from "@omnixa/core/permission"
+import { Sandbox } from "@omnixa/core/sandbox/index"
+import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
 import { Tool } from "@omnixa/core/tool"
 import { WebFetchTool } from "@omnixa/core/tool/plugin/webfetch"
@@ -19,7 +22,7 @@ import { toolIdentity, executeTool, registerToolPlugin, toolDefinitions } from "
 const webFetchToolNode = makeLocationNode({
   name: "test/webfetch-tool-plugin",
   layer: Layer.effectDiscard(registerToolPlugin(WebFetchTool.Plugin)),
-  deps: [Tool.node, Permission.node, LayerNodePlatform.httpClient],
+  deps: [Tool.node, Permission.node, Sandbox.node, LayerNodePlatform.httpClient],
 })
 
 const sessionID = Session.ID.make("ses_webfetch_test")
@@ -42,6 +45,7 @@ const http = Layer.succeed(
 const permission = permissionLayer({ assert: (input) => Effect.sync(() => assertions.push(input)) })
 const toolLayer = (replacements: LayerNode.Replacements = []) =>
   AppNodeBuilder.build(LayerNode.group([Tool.node, webFetchToolNode]), [
+    Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
     Permission.node.replace(permission),
     Image.node.replace(imagePassthrough),
     ...replacements,

@@ -209,6 +209,13 @@ export const Plugin = {
                   timeout,
                   shell: yield* compatibleShell,
                   metadata: { sessionID: context.sessionID },
+                  sandboxContext: {
+                    sessionID: context.sessionID,
+                    agent: context.agent,
+                    messageID: context.messageID,
+                    toolCallID: context.id,
+                    permission,
+                  },
                 },
                 (invocation) =>
                   Effect.gen(function* () {

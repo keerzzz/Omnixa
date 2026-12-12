@@ -6,6 +6,7 @@ import { Duration, Effect, Schema } from "effect"
 import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Parser } from "htmlparser2"
 import { Permission } from "../../permission.js"
+import { Sandbox } from "../../sandbox/index.js"
 import { convertHTMLToMarkdown, MAX_MARKDOWN_BYTES } from "../html-markdown.js"
 import { collectBoundedResponseBody } from "../http-body.js"
 
@@ -105,6 +106,7 @@ export const Plugin = {
   effect: Effect.fn("WebFetchTool.Plugin")(function* (ctx: Context) {
     const http = yield* HttpClient.HttpClient
     const permission = yield* Permission.Service
+    const sandbox = yield* Sandbox.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -116,9 +118,21 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              yield* Effect.try({
-                try: () => assertHttpUrl(new URL(input.url)),
+              const parsedUrl = yield* Effect.try({
+                try: () => {
+                  const url = new URL(input.url)
+                  assertHttpUrl(url)
+                  return url
+                },
                 catch: (error) => error,
+              })
+
+              yield* sandbox.assertNetwork(parsedUrl, {
+                sessionID: context.sessionID,
+                agent: context.agent,
+                messageID: context.messageID,
+                toolCallID: context.id,
+                permission,
               })
 
               yield* permission.assert({

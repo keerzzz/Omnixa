@@ -10,6 +10,7 @@ import { Location } from "../../location.js"
 import { FileAccess } from "../../file-access.js"
 import { Permission } from "../../permission.js"
 import { Ripgrep } from "../../ripgrep.js"
+import { Sandbox } from "../../sandbox/index.js"
 import { RelativePath } from "../../schema.js"
 
 const name = "grep"
@@ -69,6 +70,7 @@ export const Plugin = {
     const location = yield* Location.Service
     const access = yield* FileAccess.Service
     const permission = yield* Permission.Service
+    const sandbox = yield* Sandbox.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -101,6 +103,7 @@ export const Plugin = {
                 source,
               })
               const root = target.absolute
+              yield* sandbox.assertRead(root)
               const type = yield* Environment.typeFollowing(environment.files, root).pipe(
                 Effect.catchTag("Environment.NotFound", () =>
                   Effect.fail(new ToolFailure({ message: `Search path does not exist: ${input.path ?? "."}` })),

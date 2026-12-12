@@ -1,10 +1,15 @@
 import { describe, expect } from "bun:test"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Config } from "@omnixa/core/config"
 import { Location } from "@omnixa/core/location"
 import { Permission } from "@omnixa/core/permission"
+import { Sandbox } from "@omnixa/core/sandbox/index"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
 import { Tool } from "@omnixa/core/tool"
+import { Document, Info as ConfigInfo } from "@omnixa/schema/config"
+import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import type { Info } from "@omnixa/schema/tool"
@@ -292,6 +297,93 @@ describe("CodeMode", () => {
       }).pipe(Effect.scoped, Effect.provide(toolNode)),
     )
   }
+
+  it.live("blocks sandbox-denied redirect destinations so the denied server receives zero requests", () =>
+    Effect.gen(function* () {
+      const observed: string[] = []
+      let deniedHits = 0
+      const deniedServer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch: () => {
+              deniedHits++
+              return new Response("secret")
+            },
+          }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      )
+      const startServer = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch: (request) => {
+              const pathname = new URL(request.url).pathname
+              observed.push(`start:${pathname}`)
+              return new Response(null, {
+                status: 302,
+                headers: { location: `http://localhost:${deniedServer.port}/secret` },
+              })
+            },
+          }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      )
+      const sandboxToolNode = AppNodeBuilder.build(LayerNode.group([Tool.node, Sandbox.node]), [
+        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+        Config.node.replace(
+          Config.testLayer([
+            new Document({
+              type: "document",
+              origin: "global",
+              info: new ConfigInfo({
+                sandbox: new ConfigSandbox.Info({
+                  mode: "workspace-write",
+                  network: {
+                    mode: "allowlist",
+                    allowedDomains: ["127.0.0.1"],
+                    deniedDomains: ["localhost"],
+                    strictAllowlist: true,
+                  },
+                }),
+              }),
+            }),
+          ]),
+        ),
+      ])
+      const permission = yield* Effect.provide(
+        Permission.Service,
+        permissionLayer({ assert: () => Effect.void }),
+      )
+      const result = yield* Effect.gen(function* () {
+        const tools = yield* Tool.Service
+        const sandbox = yield* Sandbox.Service
+        const snapshot = yield* tools.snapshot(undefined, undefined, permission, sandbox)
+        return yield* snapshot.execute({
+          sessionID: Session.ID.make("ses_codemode_sandbox_redirect"),
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-sandbox-redirect",
+            name: "execute",
+            input: {
+              code: `return await (await fetch(${JSON.stringify(new URL("/start", startServer.url).href)})).text()`,
+            },
+          },
+        })
+      }).pipe(Effect.scoped, Effect.provide(sandboxToolNode))
+
+      expect(observed).toEqual(["start:/start"])
+      expect(deniedHits).toBe(0)
+      expect(result.output).toMatchObject({
+        error: true,
+        output: expect.stringContaining("Blocked by sandbox policy"),
+      })
+    }),
+  )
 
   it.live("preserves fetch method, body, headers and response identity through approved redirects", () =>
     Effect.gen(function* () {

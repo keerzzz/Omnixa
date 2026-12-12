@@ -70,6 +70,7 @@ export const Plugin = {
               const target = yield* access.resolve({ path: input.path, kind: "file" })
               return yield* fileMutation.withLock([target.absolute])(
                 Effect.gen(function* () {
+                  yield* access.authorizeWrite([target])
                   yield* access.authorizeExternal([target], context)
                   const current = yield* FileMutation.readText(environment.files, target.absolute).pipe(
                     Effect.catchTag("Environment.NotFound", () => Effect.undefined),

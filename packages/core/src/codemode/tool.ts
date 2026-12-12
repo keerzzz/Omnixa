@@ -5,6 +5,7 @@ import type { Namespace as ToolNamespace } from "@omnixa/schema/tool"
 import { Error, type Content, type Context, type Info, type Metadata, type Result } from "@omnixa/schema/tool"
 import { Cause, Effect, Ref, Schema, Semaphore } from "effect"
 import type { Permission } from "../permission.js"
+import type { Sandbox } from "../sandbox/index.js"
 import { definition, normalizedName } from "../tool/runtime.js"
 import { CodeModeCatalog } from "./catalog.js"
 import { CodeModeWeb } from "./web.js"
@@ -69,6 +70,7 @@ const DEFAULT_LIMITS = {
 
 export type ExecutionSecurity = {
   readonly permission?: Permission.Interface
+  readonly sandbox?: Sandbox.Interface
   readonly fatal?: Ref.Ref<Cause.Cause<Error> | undefined>
   readonly limits?: CodeMode.ExecutionLimits
 }
@@ -102,6 +104,27 @@ export const create = (
             })
             if (!security?.permission)
               return yield* Effect.fail(new globalThis.Error("Permission service is required for Code Mode fetch"))
+            if (security.sandbox) {
+              yield* security.sandbox
+                .assertNetwork(url, {
+                  sessionID: context.sessionID,
+                  agent: context.agent,
+                  messageID: context.messageID,
+                  toolCallID: context.id,
+                  permission: security.permission,
+                })
+                .pipe(
+                  Effect.mapError((error) => new Error({ message: error.message, error })),
+                  Effect.catchCause((cause) => {
+                    const fatalCause =
+                      Cause.hasDies(cause) || (Cause.hasInterrupts(cause) && !Cause.hasInterruptsOnly(cause))
+                    if (security.fatal === undefined || !fatalCause) return Effect.failCause(cause)
+                    return Ref.update(security.fatal, (current) => current ?? cause).pipe(
+                      Effect.andThen(Effect.interrupt),
+                    )
+                  }),
+                )
+            }
             yield* security.permission
               .assert({
                 action: "webfetch",

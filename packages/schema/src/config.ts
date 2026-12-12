@@ -20,6 +20,7 @@ import { Model } from "./model.js"
 import { ConfigPlugin } from "./config/plugin.js"
 import { ConfigProvider } from "./config/provider.js"
 import { ConfigReference } from "./config/reference.js"
+import { ConfigSandbox } from "./config/sandbox.js"
 import { ConfigWebSearch } from "./config/websearch.js"
 import { ConfigToolOutput } from "./config/tool-output.js"
 import { ConfigWatcher } from "./config/watcher.js"
@@ -121,6 +122,9 @@ export class Info extends Schema.Class<Info>("Config.Info")({
     description: "Keep recently active sessions warm with transient model requests (default: false)",
   }),
   providers: Schema.Record(Schema.String, ConfigProvider.Info).pipe(optional),
+  sandbox: ConfigSandbox.Info.pipe(optional).annotate({
+    description: "OS execution sandbox and governed channel policy configuration",
+  }),
   experimental: ConfigExperimental.Info.pipe(optional),
   meta: Schema.optional(ConfigMeta.Info).annotate({
     description: "Fork-retained config namespace (memory/doom-loop/correction-store/verifier/reverse-refs).",
@@ -135,9 +139,16 @@ export const Patch = Schema.Struct({
   .annotate({ identifier: "Config.Patch" })
 export interface Patch extends Schema.Schema.Type<typeof Patch> {}
 
+export const DocumentOrigin = Schema.Literals(["wellknown", "global", "explicit", "project", "content"]).annotate({
+  identifier: "Config.DocumentOrigin",
+  description: "Trust origin of a loaded configuration document",
+})
+export type DocumentOrigin = typeof DocumentOrigin.Type
+
 export class Document extends Schema.Class<Document>("Config.Document")({
   type: Schema.Literal("document"),
   path: AbsolutePath.pipe(optional),
+  origin: DocumentOrigin.pipe(optional),
   info: Info,
 }) {}
 

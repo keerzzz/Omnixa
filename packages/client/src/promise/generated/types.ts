@@ -692,6 +692,8 @@ export type WebSearchID = string
 
 export type WebSearchResult = { url: string; title?: string; content?: string; time: { published?: number } }
 
+export type ConfigDocumentOrigin = "wellknown" | "global" | "explicit" | "project" | "content"
+
 export type ConfigProviderRequest = { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
 
 export type ConfigV2CliAgent = {
@@ -753,6 +755,19 @@ export type ConfigPluginEntry = { package: string; options?: { [x: string]: Json
 export type ConfigWorktree = { directory: string }
 
 export type ConfigWarming = { prompt?: string; interval?: string; duration?: string }
+
+export type ConfigSandboxMode = "off" | "workspace-write" | "read-only"
+
+export type ConfigSandboxFilesystem = {
+  denyRead?: Array<string>
+  allowRead?: Array<string>
+  allowWrite?: Array<string>
+  denyWrite?: Array<string>
+}
+
+export type ConfigSandboxNetworkMode = "none" | "allowlist" | "unrestricted"
+
+export type ConfigSandboxEnvInherit = "filtered" | "minimal" | "all"
 
 export type ConfigExperimentalInfo = {
   portable_shell_scanner?: boolean
@@ -2738,6 +2753,19 @@ export type McpRemoteConfig = {
 }
 
 export type ConfigCompaction = { auto?: boolean; keep?: ConfigCompactionKeep; buffer?: number }
+
+export type ConfigSandboxNetwork = {
+  mode?: ConfigSandboxNetworkMode
+  allowedDomains?: Array<string>
+  deniedDomains?: Array<string>
+  strictAllowlist?: boolean
+}
+
+export type ConfigSandboxEnv = {
+  inherit?: ConfigSandboxEnvInherit
+  allowNames?: Array<string>
+  denyPatterns?: Array<string>
+}
 
 export type ConfigV2Meta = {
   memory?: ConfigV2MetaMemory | null
@@ -6367,6 +6395,15 @@ export type DelegationReviewRecord = {
 }
 
 export type ConfigMCP = { timeout?: McpTimeoutConfig; servers?: { [x: string]: McpLocalConfig2 | McpRemoteConfig } }
+
+export type ConfigSandboxInfo = {
+  mode?: ConfigSandboxMode
+  bwrapPath?: string
+  allowHostFallback?: boolean
+  filesystem?: ConfigSandboxFilesystem
+  network?: ConfigSandboxNetwork
+  env?: ConfigSandboxEnv
+}
 
 export type PromptAssetListResponse = {
   assets: Array<PromptAssetSummary>
@@ -10671,6 +10708,7 @@ export type ConfigInfo = {
   worktree?: ConfigWorktree
   warming?: boolean | ConfigWarming
   providers?: { [x: string]: ConfigProvider }
+  sandbox?: ConfigSandboxInfo
   experimental?: ConfigExperimentalInfo
   meta?: ConfigV2Meta | null
 }
@@ -10804,7 +10842,7 @@ export type ProviderDefinitionSaveResult = {
   addedModelIDs: Array<ModelID>
 }
 
-export type ConfigDocument = { type: "document"; path?: AbsolutePath; info: ConfigInfo }
+export type ConfigDocument = { type: "document"; path?: AbsolutePath; origin?: ConfigDocumentOrigin; info: ConfigInfo }
 
 export type SessionInstanceWithParts = { info: SessionInstanceMessage; parts: Array<SessionV1Part> }
 

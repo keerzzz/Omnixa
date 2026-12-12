@@ -6,7 +6,7 @@ import { describe, expect } from "bun:test"
 import { LanguageModel, LLM, LLMEvent } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols/openai-chat"
 import { normalizeToolHistory } from "@omnixa/ai/tool-history"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Scope, Stream } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Schema, Scope, Stream } from "effect"
 import { Money } from "@omnixa/schema/money"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -39,6 +39,10 @@ import { ApprovalPresence } from "@omnixa/core/permission/approval-presence"
 import { Plugin } from "@omnixa/core/plugin"
 import { PluginSupervisor } from "@omnixa/core/plugin/supervisor"
 import { Shell } from "@omnixa/core/shell"
+import { SandboxOS } from "@omnixa/core/sandbox/os"
+import { SandboxPolicy } from "@omnixa/core/sandbox/policy"
+import { Document, Info as ConfigInfo } from "@omnixa/schema/config"
+import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { ShellSelect } from "@omnixa/core/shell/select"
 import { ID } from "@omnixa/schema/shell"
 import { ShellTool } from "@omnixa/core/tool/plugin/shell"
@@ -973,6 +977,157 @@ describe("ShellTool", () => {
           }),
         )
       },
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
+    ),
+  )
+
+  it.live("isolates per-Shell.ID sandbox violations across concurrent CodeMode shells sharing one tool-call ID", () =>
+    Effect.acquireUseRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) =>
+        Effect.gen(function* () {
+          reset()
+          const global = yield* Global.Service
+          const globalConfigPath = path.join(global.config, "omnixa.json")
+          const backend = SandboxOS.detectBackend(
+            SandboxPolicy.resolve([
+              new Document({
+                type: "document",
+                origin: "global",
+                info: new ConfigInfo({ sandbox: new ConfigSandbox.Info({ mode: "workspace-write" }) }),
+              }),
+            ]),
+          )
+          yield* Effect.acquireUseRelease(
+            Effect.promise(async () => {
+              await fs.mkdir(global.config, { recursive: true })
+              await fs.writeFile(
+                globalConfigPath,
+                JSON.stringify({
+                  sandbox: {
+                    mode: "workspace-write",
+                    allowHostFallback: false,
+                    network: {
+                      mode: "allowlist",
+                      allowedDomains: ["127.0.0.1"],
+                      deniedDomains: ["localhost"],
+                      strictAllowlist: true,
+                    },
+                  },
+                }),
+              )
+            }),
+            () =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  let allowedHits = 0
+                  let deniedHits = 0
+                  const allowedServer = yield* Effect.acquireRelease(
+                    Effect.sync(() =>
+                      Bun.serve({
+                        hostname: "127.0.0.1",
+                        port: 0,
+                        fetch: () => {
+                          allowedHits++
+                          return new Response("ALLOWED_CONCURRENT_BODY")
+                        },
+                      }),
+                    ),
+                    (server) => Effect.promise(() => server.stop(true)),
+                  )
+                  const deniedServer = yield* Effect.acquireRelease(
+                    Effect.sync(() =>
+                      Bun.serve({
+                        hostname: "127.0.0.1",
+                        port: 0,
+                        fetch: () => {
+                          deniedHits++
+                          return new Response("DENIED_CONCURRENT_BODY")
+                        },
+                      }),
+                    ),
+                    (server) => Effect.promise(() => server.stop(true)),
+                  )
+
+                  const proxyReq = (target: string) => {
+                    const script = [
+                      'const http = require("node:http");',
+                      'const proxy = new URL(process.env.HTTP_PROXY);',
+                      `const target = ${JSON.stringify(target)};`,
+                      'const req = http.request({ host: proxy.hostname, port: proxy.port, path: target, method: "GET", headers: { host: new URL(target).host } }, (res) => {',
+                      '  let body = ""; res.on("data", (c) => body += c); res.on("end", () => console.log(res.statusCode + ":" + body));',
+                      '}); req.end();',
+                    ].join(" ")
+                    return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
+                  }
+
+                  const cmdAllowed = proxyReq(`http://127.0.0.1:${allowedServer.port}/ok`)
+                  const cmdDenied = proxyReq(`http://localhost:${deniedServer.port}/blocked`)
+
+                  yield* withSession(tmp.path, (registry) =>
+                    Effect.gen(function* () {
+                      yield* registry.transform((editor) =>
+                        editor.update("shell", (tool) => {
+                          tool.options = { ...tool.options, codemode: true }
+                        }),
+                      )
+                      const result = yield* executeTool(registry, {
+                        sessionID,
+                        ...toolIdentity,
+                        call: {
+                          type: "tool-call",
+                          id: "call-parallel-sandbox-shells",
+                          name: "execute",
+                          input: {
+                            code: `return await Promise.allSettled([tools.shell(${JSON.stringify({ command: cmdAllowed })}), tools.shell(${JSON.stringify({ command: cmdDenied })})])`,
+                          },
+                        },
+                      }).pipe(Effect.timeout("10 seconds"))
+
+                      expect(result.status).toBe("completed")
+                      const SettledShell = Schema.Struct({
+                        status: Schema.Literals(["fulfilled", "rejected"]),
+                        value: Schema.optional(
+                          Schema.Struct({
+                            output: Schema.String,
+                            commandResult: Schema.optional(Schema.Struct({ id: Schema.String })),
+                          }),
+                        ),
+                        reason: Schema.optional(Schema.Unknown),
+                      })
+                      const settled = Schema.decodeUnknownSync(Schema.Array(SettledShell))(
+                        JSON.parse(result.output.output),
+                      )
+                      expect(settled).toHaveLength(2)
+
+                      if (!backend.available) {
+                        // Fail-closed on hosts where kernel sandbox is unavailable (e.g. AppArmor userns restriction).
+                        expect(settled[0].status).toBe("rejected")
+                        expect(settled[1].status).toBe("rejected")
+                        expect(allowedHits).toBe(0)
+                        expect(deniedHits).toBe(0)
+                        return
+                      }
+
+                      expect(settled[0].status).toBe("fulfilled")
+                      expect(settled[1].status).toBe("fulfilled")
+                      expect(settled[0].value?.output).toContain("200:ALLOWED_CONCURRENT_BODY")
+                      expect(settled[0].value?.output).not.toContain("[sandbox violations]")
+                      expect(settled[1].value?.output).toContain("403:")
+                      expect(settled[1].value?.output).toContain("[sandbox violations]")
+                      expect(settled[1].value?.output).toContain("localhost")
+                      expect(settled[1].value?.commandResult?.id).toBeDefined()
+                      expect(settled[0].value?.commandResult?.id).not.toBe(settled[1].value?.commandResult?.id)
+                      expect(settled[1].value?.output).toContain(`execution=${settled[1].value?.commandResult?.id}`)
+                      expect(allowedHits).toBe(1)
+                      expect(deniedHits).toBe(0)
+                    }),
+                  )
+                }),
+              ),
+            () => Effect.promise(() => fs.rm(globalConfigPath, { force: true })),
+          )
+        }),
       (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]().then(() => undefined)),
     ),
   )

@@ -5,7 +5,7 @@ import path from "path"
 import { isDeepStrictEqual } from "node:util"
 import { applyEdits, modify, type ParseError, parse } from "jsonc-parser"
 import { Context, Effect, FiberMap, Layer, Option, PubSub, Ref, Schema, Semaphore, Stream } from "effect"
-import { Directory, Document, Info, type Patch, type Entry, Event } from "@omnixa/schema/config"
+import { Directory, Document, type DocumentOrigin, Info, type Patch, type Entry, Event } from "@omnixa/schema/config"
 import { Credential } from "./credential.js"
 import { Bus } from "./bus.js"
 import { Watcher } from "./filesystem/watcher.js"
@@ -208,7 +208,11 @@ const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (filepath: string, requireRoute = false) {
+      const loadFile = Effect.fnUntraced(function* (
+        filepath: string,
+        requireRoute = false,
+        origin?: DocumentOrigin,
+      ) {
         const text = requireRoute
           ? yield* fs
               .readFileString(filepath)
@@ -223,7 +227,12 @@ const layer = (options?: Options) =>
             cause: new Error("Cannot determine the delegated model from " + filepath),
           })
         if (!info) return undefined
-        return new Document({ type: "document", path: AbsolutePath.make(filepath), info })
+        return new Document({
+          type: "document",
+          path: AbsolutePath.make(filepath),
+          ...(origin ? { origin } : {}),
+          info,
+        })
       })
 
       const loadWellknownEntry = Effect.fnUntraced(function* (entry: WellKnown.Entry) {
@@ -250,7 +259,7 @@ const layer = (options?: Options) =>
             env: variables,
           }).pipe(
             Effect.flatMap((text) => parseInfo(text, entry.origin)),
-            Effect.map((info) => (info ? new Document({ type: "document", info }) : undefined)),
+            Effect.map((info) => (info ? new Document({ type: "document", origin: "wellknown", info }) : undefined)),
           ),
         ).pipe(Effect.map((documents) => documents.filter((document) => document !== undefined)))
       })
@@ -266,23 +275,29 @@ const layer = (options?: Options) =>
         return yield* Effect.forEach(entries, loadWellknownEntry).pipe(Effect.map((documents) => documents.flat()))
       })
 
-      const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, requireRoute = false) {
+      const loadDirectory = Effect.fnUntraced(function* (
+        directory: AbsolutePath,
+        requireRoute = false,
+        origin?: DocumentOrigin,
+      ) {
         return [
           ...(yield* Effect.forEach(ConfigDiscovery.names, (file) =>
-            loadFile(path.join(directory, file), requireRoute),
+            loadFile(path.join(directory, file), requireRoute, origin),
           ).pipe(Effect.map((configs) => configs.filter((config): config is Document => config !== undefined)))),
           new Directory({ type: "directory", path: directory }),
         ]
       })
 
       const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
-        const direct = yield* Effect.forEach(sources.direct, (filepath) => loadFile(filepath)).pipe(
+        const direct = yield* Effect.forEach(sources.direct, (filepath) =>
+          loadFile(filepath, false, "project"),
+        ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
         )
 
         const explicit = sources.explicit
-          ? yield* loadFile(sources.explicit).pipe(
+          ? yield* loadFile(sources.explicit, false, "explicit").pipe(
               Effect.map((config) => (config ? [config] : [])),
               Effect.orDie,
             )
@@ -296,17 +311,19 @@ const layer = (options?: Options) =>
                 text: options.content,
               }).pipe(
                 Effect.flatMap((text) => parseInfo(text, "OMNIXA_CONFIG_CONTENT")),
-                Effect.map((info) => (info ? [new Document({ type: "document", info })] : [])),
+                Effect.map((info) => (info ? [new Document({ type: "document", origin: "content", info })] : [])),
                 Effect.orDie,
               )
             : []
 
         // Global entries sit below explicit and direct files; project
         // directories rank above them.
-        const globalSupplementary = sources.global ? yield* loadDirectory(sources.global).pipe(Effect.orDie) : []
+        const globalSupplementary = sources.global
+          ? yield* loadDirectory(sources.global, false, "global").pipe(Effect.orDie)
+          : []
         const projectSupplementary = yield* Effect.forEach(
           sources.project.filter((root) => root.present),
-          (root) => loadDirectory(root.path),
+          (root) => loadDirectory(root.path, false, "project"),
         ).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.flat()),
