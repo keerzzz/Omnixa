@@ -409,8 +409,6 @@ export function createData(config: CreateDataInput) {
     string,
     { client: OmnixaClient; location: string; keys: Set<string>; tail: Promise<void> }
   >()
-  const workflowOwners = new Map<string, { client: OmnixaClient; directory: string }>()
-  const cacheOwners = new Map<string, { client: OmnixaClient; directory: string }>()
   const identityOwners = new Map<
     string,
     { client: OmnixaClient; location: string; agent?: string; selected?: { agent: string; eventID: string } }
@@ -453,7 +451,6 @@ export function createData(config: CreateDataInput) {
     sync.keys(prefix).forEach((entry) => keys.add(entry.slice(prefix.length)))
     return Array.from(keys)
   }
-  const metaOwners = new Map<string, { client: OmnixaClient; directory: string }>()
   const factOwners = new Map<string, { client: OmnixaClient; directory: string; query: string }>()
   const hubOwners = new Map<string, OmnixaClient>()
   const discoveryOwners = new Map<
@@ -468,6 +465,84 @@ export function createData(config: CreateDataInput) {
     }
   >()
   let memoryOwner: OmnixaClient | undefined
+
+  function createSessionValueSync<T>(options: {
+    readonly keyPrefix: string
+    readonly readSlot: (sessionID: string) => { value?: T } | undefined
+    readonly resetSlot: (sessionID: string) => void
+    readonly writeValue: (sessionID: string, value: T) => void
+    readonly load: (client: OmnixaClient, input: { sessionID: string; directory: string }) => Promise<T>
+  }) {
+    const owners = new Map<string, { client: OmnixaClient; directory: string }>()
+    const keyOf = (sessionID: string) => `${options.keyPrefix}:${sessionID}`
+    const directoryOf = (sessionID: string) =>
+      store.session.info[sessionID]?.location.directory ?? defaultLocation().directory
+
+    return {
+      forget(sessionID: string) {
+        sync.forget(keyOf(sessionID))
+        owners.delete(sessionID)
+      },
+      resource: {
+        get(sessionID: string) {
+          const value = options.readSlot(sessionID)?.value
+          const owner = owners.get(sessionID)
+          if (owner?.client !== api() || owner.directory !== directoryOf(sessionID)) return undefined
+          return value
+        },
+        sync(sessionID: string) {
+          if (disposed) return Promise.resolve()
+          const client = api()
+          const directory = directoryOf(sessionID)
+          const key = keyOf(sessionID)
+          const owner = owners.get(sessionID)
+          if (owner?.client !== client || owner.directory !== directory) {
+            sync.forget(key)
+            options.resetSlot(sessionID)
+            owners.set(sessionID, { client, directory })
+          }
+          const cache = options.readSlot(sessionID)
+          return sync.run(key, async (current) => {
+            const value = await options.load(client, { sessionID, directory })
+            if (
+              disposed ||
+              api() !== client ||
+              !current() ||
+              options.readSlot(sessionID) !== cache ||
+              directoryOf(sessionID) !== directory
+            )
+              return
+            options.writeValue(sessionID, value)
+          })
+        },
+        invalidate(sessionID: string) {
+          sync.invalidate(keyOf(sessionID))
+        },
+      },
+    }
+  }
+
+  const workflowSync = createSessionValueSync({
+    keyPrefix: "session.workflow",
+    readSlot: (sessionID) => store.session.workflow[sessionID],
+    resetSlot: (sessionID) => setStore("session", "workflow", sessionID, reconcile({})),
+    writeValue: (sessionID, value) => setStore("session", "workflow", sessionID, "value", reconcile(value)),
+    load: (client, input) => client["session-instance"].session.instance.session.workflow.get(input),
+  })
+  const cacheSync = createSessionValueSync({
+    keyPrefix: "session.cache",
+    readSlot: (sessionID) => store.session.cache[sessionID],
+    resetSlot: (sessionID) => setStore("session", "cache", sessionID, reconcile({})),
+    writeValue: (sessionID, value) => setStore("session", "cache", sessionID, "value", reconcile(value)),
+    load: (client, input) => client["session-instance"].session.instance.session.cacheDiagnostics(input),
+  })
+  const metaSync = createSessionValueSync({
+    keyPrefix: "session.meta",
+    readSlot: (sessionID) => store.session.meta[sessionID],
+    resetSlot: (sessionID) => setStore("session", "meta", sessionID, reconcile({})),
+    writeValue: (sessionID, value) => setStore("session", "meta", sessionID, "value", reconcile(value)),
+    load: (client, input) => client["session-instance"].session.instance.session.meta(input),
+  })
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
 
@@ -1307,15 +1382,12 @@ export function createData(config: CreateDataInput) {
     scheduleOwners.delete(sessionID)
     sync.forget(`session.delegation:${sessionID}`)
     delegationOwners.delete(sessionID)
-    sync.forget(`session.workflow:${sessionID}`)
-    sync.forget(`session.cache:${sessionID}`)
-    workflowOwners.delete(sessionID)
-    cacheOwners.delete(sessionID)
+    workflowSync.forget(sessionID)
+    cacheSync.forget(sessionID)
     sync.forget(`session.identity:${sessionID}`)
     identityOwners.delete(sessionID)
-    sync.forget(`session.meta:${sessionID}`)
+    metaSync.forget(sessionID)
     sync.forget(`session.facts:${sessionID}`)
-    metaOwners.delete(sessionID)
     factOwners.delete(sessionID)
     childrenMutationByParent.delete(sessionID)
     childrenScanEpoch.delete(sessionID)
@@ -1379,15 +1451,12 @@ export function createData(config: CreateDataInput) {
     scheduleOwners.delete(sessionID)
     sync.forget(`session.delegation:${sessionID}`)
     delegationOwners.delete(sessionID)
-    sync.forget(`session.workflow:${sessionID}`)
-    sync.forget(`session.cache:${sessionID}`)
-    workflowOwners.delete(sessionID)
-    cacheOwners.delete(sessionID)
+    workflowSync.forget(sessionID)
+    cacheSync.forget(sessionID)
     sync.forget(`session.identity:${sessionID}`)
     identityOwners.delete(sessionID)
-    sync.forget(`session.meta:${sessionID}`)
+    metaSync.forget(sessionID)
     sync.forget(`session.facts:${sessionID}`)
-    metaOwners.delete(sessionID)
     factOwners.delete(sessionID)
     childrenMutationByParent.delete(sessionID)
     childrenScanEpoch.delete(sessionID)
@@ -3423,92 +3492,8 @@ export function createData(config: CreateDataInput) {
           })
         },
       },
-      workflow: {
-        get(sessionID: string) {
-          const value = store.session.workflow[sessionID]?.value
-          const owner = workflowOwners.get(sessionID)
-          if (
-            owner?.client !== api() ||
-            owner.directory !== (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory)
-          )
-            return undefined
-          return value
-        },
-        sync(sessionID: string) {
-          if (disposed) return Promise.resolve()
-          const client = api()
-          const directory = store.session.info[sessionID]?.location.directory ?? defaultLocation().directory
-          const key = `session.workflow:${sessionID}`
-          const owner = workflowOwners.get(sessionID)
-          if (owner?.client !== client || owner.directory !== directory) {
-            sync.forget(key)
-            setStore("session", "workflow", sessionID, reconcile({}))
-            workflowOwners.set(sessionID, { client, directory })
-          }
-          const cache = store.session.workflow[sessionID]
-          return sync.run(key, async (current) => {
-            const value = await client["session-instance"].session.instance.session.workflow.get({
-              sessionID,
-              directory,
-            })
-            if (
-              disposed ||
-              api() !== client ||
-              !current() ||
-              store.session.workflow[sessionID] !== cache ||
-              (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory) !== directory
-            )
-              return
-            setStore("session", "workflow", sessionID, "value", reconcile(value))
-          })
-        },
-        invalidate(sessionID: string) {
-          sync.invalidate(`session.workflow:${sessionID}`)
-        },
-      },
-      cache: {
-        get(sessionID: string) {
-          const value = store.session.cache[sessionID]?.value
-          const owner = cacheOwners.get(sessionID)
-          if (
-            owner?.client !== api() ||
-            owner.directory !== (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory)
-          )
-            return undefined
-          return value
-        },
-        sync(sessionID: string) {
-          if (disposed) return Promise.resolve()
-          const client = api()
-          const directory = store.session.info[sessionID]?.location.directory ?? defaultLocation().directory
-          const key = `session.cache:${sessionID}`
-          const owner = cacheOwners.get(sessionID)
-          if (owner?.client !== client || owner.directory !== directory) {
-            sync.forget(key)
-            setStore("session", "cache", sessionID, reconcile({}))
-            cacheOwners.set(sessionID, { client, directory })
-          }
-          const cache = store.session.cache[sessionID]
-          return sync.run(key, async (current) => {
-            const value = await client["session-instance"].session.instance.session.cacheDiagnostics({
-              sessionID,
-              directory,
-            })
-            if (
-              disposed ||
-              api() !== client ||
-              !current() ||
-              store.session.cache[sessionID] !== cache ||
-              (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory) !== directory
-            )
-              return
-            setStore("session", "cache", sessionID, "value", reconcile(value))
-          })
-        },
-        invalidate(sessionID: string) {
-          sync.invalidate(`session.cache:${sessionID}`)
-        },
-      },
+      workflow: workflowSync.resource,
+      cache: cacheSync.resource,
       artifact: {
         status(sessionID: string) {
           return api()["work-artifact"].status(taskInput({ sessionID }))
@@ -3595,46 +3580,7 @@ export function createData(config: CreateDataInput) {
           if (store.session.identity[sessionID]) setStore("session", "identity", sessionID, "value", undefined)
         },
       },
-      meta: {
-        get(sessionID: string) {
-          const value = store.session.meta[sessionID]?.value
-          const owner = metaOwners.get(sessionID)
-          if (
-            owner?.client !== api() ||
-            owner.directory !== (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory)
-          )
-            return undefined
-          return value
-        },
-        sync(sessionID: string) {
-          if (disposed) return Promise.resolve()
-          const client = api()
-          const directory = store.session.info[sessionID]?.location.directory ?? defaultLocation().directory
-          const key = `session.meta:${sessionID}`
-          const owner = metaOwners.get(sessionID)
-          if (owner?.client !== client || owner.directory !== directory) {
-            sync.forget(key)
-            setStore("session", "meta", sessionID, reconcile({}))
-            metaOwners.set(sessionID, { client, directory })
-          }
-          const cache = store.session.meta[sessionID]
-          return sync.run(key, async (current) => {
-            const value = await client["session-instance"].session.instance.session.meta({ sessionID, directory })
-            if (
-              disposed ||
-              api() !== client ||
-              !current() ||
-              store.session.meta[sessionID] !== cache ||
-              (store.session.info[sessionID]?.location.directory ?? defaultLocation().directory) !== directory
-            )
-              return
-            setStore("session", "meta", sessionID, "value", reconcile(value))
-          })
-        },
-        invalidate(sessionID: string) {
-          sync.invalidate(`session.meta:${sessionID}`)
-        },
-      },
+      meta: metaSync.resource,
       projectMemory: {
         list(sessionID: string) {
           const items = store.session.facts[sessionID]?.items

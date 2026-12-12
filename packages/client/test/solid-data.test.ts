@@ -6086,3 +6086,226 @@ test("session.forked(child:true) after completed scans revokes ancestor complete
     setup.dispose()
   }
 })
+
+for (const kind of ["workflow", "cache", "meta"] as const) {
+  const endpointFor = (sessionID: string) =>
+    kind === "workflow"
+      ? `/session/${sessionID}/workflow`
+      : kind === "cache"
+        ? `/session/${sessionID}/cache-diagnostics`
+        : `/session/${sessionID}/meta`
+
+  const payloadFor = (tag: string, version: number) =>
+    kind === "workflow"
+      ? {
+          steps: [],
+          adoptedWorkflow: {
+            name: `${tag}-${version}`,
+            relativePath: `${tag}-${version}.md`,
+          },
+        }
+      : kind === "cache"
+        ? {
+            sessionHitRate: version * 10,
+            sessionCacheRead: version * 100,
+            sessionCacheWrite: version,
+            sessionTotalInput: version * 100,
+            confidence: "high",
+            perStep: [],
+          }
+        : {
+            sessions: [],
+            owner: {
+              id: `meta_${tag}_${version}`,
+              name: `${tag}-${version}`,
+            },
+          }
+
+  const pick = (data: ReturnType<typeof createData>) =>
+    kind === "workflow" ? data.session.workflow : kind === "cache" ? data.session.cache : data.session.meta
+
+  test(`session.${kind} syncs, invalidates, and drops stale responses across directory, client, eviction, removal, and dispose`, async () => {
+    const sessionID = `ses_val_${kind}`
+    const endpoint = endpointFor(sessionID)
+    const dirs: Array<string | null> = []
+    let pendingGate: { promise: Promise<Response>; resolve: (value: Response) => void } | undefined
+    let nextResponse: () => Response = () => Response.json(payloadFor("initial", 1))
+
+    const setup = taskFixture((request) => {
+      const url = new URL(request.url)
+      if (url.pathname !== endpoint) return Response.json({ data: [], cursor: {} })
+      dirs.push(url.searchParams.get("directory"))
+      if (pendingGate) {
+        const gate = pendingGate
+        pendingGate = undefined
+        return gate.promise
+      }
+      return nextResponse()
+    })
+
+    const baseSession: SessionInfo = {
+      ...session(0),
+      id: sessionID,
+      location: { directory: "/project" },
+    }
+    const resource = pick(setup.data)
+
+    try {
+      setup.data.session.remember(baseSession)
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      // 1. Initial sync, deduplication, and invalidation
+      await resource.sync(sessionID)
+      expect(dirs).toEqual(["/project"])
+      expect(resource.get(sessionID)).toEqual(payloadFor("initial", 1))
+
+      await resource.sync(sessionID)
+      expect(dirs).toHaveLength(1)
+
+      resource.invalidate(sessionID)
+      expect(dirs).toHaveLength(1)
+      expect(resource.get(sessionID)).toEqual(payloadFor("initial", 1))
+
+      nextResponse = () => Response.json(payloadFor("reloaded", 2))
+      await resource.sync(sessionID)
+      expect(dirs).toEqual(["/project", "/project"])
+      expect(resource.get(sessionID)).toEqual(payloadFor("reloaded", 2))
+
+      // 2. Directory switch hides stale value and drops in-flight response from old directory
+      resource.invalidate(sessionID)
+      const staleDirGate = Promise.withResolvers<Response>()
+      pendingGate = staleDirGate
+      const staleDirRead = resource.sync(sessionID)
+      expect(dirs).toHaveLength(3)
+
+      setup.data.session.remember({ ...baseSession, location: { directory: "/other" } })
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      nextResponse = () => Response.json(payloadFor("other-dir", 3))
+      await resource.sync(sessionID)
+      expect(dirs[3]).toBe("/other")
+      expect(resource.get(sessionID)).toEqual(payloadFor("other-dir", 3))
+
+      staleDirGate.resolve(Response.json(payloadFor("stale-dir", 99)))
+      await staleDirRead
+      expect(resource.get(sessionID)).toEqual(payloadFor("other-dir", 3))
+
+      // 3. Client switch hides stale value and drops in-flight response from old client
+      resource.invalidate(sessionID)
+      const staleClientGate = Promise.withResolvers<Response>()
+      pendingGate = staleClientGate
+      const staleClientRead = resource.sync(sessionID)
+      expect(dirs).toHaveLength(5)
+
+      const clientBDirs: Array<string | null> = []
+      setup.owner.api = Omnixa.make({
+        baseUrl: "http://omnixa.local",
+        fetch: (input, init) => {
+          const request = input instanceof Request ? input : new Request(input, init)
+          const url = new URL(request.url)
+          if (url.pathname === endpoint) {
+            clientBDirs.push(url.searchParams.get("directory"))
+            return Promise.resolve(Response.json(payloadFor("client-b", 4)))
+          }
+          return Promise.resolve(Response.json({ data: [], cursor: {} }))
+        },
+      })
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      staleClientGate.resolve(Response.json(payloadFor("stale-client", 98)))
+      await staleClientRead
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      await resource.sync(sessionID)
+      expect(clientBDirs).toEqual(["/other"])
+      expect(resource.get(sessionID)).toEqual(payloadFor("client-b", 4))
+
+      // 4. Eviction forgets owner and sync key, dropping late responses and allowing clean re-sync
+      let clientBGate: { promise: Promise<Response>; resolve: (value: Response) => void } | undefined
+      let clientBFetches = 0
+      setup.owner.api = Omnixa.make({
+        baseUrl: "http://omnixa.local",
+        fetch: (input, init) => {
+          const request = input instanceof Request ? input : new Request(input, init)
+          const url = new URL(request.url)
+          if (url.pathname === endpoint) {
+            clientBFetches += 1
+            if (clientBGate) {
+              const gate = clientBGate
+              clientBGate = undefined
+              return gate.promise
+            }
+            return Promise.resolve(Response.json(payloadFor("after-evict", 5)))
+          }
+          return Promise.resolve(Response.json({ data: [], cursor: {} }))
+        },
+      })
+      await resource.sync(sessionID)
+      expect(clientBFetches).toBe(1)
+
+      resource.invalidate(sessionID)
+      const evictGate = Promise.withResolvers<Response>()
+      clientBGate = evictGate
+      const evictRead = resource.sync(sessionID)
+      expect(clientBFetches).toBe(2)
+
+      setup.data.session.evict(sessionID)
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      evictGate.resolve(Response.json(payloadFor("stale-evict", 97)))
+      await evictRead
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      await resource.sync(sessionID)
+      expect(clientBFetches).toBe(3)
+      expect(resource.get(sessionID)).toEqual(payloadFor("after-evict", 5))
+
+      // 5. Session removal clears owner and drops late responses
+      resource.invalidate(sessionID)
+      const removeGate = Promise.withResolvers<Response>()
+      clientBGate = removeGate
+      const removeRead = resource.sync(sessionID)
+      expect(clientBFetches).toBe(4)
+
+      setup.emit({
+        id: `evt_remove_${kind}`,
+        type: "session.deleted",
+        created: 100,
+        data: { sessionID },
+      })
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      removeGate.resolve(Response.json(payloadFor("stale-remove", 96)))
+      await removeRead
+      expect(resource.get(sessionID)).toBeUndefined()
+
+      // 6. Dispose drops late responses and ignores subsequent syncs
+      const disposeSessionID = `ses_val_${kind}_dispose`
+      const disposeEndpoint = endpointFor(disposeSessionID)
+      let disposeFetches = 0
+      const disposeGate = Promise.withResolvers<Response>()
+      setup.owner.api = Omnixa.make({
+        baseUrl: "http://omnixa.local",
+        fetch: (input, init) => {
+          const request = input instanceof Request ? input : new Request(input, init)
+          const url = new URL(request.url)
+          if (url.pathname === disposeEndpoint) {
+            disposeFetches += 1
+            return disposeGate.promise
+          }
+          return Promise.resolve(Response.json({ data: [], cursor: {} }))
+        },
+      })
+      const disposeRead = resource.sync(disposeSessionID)
+      expect(disposeFetches).toBe(1)
+      setup.dispose()
+      disposeGate.resolve(Response.json(payloadFor("stale-dispose", 95)))
+      await disposeRead
+      expect(resource.get(disposeSessionID)).toBeUndefined()
+      await resource.sync(disposeSessionID)
+      expect(disposeFetches).toBe(1)
+    } finally {
+      setup.dispose()
+    }
+  })
+}
