@@ -121,7 +121,7 @@ function SessionReviewTab(props: {
   // Restores the stored scroll once the layout loads, and again when the list or its wrapping changes.
   createKeyed(
     () => {
-      const count = review.diffs().length
+      const count = review.panelDiffs().length
       const overflow = props.overflow
 
       return layout.ready() ? { count, overflow } : undefined
@@ -136,13 +136,13 @@ function SessionReviewTab(props: {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <Show when={review.diffs().length > 0}>
+      <Show when={review.panelDiffs().length > 0}>
         <ReviewFailure review={review} />
       </Show>
       <div class="min-h-0 flex-1">
         <SessionReview
           title={<ReviewTitle review={review} />}
-          empty={<ReviewEmpty review={review} loadingClass="px-2 py-2 text-text-weak" />}
+          empty={<ReviewEmpty review={review} />}
           scrollRef={(el) => {
             state.scroll = el
             makeEventListener(el, "wheel", handleInteraction, { passive: true, capture: true })
@@ -163,7 +163,7 @@ function SessionReviewTab(props: {
               "!px-2 !h-10 !pb-0 relative before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-v2-border-border-base before:content-['']",
             container: "!px-0",
           }}
-          diffs={review.diffs()}
+          diffs={review.panelDiffs()}
           diffStyle="unified"
           changeSummary
           overflow={props.overflow}

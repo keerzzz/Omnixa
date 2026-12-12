@@ -48,6 +48,8 @@ interface InvalidEntry {
   readonly errorTag: CustomProfile.InvalidErrorTag
 }
 
+type Catalog = { assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }
+
 export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   readonly references: (input: {
@@ -69,7 +71,7 @@ export function loadDir<E = never>(
   fs: FSUtil.Interface,
   ownerRoot: string,
   validate?: (relativePath: string, file: string) => Effect.Effect<unknown, E>,
-): Effect.Effect<{ assets: Map<string, Info>; invalid: Map<string, InvalidEntry> }, FSUtil.Error | E> {
+): Effect.Effect<Catalog, FSUtil.Error | E> {
   return Effect.gen(function* () {
     const assets = new Map<string, Info>()
     const invalid = new Map<string, InvalidEntry>()
@@ -85,66 +87,51 @@ export function loadDir<E = never>(
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
       if (!raw) continue
 
-      const text = new TextDecoder().decode(raw)
-
-      const MAX_YAML_BYTES = 5_000_000
-      if (text.length > MAX_YAML_BYTES) {
-        invalid.set(relativePath, { relativePath, errorTag: "parse_error" })
-        yield* Effect.logWarning("Custom profile asset exceeds max size", { relativePath, size: text.length })
+      const entry = decodeFile(relativePath, raw)
+      if ("errorTag" in entry) {
+        invalid.set(relativePath, entry)
+        yield* Effect.logWarning("Skipping invalid custom profile", { relativePath, errorTag: entry.errorTag })
         continue
       }
 
-      let doc: unknown
-      try {
-        doc = AssetYaml.parse(text)
-      } catch {
-        invalid.set(relativePath, { relativePath, errorTag: "parse_error" })
-        yield* Effect.logWarning("Skipping invalid custom profile YAML", { relativePath, errorTag: "parse_error" })
-        continue
-      }
-
-      if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
-        invalid.set(relativePath, { relativePath, errorTag: "parse_error" })
-        yield* Effect.logWarning("Skipping invalid custom profile asset", { relativePath, errorTag: "parse_error" })
-        continue
-      }
-
-      let profile: CustomProfile.Profile
-      try {
-        profile = CustomProfile.decodeProfile(doc)
-      } catch {
-        invalid.set(relativePath, { relativePath, errorTag: "bad_yaml" })
-        yield* Effect.logWarning("Skipping custom profile with bad schema", { relativePath, errorTag: "bad_yaml" })
-        continue
-      }
-
-      const revision = CustomProfile.Revision.make(Hash.sha256(Buffer.from(raw)))
-
-      const conflicts = byName.get(profile.name)
+      const conflicts = byName.get(entry.name)
       if (conflicts) {
         conflicts.push(relativePath)
         for (const p of conflicts) {
           assets.delete(p)
           invalid.set(p, { relativePath: p, errorTag: "name_conflict" })
         }
-        yield* Effect.logWarning("Custom profile name conflict", { name: profile.name, paths: [...conflicts] })
+        yield* Effect.logWarning("Custom profile name conflict", { name: entry.name, paths: [...conflicts] })
         continue
       }
-      byName.set(profile.name, [relativePath])
+      byName.set(entry.name, [relativePath])
 
-      assets.set(relativePath, {
-        kind: "custom-profile",
-        name: profile.name,
-        description: profile.description,
-        relativePath,
-        revision,
-        profile,
-        rawYaml: text,
-      })
+      assets.set(relativePath, entry)
     }
 
     return { assets, invalid }
   })
+}
+
+export function decodeFile(relativePath: string, raw: Uint8Array): Info | InvalidEntry {
+  const text = new TextDecoder().decode(raw)
+  if (text.length > 5_000_000) return { relativePath, errorTag: "parse_error" }
+  const doc = Result.try(() => AssetYaml.parse(text))
+  if (Result.isFailure(doc) || !doc.success || typeof doc.success !== "object" || Array.isArray(doc.success)) {
+    return { relativePath, errorTag: "parse_error" }
+  }
+  const decoded = Result.try(() => CustomProfile.decodeProfile(doc.success))
+  if (Result.isFailure(decoded)) return { relativePath, errorTag: "bad_yaml" }
+  const profile = decoded.success
+  return {
+    kind: "custom-profile",
+    name: profile.name,
+    description: profile.description,
+    relativePath,
+    revision: CustomProfile.Revision.make(Hash.sha256(Buffer.from(raw))),
+    profile,
+    rawYaml: text,
+  }
 }
 
 function normalizeLookupPath(relativePath: string) {
@@ -194,22 +181,22 @@ export const layer = Layer.effect(
     const location = yield* Location.Service
 
     const ownerRoot = path.resolve(location.directory, CUSTOM_PROFILES_DIR)
-    let assets = new Map<string, Info>()
-    let invalid = new Map<string, InvalidEntry>()
+    let catalog: Catalog | undefined
     const reloadLock = KeyedMutex.makeUnsafe<string>()
-
-    const reload = Effect.fn("CustomProfile.reload")(function* () {
-      yield* reloadLock.withLock("reload")(
+    const load = (refresh: boolean) =>
+      reloadLock.withLock("reload")(
         Effect.gen(function* () {
-          const result = yield* loadDir(fs, ownerRoot)
-          assets = result.assets
-          invalid = result.invalid
+          if (!refresh && catalog) return catalog
+          catalog = yield* loadDir(fs, ownerRoot)
+          return catalog
         }),
       )
-    })
+    // A Location also serves individual files. Only catalog consumers require a complete scan.
+    const current = () => (catalog ? Effect.succeed(catalog) : load(false).pipe(Effect.orDie))
+    const reload = Effect.fn("CustomProfile.reload")(() => load(true).pipe(Effect.asVoid))
 
     const list = Effect.fn("CustomProfile.list")(function* () {
-      return Array.from(assets.values())
+      return Array.from((yield* current()).assets.values())
     })
 
     const references = Effect.fn("CustomProfile.references")(function* (input: {
@@ -234,7 +221,7 @@ export const layer = Layer.effect(
 
       const legacyTarget = CompositionReference.legacyTarget(input.kind, location.directory)
       const includeLegacyLocation = input.includeLegacyLocation ?? input.target === undefined
-      return Array.from(assets.values())
+      return Array.from((yield* current()).assets.values())
         .filter((entry) =>
           referencesProfile(
             entry.profile,
@@ -262,29 +249,26 @@ export const layer = Layer.effect(
 
     const getByPath = Effect.fn("CustomProfile.getByPath")(function* (relativePath: string) {
       const normalized = normalizeLookupPath(relativePath)
-      const entry = assets.get(normalized)
+      const entry = (yield* current()).assets.get(normalized)
       if (!entry) return yield* new NotFoundError({ relativePath: normalized })
       return entry
     })
 
     const findByName = Effect.fn("CustomProfile.findByName")(function* (name: string) {
-      for (const entry of assets.values()) {
+      for (const entry of (yield* current()).assets.values()) {
         if (entry.name === name) return entry
       }
       return undefined
     })
 
     const listInvalid = Effect.fn("CustomProfile.listInvalid")(function* () {
-      return Array.from(invalid.values())
+      return Array.from((yield* current()).invalid.values())
     })
 
     const getInvalid = Effect.fn("CustomProfile.getInvalid")(function* (relativePath: string) {
       const normalized = normalizeLookupPath(relativePath)
-      return invalid.get(normalized)
+      return (yield* current()).invalid.get(normalized)
     })
-
-    // Initial load
-    yield* reload().pipe(Effect.orDie)
 
     // Watch for file changes
     const scope = yield* Scope.Scope

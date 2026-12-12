@@ -681,6 +681,7 @@ const dict = {
   "provider.custom.error.baseURL.format": "Must start with http:// or https://",
   "provider.custom.error.required": "Required",
   "provider.custom.error.duplicate": "Duplicate",
+  "provider.custom.error.modelName.url": "Enter a model display name, not a URL",
   "provider.custom.step.connection": "1. Connection",
   "provider.custom.step.models": "2. Models",
   "provider.custom.step.next": "Next: Models",
@@ -2241,6 +2242,10 @@ const dict = {
   "home.custom.use.startTask": "Preview & start task",
   "home.custom.use.confirmStart": "Start task session",
   "home.custom.use.startEmpty": "Create empty session",
+  "home.custom.use.sendAndBuild": "Send & build",
+  "home.custom.use.building": "Starting build session...",
+  "home.custom.use.referenceAssets": "Reference existing assets",
+  "home.custom.use.referenceAssetRemove": "Remove referenced asset {{name}}",
   "home.custom.use.discussChat": "Discuss in Chat",
   "home.custom.use.workUnavailable": "Run in Work (not yet available)",
   "home.custom.use.workUnavailableHint":
@@ -2264,13 +2269,20 @@ const dict = {
   "home.custom.use.admitted": "Task admitted to session.",
   "home.custom.use.chatDraftPrompt":
     "Help me design or refine a Custom composition for {{target}}.\n\nSelected location and composition references:\n{{context}}\n\n{{task}}",
+  "home.custom.use.assetsDrawerTitle": "Quick asset library",
+  "home.custom.use.assetsDrawerClose": "Close asset drawer",
+  "home.custom.use.assetsDrawerOpenFull": "Open full Assets library",
   "home.custom.compose.entryTitle": "Composition workspace",
+  "home.custom.compose.stepsLabel": "Manual setup steps",
+  "home.custom.compose.step1": "1. Roles & team",
+  "home.custom.compose.step2": "2. Equipment & tools",
+  "home.custom.compose.step3": "3. Preview & save",
   "home.custom.compose.entryDescription":
     "Assemble root agent, executor members, per-role equipment, workflow, and MCP bindings.",
   "home.custom.compose.newBuiltin": "Start from built-in",
   "home.custom.compose.aiDraft": "Draft with AI in Chat",
   "home.custom.compose.aiBoundary":
-    "Full AI composition candidate adoption is not yet open. Opens a Chat draft to create or refine individual asset proposals.",
+    "Opens a Chat draft to create or refine asset proposals and Custom Profile drafts, then review and hand them off to Compose.",
   "home.custom.compose.discard": "Discard draft",
   "home.custom.compose.deleteProfile": "Delete profile",
   "home.custom.compose.deleteProfileConfirm":

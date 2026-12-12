@@ -774,4 +774,56 @@ describe("ConfigProviderPlugin.Plugin", () => {
       }),
     ),
   )
+
+  it.effect(
+    "keeps credential-backed custom providers in auto activation until a credential exists in the active store",
+    () =>
+      Effect.gen(function* () {
+        const providers = yield* Provider.Service
+        const integrations = yield* Integration.Service
+        const providerID = Provider.ID.make("relay")
+        const entries = [
+          new Document({
+            type: "document",
+            info: decode({
+              providers: {
+                relay: {
+                  name: "Relay",
+                  package: "@omnixa/ai/providers/openai-compatible",
+                  settings: { baseURL: "https://relay.example.com/v1" },
+                  adoption: {
+                    phase: "ready",
+                    submissionID: "sub-1",
+                    targetDefinitionDigest: "digest-1",
+                    stage: "complete",
+                    credentialAction: "create",
+                    credentialID: "cred_missing",
+                    credentialLabel: "default",
+                    activate: true,
+                    addedModelIDs: ["chat"],
+                  },
+                  models: {
+                    chat: { modelID: "chat" },
+                  },
+                },
+              },
+            }),
+          }),
+        ]
+
+        yield* addPlugin(entries)
+
+        const configured = required(yield* providers.get(providerID))
+        expect(configured.activation).toBe("auto")
+        expect((yield* providers.available()).some((item) => item.id === providerID)).toBe(false)
+
+        yield* integrations.connection.key({
+          integrationID: Integration.ID.make("relay"),
+          key: "secret-key",
+          label: "default",
+        })
+
+        expect((yield* providers.available()).some((item) => item.id === providerID)).toBe(true)
+      }),
+  )
 })

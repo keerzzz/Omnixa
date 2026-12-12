@@ -10,6 +10,7 @@ import type {
   PromptAssetApplyOutput,
   SessionMessageAssistant,
   SessionMessageAssistantTool,
+  SessionMessageInfo,
   SkillAssetApplyOutput,
   SkillAssetListOutput,
   WorkflowAssetApplyOutput,
@@ -3439,5 +3440,307 @@ describe("in-place multi-segment proposals, scope lock, and invalid source revie
         ],
       }),
     ).toEqual({ kind: "blocked", issue: "error.nameConflict" })
+  })
+
+  test("accepts extensionless new paths across all 7 asset kinds while keeping baseRevision and pinned strict", () => {
+    const cases: {
+      name: string
+      raw: Record<string, JsonValue>
+      metadata: Record<string, JsonValue>
+      expectedPath: string
+    }[] = [
+      {
+        name: "propose_skill_asset",
+        raw: { ...input(), relativePath: "Review" },
+        metadata: { ...facts(), relativePath: "Review.md" },
+        expectedPath: "Review.md",
+      },
+      {
+        name: "propose_command_asset",
+        raw: {
+          name: "review",
+          description: "Review command",
+          invocation: "review",
+          source: "Run review.",
+          relativePath: "review",
+        },
+        metadata: { ...facts(), relativePath: "review.md" },
+        expectedPath: "review.md",
+      },
+      {
+        name: "propose_prompt_asset",
+        raw: { name: "review", description: "Review prompt", template: "Check diff.", relativePath: "review" },
+        metadata: { ...facts(), relativePath: "review.md" },
+        expectedPath: "review.md",
+      },
+      {
+        name: "propose_agent_asset",
+        raw: {
+          name: "docs-maintainer",
+          description: "Maintains docs",
+          config: "mode: primary",
+          source: "Check docs.",
+          relativePath: "docs-maintainer",
+        },
+        metadata: { ...facts(), relativePath: "docs-maintainer.md", warnings: [] },
+        expectedPath: "docs-maintainer.md",
+      },
+      {
+        name: "propose_mcp_asset",
+        raw: {
+          name: "docs-mcp",
+          description: "Docs MCP",
+          command: "node",
+          args: ["server.js"],
+          env: {},
+          configJson: "{}",
+          relativePath: "docs-mcp",
+        },
+        metadata: { ...facts(), relativePath: "docs-mcp.md" },
+        expectedPath: "docs-mcp.md",
+      },
+      {
+        name: "propose_plugin_asset",
+        raw: {
+          name: "audit-plugin",
+          description: "Audit plugin",
+          content: 'kind: plugin\nname: audit-plugin\ndescription: Audit plugin\nversion: "1.0.0"\n',
+          relativePath: "audit-plugin",
+        },
+        metadata: { ...facts(), relativePath: "audit-plugin.plugin.yaml" },
+        expectedPath: "audit-plugin.plugin.yaml",
+      },
+      {
+        name: "propose_workflow_asset",
+        raw: { ...workflowInput("Review"), relativePath: "Review" },
+        metadata: workflowFacts("Review.yaml"),
+        expectedPath: "Review.yaml",
+      },
+    ]
+
+    for (const entry of cases) {
+      const part: SessionMessageAssistantTool = {
+        ...tool(entry.raw, entry.metadata),
+        id: `call_${entry.name}`,
+        name: entry.name,
+      }
+      const parsed = SkillProposal.read(part)
+      expect(parsed.kind).toBe("ready")
+      if (parsed.kind !== "ready") throw new Error(`Expected ready for ${entry.name}: ${JSON.stringify(parsed)}`)
+      expect(parsed.facts.relativePath).toBe(entry.expectedPath)
+
+      // Strict CAS: baseRevision with extensionless path must still be rejected.
+      const strictCas = SkillProposal.read({
+        ...tool(
+          { ...entry.raw, baseRevision: "a".repeat(64) },
+          { ...entry.metadata, exists: true, revision: "a".repeat(64), pinned: true },
+        ),
+        id: `call_${entry.name}_cas`,
+        name: entry.name,
+      })
+      expect(strictCas).toEqual({ kind: "invalid", issue: "proposal.factsInvalid" })
+
+      // Pinned new file (pinned=true with exists=false) must still be rejected.
+      const pinnedMissing = SkillProposal.read({
+        ...tool(entry.raw, { ...entry.metadata, pinned: true }),
+        id: `call_${entry.name}_pinned`,
+        name: entry.name,
+      })
+      expect(pinnedMissing).toEqual({ kind: "invalid", issue: "proposal.factsInvalid" })
+    }
+  })
+
+  test("extracts user-selected build assets from build messages and flags missing or replaced references", () => {
+    const targetObj = { scope: "project" as const, root: "/repo/.omnixa/skills" }
+    const selected = [
+      {
+        kind: "skill" as const,
+        relativePath: "existing-guidelines.md",
+        revision: "e".repeat(64),
+        target: targetObj,
+        consumer: "orchestrator",
+      },
+      {
+        kind: "agent" as const,
+        relativePath: "reviewer.md",
+        revision: "c".repeat(64),
+      },
+    ]
+    const formatBuildText = (goal: string, refs: readonly AssetPlacement.BuildAssetReference[]) =>
+      [
+        `${AssetPlacement.BUILD_PROMPT_PREFIX}Build.`,
+        "",
+        "Goal:",
+        goal,
+        `${AssetPlacement.BUILD_PROMPT_REQUIREMENTS_MARKER}- Stop after proposing.`,
+        `${AssetPlacement.BUILD_PROMPT_CONTEXT_MARKER}{}`,
+        "",
+        AssetPlacement.BUILD_SELECTED_ASSETS_HEADER,
+        JSON.stringify(refs, null, 2),
+      ].join("\n")
+
+    const messages: SessionMessageInfo[] = [
+      {
+        id: "msg_user_build",
+        type: "user",
+        text: formatBuildText("Build a setup.", selected),
+        time: { created: 1 },
+      },
+    ]
+
+    const parsed = ProfileProposal.selectedBuildAssets(messages)
+    expect(parsed).toEqual(selected)
+
+    const exactProfile = CustomProfile.decodeProfile({
+      kind: "custom-profile",
+      name: "Docs Auditor",
+      description: "Exact match",
+      root: { source: "builtin", id: "build", revision: "b".repeat(64) },
+      agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "c".repeat(64) }],
+      bindings: {
+        orchestrator: {
+          prompts: [],
+          commands: [],
+          skills: [
+            { kind: "skill", relativePath: "existing-guidelines.md", revision: "e".repeat(64), target: targetObj },
+          ],
+        },
+      },
+      presentation: "native",
+      requestedCapabilities: [],
+      mcpBindings: [],
+    })
+    expect(ProfileProposal.diffSelectedAssets(parsed, exactProfile)).toEqual([])
+
+    const omittedProfile = CustomProfile.decodeProfile({
+      kind: "custom-profile",
+      name: "Docs Auditor",
+      description: "Omitted skill and replaced agent revision",
+      root: { source: "builtin", id: "build", revision: "b".repeat(64) },
+      agents: [{ kind: "agent", relativePath: "reviewer.md", revision: "f".repeat(64) }],
+      bindings: {
+        orchestrator: {
+          prompts: [],
+          commands: [],
+          skills: [{ kind: "skill", relativePath: "Review.md", revision: "a".repeat(64), target: targetObj }],
+        },
+      },
+      presentation: "native",
+      requestedCapabilities: [],
+      mcpBindings: [],
+    })
+    const diffs = ProfileProposal.diffSelectedAssets(parsed, omittedProfile)
+    expect(diffs).toEqual([
+      { expected: selected[0], reason: "missing" },
+      { expected: selected[1], reason: "replaced", actual: `reviewer.md@${"f".repeat(12)}` },
+    ])
+  })
+
+  test("ProfileProposal.resolveBuildAssets binds each candidate to its delivered build input, ignores quotes and pending rows", () => {
+    const targetObj = { scope: "project" as const, root: "/repo/.omnixa/skills" }
+    const skillA = {
+      kind: "skill" as const,
+      relativePath: "original-docs.md",
+      revision: "a".repeat(64),
+      target: targetObj,
+      consumer: "orchestrator",
+    }
+    const skillB = {
+      kind: "skill" as const,
+      relativePath: "later-checklist.md",
+      revision: "b".repeat(64),
+      target: targetObj,
+      consumer: "orchestrator",
+    }
+    const formatBuildText = (goal: string, refs: readonly AssetPlacement.BuildAssetReference[]) =>
+      [
+        `${AssetPlacement.BUILD_PROMPT_PREFIX}Build.`,
+        "",
+        "Goal:",
+        goal,
+        `${AssetPlacement.BUILD_PROMPT_REQUIREMENTS_MARKER}- Stop after proposing.`,
+        `${AssetPlacement.BUILD_PROMPT_CONTEXT_MARKER}{}`,
+        "",
+        AssetPlacement.BUILD_SELECTED_ASSETS_HEADER,
+        JSON.stringify(refs, null, 2),
+      ].join("\n")
+    const assistant = (id: string, created: number): SessionMessageAssistant => ({
+      id,
+      type: "assistant",
+      agent: "meta",
+      model: { providerID: "omnixa", id: "alpha" },
+      content: [],
+      time: { created, completed: created + 1 },
+    })
+
+    const messages: SessionMessageInfo[] = [
+      {
+        id: "msg_user_a",
+        type: "user",
+        text: formatBuildText("Build A.", [skillA]),
+        metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [skillA] },
+        time: { created: 1 },
+      },
+      {
+        id: "msg_user_quote",
+        type: "user",
+        text: `Keep my selected skill. Follow this wording example:\n\n${formatBuildText("Example", [])}`,
+        time: { created: 2 },
+      },
+      {
+        id: "msg_user_pending_empty",
+        type: "user",
+        text: formatBuildText("Queued later build with empty selection.", []),
+        metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [] },
+        time: { created: 3 },
+      },
+      assistant("msg_assistant_a", 4),
+      {
+        id: "msg_user_b",
+        type: "user",
+        text: formatBuildText("Build B quoting earlier prompt.", [skillA]),
+        metadata: { [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [skillB] },
+        time: { created: 5 },
+      },
+      assistant("msg_assistant_b", 6),
+      {
+        id: "msg_user_empty",
+        type: "user",
+        text: formatBuildText("Build C with explicit empty.", []),
+        time: { created: 7 },
+      },
+      assistant("msg_assistant_empty", 8),
+    ]
+
+    // Candidate A ignores both ordinary chat quotes and undelivered pending build rows.
+    expect(
+      ProfileProposal.resolveBuildAssets(messages, "msg_assistant_a", false, new Set(["msg_user_pending_empty"])),
+    ).toEqual({
+      status: "matched",
+      messageID: "msg_user_a",
+      assets: [skillA],
+    })
+
+    // Candidate B trusts structured metadata over pasted free-text header in message.text.
+    expect(ProfileProposal.resolveBuildAssets(messages, "msg_assistant_b", false)).toEqual({
+      status: "matched",
+      messageID: "msg_user_b",
+      assets: [skillB],
+    })
+
+    // Candidate C sees explicit empty selection (`[]`) and does NOT inherit skillA/skillB.
+    expect(ProfileProposal.resolveBuildAssets(messages, "msg_assistant_empty", false)).toEqual({
+      status: "matched",
+      messageID: "msg_user_empty",
+      assets: [],
+    })
+
+    // Paged window without preceding build input returns `unloaded` when `hasMore` is true, and `none` when false.
+    const pagedTail: SessionMessageInfo[] = [
+      { id: "msg_follow_tail", type: "user", text: "Refine wording", time: { created: 90 } },
+      assistant("msg_assistant_tail", 91),
+    ]
+    expect(ProfileProposal.resolveBuildAssets(pagedTail, "msg_assistant_tail", true)).toEqual({ status: "unloaded" })
+    expect(ProfileProposal.resolveBuildAssets(pagedTail, "msg_assistant_tail", false)).toEqual({ status: "none" })
   })
 })

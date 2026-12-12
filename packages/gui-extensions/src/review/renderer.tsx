@@ -6,6 +6,7 @@ import {
   createMemo,
   createRoot,
   createSignal,
+  For,
   getOwner,
   lazy,
   onCleanup,
@@ -32,6 +33,7 @@ import {
   onIdle,
 } from "../sdk"
 import { Changes, type ChangeKind } from "./contract"
+import { candidateDiffKeys, deliveryPlacement, summarizeEditedFiles, toDiffKey } from "./delivery"
 import type Review from "./index"
 import { createReviewModel, type Demand, type ReviewModel } from "./model"
 
@@ -40,7 +42,6 @@ const TAB = "changes"
 const KEY = `review:${TAB}`
 
 const setup: Setup<typeof Review> = (ctx) => {
-  const editTools = new Set(["edit", "write", "patch", "apply_patch"])
   const owner = getOwner()
   const sessions = ctx.sessions
   const layout = ctx.layout
@@ -278,23 +279,122 @@ const setup: Setup<typeof Review> = (ctx) => {
       at: "session.response.delivery",
       order: 10,
       render(input) {
-        const hasEdits = createMemo(() => {
-          if (!input.active || !input.completed || input.source.key !== input.session.key || !input.source.project)
-            return false
+        const [expanded, setExpanded] = createSignal(false)
 
-          return input.assistantMessages.some((message) =>
-            message.content.some(
-              (part) => part.type === "tool" && editTools.has(part.name) && part.state.status === "completed",
-            ),
-          )
+        const summary = createMemo(() => {
+          if (!input.active || !input.completed || input.source.key !== input.session.key || !input.source.project)
+            return { hasEdits: false, files: [], placement: undefined }
+
+          const placement = deliveryPlacement(input.source, input.assistantMessages[0]?.id)
+
+          return { ...summarizeEditedFiles(input.assistantMessages, placement?.directory), placement }
         })
 
+        const singleFile = createMemo(() => (summary().files.length === 1 ? summary().files[0] : undefined))
+
+        const openDelivery = (file?: string, overview = false) => {
+          const placement = summary().placement
+
+          const keys =
+            !file || !placement
+              ? []
+              : placement.exactRoot
+                ? [toDiffKey(file, { sessionDirectory: placement.directory, diffRoot: placement.exactRoot })]
+                : candidateDiffKeys(file, { sessionDirectory: placement.directory, diffRoots: placement.roots })
+
+          batch(() => {
+            layout.open(KEY, input.source)
+            reveals.forEach((listener) => listener())
+            modelFor(input.source)?.focusDeliveryTarget({
+              userMessageID: input.userMessageID,
+              file: file ? { file, keys } : undefined,
+              historical: !input.latest || !placement || placement.moved,
+              snapshots: placement?.snapshots ?? false,
+              overview,
+            })
+          })
+        }
+
         return (
-          <Show when={hasEdits()}>
-            <Button size="small" variant="ghost" onClick={() => layout.open(KEY, input.source)}>
-              <Icon name="review" size="small" />
-              <span>{ctx.t("tab.title")}</span>
-            </Button>
+          <Show when={summary().hasEdits}>
+            <div
+              data-component="review-delivery-summary"
+              class="flex min-w-0 flex-1 basis-[260px] flex-col rounded-[6px] border border-v2-border-border-base bg-v2-background-bg-layer-01 px-2.5 py-1.5 text-[12px] text-v2-text-text-base"
+            >
+              <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                  <Icon name="review" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                  <span data-slot="review-delivery-count" class="shrink-0 font-medium text-v2-text-text-base">
+                    {summary().files.length > 0
+                      ? ctx.plural("delivery.changed", summary().files.length)
+                      : ctx.t("delivery.changedFallback")}
+                  </span>
+                  <Show when={singleFile()}>
+                    {(single) => (
+                      <button
+                        type="button"
+                        data-slot="review-delivery-file"
+                        title={single().path}
+                        class="min-w-0 truncate rounded-[4px] px-1.5 py-0.5 font-mono text-[12px] text-v2-text-text-muted transition-colors hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-base focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-v2-border-border-inverse"
+                        onClick={() => openDelivery(single().path)}
+                      >
+                        <Show when={single().dir}>
+                          <span class="text-v2-text-text-muted">{single().dir}</span>
+                        </Show>
+                        <span class="text-v2-text-text-base">{single().name}</span>
+                      </button>
+                    )}
+                  </Show>
+                  <Show when={summary().files.length > 1}>
+                    <button
+                      type="button"
+                      data-slot="review-delivery-toggle"
+                      aria-expanded={expanded()}
+                      class="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[12px] text-v2-text-text-muted transition-colors hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-base focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-v2-border-border-inverse"
+                      onClick={() => setExpanded((open) => !open)}
+                    >
+                      <span>{ctx.t(expanded() ? "delivery.collapseFiles" : "delivery.expandFiles")}</span>
+                      <Icon name={expanded() ? "chevron-down" : "chevron-right"} size="small" />
+                    </button>
+                  </Show>
+                </div>
+                <Button
+                  size="small"
+                  variant="ghost"
+                  data-slot="review-delivery-open"
+                  onClick={() => openDelivery(summary().files[0]?.path, summary().files.length > 1)}
+                >
+                  <span>{ctx.t("delivery.viewDiff")}</span>
+                </Button>
+              </div>
+              <Show when={summary().files.length > 1 && expanded()}>
+                <ul
+                  data-slot="review-delivery-files"
+                  class="mt-1.5 flex flex-col gap-0.5 border-t border-v2-border-border-base pt-1.5"
+                >
+                  <For each={summary().files}>
+                    {(file) => (
+                      <li class="min-w-0">
+                        <button
+                          type="button"
+                          data-slot="review-delivery-file"
+                          title={file.path}
+                          class="flex w-full min-w-0 items-center rounded-[4px] px-1.5 py-0.5 text-left font-mono text-[12px] transition-colors hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-v2-border-border-inverse"
+                          onClick={() => openDelivery(file.path)}
+                        >
+                          <span class="truncate">
+                            <Show when={file.dir}>
+                              <span class="text-v2-text-text-muted">{file.dir}</span>
+                            </Show>
+                            <span class="text-v2-text-text-base">{file.name}</span>
+                          </span>
+                        </button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            </div>
           </Show>
         )
       },

@@ -13,7 +13,12 @@ import type definition from "./index"
 import { candidateKey } from "./index"
 import { ProfileProposal } from "./profile-proposal"
 
-type Props = PanelProps & { target: SessionTargetRef; candidateKey?: string }
+type Props = Pick<PanelProps, "session" | "screen"> & {
+  target: SessionTargetRef
+  candidateKey?: string
+  embedded?: boolean
+  onSelectDependency?: (dependency: CustomProfileProposal.Dependency) => void
+}
 
 type Entry = ReturnType<typeof ProfileProposal.list>[number]
 
@@ -65,7 +70,8 @@ export default function ProfileProposalsPanel(props: Props) {
 
 function ProfileList(props: Props) {
   const ctx = useExtension<typeof definition>()
-  const entries = createMemo(() => ProfileProposal.list(props.target.server.data.session.message.list(props.target.id)))
+  const messages = createMemo(() => props.target.server.data.session.message.list(props.target.id))
+  const entries = createMemo(() => ProfileProposal.list(messages()))
   const [selected, select] = createVisitState<string | undefined>(undefined)
 
   const entry = createMemo(
@@ -79,32 +85,36 @@ function ProfileList(props: Props) {
   )
 
   return (
-    <section data-component="profile-proposals-panel">
-      <header data-slot="proposal-header">
-        <div data-slot="proposal-title-row">
-          <div data-slot="proposal-title-copy">
-            <Icon name="brain" size="small" />
-            <h2>{ctx.t("profiles.panel.title")}</h2>
+    <section data-component="profile-proposals-panel" data-embedded={props.embedded ? "true" : undefined}>
+      <Show when={!props.embedded}>
+        <header data-slot="proposal-header">
+          <div data-slot="proposal-title-row">
+            <div data-slot="proposal-title-copy">
+              <Icon name="brain" size="small" />
+              <h2>{ctx.t("profiles.panel.title")}</h2>
+            </div>
+            <Badge>{entries().length}</Badge>
           </div>
-          <Badge>{entries().length}</Badge>
-        </div>
-        <p data-slot="proposal-description">{ctx.t("profiles.panel.description")}</p>
-      </header>
+          <p data-slot="proposal-description">{ctx.t("profiles.panel.description")}</p>
+        </header>
+      </Show>
       <Show when={entries().length > 0} fallback={<p role="status">{ctx.t("profiles.panel.empty")}</p>}>
-        <nav data-slot="proposal-candidates" aria-label={ctx.t("profiles.panel.candidates")}>
-          <For each={entries()}>
-            {(value) => (
-              <Button
-                size="small"
-                variant="outline"
-                aria-pressed={entry()?.key === value.key}
-                onClick={() => select(value.key)}
-              >
-                {value.name}
-              </Button>
-            )}
-          </For>
-        </nav>
+        <Show when={!props.embedded || entries().length > 1}>
+          <nav data-slot="proposal-candidates" aria-label={ctx.t("profiles.panel.candidates")}>
+            <For each={entries()}>
+              {(value) => (
+                <Button
+                  size="small"
+                  variant="outline"
+                  aria-pressed={entry()?.key === value.key}
+                  onClick={() => select(value.key)}
+                >
+                  {value.name}
+                </Button>
+              )}
+            </For>
+          </nav>
+        </Show>
         <Show when={entry()} keyed fallback={<p role="status">{ctx.t("response.candidateMissing")}</p>}>
           {(value) => <ProfileReview {...props} entry={value} />}
         </Show>
@@ -133,7 +143,19 @@ function ProfileReview(props: Props & { entry: Entry }) {
     error: string
     saved: CustomProfile.Info | undefined
     conflict: CustomProfile.Info | undefined
-  }>({ proposal: props.entry.proposal, busy: false, confirm: false, error: "", saved: undefined, conflict: undefined })
+    provenanceLoading: boolean
+    provenanceError: string
+  }>({
+    proposal: props.entry.proposal,
+    busy: false,
+    confirm: false,
+    error: "",
+    saved: undefined,
+    conflict: undefined,
+    provenanceLoading: false,
+    provenanceError: "",
+  })
+  let provenanceTask: Promise<ProfileProposal.BuildAssetProvenance> | undefined
 
   const live = () =>
     !ctx.signal.aborted &&
@@ -155,6 +177,65 @@ function ProfileReview(props: Props & { entry: Entry }) {
 
   const intent = () => stored.value?.profiles[key]
   const ready = () => (state.proposal?.status === "ready" ? state.proposal : undefined)
+  // Exclude undelivered pending inbox rows so review, refresh, and save evaluate the same delivered history.
+  const readProvenance = () =>
+    ProfileProposal.resolveBuildAssets(
+      target.server.data.session.message.list(target.id),
+      props.entry.messageID,
+      target.server.data.session.message.more(target.id),
+      new Set(target.server.data.session.input.list(target.id)),
+    )
+  const provenance = createMemo(() => readProvenance())
+  const selectedAssetDiffs = createMemo(() => {
+    const proposal = ready()
+    const origin = provenance()
+    if (!proposal || origin.status !== "matched" || origin.assets.length === 0) return []
+    return ProfileProposal.diffSelectedAssets(origin.assets, proposal.candidate.profile)
+  })
+
+  async function ensureProvenance(): Promise<ProfileProposal.BuildAssetProvenance> {
+    const initial = readProvenance()
+    if (initial.status !== "unloaded") {
+      if (live() && state.provenanceError) setState("provenanceError", "")
+      return initial
+    }
+    if (provenanceTask) return provenanceTask
+
+    const task = (async () => {
+      setState({ provenanceLoading: true, provenanceError: "" })
+      try {
+        let stalled = 0
+        while (live() && target.server.data.session.message.more(target.id)) {
+          if (readProvenance().status !== "unloaded") break
+          const beforeCount = target.server.data.session.message.list(target.id).length
+          await target.server.data.session.message.loadMore(target.id, { signal: controller.signal })
+          if (!live()) break
+          const afterCount = target.server.data.session.message.list(target.id).length
+          if (afterCount <= beforeCount && target.server.data.session.message.more(target.id)) {
+            stalled += 1
+            if (stalled >= 2) {
+              setState("provenanceError", ctx.t("profiles.provenanceError"))
+              break
+            }
+            continue
+          }
+          stalled = 0
+        }
+        return readProvenance()
+      } catch (error) {
+        if (live()) setState("provenanceError", errorMessage(error, ctx.t("profiles.provenanceError")))
+        return readProvenance()
+      }
+    })()
+
+    const tracked = task.finally(() => {
+      provenanceTask = undefined
+      if (live()) setState("provenanceLoading", false)
+    })
+
+    provenanceTask = tracked
+    return tracked
+  }
 
   async function reconcile(value: SkillProposalContract.ProfileWriteIntent) {
     if (
@@ -212,20 +293,41 @@ function ProfileReview(props: Props & { entry: Entry }) {
     if (value) void reconcile(value)
   })
 
+  createKeyed(
+    () => enabled() && provenance().status === "unloaded",
+    () => {
+      void ensureProvenance()
+    },
+  )
+
   async function refresh(confirm = false) {
     if (!enabled() || state.busy) return
     setState({ busy: true, error: "", confirm: false, conflict: undefined, saved: undefined })
 
     try {
-      const proposal = decode(
-        await client["custom-profile"].proposal(
+      const [rawProposal, origin] = await Promise.all([
+        client["custom-profile"].proposal(
           { sessionID: target.id, messageID: props.entry.messageID, id: props.entry.toolID, directory, workspace },
           { signal: controller.signal },
         ),
-      )
+        ensureProvenance(),
+      ])
+      const proposal = decode(rawProposal)
 
       if (!live()) return
-      setState({ proposal, confirm: confirm && proposal.status === "ready" && !proposal.proposed.nameConflict })
+      const diffs =
+        proposal.status === "ready" && origin.status === "matched"
+          ? ProfileProposal.diffSelectedAssets(origin.assets, proposal.candidate.profile)
+          : []
+      setState({
+        proposal,
+        confirm:
+          confirm &&
+          origin.status !== "unloaded" &&
+          proposal.status === "ready" &&
+          !proposal.proposed.nameConflict &&
+          diffs.length === 0,
+      })
     } catch (error) {
       if (live()) setState("error", errorMessage(error, ctx.t("profiles.refreshFailed")))
     } finally {
@@ -241,14 +343,26 @@ function ProfileReview(props: Props & { entry: Entry }) {
     setState({ busy: true, error: "" })
 
     try {
-      const checked = decode(
-        await client["custom-profile"].proposal(
+      const [rawChecked, origin] = await Promise.all([
+        client["custom-profile"].proposal(
           { sessionID: target.id, messageID: props.entry.messageID, id: props.entry.toolID, directory, workspace },
           { signal: controller.signal },
         ),
-      )
+        ensureProvenance(),
+      ])
+      const checked = decode(rawChecked)
 
       if (!live()) return
+
+      if (origin.status === "unloaded") {
+        setState({
+          proposal: checked,
+          confirm: false,
+          error: state.provenanceError || ctx.t("profiles.provenanceError"),
+        })
+
+        return
+      }
 
       if (
         checked.status !== "ready" ||
@@ -257,6 +371,15 @@ function ProfileReview(props: Props & { entry: Entry }) {
         (!replacement && checked.proposed.revision !== proposal.proposed.revision)
       ) {
         setState({ proposal: checked, confirm: false, error: ctx.t("profiles.changed") })
+
+        return
+      }
+
+      if (
+        origin.status === "matched" &&
+        ProfileProposal.diffSelectedAssets(origin.assets, checked.candidate.profile).length > 0
+      ) {
+        setState({ proposal: checked, confirm: false, error: ctx.t("profiles.selectedAssetsMismatch") })
 
         return
       }
@@ -316,6 +439,11 @@ function ProfileReview(props: Props & { entry: Entry }) {
   }
 
   async function openDependency(dependency: CustomProfileProposal.Dependency) {
+    if (props.onSelectDependency) {
+      props.onSelectDependency(dependency)
+
+      return
+    }
     if (!stored.value || !enabled()) return
 
     const modules = {
@@ -447,6 +575,35 @@ function ProfileReview(props: Props & { entry: Entry }) {
                 </details>
               )}
             </Show>
+            <Show when={state.provenanceLoading}>
+              <p role="status">{ctx.t("profiles.provenanceChecking")}</p>
+            </Show>
+            <Show when={provenance().status === "unloaded" && !state.provenanceLoading}>
+              <p role="alert" data-component="profile-provenance-unverified">
+                {state.provenanceError || ctx.t("profiles.provenanceError")}
+              </p>
+            </Show>
+            <Show when={selectedAssetDiffs().length > 0}>
+              <div role="alert" data-component="profile-selected-asset-diffs" data-slot="proposal-preview-card">
+                <h3>{ctx.t("profiles.selectedAssetsMismatchTitle")}</h3>
+                <p>{ctx.t("profiles.selectedAssetsMismatch")}</p>
+                <ul>
+                  <For each={selectedAssetDiffs()}>
+                    {(diff) => (
+                      <li>
+                        <strong>{diff.expected.kind}</strong>: <code>{diff.expected.relativePath}</code> (
+                        <code>{diff.expected.revision.slice(0, 12)}</code>
+                        {"target" in diff.expected && diff.expected.target ? ` · ${diff.expected.target.scope}` : ""}
+                        {"consumer" in diff.expected && diff.expected.consumer ? ` · ${diff.expected.consumer}` : ""}) —{" "}
+                        {diff.reason === "missing"
+                          ? ctx.t("profiles.selectedAssetMissing")
+                          : ctx.t("profiles.selectedAssetReplaced", { actual: diff.actual ?? "" })}
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </div>
+            </Show>
             <Show when={proposal().status === "pending"}>
               <p role="status">{ctx.t("profiles.pending")}</p>
             </Show>
@@ -457,7 +614,14 @@ function ProfileReview(props: Props & { entry: Entry }) {
               <Show when={ready() && !state.saved && !state.conflict && !state.confirm}>
                 <Button
                   size="small"
-                  disabled={!enabled() || state.busy || ready()?.proposed.nameConflict}
+                  disabled={
+                    !enabled() ||
+                    state.busy ||
+                    state.provenanceLoading ||
+                    provenance().status === "unloaded" ||
+                    ready()?.proposed.nameConflict ||
+                    selectedAssetDiffs().length > 0
+                  }
                   onClick={() => void refresh(true)}
                 >
                   {ctx.t("confirm.review")}
@@ -489,7 +653,18 @@ function ProfileReview(props: Props & { entry: Entry }) {
             <h3>{ctx.t("profiles.current")}</h3>
             <p>{current().name}</p>
             <pre>{current().rawYaml ?? JSON.stringify(current().profile, null, 2)}</pre>
-            <Button size="small" disabled={!enabled() || state.busy || !ready()} onClick={() => void save(current())}>
+            <Button
+              size="small"
+              disabled={
+                !enabled() ||
+                state.busy ||
+                state.provenanceLoading ||
+                provenance().status === "unloaded" ||
+                selectedAssetDiffs().length > 0 ||
+                !ready()
+              }
+              onClick={() => void save(current())}
+            >
               {ctx.t("profiles.replace")}
             </Button>
             <Button

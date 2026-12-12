@@ -64,7 +64,10 @@ const sameProfile = Schema.toEquivalence(CustomProfile.Profile)
 const scopes = ["location", "project", "global"] as const
 const bindingKinds: readonly ScopedAssetKind[] = ["prompt", "skill", "command"]
 
-type Confirmation = PendingComposeStart & { plan?: CustomCompositionPlanOutput }
+type Confirmation = PendingComposeStart & {
+  plan?: CustomCompositionPlanOutput
+  previewProfile?: CustomProfile.Info
+}
 
 type PlanProgress =
   | { type: "idle" }
@@ -131,6 +134,18 @@ export function ComposeWorkspace(props: {
     workflowAbort: new AbortController(),
     bindingAbort: new AbortController(),
     mcpAbort: new AbortController(),
+    stepRefs: {
+      roles: undefined as HTMLElement | undefined,
+      capabilities: undefined as HTMLElement | undefined,
+      launch: undefined as HTMLElement | undefined,
+    },
+  }
+
+  function jumpToStep(step: "roles" | "capabilities" | "launch") {
+    const target = lifetime.stepRefs[step]
+    if (!target) return
+    target.scrollIntoView({ block: "start" })
+    target.focus({ preventScroll: true })
   }
 
   const [state, setState] = createStore<{
@@ -244,6 +259,11 @@ export function ComposeWorkspace(props: {
 
     return undefined
   }
+
+  const activePreviewProfile = () =>
+    state.planProgress.type === "confirming"
+      ? (state.planProgress.confirmation.previewProfile ?? state.previewProfile)
+      : state.previewProfile
 
   const savedProfile = () =>
     state.profileProgress.type === "saved" || state.profileProgress.type === "previewing"
@@ -380,14 +400,16 @@ export function ComposeWorkspace(props: {
   })
 
   // Any edit to the persisted draft invalidates any previous preview plan.
-  createEffect(() => {
-    if (props.draft.editVersion < 0) return
+  createEffect((previous: number | undefined) => {
+    const version = props.draft.editVersion
+    if (version < 0 || previous === undefined || previous === version) return version
     untrack(() => {
       if (state.planProgress.type === "preview" || state.planProgress.type === "previewing") {
         cancelPreview()
       }
     })
-  })
+    return version
+  }, props.draft.editVersion)
 
   // Load catalogs ONLY when Compose tab is active, storage is hydrated, and server is connected.
   createEffect(() => {
@@ -1084,10 +1106,11 @@ export function ComposeWorkspace(props: {
       ...(plan.adoption === undefined ? {} : { adoptionToken: plan.adoption.token }),
       ...(props.model() ? { model: Schema.decodeUnknownSync(Model.Selection)(props.model()) } : {}),
       plan,
+      previewProfile: state.previewProfile,
     }
-    const { plan: preview, ...pendingStart } = confirmation
+    const { plan: preview, previewProfile, ...pendingStart } = confirmation
     props.updateDraft((draft) => ({ ...draft, pendingStart }))
-    await adoptConfirmation({ ...pendingStart, plan: preview })
+    await adoptConfirmation({ ...pendingStart, plan: preview, previewProfile })
   }
 
   async function adoptConfirmation(confirmation: Confirmation) {
@@ -1445,7 +1468,7 @@ export function ComposeWorkspace(props: {
   const planRoot = () => {
     const input = previewPlan()?.input
 
-    return input?.source === "temporary" ? input.root : state.previewProfile?.profile.root
+    return input?.source === "temporary" ? input.root : activePreviewProfile()?.profile.root
   }
 
   return (
@@ -1518,400 +1541,452 @@ export function ComposeWorkspace(props: {
         </p>
       </Show>
 
-      <div data-component="custom-compose-grid">
-        {/* 1. Root & Members */}
-        <div data-component="custom-card">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-medium">{language.t("home.custom.root.label")}</h3>
-            <Badge>
-              {language.t("home.custom.compose.membersLimit", {
-                count: props.draft.agents.length,
-                max: MAX_COMPOSITION_AGENTS,
-              })}
-            </Badge>
-          </div>
-          <div role="group" aria-label={language.t("home.custom.root.label")} class="flex flex-wrap gap-1">
-            <For each={BUILTIN_ROOTS}>
-              {(rootID) => (
-                <Button
-                  type="button"
-                  size="small"
-                  variant={
-                    props.draft.root.source === "builtin" && props.draft.root.id === rootID ? "neutral" : "ghost"
-                  }
-                  aria-pressed={props.draft.root.source === "builtin" && props.draft.root.id === rootID}
-                  disabled={editingDisabled()}
-                  onClick={() => selectRoot({ source: "builtin", id: rootID })}
-                >
-                  {language.t(`home.custom.root.${rootID}`)}
-                </Button>
-              )}
-            </For>
-          </div>
-          <Show when={props.draft.root.source === "asset" ? props.draft.root : undefined}>
-            {(root) => (
-              <p class="break-all text-[12px] text-v2-text-text-muted">
-                {language.t("home.custom.root.label")}: <bdi>{root().id}</bdi> ({root().relativePath})
-              </p>
-            )}
-          </Show>
+      <nav data-component="custom-compose-steps" aria-label={language.t("home.custom.compose.stepsLabel")}>
+        <button type="button" data-slot="custom-compose-step-button" onClick={() => jumpToStep("roles")}>
+          {language.t("home.custom.compose.step1")}
+        </button>
+        <button type="button" data-slot="custom-compose-step-button" onClick={() => jumpToStep("capabilities")}>
+          {language.t("home.custom.compose.step2")}
+        </button>
+        <button type="button" data-slot="custom-compose-step-button" onClick={() => jumpToStep("launch")}>
+          {language.t("home.custom.compose.step3")}
+        </button>
+      </nav>
 
-          <section
-            role="region"
-            aria-label={language.t("home.custom.agents.title")}
-            class="flex min-w-0 flex-col gap-2"
+      <div data-component="custom-compose-grid">
+        <div data-slot="custom-compose-main">
+          <div
+            data-slot="custom-compose-step-group"
+            data-compose-step="roles"
+            tabindex="-1"
+            ref={(element) => (lifetime.stepRefs.roles = element)}
           >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h4 class="font-medium">{language.t("home.custom.agents.title")}</h4>
-              <Button
-                type="button"
-                size="small"
-                variant="ghost"
-                disabled={!ready() || state.agentsLoading}
-                onClick={() => void loadAgents()}
+            {/* 1. Root & Members */}
+            <div data-component="custom-card">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-medium">{language.t("home.custom.root.label")}</h3>
+                <Badge>
+                  {language.t("home.custom.compose.membersLimit", {
+                    count: props.draft.agents.length,
+                    max: MAX_COMPOSITION_AGENTS,
+                  })}
+                </Badge>
+              </div>
+              <div role="group" aria-label={language.t("home.custom.root.label")} class="flex flex-wrap gap-1">
+                <For each={BUILTIN_ROOTS}>
+                  {(rootID) => (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant={
+                        props.draft.root.source === "builtin" && props.draft.root.id === rootID ? "neutral" : "ghost"
+                      }
+                      aria-pressed={props.draft.root.source === "builtin" && props.draft.root.id === rootID}
+                      disabled={editingDisabled()}
+                      onClick={() => selectRoot({ source: "builtin", id: rootID })}
+                    >
+                      {language.t(`home.custom.root.${rootID}`)}
+                    </Button>
+                  )}
+                </For>
+              </div>
+              <Show when={props.draft.root.source === "asset" ? props.draft.root : undefined}>
+                {(root) => (
+                  <p class="break-all text-[12px] text-v2-text-text-muted">
+                    {language.t("home.custom.root.label")}: <bdi>{root().id}</bdi> ({root().relativePath})
+                  </p>
+                )}
+              </Show>
+
+              <section
+                role="region"
+                aria-label={language.t("home.custom.agents.title")}
+                class="flex min-w-0 flex-col gap-2"
               >
-                {language.t("home.custom.agents.refresh")}
-              </Button>
-            </div>
-            <Show when={state.agentsLoading}>
-              <p role="status">{language.t("home.custom.agents.loading")}</p>
-            </Show>
-            <Show when={state.agentsError}>
-              <p role="alert">{state.agentsError}</p>
-            </Show>
-            <Show
-              when={state.agents.length > 0}
-              fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.agents.empty")}</p>}
-            >
-              <ul class="flex min-w-0 flex-col gap-2">
-                <For each={state.agents}>
-                  {(asset) => (
-                    <li class="flex min-w-0 flex-col gap-1 rounded-[4px] border border-v2-border-border-base p-2">
-                      <div class="flex flex-wrap items-center gap-x-2">
-                        <Icon
-                          name="subagent"
-                          size="small"
-                          class="shrink-0 text-v2-icon-icon-base"
-                          style={{ "--omnxa-core-color": agentAssetColor(asset) }}
-                        />
-                        <bdi class="break-all font-medium">{asset.name}</bdi>
-                        <span class="text-[12px] text-v2-text-text-muted">
-                          {asset.disabled
-                            ? language.t("home.custom.agents.disabled")
-                            : asset.hidden
-                              ? language.t("home.custom.agents.hidden")
-                              : asset.mode
-                                ? language.t(`home.custom.agents.role.${asset.mode}`)
-                                : language.t("home.custom.agents.invalid")}
-                        </span>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h4 class="font-medium">{language.t("home.custom.agents.title")}</h4>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="ghost"
+                    disabled={!ready() || state.agentsLoading}
+                    onClick={() => void loadAgents()}
+                  >
+                    {language.t("home.custom.agents.refresh")}
+                  </Button>
+                </div>
+                <Show when={state.agentsLoading}>
+                  <p role="status">{language.t("home.custom.agents.loading")}</p>
+                </Show>
+                <Show when={state.agentsError}>
+                  <p role="alert">{state.agentsError}</p>
+                </Show>
+                <Show
+                  when={state.agents.length > 0}
+                  fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.agents.empty")}</p>}
+                >
+                  <ul class="flex min-w-0 flex-col gap-2">
+                    <For each={state.agents}>
+                      {(asset) => (
+                        <li class="flex min-w-0 flex-col gap-1 rounded-[4px] border border-v2-border-border-base p-2">
+                          <div class="flex flex-wrap items-center gap-x-2">
+                            <Icon
+                              name="subagent"
+                              size="small"
+                              class="shrink-0 text-v2-icon-icon-base"
+                              style={{ "--omnxa-core-color": agentAssetColor(asset) }}
+                            />
+                            <bdi class="break-all font-medium">{asset.name}</bdi>
+                            <span class="text-[12px] text-v2-text-text-muted">
+                              {asset.disabled
+                                ? language.t("home.custom.agents.disabled")
+                                : asset.hidden
+                                  ? language.t("home.custom.agents.hidden")
+                                  : asset.mode
+                                    ? language.t(`home.custom.agents.role.${asset.mode}`)
+                                    : language.t("home.custom.agents.invalid")}
+                            </span>
+                          </div>
+                          <Show when={asset.description}>
+                            <p class="break-words text-[12px] text-v2-text-text-muted">{asset.description}</p>
+                          </Show>
+                          <bdi class="break-all text-[12px] text-v2-text-text-muted">{asset.relativePath}</bdi>
+                          <code class="break-all text-[11px] text-v2-text-text-muted">{asset.revision}</code>
+                          <div class="flex flex-wrap gap-1">
+                            <Button
+                              type="button"
+                              size="small"
+                              variant={rootSelected(asset) ? "neutral" : "ghost"}
+                              aria-pressed={rootSelected(asset)}
+                              disabled={
+                                editingDisabled() ||
+                                asset.disabled ||
+                                asset.hidden ||
+                                asset.mode === "subagent" ||
+                                asset.mode === undefined
+                              }
+                              onClick={() =>
+                                selectRoot({
+                                  source: "asset",
+                                  kind: "agent",
+                                  id: asset.name,
+                                  relativePath: asset.relativePath,
+                                  revision: asset.revision,
+                                })
+                              }
+                            >
+                              {language.t(
+                                rootSelected(asset) ? "home.custom.agents.rootSelected" : "home.custom.agents.root",
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant={memberSelected(asset) ? "neutral" : "ghost"}
+                              aria-pressed={memberSelected(asset)}
+                              disabled={
+                                editingDisabled() ||
+                                asset.disabled ||
+                                asset.hidden ||
+                                asset.mode === "primary" ||
+                                asset.mode === undefined ||
+                                props.draft.root.id === asset.name ||
+                                (!memberSelected(asset) && props.draft.agents.length >= MAX_COMPOSITION_AGENTS)
+                              }
+                              onClick={() => toggleMember(asset)}
+                            >
+                              {language.t(
+                                memberSelected(asset) ? "home.custom.agents.remove" : "home.custom.agents.add",
+                              )}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="ghost"
+                              disabled={!ready()}
+                              onClick={() => void viewAgentDefinition(asset)}
+                            >
+                              {language.t("home.custom.agents.view")}
+                            </Button>
+                          </div>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+                <Show when={state.agentReading}>
+                  <p role="status">{language.t("home.custom.agents.contentLoading")}</p>
+                </Show>
+                <Show when={state.agentContentError}>
+                  <p role="alert">{state.agentContentError}</p>
+                </Show>
+                <Show when={state.agentContent}>
+                  {(detail) => (
+                    <div data-slot="custom-code-block">
+                      <div>
+                        {detail().name} · {detail().relativePath}
                       </div>
-                      <Show when={asset.description}>
-                        <p class="break-words text-[12px] text-v2-text-text-muted">{asset.description}</p>
+                      <Show when={detail().config}>
+                        <pre>{detail().config}</pre>
                       </Show>
-                      <bdi class="break-all text-[12px] text-v2-text-text-muted">{asset.relativePath}</bdi>
-                      <code class="break-all text-[11px] text-v2-text-text-muted">{asset.revision}</code>
-                      <div class="flex flex-wrap gap-1">
-                        <Button
-                          type="button"
-                          size="small"
-                          variant={rootSelected(asset) ? "neutral" : "ghost"}
-                          aria-pressed={rootSelected(asset)}
-                          disabled={
-                            editingDisabled() ||
-                            asset.disabled ||
-                            asset.hidden ||
-                            asset.mode === "subagent" ||
-                            asset.mode === undefined
-                          }
-                          onClick={() =>
-                            selectRoot({
-                              source: "asset",
-                              kind: "agent",
-                              id: asset.name,
-                              relativePath: asset.relativePath,
-                              revision: asset.revision,
-                            })
-                          }
-                        >
-                          {language.t(
-                            rootSelected(asset) ? "home.custom.agents.rootSelected" : "home.custom.agents.root",
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant={memberSelected(asset) ? "neutral" : "ghost"}
-                          aria-pressed={memberSelected(asset)}
-                          disabled={
-                            editingDisabled() ||
-                            asset.disabled ||
-                            asset.hidden ||
-                            asset.mode === "primary" ||
-                            asset.mode === undefined ||
-                            props.draft.root.id === asset.name ||
-                            (!memberSelected(asset) && props.draft.agents.length >= MAX_COMPOSITION_AGENTS)
-                          }
-                          onClick={() => toggleMember(asset)}
-                        >
-                          {language.t(memberSelected(asset) ? "home.custom.agents.remove" : "home.custom.agents.add")}
-                        </Button>
+                      <pre>{detail().source}</pre>
+                    </div>
+                  )}
+                </Show>
+                <Show when={configuredAgents().length > 0}>
+                  <p class="text-[12px] font-medium">{language.t("home.custom.agents.config")}</p>
+                  <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.agents.configHint")}</p>
+                </Show>
+              </section>
+
+              <Show when={props.draft.agents.length > 0}>
+                <div class="flex flex-col gap-1">
+                  <h4 class="text-[12px] font-medium">{language.t("home.custom.agents.selected.title")}</h4>
+                  <ul class="flex flex-col gap-1">
+                    <For each={props.draft.agents}>
+                      {(agent) => (
+                        <li class="flex flex-wrap items-center gap-2 text-[12px]">
+                          <bdi class="break-all">{agent.relativePath}</bdi>
+                          <code class="break-all text-[11px] text-v2-text-text-muted">{agent.revision}</code>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            disabled={editingDisabled()}
+                            onClick={() =>
+                              mutateDraft((draft) => ({
+                                ...draft,
+                                agents: draft.agents.filter((item) => item.relativePath !== agent.relativePath),
+                              }))
+                            }
+                          >
+                            {language.t("home.custom.agents.remove")}
+                          </Button>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </div>
+              </Show>
+            </div>
+          </div>
+
+          <div
+            data-slot="custom-compose-step-group"
+            data-compose-step="capabilities"
+            tabindex="-1"
+            ref={(element) => (lifetime.stepRefs.capabilities = element)}
+          >
+            {/* 2. Per-role Equipment (Real Composition.Binding) */}
+            <section
+              role="region"
+              aria-label={language.t("home.custom.compose.bindingsTitle")}
+              data-component="custom-card"
+            >
+              <div class="flex flex-col gap-0.5">
+                <h3 class="font-medium">{language.t("home.custom.compose.bindingsTitle")}</h3>
+                <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.bindingsHint")}</p>
+              </div>
+
+              <Show when={danglingConsumers().length > 0}>
+                <div role="alert" data-slot="custom-alert" class="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {language.t("home.custom.compose.danglingBindings", { roles: danglingConsumers().join(", ") })}
+                  </span>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="outline"
+                    disabled={editingDisabled()}
+                    onClick={cleanDanglingBindings}
+                  >
+                    {language.t("home.custom.compose.cleanDangling")}
+                  </Button>
+                </div>
+              </Show>
+
+              <div
+                role="group"
+                aria-label={language.t("home.custom.compose.roleSelect")}
+                class="flex flex-wrap gap-1.5"
+              >
+                <For each={consumerRoles()}>
+                  {(role) => (
+                    <Button
+                      type="button"
+                      size="small"
+                      variant={activeConsumer() === role.key ? "neutral" : "ghost"}
+                      aria-pressed={activeConsumer() === role.key}
+                      onClick={() => props.updateDraft((draft) => ({ ...draft, selectedConsumer: role.key }))}
+                    >
+                      {role.label} ({bindingCount(props.draft.bindings[role.key])})
+                    </Button>
+                  )}
+                </For>
+              </div>
+              <p class="text-[12px] text-v2-text-text-muted">
+                {language.t("home.custom.compose.roleConsumerKey", { key: activeConsumer() })}
+              </p>
+
+              {/* Mounted bindings for active role */}
+              <Show
+                when={bindingCount(activeBinding()) > 0}
+                fallback={
+                  <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.bindingsEmpty")}</p>
+                }
+              >
+                <ul class="flex flex-col gap-1.5">
+                  <For each={activeBinding().prompts}>
+                    {(ref, index) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
+                        <span class="break-all">
+                          <Badge>{language.t("home.custom.assets.kind.prompt")}</Badge>{" "}
+                          <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
+                          <bdi>{ref.relativePath}</bdi>
+                        </span>
                         <Button
                           type="button"
                           size="small"
                           variant="ghost"
-                          disabled={!ready()}
-                          onClick={() => void viewAgentDefinition(asset)}
+                          disabled={editingDisabled()}
+                          onClick={() => unmountFromActiveRole("prompt", index())}
                         >
-                          {language.t("home.custom.agents.view")}
+                          {language.t("home.custom.compose.unmountAsset")}
                         </Button>
-                      </div>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-            <Show when={state.agentReading}>
-              <p role="status">{language.t("home.custom.agents.contentLoading")}</p>
-            </Show>
-            <Show when={state.agentContentError}>
-              <p role="alert">{state.agentContentError}</p>
-            </Show>
-            <Show when={state.agentContent}>
-              {(detail) => (
-                <div data-slot="custom-code-block">
-                  <div>
-                    {detail().name} · {detail().relativePath}
-                  </div>
-                  <Show when={detail().config}>
-                    <pre>{detail().config}</pre>
-                  </Show>
-                  <pre>{detail().source}</pre>
-                </div>
-              )}
-            </Show>
-            <Show when={configuredAgents().length > 0}>
-              <p class="text-[12px] font-medium">{language.t("home.custom.agents.config")}</p>
-              <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.agents.configHint")}</p>
-            </Show>
-          </section>
+                      </li>
+                    )}
+                  </For>
+                  <For each={activeBinding().skills}>
+                    {(ref, index) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
+                        <span class="break-all">
+                          <Badge>{language.t("home.custom.assets.kind.skill")}</Badge>{" "}
+                          <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
+                          <bdi>{ref.relativePath}</bdi>
+                        </span>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={editingDisabled()}
+                          onClick={() => unmountFromActiveRole("skill", index())}
+                        >
+                          {language.t("home.custom.compose.unmountAsset")}
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                  <For each={activeBinding().commands}>
+                    {(ref, index) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
+                        <span class="break-all">
+                          <Badge>{language.t("home.custom.assets.kind.command")}</Badge>{" "}
+                          <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
+                          <bdi>{ref.relativePath}</bdi>
+                        </span>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={editingDisabled()}
+                          onClick={() => unmountFromActiveRole("command", index())}
+                        >
+                          {language.t("home.custom.compose.unmountAsset")}
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
 
-          <Show when={props.draft.agents.length > 0}>
-            <div class="flex flex-col gap-1">
-              <h4 class="text-[12px] font-medium">{language.t("home.custom.agents.selected.title")}</h4>
-              <ul class="flex flex-col gap-1">
-                <For each={props.draft.agents}>
-                  {(agent) => (
-                    <li class="flex flex-wrap items-center gap-2 text-[12px]">
-                      <bdi class="break-all">{agent.relativePath}</bdi>
-                      <code class="break-all text-[11px] text-v2-text-text-muted">{agent.revision}</code>
+              {/* Picker to mount Prompt / Skill / Command with explicit scope */}
+              <div class="flex flex-wrap items-center gap-2 border-t border-v2-border-border-base pt-2">
+                <div
+                  role="group"
+                  aria-label={language.t("home.custom.compose.mountAsset")}
+                  class="flex flex-wrap gap-1"
+                >
+                  <For each={bindingKinds.filter((kind) => assetAvailable(kind))}>
+                    {(kind) => {
+                      const button = (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant={state.bindingKind === kind ? "neutral" : "ghost"}
+                          aria-pressed={state.bindingKind === kind}
+                          onClick={() => setState("bindingKind", kind)}
+                        >
+                          {language.t(`home.custom.assets.kind.${kind}`)}
+                        </Button>
+                      )
+
+                      if (kind === "prompt") return <promptAssets.Content>{() => button}</promptAssets.Content>
+                      if (kind === "skill") return <skillAssets.Content>{() => button}</skillAssets.Content>
+                      return button
+                    }}
+                  </For>
+                </div>
+                <div
+                  role="group"
+                  aria-label={language.t("home.custom.assets.scope.label")}
+                  class="flex flex-wrap gap-1"
+                >
+                  <For each={scopes}>
+                    {(scope) => (
                       <Button
                         type="button"
                         size="small"
-                        variant="ghost"
-                        disabled={editingDisabled()}
-                        onClick={() =>
-                          mutateDraft((draft) => ({
-                            ...draft,
-                            agents: draft.agents.filter((item) => item.relativePath !== agent.relativePath),
-                          }))
-                        }
+                        variant={state.bindingScope === scope ? "neutral" : "ghost"}
+                        aria-pressed={state.bindingScope === scope}
+                        onClick={() => setState("bindingScope", scope)}
                       >
-                        {language.t("home.custom.agents.remove")}
+                        {language.t(`home.custom.assets.scope.${scope}`)}
                       </Button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </div>
-          </Show>
-        </div>
+                    )}
+                  </For>
+                </div>
+              </div>
 
-        {/* 2. Per-role Equipment (Real Composition.Binding) */}
-        <section
-          role="region"
-          aria-label={language.t("home.custom.compose.bindingsTitle")}
-          data-component="custom-card"
-        >
-          <div class="flex flex-col gap-0.5">
-            <h3 class="font-medium">{language.t("home.custom.compose.bindingsTitle")}</h3>
-            <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.bindingsHint")}</p>
-          </div>
-
-          <Show when={danglingConsumers().length > 0}>
-            <div role="alert" data-slot="custom-alert" class="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                {language.t("home.custom.compose.danglingBindings", { roles: danglingConsumers().join(", ") })}
-              </span>
-              <Button
-                type="button"
-                size="small"
-                variant="outline"
-                disabled={editingDisabled()}
-                onClick={cleanDanglingBindings}
+              <Show when={state.bindingLoading}>
+                <p role="status" class="text-[12px] text-v2-text-text-muted">
+                  {language.t("home.custom.assets.loading")}
+                </p>
+              </Show>
+              <Show when={state.bindingError}>
+                <p role="alert" class="text-[12px]">
+                  {state.bindingError}
+                </p>
+              </Show>
+              <Show
+                when={state.bindingItems.length > 0}
+                fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.assets.empty")}</p>}
               >
-                {language.t("home.custom.compose.cleanDangling")}
-              </Button>
-            </div>
-          </Show>
-
-          <div role="group" aria-label={language.t("home.custom.compose.roleSelect")} class="flex flex-wrap gap-1.5">
-            <For each={consumerRoles()}>
-              {(role) => (
-                <Button
-                  type="button"
-                  size="small"
-                  variant={activeConsumer() === role.key ? "neutral" : "ghost"}
-                  aria-pressed={activeConsumer() === role.key}
-                  onClick={() => props.updateDraft((draft) => ({ ...draft, selectedConsumer: role.key }))}
-                >
-                  {role.label} ({bindingCount(props.draft.bindings[role.key])})
-                </Button>
-              )}
-            </For>
-          </div>
-          <p class="text-[12px] text-v2-text-text-muted">
-            {language.t("home.custom.compose.roleConsumerKey", { key: activeConsumer() })}
-          </p>
-
-          {/* Mounted bindings for active role */}
-          <Show
-            when={bindingCount(activeBinding()) > 0}
-            fallback={
-              <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.bindingsEmpty")}</p>
-            }
-          >
-            <ul class="flex flex-col gap-1.5">
-              <For each={activeBinding().prompts}>
-                {(ref, index) => (
-                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
-                    <span class="break-all">
-                      <Badge>{language.t("home.custom.assets.kind.prompt")}</Badge>{" "}
-                      <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
-                      <bdi>{ref.relativePath}</bdi>
-                    </span>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={editingDisabled()}
-                      onClick={() => unmountFromActiveRole("prompt", index())}
-                    >
-                      {language.t("home.custom.compose.unmountAsset")}
-                    </Button>
-                  </li>
-                )}
-              </For>
-              <For each={activeBinding().skills}>
-                {(ref, index) => (
-                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
-                    <span class="break-all">
-                      <Badge>{language.t("home.custom.assets.kind.skill")}</Badge>{" "}
-                      <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
-                      <bdi>{ref.relativePath}</bdi>
-                    </span>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={editingDisabled()}
-                      onClick={() => unmountFromActiveRole("skill", index())}
-                    >
-                      {language.t("home.custom.compose.unmountAsset")}
-                    </Button>
-                  </li>
-                )}
-              </For>
-              <For each={activeBinding().commands}>
-                {(ref, index) => (
-                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1 text-[12px]">
-                    <span class="break-all">
-                      <Badge>{language.t("home.custom.assets.kind.command")}</Badge>{" "}
-                      <Show when={ref.target}>{(target) => <Badge>{target().scope}</Badge>}</Show>{" "}
-                      <bdi>{ref.relativePath}</bdi>
-                    </span>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={editingDisabled()}
-                      onClick={() => unmountFromActiveRole("command", index())}
-                    >
-                      {language.t("home.custom.compose.unmountAsset")}
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-
-          {/* Picker to mount Prompt / Skill / Command with explicit scope */}
-          <div class="flex flex-wrap items-center gap-2 border-t border-v2-border-border-base pt-2">
-            <div role="group" aria-label={language.t("home.custom.compose.mountAsset")} class="flex flex-wrap gap-1">
-              <For each={bindingKinds.filter((kind) => assetAvailable(kind))}>
-                {(kind) => {
-                  const button = (
-                    <Button
-                      type="button"
-                      size="small"
-                      variant={state.bindingKind === kind ? "neutral" : "ghost"}
-                      aria-pressed={state.bindingKind === kind}
-                      onClick={() => setState("bindingKind", kind)}
-                    >
-                      {language.t(`home.custom.assets.kind.${kind}`)}
-                    </Button>
-                  )
-
-                  if (kind === "prompt") return <promptAssets.Content>{() => button}</promptAssets.Content>
-                  if (kind === "skill") return <skillAssets.Content>{() => button}</skillAssets.Content>
-                  return button
-                }}
-              </For>
-            </div>
-            <div role="group" aria-label={language.t("home.custom.assets.scope.label")} class="flex flex-wrap gap-1">
-              <For each={scopes}>
-                {(scope) => (
-                  <Button
-                    type="button"
-                    size="small"
-                    variant={state.bindingScope === scope ? "neutral" : "ghost"}
-                    aria-pressed={state.bindingScope === scope}
-                    onClick={() => setState("bindingScope", scope)}
-                  >
-                    {language.t(`home.custom.assets.scope.${scope}`)}
-                  </Button>
-                )}
-              </For>
-            </div>
-          </div>
-
-          <Show when={state.bindingLoading}>
-            <p role="status" class="text-[12px] text-v2-text-text-muted">
-              {language.t("home.custom.assets.loading")}
-            </p>
-          </Show>
-          <Show when={state.bindingError}>
-            <p role="alert" class="text-[12px]">
-              {state.bindingError}
-            </p>
-          </Show>
-          <Show
-            when={state.bindingItems.length > 0}
-            fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.assets.empty")}</p>}
-          >
-            <Show
-              when={state.bindingKind === "prompt"}
-              fallback={
                 <Show
-                  when={state.bindingKind === "skill"}
+                  when={state.bindingKind === "prompt"}
                   fallback={
-                    <BindingAssetList
-                      items={state.bindingItems}
-                      disabled={editingDisabled}
-                      onMount={(item) => mountToActiveRole(state.bindingKind, item)}
-                    />
+                    <Show
+                      when={state.bindingKind === "skill"}
+                      fallback={
+                        <BindingAssetList
+                          items={state.bindingItems}
+                          disabled={editingDisabled}
+                          onMount={(item) => mountToActiveRole(state.bindingKind, item)}
+                        />
+                      }
+                    >
+                      <skillAssets.Content>
+                        {() => (
+                          <BindingAssetList
+                            items={state.bindingItems}
+                            disabled={editingDisabled}
+                            onMount={(item) => mountToActiveRole(state.bindingKind, item)}
+                          />
+                        )}
+                      </skillAssets.Content>
+                    </Show>
                   }
                 >
-                  <skillAssets.Content>
+                  <promptAssets.Content>
                     {() => (
                       <BindingAssetList
                         items={state.bindingItems}
@@ -1919,738 +1994,744 @@ export function ComposeWorkspace(props: {
                         onMount={(item) => mountToActiveRole(state.bindingKind, item)}
                       />
                     )}
-                  </skillAssets.Content>
+                  </promptAssets.Content>
                 </Show>
-              }
-            >
-              <promptAssets.Content>
-                {() => (
-                  <BindingAssetList
-                    items={state.bindingItems}
-                    disabled={editingDisabled}
-                    onMount={(item) => mountToActiveRole(state.bindingKind, item)}
-                  />
-                )}
-              </promptAssets.Content>
-            </Show>
-          </Show>
-        </section>
-
-        {/* 3. Workflow Binding & Step-Executor Diagnostics */}
-        <section
-          role="region"
-          aria-label={language.t("home.custom.compose.workflowTitle")}
-          data-component="custom-card"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-medium">{language.t("home.custom.compose.workflowTitle")}</h3>
-            <Select
-              aria-label={language.t("home.custom.compose.workflowSelect")}
-              options={[
-                { path: "", label: language.t("home.custom.compose.workflowNone"), workflow: undefined },
-                ...state.workflows.map((wf) => ({
-                  path: wf.relativePath,
-                  label: `${wf.name} (${wf.relativePath})`,
-                  workflow: wf,
-                })),
-              ]}
-              value={(option) => option.path}
-              label={(option) => option.label}
-              current={
-                props.draft.workflow
-                  ? {
-                      path: props.draft.workflow.relativePath,
-                      label: `${props.draft.workflow.name ?? props.draft.workflow.relativePath} (${props.draft.workflow.relativePath})`,
-                      workflow: state.workflows.find((wf) => wf.relativePath === props.draft.workflow?.relativePath),
-                    }
-                  : { path: "", label: language.t("home.custom.compose.workflowNone"), workflow: undefined }
-              }
-              disabled={editingDisabled() || state.workflowsLoading}
-              onSelect={(option) => {
-                if (!option) return
-
-                if (!option.workflow) {
-                  mutateDraft((draft) => {
-                    const { workflow: _, ...rest } = draft
-
-                    return rest
-                  })
-
-                  return
-                }
-
-                mutateDraft((draft) => ({
-                  ...draft,
-                  workflow: {
-                    kind: "workflow",
-                    relativePath: option.workflow!.relativePath,
-                    revision: option.workflow!.revision,
-                    name: option.workflow!.name,
-                  },
-                }))
-              }}
-            />
-          </div>
-
-          <Show when={state.workflowDetailError}>
-            <p role="alert" class="text-[12px]">
-              {state.workflowDetailError}
-            </p>
-          </Show>
-
-          <Show when={state.workflowDetail}>
-            {(detail) => (
-              <div class="flex flex-col gap-1.5 text-[12px]">
-                <p class="text-v2-text-text-muted">
-                  {detail().name} · <code>{detail().relativePath}</code>
-                </p>
-                <ul class="flex flex-col gap-1">
-                  <For each={workflowDiagnostics()}>
-                    {(step) => (
-                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1">
-                        <span>
-                          <strong>{step.stepName}</strong> ({step.stepID}) → <code>{step.agent}</code>
-                        </span>
-                        <Show
-                          when={step.matched}
-                          fallback={
-                            <span role="alert">
-                              {step.matchesRootOnly
-                                ? language.t("home.custom.compose.workflowStepRootOnly", { agent: step.agent })
-                                : language.t("home.custom.compose.workflowStepMissing", { agent: step.agent })}
-                            </span>
-                          }
-                        >
-                          <Badge>{language.t("home.custom.compose.workflowStepMatched")}</Badge>
-                        </Show>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </div>
-            )}
-          </Show>
-        </section>
-
-        {/* 4. External Capabilities (MCP) */}
-        <section role="region" aria-label={language.t("home.custom.compose.mcpTitle")} data-component="custom-card">
-          <h3 class="font-medium">{language.t("home.custom.compose.mcpTitle")}</h3>
-          <p data-slot="custom-alert" class="text-v2-text-text-muted">
-            {language.t("home.custom.compose.mcpProfileOnly")}
-          </p>
-
-          <Show
-            when={props.draft.mcpBindings.length > 0}
-            fallback={<p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.mcpEmpty")}</p>}
-          >
-            <ul class="flex flex-col gap-1.5 text-[12px]">
-              <For each={props.draft.mcpBindings}>
-                {(binding) => (
-                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1">
-                    <span class="min-w-0 break-all">
-                      <strong>{binding.serverName}</strong> · <Badge>{binding.transport}</Badge>{" "}
-                      <code>{binding.ref.relativePath}</code>
-                      <Show when={binding.url}>{(url) => <> · {url()}</>}</Show>
-                      <Show when={binding.command}>{(cmd) => <> · {cmd().join(" ")}</>}</Show>
-                      <Show when={binding.credentialRef}>{(cred) => <> · {cred()}</>}</Show>
-                    </span>
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={editingDisabled()}
-                      onClick={() => removeMcpBinding(binding.serverName)}
-                    >
-                      {language.t("home.custom.compose.mcpRemove")}
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-
-          <div class="flex flex-col gap-2 border-t border-v2-border-border-base pt-2">
-            <div class="flex flex-wrap items-center gap-2">
-              <Select
-                aria-label={language.t("home.custom.compose.mcpAddFromAsset")}
-                placeholder={language.t("home.custom.compose.mcpAddFromAsset")}
-                options={state.mcpAssets.map((item) => ({
-                  path: item.relativePath,
-                  label: `${item.name} (${item.relativePath})`,
-                  asset: item,
-                }))}
-                value={(option) => option.path}
-                label={(option) => option.label}
-                current={
-                  state.mcpSelectedAsset
-                    ? state.mcpAssets
-                        .filter((item) => item.relativePath === state.mcpSelectedAsset)
-                        .map((item) => ({
-                          path: item.relativePath,
-                          label: `${item.name} (${item.relativePath})`,
-                          asset: item,
-                        }))[0]
-                    : undefined
-                }
-                disabled={editingDisabled() || state.mcpLoading}
-                onSelect={(option) => {
-                  if (!option) return
-                  setState({
-                    mcpSelectedAsset: option.path,
-                    mcpServerName: option.asset.name,
-                    mcpFormError: "",
-                  })
-                }}
-              />
-              <div role="group" aria-label={language.t("home.custom.compose.mcpTransport")} class="flex gap-1">
-                <For each={["stdio", "remote"] as const}>
-                  {(transport) => (
-                    <Button
-                      type="button"
-                      size="small"
-                      variant={state.mcpTransport === transport ? "neutral" : "ghost"}
-                      aria-pressed={state.mcpTransport === transport}
-                      disabled={editingDisabled()}
-                      onClick={() => setState("mcpTransport", transport)}
-                    >
-                      {transport}
-                    </Button>
-                  )}
-                </For>
-              </div>
-            </div>
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <input
-                type="text"
-                data-slot="custom-input"
-                aria-label={language.t("home.custom.compose.mcpServerName")}
-                placeholder={language.t("home.custom.compose.mcpServerName")}
-                disabled={editingDisabled()}
-                value={state.mcpServerName}
-                onInput={(event) => setState("mcpServerName", event.currentTarget.value)}
-              />
-              <Show
-                when={state.mcpTransport === "stdio"}
-                fallback={
-                  <input
-                    type="url"
-                    data-slot="custom-input"
-                    aria-label={language.t("home.custom.compose.mcpUrl")}
-                    placeholder={language.t("home.custom.compose.mcpUrl")}
-                    disabled={editingDisabled()}
-                    value={state.mcpUrl}
-                    onInput={(event) => setState("mcpUrl", event.currentTarget.value)}
-                  />
-                }
-              >
-                <input
-                  type="text"
-                  data-slot="custom-input"
-                  aria-label={language.t("home.custom.compose.mcpCommand")}
-                  placeholder={language.t("home.custom.compose.mcpCommand")}
-                  disabled={editingDisabled()}
-                  value={state.mcpCommand}
-                  onInput={(event) => setState("mcpCommand", event.currentTarget.value)}
-                />
               </Show>
-              <input
-                type="text"
-                data-slot="custom-input"
-                aria-label={language.t("home.custom.compose.mcpCredentialRef")}
-                placeholder={language.t("home.custom.compose.mcpCredentialRef")}
-                disabled={editingDisabled()}
-                value={state.mcpCredentialRef}
-                onInput={(event) => setState("mcpCredentialRef", event.currentTarget.value)}
-              />
-              <Button
-                type="button"
-                size="small"
-                variant="outline"
-                disabled={editingDisabled() || !state.mcpSelectedAsset}
-                onClick={addMcpBinding}
-              >
-                {language.t("home.custom.compose.mcpAdd")}
-              </Button>
-            </div>
-            <Show when={state.mcpFormError}>
-              <p role="alert" class="text-[12px]">
-                {state.mcpFormError}
-              </p>
-            </Show>
-          </div>
+            </section>
 
-          {/* Read-only live MCP servers status (never initiates probes/connections) */}
-          <div class="flex flex-col gap-1 border-t border-v2-border-border-base pt-2 text-[12px]">
-            <h4 class="font-medium text-v2-text-text-muted">{language.t("home.custom.compose.mcpRuntimeTitle")}</h4>
-            <Show
-              when={liveMcpServers().length > 0}
-              fallback={<p class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpRuntimeEmpty")}</p>}
+            {/* 3. Workflow Binding & Step-Executor Diagnostics */}
+            <section
+              role="region"
+              aria-label={language.t("home.custom.compose.workflowTitle")}
+              data-component="custom-card"
             >
-              <ul class="flex flex-wrap gap-1.5">
-                <For each={liveMcpServers()}>
-                  {(server) => (
-                    <li data-slot="custom-chip">
-                      <span>{server.name}</span>
-                      <Badge>{server.status.status}</Badge>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-          </div>
-        </section>
+              <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h3 class="font-medium">{language.t("home.custom.compose.workflowTitle")}</h3>
+                <Select
+                  aria-label={language.t("home.custom.compose.workflowSelect")}
+                  options={[
+                    { path: "", label: language.t("home.custom.compose.workflowNone"), workflow: undefined },
+                    ...state.workflows.map((wf) => ({
+                      path: wf.relativePath,
+                      label: `${wf.name} (${wf.relativePath})`,
+                      workflow: wf,
+                    })),
+                  ]}
+                  value={(option) => option.path}
+                  label={(option) => option.label}
+                  current={
+                    props.draft.workflow
+                      ? {
+                          path: props.draft.workflow.relativePath,
+                          label: `${props.draft.workflow.name ?? props.draft.workflow.relativePath} (${props.draft.workflow.relativePath})`,
+                          workflow: state.workflows.find(
+                            (wf) => wf.relativePath === props.draft.workflow?.relativePath,
+                          ),
+                        }
+                      : { path: "", label: language.t("home.custom.compose.workflowNone"), workflow: undefined }
+                  }
+                  disabled={editingDisabled() || state.workflowsLoading}
+                  onSelect={(option) => {
+                    if (!option) return
 
-        {/* 5. Structured Relationship View (with full keyboard equivalents) */}
-        <section role="region" aria-label={language.t("home.custom.compose.graphTitle")} data-component="custom-card">
-          <div class="flex flex-col gap-0.5">
-            <h3 class="font-medium">{language.t("home.custom.compose.graphTitle")}</h3>
-            <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.graphHint")}</p>
-          </div>
-          <ul class="flex flex-col gap-1.5 text-[12px]">
-            <For each={consumerRoles()}>
-              {(role) => (
-                <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1.5">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <strong>{role.label}</strong>
-                    <span class="text-v2-text-text-muted">{role.sublabel}</span>
-                    <code>{role.key}</code>
-                  </div>
-                  <Button
-                    type="button"
-                    size="small"
-                    variant="ghost"
-                    onClick={() => props.updateDraft((draft) => ({ ...draft, selectedConsumer: role.key }))}
-                  >
-                    {language.t("home.custom.compose.bindingsTitle")}: {bindingCount(props.draft.bindings[role.key])}
-                  </Button>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
+                    if (!option.workflow) {
+                      mutateDraft((draft) => {
+                        const { workflow: _, ...rest } = draft
 
-        {/* 6. Model, Preview & Start */}
-        <div data-component="custom-card">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-v2-text-text-muted">{language.t("home.custom.model.label")}</span>
-            <Select
-              aria-label={language.t("home.custom.model.label")}
-              options={modelOptions()}
-              value={(option) => option.key}
-              label={(option) => option.label}
-              optionDisabled={(option) => !!option.unavailable}
-              current={modelOptions().find(
-                (option) => option.key === (props.model() ? selectionKey(fromSelection(props.model()!)) : "default"),
-              )}
-              disabled={!ready() || planLocked() || props.modelsLoading()}
-              onSelect={(option) => {
-                if (!option) return
-                cancelPreview()
-                props.onSelectModel(option.model)
-              }}
-            />
-            <Show when={props.modelsLoading()}>
-              <span role="status" class="text-v2-text-text-muted">
-                {language.t("home.custom.model.loading")}
-              </span>
-            </Show>
-          </div>
-          <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.modelSessionNote")}</p>
+                        return rest
+                      })
 
-          <Show when={props.modelError()}>
-            <div role="alert" class="flex flex-wrap items-center gap-2 text-[12px]">
-              <span>{props.modelError()}</span>
-              <Button type="button" size="small" variant="ghost" onClick={props.onRetryModels}>
-                {language.t("home.custom.model.retry")}
-              </Button>
-            </div>
-          </Show>
+                      return
+                    }
 
-          <Show when={previewPlan()}>
-            {(plan) => (
-              <div class="flex min-w-0 flex-col gap-2" aria-label={language.t("home.custom.preview.title")}>
-                <h3 class="font-medium">{language.t("home.custom.preview.title")}</h3>
-                <dl class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
-                  <dt class="text-v2-text-text-muted">{language.t("home.custom.source.label")}</dt>
-                  <dd>
-                    {language.t(
-                      state.previewProfile
-                        ? "home.custom.source.profile"
-                        : planRoot()?.source === "asset"
-                          ? "home.custom.source.asset"
-                          : "home.custom.source.builtin",
-                    )}
-                  </dd>
-                  <Show when={state.previewProfile}>
-                    {(profile) => (
-                      <>
-                        <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.path")}</dt>
-                        <dd class="break-all">{profile().relativePath}</dd>
-                        <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.revision")}</dt>
-                        <dd class="break-all font-mono">{profile().revision}</dd>
-                      </>
-                    )}
-                  </Show>
-                  <dt class="text-v2-text-text-muted">{language.t("home.custom.root.label")}</dt>
-                  <dd>{plan().orchestrator?.name ?? props.draft.root.id}</dd>
-                  <dt class="text-v2-text-text-muted">{language.t("home.custom.version.label")}</dt>
-                  <dd class="break-all font-mono">
-                    {planRoot()?.revision ?? language.t("home.custom.version.unavailable")}
-                  </dd>
-                  <dt class="text-v2-text-text-muted">{language.t("home.custom.model.label")}</dt>
-                  <dd class="break-words">{modelLabel()}</dd>
-                  <Show when={plan().mcp}>
-                    {(mcp) => (
-                      <>
-                        <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanRequested")}</dt>
-                        <dd>{mcp().requested.length}</dd>
-                        <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanEffective")}</dt>
-                        <dd>{mcp().effective.length}</dd>
-                        <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanDenied")}</dt>
-                        <dd>{mcp().denied.length}</dd>
-                      </>
-                    )}
-                  </Show>
-                </dl>
-                <div class="flex flex-col gap-1 text-[12px]">
-                  <h4 class="font-medium">{language.t("home.custom.permissions.title")}</h4>
-                  <Show
-                    when={(plan().orchestrator?.permissions.length ?? 0) > 0}
-                    fallback={<p class="text-v2-text-text-muted">{language.t("home.custom.permissions.empty")}</p>}
-                  >
+                    mutateDraft((draft) => ({
+                      ...draft,
+                      workflow: {
+                        kind: "workflow",
+                        relativePath: option.workflow!.relativePath,
+                        revision: option.workflow!.revision,
+                        name: option.workflow!.name,
+                      },
+                    }))
+                  }}
+                />
+              </div>
+
+              <Show when={state.workflowDetailError}>
+                <p role="alert" class="text-[12px]">
+                  {state.workflowDetailError}
+                </p>
+              </Show>
+
+              <Show when={state.workflowDetail}>
+                {(detail) => (
+                  <div class="flex min-w-0 flex-col gap-1.5 text-[12px]">
+                    <p class="min-w-0 break-words text-v2-text-text-muted">
+                      {detail().name} · <code class="break-all">{detail().relativePath}</code>
+                    </p>
                     <ul class="flex flex-col gap-1">
-                      <For each={plan().orchestrator?.permissions}>
-                        {(rule) => (
-                          <li class="flex flex-wrap gap-x-2">
-                            <bdi class="break-all">{rule.action}</bdi>
-                            <bdi class="break-all text-v2-text-text-muted">{rule.resource}</bdi>
-                            <span>{language.t(`home.custom.permissions.${rule.effect}`)}</span>
+                      <For each={workflowDiagnostics()}>
+                        {(step) => (
+                          <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1">
+                            <span>
+                              <strong>{step.stepName}</strong> ({step.stepID}) → <code>{step.agent}</code>
+                            </span>
+                            <Show
+                              when={step.matched}
+                              fallback={
+                                <span role="alert">
+                                  {step.matchesRootOnly
+                                    ? language.t("home.custom.compose.workflowStepRootOnly", { agent: step.agent })
+                                    : language.t("home.custom.compose.workflowStepMissing", { agent: step.agent })}
+                                </span>
+                              }
+                            >
+                              <Badge>{language.t("home.custom.compose.workflowStepMatched")}</Badge>
+                            </Show>
                           </li>
                         )}
                       </For>
                     </ul>
-                  </Show>
-                  <p class="text-v2-text-text-muted">{language.t("home.custom.permissions.live")}</p>
-                </div>
-                <For each={plan().diagnostics}>
-                  {(diagnostic) => (
-                    <p
-                      role={diagnostic.severity === "blocking" || diagnostic.severity === "error" ? "alert" : "status"}
-                      class="break-words text-[12px]"
-                    >
-                      {diagnostic.message}
-                    </p>
-                  )}
-                </For>
-              </div>
-            )}
-          </Show>
-
-          <Show when={state.planError}>
-            <p role="alert" class="break-words text-[12px]">
-              {state.planError}
-            </p>
-          </Show>
-
-          <div class="flex flex-wrap gap-2">
-            <Show when={state.planProgress.type !== "created"}>
-              <Button
-                type="button"
-                size="small"
-                variant="outline"
-                disabled={!ready() || planLocked() || state.planProgress.type === "previewing"}
-                onClick={() => void resolvePlan()}
-              >
-                {language.t(
-                  state.planProgress.type === "previewing"
-                    ? "home.custom.preview.loading"
-                    : "home.custom.preview.action",
+                  </div>
                 )}
-              </Button>
-              <Show when={state.planProgress.type === "preview"}>
+              </Show>
+            </section>
+
+            {/* 4. External Capabilities (MCP) */}
+            <section role="region" aria-label={language.t("home.custom.compose.mcpTitle")} data-component="custom-card">
+              <h3 class="font-medium">{language.t("home.custom.compose.mcpTitle")}</h3>
+              <p data-slot="custom-alert" class="text-v2-text-text-muted">
+                {language.t("home.custom.compose.mcpProfileOnly")}
+              </p>
+
+              <Show
+                when={props.draft.mcpBindings.length > 0}
+                fallback={
+                  <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.mcpEmpty")}</p>
+                }
+              >
+                <ul class="flex flex-col gap-1.5 text-[12px]">
+                  <For each={props.draft.mcpBindings}>
+                    {(binding) => (
+                      <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1">
+                        <span class="min-w-0 break-all">
+                          <strong>{binding.serverName}</strong> · <Badge>{binding.transport}</Badge>{" "}
+                          <code>{binding.ref.relativePath}</code>
+                          <Show when={binding.url}>{(url) => <> · {url()}</>}</Show>
+                          <Show when={binding.command}>{(cmd) => <> · {cmd().join(" ")}</>}</Show>
+                          <Show when={binding.credentialRef}>{(cred) => <> · {cred()}</>}</Show>
+                        </span>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          disabled={editingDisabled()}
+                          onClick={() => removeMcpBinding(binding.serverName)}
+                        >
+                          {language.t("home.custom.compose.mcpRemove")}
+                        </Button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+
+              <div class="flex flex-col gap-2 border-t border-v2-border-border-base pt-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <Select
+                    aria-label={language.t("home.custom.compose.mcpAddFromAsset")}
+                    placeholder={language.t("home.custom.compose.mcpAddFromAsset")}
+                    options={state.mcpAssets.map((item) => ({
+                      path: item.relativePath,
+                      label: `${item.name} (${item.relativePath})`,
+                      asset: item,
+                    }))}
+                    value={(option) => option.path}
+                    label={(option) => option.label}
+                    current={
+                      state.mcpSelectedAsset
+                        ? state.mcpAssets
+                            .filter((item) => item.relativePath === state.mcpSelectedAsset)
+                            .map((item) => ({
+                              path: item.relativePath,
+                              label: `${item.name} (${item.relativePath})`,
+                              asset: item,
+                            }))[0]
+                        : undefined
+                    }
+                    disabled={editingDisabled() || state.mcpLoading}
+                    onSelect={(option) => {
+                      if (!option) return
+                      setState({
+                        mcpSelectedAsset: option.path,
+                        mcpServerName: option.asset.name,
+                        mcpFormError: "",
+                      })
+                    }}
+                  />
+                  <div role="group" aria-label={language.t("home.custom.compose.mcpTransport")} class="flex gap-1">
+                    <For each={["stdio", "remote"] as const}>
+                      {(transport) => (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant={state.mcpTransport === transport ? "neutral" : "ghost"}
+                          aria-pressed={state.mcpTransport === transport}
+                          disabled={editingDisabled()}
+                          onClick={() => setState("mcpTransport", transport)}
+                        >
+                          {transport}
+                        </Button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    data-slot="custom-input"
+                    aria-label={language.t("home.custom.compose.mcpServerName")}
+                    placeholder={language.t("home.custom.compose.mcpServerName")}
+                    disabled={editingDisabled()}
+                    value={state.mcpServerName}
+                    onInput={(event) => setState("mcpServerName", event.currentTarget.value)}
+                  />
+                  <Show
+                    when={state.mcpTransport === "stdio"}
+                    fallback={
+                      <input
+                        type="url"
+                        data-slot="custom-input"
+                        aria-label={language.t("home.custom.compose.mcpUrl")}
+                        placeholder={language.t("home.custom.compose.mcpUrl")}
+                        disabled={editingDisabled()}
+                        value={state.mcpUrl}
+                        onInput={(event) => setState("mcpUrl", event.currentTarget.value)}
+                      />
+                    }
+                  >
+                    <input
+                      type="text"
+                      data-slot="custom-input"
+                      aria-label={language.t("home.custom.compose.mcpCommand")}
+                      placeholder={language.t("home.custom.compose.mcpCommand")}
+                      disabled={editingDisabled()}
+                      value={state.mcpCommand}
+                      onInput={(event) => setState("mcpCommand", event.currentTarget.value)}
+                    />
+                  </Show>
+                  <input
+                    type="text"
+                    data-slot="custom-input"
+                    aria-label={language.t("home.custom.compose.mcpCredentialRef")}
+                    placeholder={language.t("home.custom.compose.mcpCredentialRef")}
+                    disabled={editingDisabled()}
+                    value={state.mcpCredentialRef}
+                    onInput={(event) => setState("mcpCredentialRef", event.currentTarget.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="outline"
+                    disabled={editingDisabled() || !state.mcpSelectedAsset}
+                    onClick={addMcpBinding}
+                  >
+                    {language.t("home.custom.compose.mcpAdd")}
+                  </Button>
+                </div>
+                <Show when={state.mcpFormError}>
+                  <p role="alert" class="text-[12px]">
+                    {state.mcpFormError}
+                  </p>
+                </Show>
+              </div>
+
+              {/* Read-only live MCP servers status (never initiates probes/connections) */}
+              <div class="flex flex-col gap-1 border-t border-v2-border-border-base pt-2 text-[12px]">
+                <h4 class="font-medium text-v2-text-text-muted">{language.t("home.custom.compose.mcpRuntimeTitle")}</h4>
+                <Show
+                  when={liveMcpServers().length > 0}
+                  fallback={<p class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpRuntimeEmpty")}</p>}
+                >
+                  <ul class="flex flex-wrap gap-1.5">
+                    <For each={liveMcpServers()}>
+                      {(server) => (
+                        <li data-slot="custom-chip">
+                          <span>{server.name}</span>
+                          <Badge>{server.status.status}</Badge>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <aside
+          data-slot="custom-compose-rail"
+          data-compose-step="launch"
+          aria-label={language.t("home.custom.compose.step3")}
+          tabindex="-1"
+          ref={(element) => (lifetime.stepRefs.launch = element)}
+        >
+          {/* 6. Model, Preview & Start */}
+          <div data-component="custom-card">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-v2-text-text-muted">{language.t("home.custom.model.label")}</span>
+              <Select
+                aria-label={language.t("home.custom.model.label")}
+                options={modelOptions()}
+                value={(option) => option.key}
+                label={(option) => option.label}
+                optionDisabled={(option) => !!option.unavailable}
+                current={modelOptions().find(
+                  (option) => option.key === (props.model() ? selectionKey(fromSelection(props.model()!)) : "default"),
+                )}
+                disabled={!ready() || planLocked() || props.modelsLoading()}
+                onSelect={(option) => {
+                  if (!option) return
+                  cancelPreview()
+                  props.onSelectModel(option.model)
+                }}
+              />
+              <Show when={props.modelsLoading()}>
+                <span role="status" class="text-v2-text-text-muted">
+                  {language.t("home.custom.model.loading")}
+                </span>
+              </Show>
+            </div>
+            <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.modelSessionNote")}</p>
+
+            <Show when={props.modelError()}>
+              <div role="alert" class="flex flex-wrap items-center gap-2 text-[12px]">
+                <span>{props.modelError()}</span>
+                <Button type="button" size="small" variant="ghost" onClick={props.onRetryModels}>
+                  {language.t("home.custom.model.retry")}
+                </Button>
+              </div>
+            </Show>
+
+            <Show when={previewPlan()}>
+              {(plan) => (
+                <div class="flex min-w-0 flex-col gap-2" aria-label={language.t("home.custom.preview.title")}>
+                  <h3 class="font-medium">{language.t("home.custom.preview.title")}</h3>
+                  <dl class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+                    <dt class="text-v2-text-text-muted">{language.t("home.custom.source.label")}</dt>
+                    <dd>
+                      {language.t(
+                        plan().input.source === "profile" || activePreviewProfile()
+                          ? "home.custom.source.profile"
+                          : planRoot()?.source === "asset"
+                            ? "home.custom.source.asset"
+                            : "home.custom.source.builtin",
+                      )}
+                    </dd>
+                    <Show when={activePreviewProfile()}>
+                      {(profile) => (
+                        <>
+                          <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.path")}</dt>
+                          <dd class="break-all">{profile().relativePath}</dd>
+                          <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.revision")}</dt>
+                          <dd class="break-all font-mono">{profile().revision}</dd>
+                        </>
+                      )}
+                    </Show>
+                    <dt class="text-v2-text-text-muted">{language.t("home.custom.root.label")}</dt>
+                    <dd>{plan().orchestrator?.name ?? props.draft.root.id}</dd>
+                    <dt class="text-v2-text-text-muted">{language.t("home.custom.version.label")}</dt>
+                    <dd class="break-all font-mono">
+                      {planRoot()?.revision ?? language.t("home.custom.version.unavailable")}
+                    </dd>
+                    <dt class="text-v2-text-text-muted">{language.t("home.custom.model.label")}</dt>
+                    <dd class="break-words">{modelLabel()}</dd>
+                    <Show when={plan().mcp}>
+                      {(mcp) => (
+                        <>
+                          <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanRequested")}</dt>
+                          <dd>{mcp().requested.length}</dd>
+                          <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanEffective")}</dt>
+                          <dd>{mcp().effective.length}</dd>
+                          <dt class="text-v2-text-text-muted">{language.t("home.custom.compose.mcpPlanDenied")}</dt>
+                          <dd>{mcp().denied.length}</dd>
+                        </>
+                      )}
+                    </Show>
+                  </dl>
+                  <div class="flex flex-col gap-1 text-[12px]">
+                    <h4 class="font-medium">{language.t("home.custom.permissions.title")}</h4>
+                    <Show
+                      when={(plan().orchestrator?.permissions.length ?? 0) > 0}
+                      fallback={<p class="text-v2-text-text-muted">{language.t("home.custom.permissions.empty")}</p>}
+                    >
+                      <ul class="flex flex-col gap-1">
+                        <For each={plan().orchestrator?.permissions}>
+                          {(rule) => (
+                            <li class="flex flex-wrap gap-x-2">
+                              <bdi class="break-all">{rule.action}</bdi>
+                              <bdi class="break-all text-v2-text-text-muted">{rule.resource}</bdi>
+                              <span>{language.t(`home.custom.permissions.${rule.effect}`)}</span>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                    <p class="text-v2-text-text-muted">{language.t("home.custom.permissions.live")}</p>
+                  </div>
+                  <For each={plan().diagnostics}>
+                    {(diagnostic) => (
+                      <p
+                        role={
+                          diagnostic.severity === "blocking" || diagnostic.severity === "error" ? "alert" : "status"
+                        }
+                        class="break-words text-[12px]"
+                      >
+                        {diagnostic.message}
+                      </p>
+                    )}
+                  </For>
+                </div>
+              )}
+            </Show>
+
+            <Show when={state.planError}>
+              <p role="alert" class="break-words text-[12px]">
+                {state.planError}
+              </p>
+            </Show>
+
+            <div class="flex flex-wrap gap-2">
+              <Show when={state.planProgress.type !== "created"}>
                 <Button
                   type="button"
                   size="small"
-                  variant="contrast"
-                  disabled={!ready() || !previewPlan()?.valid || planBusy()}
-                  onClick={() => void startSession()}
+                  variant="outline"
+                  disabled={!ready() || planLocked() || state.planProgress.type === "previewing"}
+                  onClick={() => void resolvePlan()}
                 >
-                  {language.t("home.custom.create")}
+                  {language.t(
+                    state.planProgress.type === "previewing"
+                      ? "home.custom.preview.loading"
+                      : "home.custom.preview.action",
+                  )}
                 </Button>
-              </Show>
-              <Show when={state.planProgress.type === "preview" || state.planProgress.type === "previewing"}>
-                <Button type="button" size="small" variant="ghost" onClick={cancelPreview}>
-                  {language.t("common.cancel")}
-                </Button>
-              </Show>
-              <Show when={state.planProgress.type === "confirming" ? state.planProgress : undefined}>
-                {(confirmed) => (
-                  <Show
-                    when={confirmed().pending}
-                    fallback={
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="contrast"
-                        disabled={!ready()}
-                        onClick={() => void adoptConfirmation(confirmed().confirmation)}
-                      >
-                        {language.t("home.custom.retryConfirmation")}
-                      </Button>
-                    }
-                  >
-                    <span role="status" class="text-v2-text-text-muted">
-                      {language.t("home.custom.creating")}
-                    </span>
-                  </Show>
-                )}
-              </Show>
-            </Show>
-            <Show when={state.planProgress.type === "created" ? state.planProgress : undefined}>
-              {(created) => (
-                <>
-                  <p role="status">{language.t("home.custom.created")}</p>
+                <Show when={state.planProgress.type === "preview"}>
                   <Button
                     type="button"
                     size="small"
                     variant="contrast"
-                    disabled={created().opening || !ready()}
-                    onClick={() => void openCreated(created().session)}
+                    disabled={!ready() || !previewPlan()?.valid || planBusy()}
+                    onClick={() => void startSession()}
                   >
-                    {language.t(created().opening ? "home.custom.opening" : "home.custom.open")}
+                    {language.t("home.custom.create")}
                   </Button>
-                </>
-              )}
-            </Show>
-          </div>
-        </div>
-
-        {/* 7. Custom Profile CAS Save / Conflict / Delete */}
-        <section role="region" aria-label={language.t("home.custom.profile.title")} data-component="custom-card">
-          <h3 class="font-medium leading-[var(--line-height-base)]">{language.t("home.custom.profile.title")}</h3>
-          <div class="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label={language.t("home.custom.profile.select")}
-              options={profileOptions()}
-              current={profileOptions().find((option) => option.path === (state.baseProfile?.relativePath ?? ""))}
-              value={(option) => option.path}
-              label={(option) => option.label}
-              disabled={!ready() || editingDisabled() || pendingProfileRead()}
-              onSelect={(option) => {
-                if (!option) return
-
-                if (!option.path) {
-                  void startNewDraft("build")
-                  return
-                }
-                void loadProfileIntoDraft(option.path)
-              }}
-            />
-            <Button
-              type="button"
-              size="small"
-              variant="ghost"
-              disabled={!ready() || state.profilesLoading || editingDisabled()}
-              onClick={() => void loadProfiles()}
-            >
-              {language.t(state.profilesLoading ? "home.custom.profile.loading" : "home.custom.profile.reload")}
-            </Button>
-          </div>
-
-          <Show when={!state.profilesLoading && state.profiles.length === 0 && !state.profilesError}>
-            <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.profile.empty")}</p>
-          </Show>
-          <Show when={state.profilesError}>
-            <p role="alert" class="break-words text-[12px]">
-              {state.profilesError}
-            </p>
-          </Show>
-
-          <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-            <TextField
-              label={language.t("home.custom.profile.name")}
-              value={props.draft.name}
-              required
-              maxLength={80}
-              disabled={editingDisabled()}
-              error={nameError()}
-              validationState={nameError() ? "invalid" : "valid"}
-              onChange={(name) => mutateDraft((draft) => ({ ...draft, name }))}
-            />
-            <TextField
-              label={language.t("home.custom.profile.path")}
-              placeholder={language.t("home.custom.profile.path.placeholder")}
-              value={props.draft.path}
-              required
-              disabled={editingDisabled()}
-              onChange={(path) => mutateDraft((draft) => ({ ...draft, path }))}
-            />
-          </div>
-          <TextField
-            label={language.t("home.custom.profile.description")}
-            value={props.draft.description}
-            maxLength={300}
-            disabled={editingDisabled()}
-            error={descriptionError()}
-            validationState={descriptionError() ? "invalid" : "valid"}
-            onChange={(description) => mutateDraft((draft) => ({ ...draft, description }))}
-          />
-
-          <Show when={candidateBuild().error === "missing_root_revision"}>
-            <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.profile.selection.required")}</p>
-          </Show>
-
-          <Show when={state.baseProfile}>
-            {(base) => (
-              <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
-                <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.revision")}</dt>
-                <dd class="break-all font-mono">{base().revision}</dd>
-              </dl>
-            )}
-          </Show>
-
-          <Show when={state.profileProgress.type === "saved" && !props.draft.dirty}>
-            <p role="status" class="text-[12px] text-v2-text-text-muted">
-              {language.t("home.custom.profile.saved")}
-            </p>
-          </Show>
-          <Show when={state.profileNotice}>
-            <p role="status" class="text-[12px] text-v2-text-text-muted">
-              {state.profileNotice}
-            </p>
-          </Show>
-          <Show when={state.profileError}>
-            <p role="alert" class="break-words text-[12px]">
-              {state.profileError}
-            </p>
-          </Show>
-
-          {/* CAS Conflict recovery preserving local edits */}
-          <Show when={conflictState()}>
-            {(conflict) => (
-              <div data-slot="custom-alert" class="flex flex-col gap-2">
-                <Show when={conflict().current}>
-                  {(serverInfo) => (
-                    <p class="break-all font-mono">
-                      {language.t("home.custom.profile.conflict.revision", { revision: serverInfo().revision })}
-                    </p>
+                </Show>
+                <Show when={state.planProgress.type === "preview" || state.planProgress.type === "previewing"}>
+                  <Button type="button" size="small" variant="ghost" onClick={cancelPreview}>
+                    {language.t("common.cancel")}
+                  </Button>
+                </Show>
+                <Show when={state.planProgress.type === "confirming" ? state.planProgress : undefined}>
+                  {(confirmed) => (
+                    <Show
+                      when={confirmed().pending}
+                      fallback={
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="contrast"
+                          disabled={!ready()}
+                          onClick={() => void adoptConfirmation(confirmed().confirmation)}
+                        >
+                          {language.t("home.custom.retryConfirmation")}
+                        </Button>
+                      }
+                    >
+                      <span role="status" class="text-v2-text-text-muted">
+                        {language.t("home.custom.creating")}
+                      </span>
+                    </Show>
                   )}
                 </Show>
+              </Show>
+              <Show when={state.planProgress.type === "created" ? state.planProgress : undefined}>
+                {(created) => (
+                  <>
+                    <p role="status">{language.t("home.custom.created")}</p>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="contrast"
+                      disabled={created().opening || !ready()}
+                      onClick={() => void openCreated(created().session)}
+                    >
+                      {language.t(created().opening ? "home.custom.opening" : "home.custom.open")}
+                    </Button>
+                  </>
+                )}
+              </Show>
+            </div>
+          </div>
+
+          {/* 7. Custom Profile CAS Save / Conflict / Delete */}
+          <section role="region" aria-label={language.t("home.custom.profile.title")} data-component="custom-card">
+            <h3 class="font-medium leading-[var(--line-height-base)]">{language.t("home.custom.profile.title")}</h3>
+            <div class="flex flex-wrap items-center gap-2">
+              <Select
+                aria-label={language.t("home.custom.profile.select")}
+                options={profileOptions()}
+                current={profileOptions().find((option) => option.path === (state.baseProfile?.relativePath ?? ""))}
+                value={(option) => option.path}
+                label={(option) => option.label}
+                disabled={!ready() || editingDisabled() || pendingProfileRead()}
+                onSelect={(option) => {
+                  if (!option) return
+
+                  if (!option.path) {
+                    void startNewDraft("build")
+                    return
+                  }
+                  void loadProfileIntoDraft(option.path)
+                }}
+              />
+              <Button
+                type="button"
+                size="small"
+                variant="ghost"
+                disabled={!ready() || state.profilesLoading || editingDisabled()}
+                onClick={() => void loadProfiles()}
+              >
+                {language.t(state.profilesLoading ? "home.custom.profile.loading" : "home.custom.profile.reload")}
+              </Button>
+            </div>
+
+            <Show when={!state.profilesLoading && state.profiles.length === 0 && !state.profilesError}>
+              <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.profile.empty")}</p>
+            </Show>
+            <Show when={state.profilesError}>
+              <p role="alert" class="break-words text-[12px]">
+                {state.profilesError}
+              </p>
+            </Show>
+
+            <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <TextField
+                label={language.t("home.custom.profile.name")}
+                value={props.draft.name}
+                required
+                maxLength={80}
+                disabled={editingDisabled()}
+                error={nameError()}
+                validationState={nameError() ? "invalid" : "valid"}
+                onChange={(name) => mutateDraft((draft) => ({ ...draft, name }))}
+              />
+              <TextField
+                label={language.t("home.custom.profile.path")}
+                placeholder={language.t("home.custom.profile.path.placeholder")}
+                value={props.draft.path}
+                required
+                disabled={editingDisabled()}
+                onChange={(path) => mutateDraft((draft) => ({ ...draft, path }))}
+              />
+            </div>
+            <TextField
+              label={language.t("home.custom.profile.description")}
+              value={props.draft.description}
+              maxLength={300}
+              disabled={editingDisabled()}
+              error={descriptionError()}
+              validationState={descriptionError() ? "invalid" : "valid"}
+              onChange={(description) => mutateDraft((draft) => ({ ...draft, description }))}
+            />
+
+            <Show when={candidateBuild().error === "missing_root_revision"}>
+              <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.profile.selection.required")}</p>
+            </Show>
+
+            <Show when={state.baseProfile}>
+              {(base) => (
+                <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+                  <dt class="text-v2-text-text-muted">{language.t("home.custom.profile.revision")}</dt>
+                  <dd class="break-all font-mono">{base().revision}</dd>
+                </dl>
+              )}
+            </Show>
+
+            <Show when={state.profileProgress.type === "saved" && !props.draft.dirty}>
+              <p role="status" class="text-[12px] text-v2-text-text-muted">
+                {language.t("home.custom.profile.saved")}
+              </p>
+            </Show>
+            <Show when={state.profileNotice}>
+              <p role="status" class="text-[12px] text-v2-text-text-muted">
+                {state.profileNotice}
+              </p>
+            </Show>
+            <Show when={state.profileError}>
+              <p role="alert" class="break-words text-[12px]">
+                {state.profileError}
+              </p>
+            </Show>
+
+            {/* CAS Conflict recovery preserving local edits */}
+            <Show when={conflictState()}>
+              {(conflict) => (
+                <div data-slot="custom-alert" class="flex flex-col gap-2">
+                  <Show when={conflict().current}>
+                    {(serverInfo) => (
+                      <p class="break-all font-mono">
+                        {language.t("home.custom.profile.conflict.revision", { revision: serverInfo().revision })}
+                      </p>
+                    )}
+                  </Show>
+                  <div class="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="outline"
+                      disabled={!ready() || editingDisabled()}
+                      onClick={() => void loadProfileIntoDraft(conflict().path, true)}
+                    >
+                      {language.t("home.custom.profile.content.reload")}
+                    </Button>
+                    <Show when={conflict().current}>
+                      {(serverInfo) => (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="contrast"
+                          disabled={!ready() || editingDisabled() || !candidateBuild().candidate}
+                          onClick={() => void saveProfile(serverInfo())}
+                        >
+                          {language.t("home.custom.profile.overwrite")}
+                        </Button>
+                      )}
+                    </Show>
+                  </div>
+                </div>
+              )}
+            </Show>
+
+            {/* Lost-save-reply readback recovery */}
+            <Show when={recoveryState()}>
+              {(failed) => (
                 <div class="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     size="small"
                     variant="outline"
                     disabled={!ready() || editingDisabled()}
-                    onClick={() => void loadProfileIntoDraft(conflict().path, true)}
+                    onClick={() => void readSavedProfile(failed().attempt, failed().acknowledged)}
                   >
-                    {language.t("home.custom.profile.content.reload")}
+                    {language.t("home.custom.profile.read.retry")}
                   </Button>
-                  <Show when={conflict().current}>
-                    {(serverInfo) => (
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="contrast"
-                        disabled={!ready() || editingDisabled() || !candidateBuild().candidate}
-                        onClick={() => void saveProfile(serverInfo())}
-                      >
-                        {language.t("home.custom.profile.overwrite")}
-                      </Button>
-                    )}
-                  </Show>
                 </div>
-              </div>
-            )}
-          </Show>
+              )}
+            </Show>
 
-          {/* Lost-save-reply readback recovery */}
-          <Show when={recoveryState()}>
-            {(failed) => (
-              <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap gap-2">
+              <Show when={!pendingProfileRead() && !conflictState()}>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="contrast"
+                  disabled={!ready() || editingDisabled() || !candidateBuild().candidate}
+                  onClick={() => void saveProfile()}
+                >
+                  {language.t(
+                    state.profileProgress.type === "saving"
+                      ? "home.custom.profile.saving"
+                      : isOverwrite()
+                        ? "home.custom.profile.overwrite"
+                        : "home.custom.profile.save",
+                  )}
+                </Button>
+              </Show>
+              <Show when={savedProfile() && !conflictState() && !pendingProfileRead()}>
                 <Button
                   type="button"
                   size="small"
                   variant="outline"
-                  disabled={!ready() || editingDisabled()}
-                  onClick={() => void readSavedProfile(failed().attempt, failed().acknowledged)}
+                  disabled={!ready() || editingDisabled() || props.draft.dirty}
+                  onClick={() => void previewSavedProfile()}
                 >
-                  {language.t("home.custom.profile.read.retry")}
+                  {language.t("home.custom.profile.preview")}
                 </Button>
-              </div>
-            )}
-          </Show>
-
-          <div class="flex flex-wrap gap-2">
-            <Show when={!pendingProfileRead() && !conflictState()}>
-              <Button
-                type="button"
-                size="small"
-                variant="contrast"
-                disabled={!ready() || editingDisabled() || !candidateBuild().candidate}
-                onClick={() => void saveProfile()}
-              >
-                {language.t(
-                  state.profileProgress.type === "saving"
-                    ? "home.custom.profile.saving"
-                    : isOverwrite()
-                      ? "home.custom.profile.overwrite"
-                      : "home.custom.profile.save",
-                )}
-              </Button>
-            </Show>
-            <Show when={savedProfile() && !conflictState() && !pendingProfileRead()}>
-              <Button
-                type="button"
-                size="small"
-                variant="outline"
-                disabled={!ready() || editingDisabled() || props.draft.dirty}
-                onClick={() => void previewSavedProfile()}
-              >
-                {language.t("home.custom.profile.preview")}
-              </Button>
-            </Show>
-            <Show when={state.baseProfile}>
-              {(base) => (
-                <Show
-                  when={state.deleteConfirm}
-                  fallback={
-                    <Button
-                      type="button"
-                      size="small"
-                      variant="ghost"
-                      disabled={!ready() || editingDisabled()}
-                      onClick={() => setState("deleteConfirm", true)}
-                    >
-                      {language.t("home.custom.compose.deleteProfile")}
-                    </Button>
-                  }
-                >
-                  <div
-                    role="alert"
-                    data-slot="custom-alert"
-                    class="flex w-full flex-wrap items-center justify-between gap-2"
-                  >
-                    <span>{language.t("home.custom.compose.deleteProfileConfirm", { path: base().relativePath })}</span>
-                    <div class="flex gap-1.5">
-                      <Button type="button" size="small" variant="contrast" onClick={() => void deleteSavedProfile()}>
-                        {language.t("home.custom.compose.deleteProfile")}
-                      </Button>
+              </Show>
+              <Show when={state.baseProfile}>
+                {(base) => (
+                  <Show
+                    when={state.deleteConfirm}
+                    fallback={
                       <Button
                         type="button"
                         size="small"
                         variant="ghost"
-                        onClick={() => setState("deleteConfirm", false)}
+                        disabled={!ready() || editingDisabled()}
+                        onClick={() => setState("deleteConfirm", true)}
                       >
-                        {language.t("common.cancel")}
+                        {language.t("home.custom.compose.deleteProfile")}
                       </Button>
+                    }
+                  >
+                    <div
+                      role="alert"
+                      data-slot="custom-alert"
+                      class="flex w-full flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>
+                        {language.t("home.custom.compose.deleteProfileConfirm", { path: base().relativePath })}
+                      </span>
+                      <div class="flex gap-1.5">
+                        <Button type="button" size="small" variant="contrast" onClick={() => void deleteSavedProfile()}>
+                          {language.t("home.custom.compose.deleteProfile")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="ghost"
+                          onClick={() => setState("deleteConfirm", false)}
+                        >
+                          {language.t("common.cancel")}
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </Show>
-              )}
-            </Show>
-          </div>
-        </section>
+                  </Show>
+                )}
+              </Show>
+            </div>
+          </section>
+
+          {/* 5. Structured Relationship View (with full keyboard equivalents) */}
+          <section role="region" aria-label={language.t("home.custom.compose.graphTitle")} data-component="custom-card">
+            <div class="flex flex-col gap-0.5">
+              <h3 class="font-medium">{language.t("home.custom.compose.graphTitle")}</h3>
+              <p class="text-[12px] text-v2-text-text-muted">{language.t("home.custom.compose.graphHint")}</p>
+            </div>
+            <ul class="flex flex-col gap-1.5 text-[12px]">
+              <For each={consumerRoles()}>
+                {(role) => (
+                  <li class="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-v2-border-border-base px-2 py-1.5">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <strong>{role.label}</strong>
+                      <span class="text-v2-text-text-muted">{role.sublabel}</span>
+                      <code>{role.key}</code>
+                    </div>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      onClick={() => props.updateDraft((draft) => ({ ...draft, selectedConsumer: role.key }))}
+                    >
+                      {language.t("home.custom.compose.bindingsTitle")}: {bindingCount(props.draft.bindings[role.key])}
+                    </Button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        </aside>
       </div>
     </section>
   )

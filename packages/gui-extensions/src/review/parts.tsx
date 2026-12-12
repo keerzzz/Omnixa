@@ -4,15 +4,17 @@ import { SessionReviewEmptyNoGitV2 } from "@omnixa/session-ui/v2/session-review-
 import { Select } from "@omnixa/ui/select"
 import { Button } from "@omnixa/ui/button"
 import { useExtension } from "../sdk"
-import type { ChangeMode, ReviewModel } from "./model"
+import type { ReviewMode, ReviewModel } from "./model"
 
 export function ReviewTitle(props: { review: ReviewModel }) {
   const ctx = useExtension()
 
-  const label = (option: ChangeMode) => {
+  const label = (option: ReviewMode) => {
     if (option === "git") return ctx.t("ui.sessionReview.title.git")
 
     if (option === "branch") return ctx.t("ui.sessionReview.title.branch")
+
+    if (option === "response") return ctx.t("delivery.responseTitle")
 
     return ctx.t("ui.sessionReview.title.lastTurn")
   }
@@ -42,9 +44,8 @@ export function ReviewTitle(props: { review: ReviewModel }) {
   )
 }
 
-export function ReviewEmpty(props: { review: ReviewModel; loadingClass: string }) {
+export function ReviewEmpty(props: { review: ReviewModel; desktop?: boolean }) {
   const ctx = useExtension()
-  const loading = () => !props.review.ready()
 
   const text = () => {
     if (props.review.mode() === "git") return ctx.t("empty.git")
@@ -59,40 +60,48 @@ export function ReviewEmpty(props: { review: ReviewModel; loadingClass: string }
       <Match when={props.review.error()}>
         <ReviewFailure review={props.review} />
       </Match>
-      <Match when={loading()}>
-        <div class={props.loadingClass}>{ctx.t("loadingChanges")}</div>
+      <Match when={props.review.deliveryNotice()}>
+        {(notice) => {
+          const message = () => {
+            const value = notice()
+
+            if (value.reason === "missing") return ctx.t("delivery.missingDiff", { file: value.file })
+
+            if (value.file) return ctx.t("delivery.historyUnavailableFile", { file: value.file })
+
+            return ctx.t("delivery.historyUnavailable")
+          }
+
+          return (
+            <div
+              data-slot="review-delivery-missing"
+              class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[13px] text-v2-text-text-muted"
+            >
+              <p role="status">{message()}</p>
+              <Button size="small" variant="outline" onClick={props.review.dismissDeliveryNotice}>
+                {ctx.t(props.review.showAvailable() ? "delivery.showAvailable" : "delivery.showCurrent")}
+              </Button>
+            </div>
+          )
+        }}
       </Match>
-      <Match when={props.review.noGit()}>
+      <Match when={props.review.loading()}>
+        <div class={props.desktop ? "px-6 py-4 text-text-weak" : "px-2 py-2 text-text-weak"}>
+          {ctx.t("loadingChanges")}
+        </div>
+      </Match>
+      <Match when={props.review.mode() !== "response" && props.review.noGit()}>
         <div class="h-full flex flex-col">
           <SessionReviewEmptyNoGitV2 pending={props.review.initializingGit()} onInitGit={props.review.initializeGit} />
         </div>
+      </Match>
+      <Match when={props.desktop}>
+        <SessionReviewEmptyChangesV2 />
       </Match>
       <Match when={true}>
         <div class="h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6">
           <div class="text-14-regular text-text-weak max-w-56">{text()}</div>
         </div>
-      </Match>
-    </Switch>
-  )
-}
-
-export function ReviewPanelEmpty(props: { review: ReviewModel }) {
-  const ctx = useExtension()
-  const loading = () => !props.review.ready()
-
-  return (
-    <Switch>
-      <Match when={props.review.error()}>
-        <ReviewFailure review={props.review} />
-      </Match>
-      <Match when={loading()}>
-        <div class="px-6 py-4 text-text-weak">{ctx.t("loadingChanges")}</div>
-      </Match>
-      <Match when={props.review.noGit()}>
-        <SessionReviewEmptyNoGitV2 pending={props.review.initializingGit()} onInitGit={props.review.initializeGit} />
-      </Match>
-      <Match when={true}>
-        <SessionReviewEmptyChangesV2 />
       </Match>
     </Switch>
   )

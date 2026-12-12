@@ -5,6 +5,7 @@ import { Agent } from "@omnixa/schema/agent"
 import { Composition } from "@omnixa/schema/composition"
 import { Model } from "@omnixa/schema/model"
 import { Project } from "@omnixa/schema/project"
+import { Provider } from "@omnixa/schema/provider"
 import { AbsolutePath } from "@omnixa/schema/schema"
 import { Session } from "@omnixa/schema/session"
 import { Global } from "@omnixa/util/global"
@@ -295,6 +296,52 @@ describe("SessionComposition", () => {
           )
           .pipe(Effect.flip),
       ).toMatchObject({ reason: "empty_agents" })
+    }),
+  )
+
+  it.effect("accepts a frozen runtime model override on a builtin root and surfaces readable dependency errors", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const composition = yield* SessionComposition.Service
+      const builtinDef = Agent.Info.make({ ...Agent.Info.default(Agent.ID.make("build")), mode: "all" })
+      const builtinRevision = CompositionDigest.computeBuiltinRootRevision(builtinDef)
+      const withRuntimeModel = Agent.Info.make({
+        ...builtinDef,
+        model: Model.Ref.make({
+          providerID: Provider.ID.make("ceshi"),
+          id: Model.ID.make("deepseek/deepseek-v4.1-flash-1017-free"),
+        }),
+      })
+      const baseData = new Composition.SnapshotDataV2({
+        ...frozenData(),
+        root: new Composition.BuiltinRoot({ source: "builtin", id: "build", revision: builtinRevision }),
+        orchestrator: withRuntimeModel,
+        agents: [],
+        executors: [],
+        bindings: {
+          orchestrator: new Composition.SnapshotBindingData({
+            instructions: [],
+            prompts: [],
+            skills: [],
+            commands: [],
+          }),
+        },
+      })
+      yield* composition.attach(sessionID, frozenSnapshot(baseData))
+      const selected = yield* SessionComposition.selectSessionAgent(composition, {
+        id: sessionID,
+        agent: Agent.ID.make("build"),
+      })
+      expect(selected.info.model).toEqual(withRuntimeModel.model)
+
+      const tampered = new Composition.SnapshotDataV2({
+        ...baseData,
+        orchestrator: Agent.Info.make({ ...withRuntimeModel, description: "tampered builtin description" }),
+      })
+      const failure = yield* composition.assertDependency(sessionID, frozenSnapshot(tampered)).pipe(Effect.flip)
+      expect(failure).toMatchObject({ reason: "builtin_root_revision_mismatch" })
+      expect(failure.message).toContain("builtin_root_revision_mismatch")
+      expect(failure.message).toContain("the frozen builtin root definition does not match its revision")
     }),
   )
 

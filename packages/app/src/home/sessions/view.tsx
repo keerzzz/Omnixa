@@ -66,6 +66,7 @@ type HomeSessionsViewProps = {
   server: ServerConnection.Key
   canCreateSession: boolean
   embedded?: boolean
+  sidebar?: boolean
   searchValue: string
   searchPlaceholder: string
   searchOpen: boolean
@@ -126,11 +127,90 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
     >
       <div
         class="top-0 z-30 shrink-0 bg-v2-background-bg-base pb-1"
-        classList={{ "relative pt-2": props.embedded, "sticky pt-6 md:pb-3 lg:pt-12": !props.embedded }}
-        onWheel={props.embedded ? undefined : props.onWheel}
+        classList={{
+          "relative pt-2": props.embedded,
+          "relative flex flex-col gap-2 pt-3 pb-2": props.sidebar,
+          "sticky pt-6 md:pb-3 lg:pt-12": !props.embedded && !props.sidebar,
+        }}
+        onWheel={props.embedded || props.sidebar ? undefined : props.onWheel}
       >
-        <div class="flex min-w-0 items-center gap-2">
-          <div class="min-w-0 flex-1">
+        <Show
+          when={props.sidebar}
+          fallback={
+            <>
+              <div class="flex min-w-0 items-center gap-2">
+                <div class="min-w-0 flex-1">
+                  <HomeSessionSearch
+                    {...props}
+                    showLocations={showLocations()}
+                    hoveredSession={hover.sessionID}
+                    onHoverSession={(sessionID) => setHover("sessionID", sessionID)}
+                  />
+                </div>
+                <Select<ProductMode.ID>
+                  class="shrink-0"
+                  aria-label={props.language.t("newSession.mode.label")}
+                  placeholder={props.language.t("newSession.mode.placeholder")}
+                  options={[...ProductMode.ID.literals]}
+                  current={props.mode}
+                  label={(mode) => {
+                    if (mode === "custom") return props.language.t("home.sessions.mode.custom")
+
+                    return props.language.t(`newSession.mode.${mode}`)
+                  }}
+                  onSelect={(mode) => {
+                    if (!mode) return
+
+                    props.onModeSelect(mode)
+                  }}
+                />
+              </div>
+              <Show when={props.groups.length > 0 && props.canCreateSession && props.mode}>
+                {(mode) => (
+                  <div class="pointer-events-none absolute right-0 top-[68px] z-20 flex md:top-[84px] lg:top-[108px]">
+                    <Button
+                      data-action="home-new-session"
+                      variant="ghost-muted"
+                      size="normal"
+                      icon="edit"
+                      class="pointer-events-auto h-7 px-2 [font-weight:530]"
+                      onClick={props.onCreateSession}
+                    >
+                      {mode() === "custom"
+                        ? props.language.t("home.sessions.startCustom")
+                        : props.language.t("home.sessions.newInMode", {
+                            mode: props.language.t(`newSession.mode.${mode()}`),
+                          })}
+                    </Button>
+                  </div>
+                )}
+              </Show>
+            </>
+          }
+        >
+          <div class="flex min-w-0 items-center justify-between gap-2 pl-1.5">
+            <span class="truncate text-[12px] text-v2-text-text-muted [font-weight:530]">
+              {props.language.t("sidebar.project.recentSessions")}
+            </span>
+            <Select<ProductMode.ID>
+              class="shrink-0"
+              aria-label={props.language.t("newSession.mode.label")}
+              placeholder={props.language.t("newSession.mode.placeholder")}
+              options={[...ProductMode.ID.literals]}
+              current={props.mode}
+              label={(mode) => {
+                if (mode === "custom") return props.language.t("home.sessions.mode.custom")
+
+                return props.language.t(`newSession.mode.${mode}`)
+              }}
+              onSelect={(mode) => {
+                if (!mode) return
+
+                props.onModeSelect(mode)
+              }}
+            />
+          </div>
+          <div class="min-w-0 w-full">
             <HomeSessionSearch
               {...props}
               showLocations={showLocations()}
@@ -138,33 +218,14 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
               onHoverSession={(sessionID) => setHover("sessionID", sessionID)}
             />
           </div>
-          <Select<ProductMode.ID>
-            class="shrink-0"
-            aria-label={props.language.t("newSession.mode.label")}
-            placeholder={props.language.t("newSession.mode.placeholder")}
-            options={[...ProductMode.ID.literals]}
-            current={props.mode}
-            label={(mode) => {
-              if (mode === "custom") return props.language.t("home.sessions.mode.custom")
-
-              return props.language.t(`newSession.mode.${mode}`)
-            }}
-            onSelect={(mode) => {
-              if (!mode) return
-
-              props.onModeSelect(mode)
-            }}
-          />
-        </div>
-        <Show when={props.groups.length > 0 && props.canCreateSession && props.mode}>
-          {(mode) => (
-            <div class="pointer-events-none absolute right-0 top-[68px] z-20 flex md:top-[84px] lg:top-[108px]">
+          <Show when={props.groups.length > 0 && props.canCreateSession && props.mode}>
+            {(mode) => (
               <Button
                 data-action="home-new-session"
                 variant="ghost-muted"
                 size="normal"
                 icon="edit"
-                class="pointer-events-auto h-7 px-2 [font-weight:530]"
+                class="h-8 w-full justify-start px-2 [font-weight:530]"
                 onClick={props.onCreateSession}
               >
                 {mode() === "custom"
@@ -173,11 +234,11 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                       mode: props.language.t(`newSession.mode.${mode()}`),
                     })}
               </Button>
-            </div>
-          )}
+            )}
+          </Show>
         </Show>
       </div>
-      <Show when={!props.embedded}>
+      <Show when={!props.embedded && !props.sidebar}>
         <div class="pointer-events-none sticky top-[68px] z-40 h-0 -mr-3 md:top-[84px] lg:top-[108px]">
           <div
             ref={props.onSetThumbTrack}
@@ -190,7 +251,9 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
         data-scrollable={props.embedded ? "" : undefined}
         classList={{
           "max-h-[min(18rem,44dvh)] overflow-y-auto": props.embedded,
-          "-mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-72px)] lg:min-h-[calc(100cqh-96px)]": !props.embedded,
+          "min-w-0": props.sidebar,
+          "-mr-3 min-h-[calc(100cqh-64px)] md:min-h-[calc(100cqh-72px)] lg:min-h-[calc(100cqh-96px)]":
+            !props.embedded && !props.sidebar,
         }}
       >
         <Show when={props.mode && props.mode !== "custom" ? props.mode : undefined}>
@@ -227,15 +290,19 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                   onNewSession={props.canCreateSession ? props.onCreateSession : undefined}
                   language={props.language}
                   mode={props.mode}
-                  embedded={props.embedded}
+                  embedded={props.embedded || props.sidebar}
                 />
               </Show>
             }
           >
             <div
               ref={props.onSetContent}
-              class="flex flex-col pt-1 pr-3 md:pt-3"
-              classList={{ "pb-2": props.embedded, "pb-16": !props.embedded }}
+              class="flex flex-col pt-1"
+              classList={{
+                "pb-2": props.embedded || props.sidebar,
+                "pr-3 md:pt-3 pb-16": !props.embedded && !props.sidebar,
+                "pr-3 md:pt-3": props.embedded && !props.sidebar,
+              }}
             >
               {/* Index keeps group subtrees mounted when the group arrays are
                   rebuilt, so store updates cannot recreate rows mid-gesture. */}
@@ -244,10 +311,10 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                   <>
                     <HomeSessionGroupHeader
                       title={group().title}
-                      titleOpacity={props.embedded ? 1 : props.titleOpacity(group().id)}
+                      titleOpacity={props.embedded || props.sidebar ? 1 : props.titleOpacity(group().id)}
                       onSetRef={(element) => props.onSetHeader(group().id, element)}
                       elevated={index === 0}
-                      embedded={props.embedded}
+                      embedded={props.embedded || props.sidebar}
                     />
                     <div
                       class={`flex min-w-0 flex-col gap-px pt-2 md:pt-4 ${index === props.groups.length - 1 ? "" : "mb-6"}`}

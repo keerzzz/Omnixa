@@ -908,6 +908,7 @@ export interface WorkspaceView {
    * - `session-projects`: The Session project's navigation.
    * - `prompt-assets`: Prompt inventory and selection.
    * - `skill-assets`: Skill inventory and selection.
+   * - `custom-workshop`: Custom Mode agent builder workshop entry and view.
    */
   readonly kind:
     | "work"
@@ -920,6 +921,7 @@ export interface WorkspaceView {
     | "session-projects"
     | "prompt-assets"
     | "skill-assets"
+    | "custom-workshop"
   /**
    * Renders this view under the contribution's lifetime and error boundary.
    * @param input The existing view, bound to its live owner and target.
