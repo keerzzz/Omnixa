@@ -234,6 +234,7 @@ export function createBrowserPane(input: {
                   }
 
                   if (message.type === "cancel") return entry.requests.get(message.requestID)?.abort.abort()
+                  if (message.type === "release") return
                   const abort = new AbortController()
                   entry.requests.set(message.requestID, { abort })
                   yield* rpc.command({ ...attachment, requestID: message.requestID }, options).pipe(
@@ -450,8 +451,15 @@ export function createBrowserPane(input: {
 
   function inventory(entry: Entry): Browser.State {
     return {
-      tabs: Array.from(entry.tabs, ([id, tab]) => entry.pages.get(id)?.state() ?? tab),
+      tabs: Array.from(entry.tabs, ([id, tab]) => ({
+        ...(entry.pages.get(id)?.state() ?? tab),
+        backend: "iab" as const,
+        networkHost: "server" as const,
+        claimed: true,
+      })),
       focusedTabID: entry.focusedTabID,
+      backend: "iab",
+      networkHost: "server",
     }
   }
 
@@ -569,6 +577,10 @@ export function createBrowserPane(input: {
     if (action.type === "tabs.focus") {
       focus(entry, action.tabID)
 
+      return { value: tab, files: [] }
+    }
+
+    if (action.type === "tabs.claim") {
       return { value: tab, files: [] }
     }
 

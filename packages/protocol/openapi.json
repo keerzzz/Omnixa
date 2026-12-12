@@ -50843,12 +50843,20 @@
           "path": {
             "$ref": "#/components/schemas/AbsolutePath"
           },
+          "origin": {
+            "$ref": "#/components/schemas/Config.DocumentOrigin"
+          },
           "info": {
             "$ref": "#/components/schemas/Config.InfoEncoded"
           }
         },
         "required": ["type", "info"],
         "additionalProperties": false
+      },
+      "Config.DocumentOrigin": {
+        "type": "string",
+        "enum": ["wellknown", "global", "explicit", "project", "content"],
+        "description": "Trust origin of a loaded configuration document"
       },
       "Config.Entry": {
         "anyOf": [
@@ -51234,6 +51242,30 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/Config.ProviderEncoded"
             }
+          },
+          "sandbox": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "$ref": "#/components/schemas/ConfigSandbox.Mode"
+              },
+              "bwrapPath": {
+                "type": "string"
+              },
+              "allowHostFallback": {
+                "type": "boolean"
+              },
+              "filesystem": {
+                "$ref": "#/components/schemas/ConfigSandbox.Filesystem"
+              },
+              "network": {
+                "$ref": "#/components/schemas/ConfigSandbox.Network"
+              },
+              "env": {
+                "$ref": "#/components/schemas/ConfigSandbox.Env"
+              }
+            },
+            "additionalProperties": false
           },
           "experimental": {
             "type": "object",
@@ -51745,6 +51777,96 @@
         },
         "required": ["directory"],
         "additionalProperties": false
+      },
+      "ConfigSandbox.Env": {
+        "type": "object",
+        "properties": {
+          "inherit": {
+            "$ref": "#/components/schemas/ConfigSandbox.EnvInherit"
+          },
+          "allowNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "denyPatterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfigSandbox.EnvInherit": {
+        "type": "string",
+        "enum": ["filtered", "minimal", "all"],
+        "description": "Environment variable inheritance policy for sandboxed child processes"
+      },
+      "ConfigSandbox.Filesystem": {
+        "type": "object",
+        "properties": {
+          "denyRead": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowRead": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowWrite": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "denyWrite": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfigSandbox.Mode": {
+        "type": "string",
+        "enum": ["off", "workspace-write", "read-only"],
+        "description": "OS execution sandbox isolation mode"
+      },
+      "ConfigSandbox.Network": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ConfigSandbox.NetworkMode"
+          },
+          "allowedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deniedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strictAllowlist": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfigSandbox.NetworkMode": {
+        "type": "string",
+        "enum": ["none", "allowlist", "unrestricted"],
+        "description": "Outbound network isolation policy for sandboxed and governed execution"
       },
       "ConfigShell.Option": {
         "type": "object",

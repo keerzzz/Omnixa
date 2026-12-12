@@ -134,3 +134,59 @@ test("browser ID patterns survive JSON Schema export for model tool definitions"
   expect(exported(Browser.Ref)).toMatchObject({ type: "string", pattern: "^@?e[1-9][0-9]*$" })
   expect(exported(Browser.FileID)).toMatchObject({ type: "string", pattern: "^file_[a-f0-9-]{36}$" })
 })
+
+test("Phase 2a backend/networkHost metadata, tabs.claim action, and release control survive schema roundtrip", () => {
+  expect(Schema.decodeUnknownSync(Browser.Action)({ type: "tabs.claim", tabID })).toEqual({
+    type: "tabs.claim",
+    tabID,
+  })
+  const state = Schema.decodeUnknownSync(Browser.State)({
+    backend: "extension",
+    networkHost: "desktop",
+    focusedTabID: tabID,
+    tabs: [
+      {
+        id: tabID,
+        url: "https://corp.internal/app",
+        title: "Corp",
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        generation: 1,
+        backend: "extension",
+        networkHost: "desktop",
+        claimed: false,
+      },
+    ],
+  })
+  expect(state.backend).toBe("extension")
+  expect(state.networkHost).toBe("desktop")
+  expect(state.tabs[0]?.claimed).toBe(false)
+  expect(
+    Schema.decodeUnknownSync(Browser.Control)({
+      type: "release",
+      connectionID: "conn_1",
+      reason: "session_idle",
+    }),
+  ).toEqual({
+    type: "release",
+    connectionID: "conn_1",
+    reason: "session_idle",
+  })
+})
+
+test("Phase 2b bounded IAB recording operations enforce duration and bitrate limits", () => {
+  const decode = Schema.decodeUnknownSync(Browser.Action)
+  expect(decode({ type: "recording.start", tabID })).toEqual({ type: "recording.start", tabID })
+  expect(decode({ type: "recording.start", tabID, durationMs: 15_000, videoBitsPerSecond: 500_000 })).toEqual({
+    type: "recording.start",
+    tabID,
+    durationMs: 15_000,
+    videoBitsPerSecond: 500_000,
+  })
+  expect(() => decode({ type: "recording.start", tabID, durationMs: 30_001 })).toThrow()
+  expect(() => decode({ type: "recording.start", tabID, durationMs: 500 })).toThrow()
+  expect(() => decode({ type: "recording.start", tabID, videoBitsPerSecond: 2_000_000 })).toThrow()
+  expect(decode({ type: "recording.stop", tabID })).toEqual({ type: "recording.stop", tabID })
+  expect(Browser.MAX_FILE_BYTES).toBe(5 * 1024 * 1024)
+})

@@ -1,11 +1,14 @@
 export * as Ripgrep from "./ripgrep.js"
 
+import path from "path"
 import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { Entry, Match } from "@omnixa/schema/filesystem"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { collectStream, waitForAbort } from "@omnixa/util/process"
 import { Environment } from "./environment/index.js"
+import { Sandbox } from "./sandbox/index.js"
+import { SandboxPolicy } from "./sandbox/policy.js"
 import { NonNegativeInt, PositiveInt, RelativePath } from "./schema.js"
 import { RipgrepBinary } from "./ripgrep/binary.js"
 
@@ -104,6 +107,17 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const environment = yield* Environment.Service
     const binary = yield* RipgrepBinary.Service
+    const sandbox = yield* Sandbox.Service
+
+    const insertExcludes = (args: readonly string[], excludes: readonly string[]) => {
+      if (excludes.length === 0) return [...args]
+      const flags = excludes.map((pattern) => `--glob=${pattern}`)
+      const sep = args.indexOf("--")
+      if (sep >= 0) return [...args.slice(0, sep), ...flags, ...args.slice(sep)]
+      const last = args.at(-1)
+      if (last === undefined) return [...args, ...flags]
+      return [...args.slice(0, -1), ...flags, last]
+    }
 
     const run = <A>(input: {
       readonly cwd: string
@@ -111,14 +125,36 @@ const layer = Layer.effect(
       readonly limit: number
       readonly signal?: AbortSignal
       readonly parse: (line: string) => Effect.Effect<A | undefined, Error>
+      readonly pathOf: (item: A) => string
       readonly pattern?: string
       readonly onItem?: (item: A) => Effect.Effect<void>
     }) => {
       const program = Effect.scoped(
         Effect.gen(function* () {
+          const policy = yield* sandbox.policy()
+          const home = sandbox.home()
+          const roots = sandbox.workspaceRoots()
+          const excludes = SandboxPolicy.ripgrepExcludes(policy, input.cwd, home)
+          const args = insertExcludes(input.args, excludes)
+          const rgPath = yield* binary.filepath
+          const prepared = yield* Effect.acquireRelease(
+            sandbox.prepareProcess({
+              executionID: `rg_${crypto.randomUUID()}`,
+              command: rgPath,
+              args,
+              cwd: input.cwd,
+              env: process.env,
+            }),
+            (item) => item.dispose(),
+          )
           // Hosted environments will resolve rg through their driver image; the spawner is the execution seam.
           const handle = yield* environment.spawner.spawn(
-            ChildProcess.make(yield* binary.filepath, input.args, { cwd: input.cwd, extendEnv: true, stdin: "ignore" }),
+            ChildProcess.make(prepared.command, [...prepared.args], {
+              cwd: input.cwd,
+              env: prepared.env,
+              extendEnv: !prepared.sandboxed,
+              stdin: "ignore",
+            }),
           )
           const stderrFiber = yield* collectStream(handle.stderr, ERROR_BYTES).pipe(
             Effect.map((output) => output.buffer.toString("utf8")),
@@ -130,6 +166,9 @@ const layer = Layer.effect(
             Stream.filter((line) => line.length > 0),
             Stream.mapEffect(input.parse),
             Stream.filter((row): row is A => row !== undefined),
+            Stream.filter(
+              (row) => !SandboxPolicy.isReadDenied(path.resolve(input.cwd, input.pathOf(row)), roots, policy, home),
+            ),
             Stream.tap((row) => {
               if (!input.onItem || observed++ >= input.limit) return Effect.void
               return input.onItem(row)
@@ -179,6 +218,7 @@ const layer = Layer.effect(
             ".",
           ],
           parse: (line) => Effect.succeed(normalizePath(line)),
+          pathOf: (item) => item,
         }).pipe(
           Effect.map((result) =>
             result.map((relative) =>
@@ -214,6 +254,7 @@ const layer = Layer.effect(
               }),
             )
           },
+          pathOf: (item) => item.path,
           onItem: input.onEntry,
         }).pipe(Effect.catchTag("Ripgrep.InvalidPatternError", (cause) => Effect.fail(failure(cause.message, cause)))),
       grep: (input) =>
@@ -248,6 +289,7 @@ const layer = Layer.effect(
                 )
               }),
             ),
+          pathOf: (item) => item.path.text,
         }).pipe(
           Effect.map((result) =>
             result.map((match) =>
@@ -272,4 +314,8 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Environment.node, RipgrepBinary.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Environment.node, RipgrepBinary.node, Sandbox.node],
+})

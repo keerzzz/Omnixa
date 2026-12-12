@@ -40,6 +40,7 @@ import { Integration } from "./integration.js"
 import { Location } from "./location.js"
 import { LocationLifecycle } from "./location-lifecycle.js"
 import { FileAccess } from "./file-access.js"
+import { Sandbox } from "./sandbox/index.js"
 import { ModelResolver } from "./model-resolver.js"
 import { Mcp } from "./mcp/index.js"
 import { Permission } from "./permission.js"
@@ -137,6 +138,7 @@ const nodes = [
   InstructionBuiltIns.node,
   InstructionDiscovery.node,
   FileAccess.node,
+  Sandbox.node,
   FileMutation.node,
   KBService.node,
   WorkArtifact.node,

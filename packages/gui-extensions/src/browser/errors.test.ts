@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { Browser } from "@omnixa/plugin-browser/rpc"
-import { browserFailure, protocolError } from "./errors"
+import { BrowserCodeError, browserFailure, protocolError } from "./errors"
 
 const tabID = Browser.TabID.make(`tab_${crypto.randomUUID()}`)
 
@@ -44,4 +44,28 @@ test("long page errors retain the operation context without classifying script t
   expect(failure.code).toBe("operation_failed")
   expect(failure.message.startsWith("browser.evaluate failed.")).toBe(true)
   expect(failure.message.length).toBeLessThanOrEqual(2_048)
+})
+
+test("structured BrowserCodeError preserves deterministic failure codes", () => {
+  const unsupported = browserFailure(
+    { type: "lighthouse", tabID },
+    new BrowserCodeError("unsupported", "lighthouse is not supported on extension backend"),
+  )
+  expect(unsupported).toEqual({
+    type: "failure",
+    code: "unsupported",
+    message: "lighthouse is not supported on extension backend",
+  })
+
+  const revoked = browserFailure(
+    { type: "click", tabID, ref: Browser.Ref.make("@e1") },
+    new BrowserCodeError("user_revoked", "canceled_by_user"),
+  )
+  expect(revoked.code).toBe("user_revoked")
+
+  const overLimit = browserFailure(
+    { type: "recording.stop", tabID },
+    new BrowserCodeError("recording_limit_exceeded", "Video recording exceeded 5 MiB"),
+  )
+  expect(overLimit.code).toBe("recording_limit_exceeded")
 })
