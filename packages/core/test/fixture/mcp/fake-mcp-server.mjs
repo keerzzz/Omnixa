@@ -142,7 +142,12 @@ if (mode === "garbage") {
       const echoed =
         mode === "envecho"
           ? `env:${process.env.MCP_CREDENTIAL_API_KEY ?? ""}|${process.env.MCP_CREDENTIAL_ACCESS_TOKEN ?? ""}`
-          : `echo:${msg.params?.arguments?.msg ?? ""}`
+          : mode === "envprobe"
+            ? JSON.stringify({
+                credentialKey: process.env.MCP_CREDENTIAL_API_KEY ?? null,
+                hostSecret: process.env.OMNIXA_TEST_HOST_SECRET ?? null,
+              })
+            : `echo:${msg.params?.arguments?.msg ?? ""}`
       send({
         jsonrpc: "2.0",
         id: msg.id,

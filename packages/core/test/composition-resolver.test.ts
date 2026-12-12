@@ -27,12 +27,14 @@ import { AppNodeBuilder } from "../src/effect/app-node-builder"
 import { Image } from "../src/image"
 import { Location } from "../src/location"
 import { LocationMutation } from "../src/location-mutation"
+import { ManagedPolicy } from "../src/managed-policy"
 import { MCPAsset } from "../src/mcp-asset"
 import { McpConnection } from "../src/mcp/connection"
 import { McpCredentialBindingStore } from "../src/mcp/binding/store"
 import { PromptAsset } from "../src/prompt-asset"
 import { AgentPlugin } from "../src/plugin/agent"
 import { PlanPlugin } from "../src/plugin/plan"
+import { Sandbox } from "../src/sandbox/index"
 import { AbsolutePath } from "../src/schema"
 import { SkillAsset } from "../src/skill-asset"
 import { Tool } from "../src/tool"
@@ -3182,6 +3184,20 @@ describe("CompositionResolver read-only preview", () => {
           Bus.node.replace(Bus.configured({ persist: true })),
         ])
         const bindingStore = McpCredentialBindingStore.layer.pipe(Layer.provide(databaseCredentials))
+        const locationLayer = Layer.succeed(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make(directory.path) })),
+        )
+        const sandboxLayer = Sandbox.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Config.testLayer([]),
+              ManagedPolicy.layer,
+              locationLayer,
+              Layer.succeed(Global.Service, Global.make({})),
+            ),
+          ),
+        )
         const ownerLayer = McpConnection.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(
@@ -3192,14 +3208,10 @@ describe("CompositionResolver read-only preview", () => {
               databaseCredentials,
               CredentialScanner.layer,
               FetchHttpClient.layer,
+              sandboxLayer,
             ),
           ),
-          Layer.provide(
-            Layer.succeed(
-              Location.Service,
-              Location.Service.of(location({ directory: AbsolutePath.make(directory.path) })),
-            ),
-          ),
+          Layer.provide(locationLayer),
           Layer.fresh,
         )
         yield* Effect.gen(function* () {

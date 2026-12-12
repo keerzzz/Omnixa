@@ -4,6 +4,7 @@ import { Document, type Entry } from "@omnixa/schema/config"
 import { isDeepStrictEqual } from "node:util"
 import { Wildcard } from "./util/wildcard.js"
 import { ConfigPolicy } from "@omnixa/schema/config/policy"
+import type { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 
@@ -12,6 +13,8 @@ export interface State {
   readonly statements: ReadonlyArray<ConfigPolicy.Info>
   /** Organization name for denial messages, when the connection knows it. */
   readonly organization?: string
+  /** Organization-level sandbox ceiling that outranks user and repository configuration. */
+  readonly sandbox?: ConfigSandbox.Info
 }
 
 export interface Interface {
@@ -36,7 +39,8 @@ export const layer = Layer.effect(
         Effect.gen(function* () {
           const changed =
             state.current.organization !== next.organization ||
-            !isDeepStrictEqual(state.current.statements, next.statements)
+            !isDeepStrictEqual(state.current.statements, next.statements) ||
+            !isDeepStrictEqual(state.current.sandbox, next.sandbox)
           state.current = next
           if (!changed) return
           yield* PubSub.publish(changes, undefined)

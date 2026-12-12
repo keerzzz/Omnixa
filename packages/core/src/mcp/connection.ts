@@ -15,7 +15,8 @@ import {
   Semaphore,
   Stream,
 } from "effect"
-import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
+import fs from "node:fs"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { ToolFailure } from "@omnixa/ai"
@@ -32,6 +33,8 @@ import { Credential } from "../credential.js"
 import { CredentialScanner } from "../credential-scanner.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Permission } from "../permission.js"
+import { Sandbox } from "../sandbox/index.js"
+import { SandboxPolicy } from "../sandbox/policy.js"
 import { CompositionDigest } from "../composition/digest.js"
 
 // Phase C Slice 2: typed credential binding resolution. A binding carrying
@@ -491,6 +494,7 @@ export const layer = Layer.effect(
     const credentialService = yield* Credential.Service
     const scanner = yield* CredentialScanner.Service
     const http = yield* HttpClient.HttpClient
+    const sandbox = yield* Sandbox.Service
 
     const conns = new Map<string, Wire>()
     const health = new Map<
@@ -568,16 +572,51 @@ export const layer = Layer.effect(
       // stdin sink, and the default (`endOnDone: true`, cross-spawn-spawner
       // stdin cfg) would close the pipe after the first message.
       // forceKillAfter gives the TERM→KILL escalation a bounded ceiling.
+      const policy = yield* sandbox.policy()
+      const useSandbox = SandboxPolicy.shouldSandboxProcess(policy)
+      const root = sandbox.workspaceRoots()[0]
+      const cwd = root && fs.existsSync(root) ? root : process.cwd()
+      const prepared = useSandbox
+        ? yield* Effect.acquireRelease(
+            sandbox.prepareProcess({
+              executionID: `mcp_conn_${serverName}_${crypto.randomUUID()}`,
+              command: command[0],
+              args: command.slice(1),
+              cwd,
+              env: process.env,
+              ...(input.env !== undefined ? { extraEnv: input.env } : {}),
+            }),
+            (item) => item.dispose(),
+          ).pipe(
+            Effect.mapError(
+              (error) =>
+                new ProcessStartError({
+                  serverName,
+                  reason: error instanceof Error ? error.message : String(error),
+                }),
+            ),
+          )
+        : undefined
       const handle = yield* spawner
         .spawn(
-          ChildProcess.make(command[0], command.slice(1), {
-            extendEnv: true,
-            ...(input.env !== undefined ? { env: input.env } : {}),
-            stdin: { stream: "pipe", endOnDone: false },
-            stdout: "pipe",
-            stderr: "pipe",
-            forceKillAfter: "3 seconds",
-          }),
+          prepared
+            ? ChildProcess.make(prepared.command, [...prepared.args], {
+                cwd,
+                env: prepared.env,
+                extendEnv: false,
+                stdin: { stream: "pipe", endOnDone: false },
+                stdout: "pipe",
+                stderr: "pipe",
+                forceKillAfter: "3 seconds",
+              })
+            : ChildProcess.make(command[0], command.slice(1), {
+                extendEnv: true,
+                ...(input.env !== undefined ? { env: input.env } : {}),
+                stdin: { stream: "pipe", endOnDone: false },
+                stdout: "pipe",
+                stderr: "pipe",
+                forceKillAfter: "3 seconds",
+              }),
         )
         .pipe(Effect.mapError(() => new ProcessStartError({ serverName, reason: "spawn failed" })))
 
@@ -710,15 +749,32 @@ export const layer = Layer.effect(
       readonly scope: Scope.Closeable
       readonly headers?: Record<string, string>
     }) {
+      const parsedUrl = yield* Effect.try({
+        try: () => new URL(input.url),
+        catch: () => new RemoteUnavailableError({ serverName: input.serverName, url: input.url }),
+      })
+      yield* sandbox
+        .assertNetwork(parsedUrl)
+        .pipe(Effect.mapError(() => new RemoteUnavailableError({ serverName: input.serverName, url: input.url })))
+
       let nextId = 0
       const pending = new Map<number, Pending>()
       const post = (payload: unknown) =>
-        HttpClientRequest.post(input.url).pipe(
-          HttpClientRequest.setHeaders(input.headers ?? {}),
-          HttpClientRequest.bodyJson(payload),
-          Effect.flatMap(http.execute),
-          Effect.mapError((cause) => classifyRemoteFailure({ ...input, cause })),
-        )
+        Effect.gen(function* () {
+          const policy = yield* sandbox.policy()
+          yield* sandbox
+            .assertNetwork(parsedUrl)
+            .pipe(Effect.mapError(() => new RemoteUnavailableError({ serverName: input.serverName, url: input.url })))
+          const execute = HttpClientRequest.post(input.url).pipe(
+            HttpClientRequest.setHeaders(input.headers ?? {}),
+            HttpClientRequest.bodyJson(payload),
+            Effect.flatMap(http.execute),
+            Effect.mapError((cause) => classifyRemoteFailure({ ...input, cause })),
+          )
+          if (!SandboxPolicy.hasNetworkPolicy(policy)) return yield* execute
+          // Prevent automatic redirect-following from escaping sandbox network domain checks.
+          return yield* execute.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }))
+        })
       const stop = (error: ConnectionClosedError) =>
         Effect.gen(function* () {
           const entries = [...pending.values()]
@@ -773,14 +829,15 @@ export const layer = Layer.effect(
           yield* complete.pipe(Effect.forkIn(input.scope))
           return yield* Deferred.await(deferred)
         })
-      return {
+      const wire: Wire = {
         serverName: input.serverName,
         scope: input.scope,
         request,
         sendOnly: (payload: unknown) => post(payload).pipe(Effect.asVoid, Effect.ignore),
         stop,
-        health: "connecting" as const,
-      } satisfies Wire
+        health: "connecting",
+      }
+      return wire
     })
 
     const killConn = (serverName: string, reason: ConnectionClosedError["reason"] = "disconnect") =>
@@ -947,21 +1004,22 @@ export const layer = Layer.effect(
       if (conns.has(serverName)) yield* killConn(serverName, "disconnect")
       yield* setHealth({ serverName, binding, to: "connecting", rebound: health.get(serverName)?.value === "revoked" })
       const connScope = yield* Scope.make()
-      const wireExit = yield* (
-        binding.transport === "stdio"
-          ? buildWire({
-              serverName,
-              command: [binding.command![0], ...binding.command!.slice(1)],
-              scope: connScope,
-              ...(credential !== undefined ? { env: credentialEnvFor(credential) } : {}),
-            })
-          : buildRemoteWire({
-              serverName,
-              url: binding.url!,
-              scope: connScope,
-              ...(credential?.type === "oauth" ? { headers: credentialHeadersFor(credential) } : {}),
-            })
-      ).pipe(Effect.provideService(Scope.Scope, connScope), Effect.exit)
+      const wireExit = yield* Effect.gen(function* () {
+        if (binding.transport === "stdio") {
+          return yield* buildWire({
+            serverName,
+            command: [binding.command![0], ...binding.command!.slice(1)],
+            scope: connScope,
+            ...(credential !== undefined ? { env: credentialEnvFor(credential) } : {}),
+          })
+        }
+        return yield* buildRemoteWire({
+          serverName,
+          url: binding.url!,
+          scope: connScope,
+          ...(credential?.type === "oauth" ? { headers: credentialHeadersFor(credential) } : {}),
+        })
+      }).pipe(Effect.provideService(Scope.Scope, connScope), Effect.exit)
       if (Exit.isFailure(wireExit)) {
         yield* Scope.close(connScope, Exit.void).pipe(Effect.ignore)
         yield* setHealth({ serverName, binding, to: "offline" }).pipe(Effect.catch(() => Effect.void))
@@ -1161,5 +1219,6 @@ export const node = makeLocationNode({
     CrossSpawnSpawner.node,
     httpClient,
     Credential.node,
+    Sandbox.node,
   ],
 })

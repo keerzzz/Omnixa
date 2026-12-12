@@ -13,6 +13,7 @@ import { CodeModeTool } from "./codemode/tool.js"
 import { CompositionDigest } from "./composition/digest.js"
 import { Image } from "./image.js"
 import { Permission } from "./permission.js"
+import type { Sandbox } from "./sandbox/index.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { Producer } from "./plugin/service.js"
 import { SessionMessage } from "./session/message.js"
@@ -52,6 +53,7 @@ export interface Interface extends State.Transformable<Editor> {
     permissions?: Permission.Ruleset,
     includeRegistered?: (name: string) => boolean,
     permission?: Permission.Interface,
+    sandbox?: Sandbox.Interface,
   ) => Effect.Effect<Snapshot>
 }
 
@@ -277,7 +279,7 @@ const layer = Layer.effect(
         ),
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
-      snapshot: Effect.fn("Tool.snapshot")((permissions, includeRegistered, permission) =>
+      snapshot: Effect.fn("Tool.snapshot")((permissions, includeRegistered, permission, sandbox) =>
         Effect.map(hooks.snapshot(), (capturedHooks) => {
           const data = state.get()
           if (revision?.data !== data || revision.hooks !== capturedHooks.revision)
@@ -327,7 +329,7 @@ const layer = Layer.effect(
                     return Ref.update(fatal, (current) => current ?? cause).pipe(Effect.andThen(Effect.interrupt))
                   }),
                 ),
-              { permission, fatal },
+              { permission, sandbox, fatal },
             )
           const codeModeTool = codeModeEnabled ? createCodeModeTool() : undefined
           const names = Array.from(codeModeTools.keys()).join("\0")

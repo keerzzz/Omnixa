@@ -19,7 +19,32 @@ export function protocolError(method: string, error: unknown) {
   return new Error(`${recovery} Chromium command ${method} failed: ${detail}`, { cause: error })
 }
 
+export type StructuredBrowserCode =
+  | "unsupported"
+  | "tab_unclaimed"
+  | "target_drifted"
+  | "user_revoked"
+  | "transport_lost"
+  | "recording_limit_exceeded"
+
+export class BrowserCodeError extends Error {
+  readonly code: StructuredBrowserCode
+
+  constructor(code: StructuredBrowserCode, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "BrowserCodeError"
+    this.code = code
+  }
+}
+
 export function browserFailure(action: Browser.Action, error: unknown): Extract<Browser.Outcome, { type: "failure" }> {
+  if (error instanceof BrowserCodeError) {
+    return {
+      type: "failure",
+      code: error.code,
+      message: error.message.slice(0, 2_048),
+    }
+  }
   const detail = message(error, 1_700)
   const navigation = ["tabs.open", "navigate", "back", "forward", "reload"].includes(action.type)
   const network = navigation ? detail.match(/\bERR_[A-Z_]+\b/)?.[0] : undefined

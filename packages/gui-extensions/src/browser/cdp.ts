@@ -1,8 +1,10 @@
 import type { WebContents } from "electron"
 import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.js"
+import type { CdpTransport } from "./cdp-core"
 import { protocolError } from "./errors"
 
-export type Cdp = ReturnType<typeof createCdp>
+export { abortError, waitFor, type CdpTransport } from "./cdp-core"
+export type Cdp = ReturnType<typeof createCdp> & CdpTransport
 
 export function createCdp(contents: WebContents) {
   const listeners = new Map<string, Set<(params: unknown, sessionID?: string) => void>>()
@@ -65,33 +67,5 @@ export function createCdp(contents: WebContents) {
       contents.debugger.off("message", receive)
       listeners.clear()
     },
-  }
-}
-
-export function abortError(signal: AbortSignal) {
-  if (signal.aborted)
-    throw new Error(
-      "Browser operation was cancelled. Inspect the tab before deciding to repeat an action; cancellation does not undo changes already made.",
-    )
-}
-
-export async function waitFor(check: () => boolean | Promise<boolean>, signal: AbortSignal, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs
-  const timeout = () => new Error(`Condition was not met within ${timeoutMs} ms.`)
-
-  // A busy renderer can hold one check past the deadline, so each check races the remaining time.
-  while (true) {
-    abortError(signal)
-    const remaining = deadline - Date.now()
-
-    if (remaining <= 0) throw timeout()
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(timeout()), remaining)
-    })
-
-    if (await Promise.race([check(), expired]).finally(() => clearTimeout(timer))) return
-    await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
