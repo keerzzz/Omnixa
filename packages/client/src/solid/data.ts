@@ -392,23 +392,7 @@ export function createData(config: CreateDataInput) {
   const messageIndex = new Map<string, Map<string, number>>()
   const sync = createSync()
   const taskKey = (sessionID: string) => `session.task:${sessionID}`
-  const operationOwners = new Map<
-    string,
-    { client: OmnixaClient; location: string; keys: Set<string>; tail: Promise<void> }
-  >()
   const delegationOwners = new Map<string, { client: OmnixaClient; location: string }>()
-  const goalOwners = new Map<
-    string,
-    { client: OmnixaClient; location: string; keys: Set<string>; tail: Promise<void> }
-  >()
-  const communicationOwners = new Map<
-    string,
-    { client: OmnixaClient; location: string; keys: Set<string>; tail: Promise<void> }
-  >()
-  const scheduleOwners = new Map<
-    string,
-    { client: OmnixaClient; location: string; keys: Set<string>; tail: Promise<void> }
-  >()
   const identityOwners = new Map<
     string,
     { client: OmnixaClient; location: string; agent?: string; selected?: { agent: string; eventID: string } }
@@ -543,6 +527,137 @@ export function createData(config: CreateDataInput) {
     writeValue: (sessionID, value) => setStore("session", "meta", sessionID, "value", reconcile(value)),
     load: (client, input) => client["session-instance"].session.instance.session.meta(input),
   })
+
+  type SessionLaneOwner = {
+    client: OmnixaClient
+    location: string
+    keys: Set<string>
+    tail: Promise<void>
+  }
+
+  type SessionLaneLease<Cache> = {
+    owner: SessionLaneOwner
+    cache: Cache
+    location: LocationRef
+  }
+
+  function createSessionLane<Cache>(options: {
+    readonly readSlot: (sessionID: string) => Cache | undefined
+    readonly resetSlot: (sessionID: string) => void
+    readonly canAcquire?: (sessionID: string) => boolean
+  }) {
+    const owners = new Map<string, SessionLaneOwner>()
+    const locationOf = (sessionID: string): LocationRef => store.session.info[sessionID]?.location ?? defaultLocation()
+
+    const acquire = (sessionID: string): SessionLaneLease<Cache> | undefined => {
+      if (disposed || (options.canAcquire && !options.canAcquire(sessionID))) return undefined
+      const client = api()
+      const location = locationOf(sessionID)
+      const previous = owners.get(sessionID)
+      if (previous?.client !== client || previous.location !== locationKey(location)) {
+        previous?.keys.forEach((key) => sync.forget(key))
+        owners.set(sessionID, {
+          client,
+          location: locationKey(location),
+          keys: new Set(),
+          tail: Promise.resolve(),
+        })
+        options.resetSlot(sessionID)
+      }
+      const owner = owners.get(sessionID)
+      const cache = options.readSlot(sessionID)
+      if (!owner || !cache) return undefined
+      return { owner, cache, location }
+    }
+
+    const owns = (sessionID: string, lease: SessionLaneLease<Cache> | undefined): lease is SessionLaneLease<Cache> =>
+      lease !== undefined &&
+      !disposed &&
+      owners.get(sessionID) === lease.owner &&
+      options.readSlot(sessionID) === lease.cache &&
+      api() === lease.owner.client &&
+      locationKey(locationOf(sessionID)) === lease.owner.location
+
+    const invalidate = (sessionID: string) => {
+      owners.get(sessionID)?.keys.forEach((key) => sync.invalidate(key))
+    }
+
+    return {
+      acquire,
+      owns,
+      has: (sessionID: string) => owners.has(sessionID),
+      forEach: (fn: (owner: SessionLaneOwner, sessionID: string) => void) => owners.forEach(fn),
+      current(sessionID: string) {
+        const cache = options.readSlot(sessionID)
+        const owner = owners.get(sessionID)
+        if (disposed || owner?.client !== api() || owner.location !== locationKey(locationOf(sessionID)))
+          return undefined
+        return cache
+      },
+      run(
+        sessionID: string,
+        key: string,
+        task: (lease: SessionLaneLease<Cache>, owned: () => boolean) => Promise<void>,
+      ) {
+        const lease = acquire(sessionID)
+        if (!lease) return Promise.resolve()
+        lease.owner.keys.add(key)
+        return sync.run(key, (current) => {
+          // List and detail reads share one serial lane, so delayed HTTP snapshots cannot replace newer facts.
+          const read = lease.owner.tail
+            .catch(() => undefined)
+            .then(async () => {
+              const owned = () =>
+                current() &&
+                (!config.connection || config.connection.status() === "connected") &&
+                owns(sessionID, lease)
+              if (!owned()) return
+              await task(lease, owned)
+            })
+          lease.owner.tail = read
+          return read
+        })
+      },
+      invalidate,
+      invalidateAll() {
+        owners.forEach((_owner, sessionID) => invalidate(sessionID))
+      },
+      forget(sessionID: string) {
+        owners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
+        owners.delete(sessionID)
+      },
+    }
+  }
+
+  const operationLane = createSessionLane({
+    readSlot: (sessionID) => store.session.operation[sessionID],
+    resetSlot: (sessionID) => setStore("session", "operation", sessionID, reconcile({ items: {}, listed: false })),
+  })
+  const goalLane = createSessionLane({
+    readSlot: (sessionID) => store.session.goal[sessionID],
+    resetSlot: (sessionID) => setStore("session", "goal", sessionID, reconcile({ items: {}, listed: false })),
+  })
+  const communicationLane = createSessionLane({
+    readSlot: (sessionID) => store.session.communication[sessionID],
+    resetSlot: (sessionID) =>
+      setStore(
+        "session",
+        "communication",
+        sessionID,
+        reconcile({ items: {}, listed: false, version: 0, sequence: {} }),
+      ),
+    canAcquire: (sessionID) => !store.session.removed[sessionID],
+  })
+  const scheduleLane = createSessionLane({
+    readSlot: (sessionID) => store.session.schedule[sessionID],
+    resetSlot: (sessionID) =>
+      setStore(
+        "session",
+        "schedule",
+        sessionID,
+        reconcile({ rules: {}, listed: false, occurrences: {}, runsListed: {} }),
+      ),
+  })
   let activeUpdates: Map<string, DataSessionStatus | undefined> | undefined
   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
 
@@ -567,171 +682,82 @@ export function createData(config: CreateDataInput) {
     result.session.task.invalidate(sessionID)
   }
 
-  function operationCache(sessionID: string) {
-    if (disposed) return undefined
-    const client = api()
-    const location: LocationRef = store.session.info[sessionID]?.location ?? defaultLocation()
-    const previous = operationOwners.get(sessionID)
-    if (previous?.client !== client || previous.location !== locationKey(location)) {
-      previous?.keys.forEach((key) => sync.forget(key))
-      operationOwners.set(sessionID, {
-        client,
-        location: locationKey(location),
-        keys: new Set(),
-        tail: Promise.resolve(),
-      })
-      setStore("session", "operation", sessionID, reconcile({ items: {}, listed: false }))
-    }
-    const owner = operationOwners.get(sessionID)
-    const cache = store.session.operation[sessionID]
-    if (!owner || !cache) return undefined
-    return { owner, cache, location }
-  }
-
   function readOperation(sessionID: string, operationID?: string) {
-    const lease = operationCache(sessionID)
-    if (!lease) return Promise.resolve()
-    const key = `session.task.operation:${sessionID}:${operationID ?? "list"}`
-    lease.owner.keys.add(key)
-    return sync.run(key, (current) => {
-      // List and detail reads share one serial lane, so delayed HTTP snapshots cannot replace newer facts.
-      const read = lease.owner.tail
-        .catch(() => undefined)
-        .then(async () => {
-          const owned = () =>
-            !disposed &&
-            current() &&
-            operationOwners.get(sessionID) === lease.owner &&
-            store.session.operation[sessionID] === lease.cache &&
-            api() === lease.owner.client &&
-            (!config.connection || config.connection.status() === "connected") &&
-            locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) === lease.owner.location
-          if (!owned()) return
-          const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
-          const tasks = lease.owner.client["session-instance"].session.instance.session.task
-          const values = operationID
-            ? [await tasks.operation({ ...input, operationID })]
-            : await tasks.operations(input)
-          if (!owned()) return
-          if (operationID) {
-            values.forEach((value) =>
-              setStore("session", "operation", sessionID, "items", value.operationID, reconcile(value)),
-            )
-            return
-          }
-          batch(() => {
-            setStore(
-              "session",
-              "operation",
-              sessionID,
-              "items",
-              reconcile(Object.fromEntries(values.map((value) => [value.operationID, value]))),
-            )
-            setStore("session", "operation", sessionID, "listed", true)
-          })
+    return operationLane.run(
+      sessionID,
+      `session.task.operation:${sessionID}:${operationID ?? "list"}`,
+      async (lease, owned) => {
+        const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
+        const tasks = lease.owner.client["session-instance"].session.instance.session.task
+        const values = operationID ? [await tasks.operation({ ...input, operationID })] : await tasks.operations(input)
+        if (!owned()) return
+        if (operationID) {
+          values.forEach((value) =>
+            setStore("session", "operation", sessionID, "items", value.operationID, reconcile(value)),
+          )
+          return
+        }
+        batch(() => {
+          setStore(
+            "session",
+            "operation",
+            sessionID,
+            "items",
+            reconcile(Object.fromEntries(values.map((value) => [value.operationID, value]))),
+          )
+          setStore("session", "operation", sessionID, "listed", true)
         })
-      lease.owner.tail = read
-      return read
-    })
+      },
+    )
   }
 
   function rememberOperation(
     sessionID: string,
     value: SessionTaskOperationInfo,
-    lease: ReturnType<typeof operationCache>,
+    lease: ReturnType<typeof operationLane.acquire>,
   ) {
-    if (
-      !lease ||
-      disposed ||
-      operationOwners.get(sessionID) !== lease.owner ||
-      api() !== lease.owner.client ||
-      locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== lease.owner.location
-    )
-      return
+    if (!operationLane.owns(sessionID, lease)) return
     result.session.task.operation.invalidate(sessionID)
     setStore("session", "operation", sessionID, "items", value.operationID, reconcile(value))
     if (value.phase === "cancelled") removeOperationPermissions(sessionID, value.operationID)
   }
 
-  function goalCache(sessionID: string) {
-    if (disposed) return
-    const client = api()
-    const location: LocationRef = store.session.info[sessionID]?.location ?? defaultLocation()
-    const previous = goalOwners.get(sessionID)
-    if (previous?.client !== client || previous.location !== locationKey(location)) {
-      previous?.keys.forEach((key) => sync.forget(key))
-      goalOwners.set(sessionID, { client, location: locationKey(location), keys: new Set(), tail: Promise.resolve() })
-      setStore("session", "goal", sessionID, reconcile({ items: {}, listed: false }))
-    }
-    const owner = goalOwners.get(sessionID)
-    const cache = store.session.goal[sessionID]
-    if (!owner || !cache) return
-    return { owner, cache, location }
-  }
-
   function readGoal(sessionID: string, goalID?: string) {
-    const lease = goalCache(sessionID)
-    if (!lease) return Promise.resolve()
-    const key = `session.goal:${sessionID}:${goalID ?? "list"}`
-    lease.owner.keys.add(key)
-    return sync.run(key, (current) => {
-      const read = lease.owner.tail
-        .catch(() => undefined)
-        .then(async () => {
-          const owned = () =>
-            !disposed &&
-            current() &&
-            goalOwners.get(sessionID) === lease.owner &&
-            store.session.goal[sessionID] === lease.cache &&
-            api() === lease.owner.client &&
-            (!config.connection || config.connection.status() === "connected") &&
-            locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) === lease.owner.location
-          if (!owned()) return
-          const before = structuredClone(unwrap(lease.cache.items))
-          const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
-          const goals = lease.owner.client.sessionGoal
-          const values = goalID
-            ? [await goals.get({ ...input, goalID })].filter((value): value is SessionGoalInfo => value !== null)
-            : await goals.list(input)
-          if (!owned()) return
-          // Goals have retained terminal records. A full SSE snapshot observed during the read wins by identity.
-          const items = {
-            ...unwrap(lease.cache.items),
-            ...Object.fromEntries(
-              values.map((value) => [
-                value.id,
-                JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.items[value.id]) &&
-                lease.cache.items[value.id]
-                  ? unwrap(lease.cache.items[value.id])
-                  : value,
-              ]),
-            ),
-          }
-          batch(() => {
-            setStore("session", "goal", sessionID, "items", reconcile(items))
-            if (!goalID) setStore("session", "goal", sessionID, "listed", true)
-          })
-        })
-      lease.owner.tail = read
-      return read
+    return goalLane.run(sessionID, `session.goal:${sessionID}:${goalID ?? "list"}`, async (lease, owned) => {
+      const before = structuredClone(unwrap(lease.cache.items))
+      const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
+      const goals = lease.owner.client.sessionGoal
+      const values = goalID
+        ? [await goals.get({ ...input, goalID })].filter((value): value is SessionGoalInfo => value !== null)
+        : await goals.list(input)
+      if (!owned()) return
+      // Goals have retained terminal records. A full SSE snapshot observed during the read wins by identity.
+      const items = {
+        ...unwrap(lease.cache.items),
+        ...Object.fromEntries(
+          values.map((value) => [
+            value.id,
+            JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.items[value.id]) &&
+            lease.cache.items[value.id]
+              ? unwrap(lease.cache.items[value.id])
+              : value,
+          ]),
+        ),
+      }
+      batch(() => {
+        setStore("session", "goal", sessionID, "items", reconcile(items))
+        if (!goalID) setStore("session", "goal", sessionID, "listed", true)
+      })
     })
   }
 
   function rememberGoal(
     sessionID: string,
     value: SessionGoalInfo,
-    lease: ReturnType<typeof goalCache>,
+    lease: ReturnType<typeof goalLane.acquire>,
     before?: Store["session"]["goal"][string]["items"],
   ) {
-    if (
-      !lease ||
-      disposed ||
-      goalOwners.get(sessionID) !== lease.owner ||
-      api() !== lease.owner.client ||
-      store.session.goal[sessionID] !== lease.cache ||
-      locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== lease.owner.location
-    )
-      return
+    if (!goalLane.owns(sessionID, lease)) return
     const previous = lease.cache.items[value.id]
     if (previous && (previous.revision > value.revision || previous.updatedAt > value.updatedAt)) return
     if (
@@ -745,106 +771,58 @@ export function createData(config: CreateDataInput) {
     setStore("session", "goal", sessionID, "items", value.id, reconcile(value))
   }
 
-  function communicationCache(sessionID: string) {
-    if (disposed || store.session.removed[sessionID]) return
-    const client = api()
-    const location: LocationRef = store.session.info[sessionID]?.location ?? defaultLocation()
-    const previous = communicationOwners.get(sessionID)
-    if (previous?.client !== client || previous.location !== locationKey(location)) {
-      previous?.keys.forEach((key) => sync.forget(key))
-      communicationOwners.set(sessionID, {
-        client,
-        location: locationKey(location),
-        keys: new Set(),
-        tail: Promise.resolve(),
-      })
-      setStore("session", "communication", sessionID, reconcile({ items: {}, listed: false, version: 0, sequence: {} }))
-    }
-    const owner = communicationOwners.get(sessionID)
-    const cache = store.session.communication[sessionID]
-    if (!owner || !cache) return
-    return { owner, cache, location }
-  }
-
   function readCommunication(sessionID: string, options?: { communicationID?: string; cursor?: string }) {
-    const lease = communicationCache(sessionID)
-    if (!lease) return Promise.resolve()
     const key = options?.communicationID
       ? `session.communication:${sessionID}:message:${options.communicationID}`
       : `session.communication:${sessionID}:page:${options?.cursor ?? "first"}`
-    lease.owner.keys.add(key)
-    return sync.run(key, (current) => {
-      const read = lease.owner.tail
-        .catch(() => undefined)
-        .then(async () => {
-          const owned = () =>
-            !disposed &&
-            current() &&
-            communicationOwners.get(sessionID) === lease.owner &&
-            store.session.communication[sessionID] === lease.cache &&
-            api() === lease.owner.client &&
-            (!config.connection || config.connection.status() === "connected") &&
-            locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) === lease.owner.location
-          if (!owned()) return
-          const before = structuredClone(unwrap(lease.cache.items))
-          const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
-          const communications = lease.owner.client.sessionCommunication
-          const page = options?.communicationID
-            ? {
-                items: [await communications.read({ ...input, communicationID: options.communicationID })].filter(
-                  (value): value is SessionCommunicationMessage => value !== null,
-                ),
-              }
-            : await communications.list({ ...input, cursor: options?.cursor, limit: 20 })
-          if (!owned()) return
-          const items = {
-            ...unwrap(lease.cache.items),
-            ...Object.fromEntries(
-              page.items.map((value) => [
-                value.id,
-                JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.items[value.id]) &&
-                lease.cache.items[value.id]
-                  ? unwrap(lease.cache.items[value.id])
-                  : value,
-              ]),
+    return communicationLane.run(sessionID, key, async (lease, owned) => {
+      const before = structuredClone(unwrap(lease.cache.items))
+      const input = { sessionID, directory: lease.location.directory, workspace: lease.location.workspaceID }
+      const communications = lease.owner.client.sessionCommunication
+      const page = options?.communicationID
+        ? {
+            items: [await communications.read({ ...input, communicationID: options.communicationID })].filter(
+              (value): value is SessionCommunicationMessage => value !== null,
             ),
           }
-          if (
-            options?.communicationID &&
-            !page.items.length &&
-            JSON.stringify(before[options.communicationID]) ===
-              JSON.stringify(lease.cache.items[options.communicationID])
-          )
-            delete items[options.communicationID]
-          batch(() => {
-            setStore("session", "communication", sessionID, "items", reconcile(items))
-            if ("capability" in page) {
-              setStore("session", "communication", sessionID, "capability", reconcile(page.capability))
-              setStore("session", "communication", sessionID, "next", page.next)
-              setStore("session", "communication", sessionID, "listed", true)
-            }
-          })
-        })
-      lease.owner.tail = read
-      return read
+        : await communications.list({ ...input, cursor: options?.cursor, limit: 20 })
+      if (!owned()) return
+      const items = {
+        ...unwrap(lease.cache.items),
+        ...Object.fromEntries(
+          page.items.map((value) => [
+            value.id,
+            JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.items[value.id]) &&
+            lease.cache.items[value.id]
+              ? unwrap(lease.cache.items[value.id])
+              : value,
+          ]),
+        ),
+      }
+      if (
+        options?.communicationID &&
+        !page.items.length &&
+        JSON.stringify(before[options.communicationID]) === JSON.stringify(lease.cache.items[options.communicationID])
+      )
+        delete items[options.communicationID]
+      batch(() => {
+        setStore("session", "communication", sessionID, "items", reconcile(items))
+        if ("capability" in page) {
+          setStore("session", "communication", sessionID, "capability", reconcile(page.capability))
+          setStore("session", "communication", sessionID, "next", page.next)
+          setStore("session", "communication", sessionID, "listed", true)
+        }
+      })
     })
   }
 
   function rememberCommunication(
     sessionID: string,
     value: SessionCommunicationMessage,
-    lease: ReturnType<typeof communicationCache>,
+    lease: ReturnType<typeof communicationLane.acquire>,
     before?: Store["session"]["communication"][string]["items"],
   ) {
-    if (
-      !lease ||
-      disposed ||
-      communicationOwners.get(sessionID) !== lease.owner ||
-      api() !== lease.owner.client ||
-      store.session.communication[sessionID] !== lease.cache ||
-      locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== lease.owner.location
-    )
-      return
+    if (!communicationLane.owns(sessionID, lease)) return
     const previous = lease.cache.items[value.id]
     setStore(
       "session",
@@ -868,7 +846,7 @@ export function createData(config: CreateDataInput) {
     state: SessionCommunicationMessage["state"],
     sequence?: number,
   ) {
-    communicationOwners.forEach((owner, participantID) => {
+    communicationLane.forEach((owner, participantID) => {
       const cache = store.session.communication[participantID]
       if (!cache || owner.client !== api()) return
       const values = Object.values(cache.items).filter(
@@ -898,113 +876,64 @@ export function createData(config: CreateDataInput) {
     })
   }
 
-  function scheduleCache(sessionID: string) {
-    if (disposed) return
-    const client = api()
-    const location: LocationRef = store.session.info[sessionID]?.location ?? defaultLocation()
-    const previous = scheduleOwners.get(sessionID)
-    if (previous?.client !== client || previous.location !== locationKey(location)) {
-      previous?.keys.forEach((key) => sync.forget(key))
-      scheduleOwners.set(sessionID, {
-        client,
-        location: locationKey(location),
-        keys: new Set(),
-        tail: Promise.resolve(),
-      })
-      setStore(
-        "session",
-        "schedule",
-        sessionID,
-        reconcile({ rules: {}, listed: false, occurrences: {}, runsListed: {} }),
-      )
-    }
-    const owner = scheduleOwners.get(sessionID)
-    const cache = store.session.schedule[sessionID]
-    if (!owner || !cache) return
-    return { owner, cache, location }
-  }
-
   function readSchedule(sessionID: string, scheduleID?: string) {
-    const lease = scheduleCache(sessionID)
-    if (!lease) return Promise.resolve()
-    const key = `session.schedule:${sessionID}:${scheduleID ?? "list"}`
-    lease.owner.keys.add(key)
-    return sync.run(key, (current) => {
-      const read = lease.owner.tail
-        .catch(() => undefined)
-        .then(async () => {
-          const owned = () =>
-            !disposed &&
-            current() &&
-            scheduleOwners.get(sessionID) === lease.owner &&
-            store.session.schedule[sessionID] === lease.cache &&
-            api() === lease.owner.client &&
-            (!config.connection || config.connection.status() === "connected") &&
-            locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) === lease.owner.location
-          if (!owned()) return
-          const query = { directory: lease.location.directory, workspace: lease.location.workspaceID }
-          if (scheduleID) {
-            const before = structuredClone(unwrap(lease.cache.occurrences))
-            const values = await lease.owner.client.schedule.runs({ ...query, id: scheduleID })
-            if (!owned()) return
-            const items = {
-              ...unwrap(lease.cache.occurrences),
-              ...Object.fromEntries(
-                values.map((value) => [
-                  value.id,
-                  JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.occurrences[value.id]) &&
-                  lease.cache.occurrences[value.id]
-                    ? unwrap(lease.cache.occurrences[value.id])
-                    : value,
-                ]),
-              ),
-            }
-            batch(() => {
-              setStore("session", "schedule", sessionID, "occurrences", reconcile(items))
-              setStore("session", "schedule", sessionID, "runsListed", scheduleID, true)
-            })
-            return
-          }
-          const before = structuredClone(unwrap(lease.cache.rules))
-          const values = await lease.owner.client.schedule.rules({ ...query, sessionID })
+    return scheduleLane.run(
+      sessionID,
+      `session.schedule:${sessionID}:${scheduleID ?? "list"}`,
+      async (lease, owned) => {
+        const query = { directory: lease.location.directory, workspace: lease.location.workspaceID }
+        if (scheduleID) {
+          const before = structuredClone(unwrap(lease.cache.occurrences))
+          const values = await lease.owner.client.schedule.runs({ ...query, id: scheduleID })
           if (!owned()) return
           const items = {
-            ...unwrap(lease.cache.rules),
+            ...unwrap(lease.cache.occurrences),
             ...Object.fromEntries(
               values.map((value) => [
                 value.id,
-                JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.rules[value.id]) &&
-                lease.cache.rules[value.id]
-                  ? unwrap(lease.cache.rules[value.id])
+                JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.occurrences[value.id]) &&
+                lease.cache.occurrences[value.id]
+                  ? unwrap(lease.cache.occurrences[value.id])
                   : value,
               ]),
             ),
           }
           batch(() => {
-            setStore("session", "schedule", sessionID, "rules", reconcile(items))
-            setStore("session", "schedule", sessionID, "listed", true)
+            setStore("session", "schedule", sessionID, "occurrences", reconcile(items))
+            setStore("session", "schedule", sessionID, "runsListed", scheduleID, true)
           })
+          return
+        }
+        const before = structuredClone(unwrap(lease.cache.rules))
+        const values = await lease.owner.client.schedule.rules({ ...query, sessionID })
+        if (!owned()) return
+        const items = {
+          ...unwrap(lease.cache.rules),
+          ...Object.fromEntries(
+            values.map((value) => [
+              value.id,
+              JSON.stringify(before[value.id]) !== JSON.stringify(lease.cache.rules[value.id]) &&
+              lease.cache.rules[value.id]
+                ? unwrap(lease.cache.rules[value.id])
+                : value,
+            ]),
+          ),
+        }
+        batch(() => {
+          setStore("session", "schedule", sessionID, "rules", reconcile(items))
+          setStore("session", "schedule", sessionID, "listed", true)
         })
-      lease.owner.tail = read
-      return read
-    })
+      },
+    )
   }
 
   function rememberScheduleRule(
     sessionID: string,
     value: ScheduleRule,
-    lease: ReturnType<typeof scheduleCache>,
+    lease: ReturnType<typeof scheduleLane.acquire>,
     before?: Store["session"]["schedule"][string]["rules"],
   ) {
-    if (
-      !lease ||
-      disposed ||
-      scheduleOwners.get(sessionID) !== lease.owner ||
-      api() !== lease.owner.client ||
-      store.session.schedule[sessionID] !== lease.cache ||
-      locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== lease.owner.location
-    )
-      return
+    if (!scheduleLane.owns(sessionID, lease)) return
     const previous = lease.cache.rules[value.id]
     if (previous && (previous.revision > value.revision || previous.updatedAt > value.updatedAt)) return
     if (
@@ -1021,18 +950,10 @@ export function createData(config: CreateDataInput) {
   function rememberOccurrence(
     sessionID: string,
     value: ScheduleOccurrence,
-    lease: ReturnType<typeof scheduleCache>,
+    lease: ReturnType<typeof scheduleLane.acquire>,
     before?: Store["session"]["schedule"][string]["occurrences"],
   ) {
-    if (
-      !lease ||
-      disposed ||
-      scheduleOwners.get(sessionID) !== lease.owner ||
-      api() !== lease.owner.client ||
-      store.session.schedule[sessionID] !== lease.cache ||
-      locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) !== lease.owner.location
-    )
-      return
+    if (!scheduleLane.owns(sessionID, lease)) return
     const previous = lease.cache.occurrences[value.id]
     if (previous && previous.updatedAt > value.updatedAt) return
     if (
@@ -1372,14 +1293,10 @@ export function createData(config: CreateDataInput) {
     sync.invalidate(`session.pending:${sessionID}`)
     sync.invalidate(`session.message:${sessionID}`)
     sync.forget(taskKey(sessionID))
-    operationOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    operationOwners.delete(sessionID)
-    goalOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    goalOwners.delete(sessionID)
-    communicationOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    communicationOwners.delete(sessionID)
-    scheduleOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    scheduleOwners.delete(sessionID)
+    operationLane.forget(sessionID)
+    goalLane.forget(sessionID)
+    communicationLane.forget(sessionID)
+    scheduleLane.forget(sessionID)
     sync.forget(`session.delegation:${sessionID}`)
     delegationOwners.delete(sessionID)
     workflowSync.forget(sessionID)
@@ -1441,14 +1358,10 @@ export function createData(config: CreateDataInput) {
     sync.invalidate(`session.permission:${sessionID}`)
     sync.invalidate(`session.form:${sessionID}:`)
     sync.forget(taskKey(sessionID))
-    operationOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    operationOwners.delete(sessionID)
-    goalOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    goalOwners.delete(sessionID)
-    communicationOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    communicationOwners.delete(sessionID)
-    scheduleOwners.get(sessionID)?.keys.forEach((key) => sync.forget(key))
-    scheduleOwners.delete(sessionID)
+    operationLane.forget(sessionID)
+    goalLane.forget(sessionID)
+    communicationLane.forget(sessionID)
+    scheduleLane.forget(sessionID)
     sync.forget(`session.delegation:${sessionID}`)
     delegationOwners.delete(sessionID)
     workflowSync.forget(sessionID)
@@ -1618,18 +1531,18 @@ export function createData(config: CreateDataInput) {
           removeOperationPermissions(event.data.sessionID, event.data.operationID)
         return
       case "session.goal.updated":
-        if (goalOwners.has(event.data.sessionID))
-          rememberGoal(event.data.sessionID, event.data.goal, goalCache(event.data.sessionID))
+        if (goalLane.has(event.data.sessionID))
+          rememberGoal(event.data.sessionID, event.data.goal, goalLane.acquire(event.data.sessionID))
         return
       case "schedule.rule.created":
       case "schedule.rule.updated":
-        if (scheduleOwners.has(event.data.sessionID))
-          rememberScheduleRule(event.data.sessionID, event.data.rule, scheduleCache(event.data.sessionID))
+        if (scheduleLane.has(event.data.sessionID))
+          rememberScheduleRule(event.data.sessionID, event.data.rule, scheduleLane.acquire(event.data.sessionID))
         return
       case "schedule.occurrence.claimed":
       case "schedule.occurrence.updated":
-        if (scheduleOwners.has(event.data.sessionID))
-          rememberOccurrence(event.data.sessionID, event.data.occurrence, scheduleCache(event.data.sessionID))
+        if (scheduleLane.has(event.data.sessionID))
+          rememberOccurrence(event.data.sessionID, event.data.occurrence, scheduleLane.acquire(event.data.sessionID))
         return
       case "schedule.rule.changed":
       case "schedule.occurrence.changed":
@@ -1885,7 +1798,7 @@ export function createData(config: CreateDataInput) {
         if (communication && event.data.item.type === "synthetic") {
           const text = event.data.item.payload.text
           for (const sessionID of new Set([communication.actor.sessionID, communication.targetSessionID])) {
-            const lease = communicationCache(sessionID)
+            const lease = communicationLane.acquire(sessionID)
             if (!lease) continue
             const key = JSON.stringify([communication.body.sessionID, communication.body.inputID])
             if ((lease.cache.sequence[key] ?? -1) >= event.durable.seq) continue
@@ -2988,27 +2901,12 @@ export function createData(config: CreateDataInput) {
         },
         operation: {
           list(sessionID: string, taskID?: string) {
-            const cache = store.session.operation[sessionID]
-            const owner = operationOwners.get(sessionID)
-            if (
-              disposed ||
-              owner?.client !== api() ||
-              owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) ||
-              !cache?.listed
-            )
-              return undefined
+            const cache = operationLane.current(sessionID)
+            if (!cache?.listed) return undefined
             return Object.values(cache.items).filter((value) => taskID === undefined || value.taskID === taskID)
           },
           get(sessionID: string, operationID: string) {
-            const cache = store.session.operation[sessionID]
-            const owner = operationOwners.get(sessionID)
-            if (
-              disposed ||
-              owner?.client !== api() ||
-              owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-            )
-              return undefined
-            return cache?.items[operationID]
+            return operationLane.current(sessionID)?.items[operationID]
           },
           sync(sessionID: string) {
             return readOperation(sessionID)
@@ -3018,10 +2916,10 @@ export function createData(config: CreateDataInput) {
             return readOperation(sessionID, operationID)
           },
           invalidate(sessionID: string) {
-            operationOwners.get(sessionID)?.keys.forEach((key) => sync.invalidate(key))
+            operationLane.invalidate(sessionID)
           },
           async dispatch(input: { sessionID: string; request: SessionTaskOperationRequest }) {
-            const lease = operationCache(input.sessionID)
+            const lease = operationLane.acquire(input.sessionID)
             const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
             const value = await api()["session-instance"].session.instance.session.task.dispatch({
               sessionID: input.sessionID,
@@ -3033,7 +2931,7 @@ export function createData(config: CreateDataInput) {
             return value
           },
           async cancel(input: { sessionID: string; operationID: string }) {
-            const lease = operationCache(input.sessionID)
+            const lease = operationLane.acquire(input.sessionID)
             const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
             const value = await api()["session-instance"].session.instance.session.task.cancelOperation({
               sessionID: input.sessionID,
@@ -3048,29 +2946,14 @@ export function createData(config: CreateDataInput) {
       },
       goal: {
         list(sessionID: string) {
-          const cache = store.session.goal[sessionID]
-          const owner = goalOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) ||
-            !cache?.listed
-          )
-            return undefined
+          const cache = goalLane.current(sessionID)
+          if (!cache?.listed) return undefined
           return Object.values(cache.items).toSorted(
             (left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id),
           )
         },
         get(sessionID: string, goalID: string) {
-          const cache = store.session.goal[sessionID]
-          const owner = goalOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.items[goalID]
+          return goalLane.current(sessionID)?.items[goalID]
         },
         sync(sessionID: string) {
           return readGoal(sessionID)
@@ -3080,10 +2963,10 @@ export function createData(config: CreateDataInput) {
           return readGoal(sessionID, goalID)
         },
         invalidate(sessionID: string) {
-          goalOwners.get(sessionID)?.keys.forEach((key) => sync.invalidate(key))
+          goalLane.invalidate(sessionID)
         },
         async set(input: SessionGoalSetInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.set({
             ...input,
@@ -3094,7 +2977,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async edit(input: SessionGoalEditInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.edit({
             ...input,
@@ -3105,7 +2988,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async pause(input: SessionGoalPauseInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.pause({
             ...input,
@@ -3116,7 +2999,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async resume(input: SessionGoalResumeInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.resume({
             ...input,
@@ -3127,7 +3010,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async cancel(input: SessionGoalCancelInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.cancel({
             ...input,
@@ -3138,7 +3021,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async confirm(input: SessionGoalConfirmInput) {
-          const lease = goalCache(input.sessionID)
+          const lease = goalLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionGoal.confirm({
             ...input,
@@ -3151,62 +3034,23 @@ export function createData(config: CreateDataInput) {
       },
       communication: {
         list(sessionID: string) {
-          const cache = store.session.communication[sessionID]
-          const owner = communicationOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) ||
-            !cache?.listed
-          )
-            return undefined
+          const cache = communicationLane.current(sessionID)
+          if (!cache?.listed) return undefined
           return Object.values(cache.items).toSorted(
             (left, right) => Number(right.createdAt) - Number(left.createdAt) || left.id.localeCompare(right.id),
           )
         },
         get(sessionID: string, communicationID: string) {
-          const cache = store.session.communication[sessionID]
-          const owner = communicationOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.items[communicationID]
+          return communicationLane.current(sessionID)?.items[communicationID]
         },
         capability(sessionID: string) {
-          const cache = store.session.communication[sessionID]
-          const owner = communicationOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.capability
+          return communicationLane.current(sessionID)?.capability
         },
         next(sessionID: string) {
-          const cache = store.session.communication[sessionID]
-          const owner = communicationOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.next
+          return communicationLane.current(sessionID)?.next
         },
         version(sessionID: string) {
-          const cache = store.session.communication[sessionID]
-          const owner = communicationOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return 0
-          return cache?.version ?? 0
+          return communicationLane.current(sessionID)?.version ?? 0
         },
         sync(sessionID: string) {
           return readCommunication(sessionID)
@@ -3223,10 +3067,10 @@ export function createData(config: CreateDataInput) {
           return readCommunication(sessionID, { communicationID })
         },
         invalidate(sessionID: string) {
-          communicationOwners.get(sessionID)?.keys.forEach((key) => sync.invalidate(key))
+          communicationLane.invalidate(sessionID)
         },
         async send(input: SessionCommunicationSendInput, options?: RequestOptions) {
-          const lease = communicationCache(input.sessionID)
+          const lease = communicationLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionCommunication.send(
             {
@@ -3241,7 +3085,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async reply(input: SessionCommunicationReplyInput, options?: RequestOptions) {
-          const lease = communicationCache(input.sessionID)
+          const lease = communicationLane.acquire(input.sessionID)
           const before = structuredClone(unwrap(lease?.cache.items ?? {}))
           const value = await api().sessionCommunication.reply(
             {
@@ -3258,40 +3102,18 @@ export function createData(config: CreateDataInput) {
       },
       schedule: {
         list(sessionID: string) {
-          const cache = store.session.schedule[sessionID]
-          const owner = scheduleOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) ||
-            !cache?.listed
-          )
-            return undefined
+          const cache = scheduleLane.current(sessionID)
+          if (!cache?.listed) return undefined
           return Object.values(cache.rules).toSorted(
             (left, right) => Number(right.createdAt) - Number(left.createdAt) || left.id.localeCompare(right.id),
           )
         },
         get(sessionID: string, scheduleID: string) {
-          const cache = store.session.schedule[sessionID]
-          const owner = scheduleOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.rules[scheduleID]
+          return scheduleLane.current(sessionID)?.rules[scheduleID]
         },
         runs(sessionID: string, scheduleID: string) {
-          const cache = store.session.schedule[sessionID]
-          const owner = scheduleOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation()) ||
-            !cache?.runsListed[scheduleID]
-          )
-            return
+          const cache = scheduleLane.current(sessionID)
+          if (!cache?.runsListed[scheduleID]) return
           return Object.values(cache.occurrences)
             .filter((value) => value.scheduleID === scheduleID)
             .toSorted(
@@ -3299,15 +3121,7 @@ export function createData(config: CreateDataInput) {
             )
         },
         occurrence(sessionID: string, occurrenceID: string) {
-          const cache = store.session.schedule[sessionID]
-          const owner = scheduleOwners.get(sessionID)
-          if (
-            disposed ||
-            owner?.client !== api() ||
-            owner.location !== locationKey(store.session.info[sessionID]?.location ?? defaultLocation())
-          )
-            return
-          return cache?.occurrences[occurrenceID]
+          return scheduleLane.current(sessionID)?.occurrences[occurrenceID]
         },
         sync(sessionID: string) {
           return readSchedule(sessionID)
@@ -3316,11 +3130,11 @@ export function createData(config: CreateDataInput) {
           return readSchedule(sessionID, scheduleID)
         },
         invalidate(sessionID: string) {
-          scheduleOwners.get(sessionID)?.keys.forEach((key) => sync.invalidate(key))
+          scheduleLane.invalidate(sessionID)
         },
         async create(input: Omit<ScheduleCreateInput, "directory" | "workspace">) {
           const sessionID = input.payload.sessionID
-          const lease = scheduleCache(sessionID)
+          const lease = scheduleLane.acquire(sessionID)
           const location: LocationRef = store.session.info[sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.rules ?? {}))
           const value = await api().schedule.create({
@@ -3332,7 +3146,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async edit(input: Omit<ScheduleEditInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.rules ?? {}))
           const value = await api().schedule.edit({
@@ -3345,7 +3159,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async pause(input: Omit<SchedulePauseInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.rules ?? {}))
           const value = await api().schedule.pause({
@@ -3358,7 +3172,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async resume(input: Omit<ScheduleResumeInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.rules ?? {}))
           const value = await api().schedule.resume({
@@ -3371,7 +3185,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async cancel(input: Omit<ScheduleCancelRuleInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.rules ?? {}))
           const value = await api().schedule.cancelRule({
@@ -3384,7 +3198,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async run(input: Omit<ScheduleRunOnceInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.occurrences ?? {}))
           const value = await api().schedule.runOnce({
@@ -3398,7 +3212,7 @@ export function createData(config: CreateDataInput) {
           return value
         },
         async cancelRun(input: Omit<ScheduleCancelRunInput, "directory" | "workspace"> & { sessionID: string }) {
-          const lease = scheduleCache(input.sessionID)
+          const lease = scheduleLane.acquire(input.sessionID)
           const location: LocationRef = store.session.info[input.sessionID]?.location ?? defaultLocation()
           const before = structuredClone(unwrap(lease?.cache.occurrences ?? {}))
           const value = await api().schedule.cancelRun({
@@ -3504,7 +3318,7 @@ export function createData(config: CreateDataInput) {
           result.session.goal.invalidate(input.sessionID)
           await Promise.all([
             result.session.sync(input.sessionID).catch(() => undefined),
-            goalOwners.has(input.sessionID)
+            goalLane.has(input.sessionID)
               ? result.session.goal.sync(input.sessionID).catch(() => undefined)
               : undefined,
           ])
@@ -4602,10 +4416,10 @@ export function createData(config: CreateDataInput) {
     identityConnection.client = client
     identityConnection.status = status
     identityOwners.forEach((_owner, sessionID) => result.session.identity.invalidate(sessionID))
-    operationOwners.forEach((_owner, sessionID) => result.session.task.operation.invalidate(sessionID))
-    goalOwners.forEach((_owner, sessionID) => result.session.goal.invalidate(sessionID))
-    communicationOwners.forEach((_owner, sessionID) => result.session.communication.invalidate(sessionID))
-    scheduleOwners.forEach((_owner, sessionID) => result.session.schedule.invalidate(sessionID))
+    operationLane.invalidateAll()
+    goalLane.invalidateAll()
+    communicationLane.invalidateAll()
+    scheduleLane.invalidateAll()
     discoveryOwners.forEach((_owner, key) => sync.invalidate(key))
   })
 
