@@ -2,10 +2,11 @@ export * as WebFetchTool from "./webfetch.js"
 
 import type { Context } from "@omnixa/plugin/effect/plugin"
 import { ToolFailure } from "@omnixa/ai"
-import { Duration, Effect, Schema } from "effect"
-import { HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Duration, Effect, Exit, Schema, Scope, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Parser } from "htmlparser2"
 import { Permission } from "../../permission.js"
+import { Sandbox } from "../../sandbox/index.js"
 import { convertHTMLToMarkdown, MAX_MARKDOWN_BYTES } from "../html-markdown.js"
 import { collectBoundedResponseBody } from "../http-body.js"
 
@@ -13,6 +14,8 @@ const name = "webfetch"
 export const MAX_RESPONSE_BYTES = MAX_MARKDOWN_BYTES
 const DEFAULT_TIMEOUT_SECONDS = 30
 export const MAX_TIMEOUT_SECONDS = 120
+const MAX_REDIRECTS = 10
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 const description = `Fetch content from an HTTP or HTTPS URL and return it as text, markdown, or HTML. Markdown is the default.
 
@@ -58,11 +61,8 @@ const headers = (format: Format, userAgent: string) => ({
 const omnixaUserAgent =
   "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; Omnixa-User/1.0; +https://omnixa.ai"
 
-const isCloudflareChallenge = (error: HttpClientError.HttpClientError) => {
-  if (error.reason._tag !== "StatusCodeError") return false
-  const response = error.reason.response
-  return response.status === 403 && response.headers["cf-mitigated"] === "challenge"
-}
+const isCloudflareChallengeResponse = (response: HttpClientResponse.HttpClientResponse) =>
+  response.status === 403 && response.headers["cf-mitigated"] === "challenge"
 
 const request = (url: string, format: Format, userAgent = omnixaUserAgent) =>
   HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(headers(format, userAgent)))
@@ -71,8 +71,77 @@ const assertHttpUrl = (url: URL) => {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("URL must use http:// or https://")
 }
 
-const execute = (http: HttpClient.HttpClient, url: string, format: Format, userAgent = omnixaUserAgent) =>
-  http.execute(request(url, format, userAgent)).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk))
+const releaseHop = (hopScope: Scope.Closeable, response?: HttpClientResponse.HttpClientResponse) =>
+  Effect.gen(function* () {
+    if (response) {
+      yield* Effect.scoped(Stream.toPull(response.stream)).pipe(Effect.ignore)
+    }
+    yield* Scope.close(hopScope, Exit.void).pipe(Effect.ignore)
+  })
+
+const fetchAndCollectWithHopChecks = (input: {
+  readonly http: HttpClient.HttpClient
+  readonly initialUrl: URL
+  readonly format: Format
+  readonly assertHop: (url: URL) => Effect.Effect<void, unknown>
+}) =>
+  Effect.gen(function* () {
+    const scopedHttp = HttpClient.withScope(input.http)
+    const executeHop = (url: string, userAgent = omnixaUserAgent) =>
+      Effect.gen(function* () {
+        const hopScope = yield* Scope.make()
+        const response = yield* scopedHttp.execute(request(url, input.format, userAgent)).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Scope.provide(hopScope),
+          Effect.onError(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
+          Effect.onInterrupt(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
+        )
+        return { hopScope, response }
+      })
+
+    let currentUrl = input.initialUrl
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (hop > 0) yield* input.assertHop(currentUrl)
+      let current = yield* executeHop(currentUrl.href)
+      if (isCloudflareChallengeResponse(current.response)) {
+        yield* releaseHop(current.hopScope, current.response)
+        current = yield* executeHop(currentUrl.href, "omnixa")
+      }
+      if (REDIRECT_STATUSES.has(current.response.status)) {
+        const status = current.response.status
+        const location = current.response.headers.location
+        // Explicitly cancel the intermediate response stream and abort its per-hop Scope
+        // BEFORE following the next hop so redirect sockets never leak.
+        yield* releaseHop(current.hopScope, current.response)
+        if (!location) {
+          return yield* Effect.fail(new Error(`Redirect response (${status}) missing Location header`))
+        }
+        if (hop === MAX_REDIRECTS) {
+          return yield* Effect.fail(new Error(`Too many redirects (exceeded ${MAX_REDIRECTS})`))
+        }
+        const nextUrl = yield* Effect.try({
+          try: () => {
+            const parsed = new URL(location, currentUrl)
+            assertHttpUrl(parsed)
+            return parsed
+          },
+          catch: (error) => error,
+        })
+        currentUrl = nextUrl
+        continue
+      }
+      return yield* Effect.gen(function* () {
+        const ok = yield* HttpClientResponse.filterStatusOk(current.response)
+        const contentType = ok.headers["content-type"] || ""
+        const mime = mimeFrom(contentType)
+        if (isImageAttachment(mime))
+          return yield* Effect.fail(new Error(`Unsupported fetched image content type: ${mime}`))
+        if (!isTextualMime(mime)) return yield* Effect.fail(new Error(`Unsupported fetched file content type: ${mime}`))
+        return { body: yield* collectBody(ok), contentType }
+      }).pipe(Effect.ensuring(releaseHop(current.hopScope, current.response)))
+    }
+    return yield* Effect.fail(new Error(`Too many redirects (exceeded ${MAX_REDIRECTS})`))
+  })
 
 const collectBody = (response: HttpClientResponse.HttpClientResponse) =>
   collectBoundedResponseBody(
@@ -105,6 +174,7 @@ export const Plugin = {
   effect: Effect.fn("WebFetchTool.Plugin")(function* (ctx: Context) {
     const http = yield* HttpClient.HttpClient
     const permission = yield* Permission.Service
+    const sandbox = yield* Sandbox.Service
 
     yield* ctx.tool
       .transform((editor) =>
@@ -116,10 +186,24 @@ export const Plugin = {
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              yield* Effect.try({
-                try: () => assertHttpUrl(new URL(input.url)),
+              const parsedUrl = yield* Effect.try({
+                try: () => {
+                  const url = new URL(input.url)
+                  assertHttpUrl(url)
+                  return url
+                },
                 catch: (error) => error,
               })
+
+              const sandboxContext = {
+                sessionID: context.sessionID,
+                agent: context.agent,
+                messageID: context.messageID,
+                toolCallID: context.id,
+                permission,
+              }
+
+              yield* sandbox.assertNetwork(parsedUrl, sandboxContext)
 
               yield* permission.assert({
                 action: name,
@@ -131,17 +215,11 @@ export const Plugin = {
                 source: { type: "tool", messageID: context.messageID, id: context.id },
               })
 
-              const { body, contentType } = yield* Effect.gen(function* () {
-                const response = yield* execute(http, input.url, input.format).pipe(
-                  Effect.catchIf(isCloudflareChallenge, () => execute(http, input.url, input.format, "omnixa")),
-                )
-                const contentType = response.headers["content-type"] || ""
-                const mime = mimeFrom(contentType)
-                if (isImageAttachment(mime))
-                  return yield* Effect.fail(new Error(`Unsupported fetched image content type: ${mime}`))
-                if (!isTextualMime(mime))
-                  return yield* Effect.fail(new Error(`Unsupported fetched file content type: ${mime}`))
-                return { body: yield* collectBody(response), contentType }
+              const { body, contentType } = yield* fetchAndCollectWithHopChecks({
+                http,
+                initialUrl: parsedUrl,
+                format: input.format,
+                assertHop: (hopUrl) => sandbox.assertNetwork(hopUrl, sandboxContext),
               }).pipe(
                 Effect.timeoutOrElse({
                   duration: Duration.seconds(input.timeout ?? DEFAULT_TIMEOUT_SECONDS),

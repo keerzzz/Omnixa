@@ -1,12 +1,30 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { auth, refreshAuthorization } from "@modelcontextprotocol/client"
 import { ConfigMCP } from "@omnixa/schema/config/mcp"
+import { Config } from "@omnixa/core/config"
 import { Credential } from "@omnixa/core/credential"
 import { Integration } from "@omnixa/core/integration"
+import { Location } from "@omnixa/core/location"
+import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { McpClient } from "@omnixa/core/mcp/client"
 import { McpOAuth } from "@omnixa/core/mcp/oauth"
-import { Cause, Effect, Exit } from "effect"
+import { Sandbox } from "@omnixa/core/sandbox/index"
+import { AbsolutePath } from "@omnixa/core/schema"
+import { Global } from "@omnixa/util/global"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { hostEnvironmentLayer } from "./fixture/environment"
+import { location } from "./fixture/location"
+
+const offSandboxLayer = Sandbox.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Config.testLayer([]),
+      ManagedPolicy.layer,
+      Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) }))),
+      Layer.succeed(Global.Service, Global.make({})),
+    ),
+  ),
+)
 
 const authServer = Bun.serve({ port: 0, fetch: () => new Response(null, { status: 404 }) })
 afterAll(() => authServer.stop(true))
@@ -233,7 +251,7 @@ describe("MCP OAuth", () => {
 
     const exit = await Effect.runPromise(
       Effect.scoped(McpClient.connect("test", config, import.meta.dir, oauthProvider)).pipe(
-        Effect.provide(hostEnvironmentLayer),
+        Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer)),
         Effect.exit,
       ),
     ).finally(() => server.stop(true))

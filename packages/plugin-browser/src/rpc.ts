@@ -49,6 +49,11 @@ const artifact = {
   fileID: FileID.annotate({ description: "File ID returned by this tab's capture or download tools." }),
 }
 
+export const Backend = Schema.Literals(["iab", "extension"]).annotate({ identifier: "Browser.Backend" })
+export type Backend = typeof Backend.Type
+export const NetworkHost = Schema.Literals(["server", "desktop"]).annotate({ identifier: "Browser.NetworkHost" })
+export type NetworkHost = typeof NetworkHost.Type
+
 export interface Tab extends Schema.Schema.Type<typeof Tab> {}
 export const Tab = Schema.Struct({
   id: TabID,
@@ -59,9 +64,17 @@ export const Tab = Schema.Struct({
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,
   generation: count,
+  backend: optional(Backend),
+  networkHost: optional(NetworkHost),
+  claimed: optional(Schema.Boolean),
 }).annotate({ identifier: "Browser.Tab" })
 export interface State extends Schema.Schema.Type<typeof State> {}
-export const State = Schema.Struct({ tabs: Schema.Array(Tab), focusedTabID: Schema.NullOr(TabID) }).annotate({
+export const State = Schema.Struct({
+  tabs: Schema.Array(Tab),
+  focusedTabID: Schema.NullOr(TabID),
+  backend: optional(Backend),
+  networkHost: optional(NetworkHost),
+}).annotate({
   identifier: "Browser.State",
 })
 export interface FileInfo extends Schema.Schema.Type<typeof FileInfo> {}
@@ -161,7 +174,7 @@ export const Operations = [
   ),
   operation(
     "tabs.open",
-    "Open a browser tab, show it in the Review pane, and select it. Defaults to about:blank. Website traffic uses the connected server's network; localhost reaches that server.",
+    "Open a browser tab, show it in the Review pane (iab) or Omnixa browser group (extension), and select it. Defaults to about:blank. Check each tab's backend and networkHost: iab uses the connected server's network (localhost reaches that server), while extension uses the desktop machine's Chrome network and signed-in profile.",
     {
       url: optional(short),
       focus: optional(Schema.Boolean).annotate({
@@ -169,6 +182,12 @@ export const Operations = [
           "Default true: open the Review pane and select the new tab so the user sees it. Pass false only when the user asked for the tab to stay in the background.",
       }),
     },
+    Tab,
+  ),
+  operation(
+    "tabs.claim",
+    "Explicitly claim a user-opened external browser tab for automation after user approval. Unclaimed user tabs are read-only and reject all mutating operations and evaluate.",
+    tab,
     Tab,
   ),
   operation(
@@ -481,6 +500,28 @@ export const Operations = [
     }),
   ),
   operation(
+    "recording.start",
+    "Start a bounded .webm video recording of this IAB tab. Only supported on the built-in iab backend; capped at 30 seconds and 5 MiB (low bitrate). Stop with browser.recording.stop({tabID}).",
+    {
+      ...tab,
+      durationMs: optional(Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 30_000 }))).annotate({
+        description: "Maximum recording duration in milliseconds, 1000–30000. Default 30000.",
+      }),
+      videoBitsPerSecond: optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 100_000, maximum: 1_000_000 })),
+      ).annotate({
+        description: "Target video bitrate in bits per second, 100000–1000000. Default 500000.",
+      }),
+    },
+    recording,
+  ),
+  operation(
+    "recording.stop",
+    "Stop this tab's .webm video recording and copy the bounded video file (<= 5 MiB) to the server. Reports durationMs and whether auto-stop occurred at the duration ceiling.",
+    tab,
+    Schema.Struct({ ...page, ...files, durationMs: Schema.Finite, autoStopped: Schema.Boolean }),
+  ),
+  operation(
     "lighthouse",
     "Audit the current tab with Lighthouse for accessibility, SEO and best practices. Does not emulate a device or run a performance benchmark. Returns scores and server-local reports.",
     tab,
@@ -533,6 +574,10 @@ const bytes = Schema.Uint8ArrayFromBase64.check(Schema.isMaxLength(TUNNEL_CHUNK_
 export const TunnelRead = Schema.Struct({ data: bytes, eof: Schema.Boolean })
 export type TunnelRead = typeof TunnelRead.Type
 const errors = { unavailable: Schema.Struct({}) }
+export const ReleaseReason = Schema.Literals(["session_idle", "session_terminal", "attachment_closed"]).annotate({
+  identifier: "Browser.ReleaseReason",
+})
+export type ReleaseReason = typeof ReleaseReason.Type
 export const Control = Schema.Union([
   Schema.Struct({ type: Schema.Literal("attached"), connectionID: Schema.String, version: Schema.Literal(4) }),
   Schema.Struct({
@@ -541,6 +586,11 @@ export const Control = Schema.Union([
     requestID: Schema.String,
   }),
   Schema.Struct({ type: Schema.Literal("cancel"), connectionID: Schema.String, requestID: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("release"),
+    connectionID: Schema.String,
+    reason: ReleaseReason,
+  }),
 ])
   .pipe(Schema.toTaggedUnion("type"))
   .annotate({ identifier: "Browser.Control" })

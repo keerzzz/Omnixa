@@ -20,6 +20,8 @@ import { PluginHooks } from "./plugin/hooks.js"
 import { SessionEnvironment } from "./session/environment.js"
 import { SessionSchema } from "./session/schema.js"
 import { Config } from "./config.js"
+import { Sandbox } from "./sandbox/index.js"
+import type { SandboxProxy } from "./sandbox/proxy.js"
 import { ToolOutput } from "./tool-output.js"
 import { ShellResult } from "./shell/result.js"
 
@@ -36,6 +38,7 @@ export const DIRECTORY = "shell"
 type Info = Shell.Info
 type CreateInput = Shell.CreateInput & {
   shell?: string
+  sandboxContext?: Sandbox.ExecutionContext
 }
 
 type Active = {
@@ -44,6 +47,7 @@ type Active = {
   file: string
   size: number
   newlines: number
+  violations?: () => readonly SandboxProxy.Violation[]
   // Resolves with the terminal Info once the command exits, times out, or is killed. A wait
   // started after termination resolves immediately from the already-completed deferred.
   done: Deferred.Deferred<Info, NotFoundError>
@@ -128,6 +132,7 @@ const layer = () =>
       const hooks = yield* PluginHooks.Service
       const environments = yield* SessionEnvironment.Service
       const config = yield* Config.Service
+      const sandbox = yield* Sandbox.Service
       const context = yield* Effect.context()
       const runFork = Effect.runForkWith(context)
       const commands = new Map<Shell.ID, Active>()
@@ -241,12 +246,15 @@ const layer = () =>
           if (page.output.endsWith("\n")) lines.pop()
           const truncated = latest.size > maxBytes || lines.length > maxLines
           const text = lines.length > maxLines ? lines.slice(-maxLines).join("\n") : page.output
-          const total = (yield* require(info.id)).newlines + (page.output.endsWith("\n") ? 0 : 1)
+          const active = yield* require(info.id)
+          const total = active.newlines + (page.output.endsWith("\n") ? 0 : 1)
           const shown = Math.min(lines.length, maxLines)
           const notice = truncated
             ? `\n\n[showing lines ${total - shown + 1}-${total} of ${total}; full output saved to ${info.file}]`
             : ""
-          return { output: `${text || "(no output)"}${notice}`, truncated }
+          const violationNotice = Sandbox.formatViolations(active.violations?.() ?? [])
+          const combined = `${text || "(no output)"}${notice}${violationNotice ? `\n\n${violationNotice}` : ""}`
+          return { output: combined, truncated }
         }).pipe(Effect.catchTag("Shell.NotFoundError", () => Effect.succeed(undefined)))
         return { info, capture }
       })
@@ -277,6 +285,16 @@ const layer = () =>
         const id = Shell.ID.ascending()
         const args = ShellSelect.args(invocation.shell, invocation.command)
         const file = path.join(outputDir, `${id}.out`)
+        const prepared = yield* sandbox
+          .prepareProcess({
+            executionID: id,
+            command: invocation.shell,
+            args,
+            cwd: invocation.cwd,
+            env: invocation.env,
+            context: input.sandboxContext,
+          })
+          .pipe(Effect.mapError((cause) => new AppProcess.AppProcessError({ command: invocation.command, cause })))
 
         const info: Info = {
           id,
@@ -296,11 +314,12 @@ const layer = () =>
         runFork(
           Effect.scoped(
             Effect.gen(function* () {
+              yield* Effect.addFinalizer(() => prepared.dispose())
               const handle = yield* environment.spawner
                 .spawn(
-                  ChildProcess.make(invocation.shell, args, {
+                  ChildProcess.make(prepared.command, [...prepared.args], {
                     cwd: invocation.cwd,
-                    env: invocation.env,
+                    env: prepared.env,
                     stdin: "ignore",
                     detached: process.platform !== "win32",
                     forceKillAfter: Duration.seconds(3),
@@ -316,6 +335,7 @@ const layer = () =>
                 file,
                 size: 0,
                 newlines: 0,
+                violations: prepared.violations,
                 done: Deferred.makeUnsafe<Info, NotFoundError>(),
               }
               commands.set(id, command)
@@ -450,6 +470,7 @@ export const node = makeLocationNode({
     PluginHooks.node,
     SessionEnvironment.node,
     Config.node,
+    Sandbox.node,
     cleanupNode,
   ],
 })

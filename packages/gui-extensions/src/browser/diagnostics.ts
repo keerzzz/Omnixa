@@ -1,6 +1,6 @@
 import { Browser } from "@omnixa/plugin-browser/rpc"
 import type { Protocol } from "devtools-protocol"
-import type { Cdp } from "./cdp"
+import type { CdpTransport } from "./cdp-core"
 
 type Request = {
   info: Browser.NetworkRequest
@@ -24,7 +24,7 @@ const levels = ["debug", "info", "warning", "error"] as const
 // Values the model must not read; the header name still shows it was sent.
 const redacted: readonly string[] = ["cookie", "set-cookie", "authorization", "proxy-authorization"]
 
-export function createDiagnostics(cdp: Cdp) {
+export function createDiagnostics(cdp: CdpTransport) {
   const messages: Browser.ConsoleEntry[] = []
   const requests = new Map<string, Request>()
   // Chromium reuses one request ID across a redirect chain; every hop is retained in order.

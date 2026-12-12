@@ -2,6 +2,7 @@ export * as SessionContext from "./context.js"
 
 import { Model } from "../model.js"
 import { Permission } from "../permission.js"
+import { Sandbox } from "../sandbox/index.js"
 import { PermissionEffective } from "../permission/effective.js"
 import { ProductModePolicy } from "../product-mode-policy.js"
 import { Context, Effect, Layer, Option, Result, Schema } from "effect"
@@ -149,6 +150,7 @@ const layer = Layer.effect(
     const personalMemories = yield* Effect.serviceOption(PersonalMemory.Service)
     const registry = yield* Tool.Service
     const permission = yield* Permission.Service
+    const sandbox = yield* Sandbox.Service
     const global = yield* Global.Service
 
     const groupBehaviorFor = Effect.fnUntraced(function* (
@@ -456,7 +458,7 @@ const layer = Layer.effect(
           : undefined
       if (workFrozenSkills !== undefined && Result.isFailure(workFrozenSkills)) return yield* workFrozenSkills.failure
       const liveMeta = frozen === undefined && coordination.available && agent.info.system !== undefined
-      const tools = yield* registry.snapshot(permissions, include, permission)
+      const tools = yield* registry.snapshot(permissions, include, permission, sandbox)
       const hasSkill = tools.catalog.some((tool) => tool.name === "skill")
       const effectiveSkills = workFrozenSkills?.success ?? frozenSkills?.success
       const assistantBoundSkills =
@@ -685,6 +687,7 @@ export const node = makeLocationNode({
     InstructionDiscovery.node,
     InstructionEntry.node,
     Location.node,
+    Sandbox.node,
     Skill.node,
     McpInstructions.node,
     McpConnection.node,

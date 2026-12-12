@@ -5,6 +5,9 @@ import { Cause, Duration, Effect, Fiber, Option, Queue, Scope, Stream } from "ef
 import { ChildProcess } from "effect/process"
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner"
 import { Environment } from "../environment/index.js"
+import { Sandbox } from "../sandbox/index.js"
+import { SandboxPolicy } from "../sandbox/policy.js"
+import type { SandboxProxy } from "../sandbox/proxy.js"
 
 /** Mirrors StdioClientTransport: wait this long for a graceful exit after stdin closes. */
 const CLOSE_GRACE = Duration.seconds(2)
@@ -44,12 +47,18 @@ export interface Options {
  */
 export const make = Effect.fnUntraced(function* (options: Options) {
   const environment = yield* Environment.Service
+  const sandbox = yield* Sandbox.Service
   const scope = yield* Effect.scope
   // Outgoing frames are queued rather than written to `handle.stdin` directly: the sink closes the
   // stream it is run with, and stdin must stay open across the whole session.
   const outgoing = yield* Queue.bounded<string, Cause.Done>(OUTGOING_CAPACITY)
   const buffer = new ReadBuffer()
-  const state: { phase: "ready" | "starting" | "open" | "closed"; handle?: ChildProcessHandle } = { phase: "ready" }
+  const state: {
+    phase: "ready" | "starting" | "open" | "closed"
+    handle?: ChildProcessHandle
+    disposeSandbox?: () => Effect.Effect<void>
+    violations?: () => readonly SandboxProxy.Violation[]
+  } = { phase: "ready" }
   let startup: Promise<void> | undefined
   let closing: Promise<void> | undefined
   let trailingBytes = 0
@@ -69,9 +78,11 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         Queue.endUnsafe(outgoing)
         if (startup) yield* Effect.promise(() => startup!.catch(() => undefined))
         const handle = state.handle
-        if (!handle) return
         state.handle = undefined
-        yield* stop(handle)
+        if (handle) yield* stop(handle)
+        const disposeSandbox = state.disposeSandbox
+        state.disposeSandbox = undefined
+        if (disposeSandbox) yield* disposeSandbox()
       }).pipe(Effect.ensuring(Queue.shutdown(outgoing)), Effect.ensuring(Effect.sync(() => buffer.clear()))),
     ))
 
@@ -81,21 +92,46 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       state.phase = "starting"
       startup = Effect.runPromise(
         Effect.gen(function* () {
-          const handle = yield* environment.spawner.spawn(
-            ChildProcess.make(options.command, [...options.args], {
-              cwd: options.cwd,
-              env: options.environment,
-              extendEnv: true,
-              stdin: { stream: Stream.encodeText(Stream.fromQueue(outgoing)), endOnDone: true },
-              stdout: "pipe",
-              stderr: "pipe",
-              forceKillAfter: FORCE_KILL_AFTER,
-            }),
-          )
+          const policy = yield* sandbox.policy()
+          const useSandbox = SandboxPolicy.shouldSandboxProcess(policy)
+          const prepared = useSandbox
+            ? yield* Effect.acquireRelease(
+                sandbox.prepareProcess({
+                  executionID: `mcp_stdio_${options.server}_${crypto.randomUUID()}`,
+                  command: options.command,
+                  args: options.args,
+                  cwd: options.cwd,
+                  env: process.env,
+                  extraEnv: options.environment,
+                }),
+                (item) => item.dispose(),
+              )
+            : undefined
+          state.disposeSandbox = prepared?.dispose
+          state.violations = prepared?.violations
+          const handle = yield* environment.spawner
+            .spawn(
+              ChildProcess.make(
+                prepared ? prepared.command : options.command,
+                prepared ? [...prepared.args] : [...options.args],
+                {
+                  cwd: options.cwd,
+                  env: prepared ? prepared.env : options.environment,
+                  extendEnv: !useSandbox,
+                  stdin: { stream: Stream.encodeText(Stream.fromQueue(outgoing)), endOnDone: true },
+                  stdout: "pipe",
+                  stderr: "pipe",
+                  forceKillAfter: FORCE_KILL_AFTER,
+                },
+              ),
+            )
+            .pipe(Effect.onError(() => (prepared ? prepared.dispose() : Effect.void)))
           state.handle = handle
           if (state.phase === "closed") {
             state.handle = undefined
-            return yield* stop(handle)
+            yield* stop(handle)
+            if (prepared) yield* prepared.dispose()
+            return
           }
           state.phase = "open"
           yield* startOutput(handle)
@@ -182,7 +218,9 @@ export const make = Effect.fnUntraced(function* (options: Options) {
                   onSome: (code) => `MCP server process exited with code ${code}`,
                 })
                 const output = stderr.trim()
-                transport.onerror?.(new Error(output ? `${exited}: ${output}` : exited))
+                const violations = Sandbox.formatViolations(state.violations?.() ?? [])
+                const detail = [output, violations].filter((part) => part.length > 0).join("\n")
+                transport.onerror?.(new Error(detail ? `${exited}: ${detail}` : exited))
                 yield* Effect.promise(close)
               }
               transport.onclose?.()

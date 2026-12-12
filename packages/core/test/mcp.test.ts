@@ -13,12 +13,14 @@ import { Document, Event, Info } from "@omnixa/schema/config"
 import { ConfigMCP } from "@omnixa/schema/config/mcp"
 import { McpEvent } from "@omnixa/schema/mcp-event"
 import { ConfigPolicy } from "@omnixa/schema/config/policy"
+import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { Config } from "@omnixa/core/config"
 import { ConfigMcpPlugin } from "@omnixa/core/config/plugin/mcp"
 import { Credential } from "@omnixa/core/credential"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Global } from "@omnixa/util/global"
 import { Bus } from "@omnixa/core/bus"
 import { ID, type Payload } from "@omnixa/schema/event"
 import { Form } from "@omnixa/core/form"
@@ -30,6 +32,7 @@ import { Mcp } from "@omnixa/core/mcp/index"
 import { McpClient } from "@omnixa/core/mcp/client"
 import { McpStdio } from "@omnixa/core/mcp/stdio"
 import { Permission } from "@omnixa/core/permission"
+import { Sandbox } from "@omnixa/core/sandbox/index"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
 import { State } from "@omnixa/core/state"
@@ -274,6 +277,7 @@ function resourceMcpLayer(
   overrides?: {
     managed?: ManagedPolicy.Interface
     policies?: readonly ConfigPolicy.Info[]
+    sandbox?: ConstructorParameters<typeof ConfigSandbox.Info>[0]
     entries?: Config.Interface["entries"]
     subscribe?: Bus.Interface["subscribe"]
     environment?: Layer.Layer<Environment.Service>
@@ -296,6 +300,7 @@ function resourceMcpLayer(
   ).pipe(
     Layer.provideMerge(Mcp.layer(options)),
     Layer.provideMerge(Form.layer),
+    Layer.provide(Sandbox.layer),
     Layer.provide(
       Layer.mergeAll(
         overrides?.managed ? Layer.succeed(ManagedPolicy.Service, overrides.managed) : ManagedPolicy.layer,
@@ -310,8 +315,10 @@ function resourceMcpLayer(
           : Config.testLayer([
               new Document({
                 type: "document",
+                origin: "global",
                 info: new Info({
                   experimental: { policies: overrides?.policies ?? [] },
+                  ...(overrides?.sandbox ? { sandbox: new ConfigSandbox.Info(overrides.sandbox) } : {}),
                   mcp: new ConfigMCP.Info({
                     servers: {
                       resources:
@@ -324,6 +331,7 @@ function resourceMcpLayer(
               }),
             ]),
         Layer.succeed(Location.Service, Location.Service.of(location({ directory }))),
+        Layer.succeed(Global.Service, Global.make({})),
         Layer.mock(Bus.Service, {
           retainsEvents: false,
           subscribe: overrides?.subscribe ?? (() => Stream.never),
@@ -370,8 +378,37 @@ function resourceMcpLayer(
   )
 }
 
+const sandboxLayerFor = (sandbox?: ConstructorParameters<typeof ConfigSandbox.Info>[0]) =>
+  Sandbox.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Config.testLayer(
+          sandbox
+            ? [
+                new Document({
+                  type: "document",
+                  origin: "global",
+                  info: new Info({ sandbox: new ConfigSandbox.Info(sandbox) }),
+                }),
+              ]
+            : [],
+        ),
+        ManagedPolicy.layer,
+        Layer.succeed(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) })),
+        ),
+        Layer.succeed(Global.Service, Global.make({})),
+      ),
+    ),
+  )
+
+const offSandboxLayer = sandboxLayerFor()
+
 const connect = (server: string, config: typeof ConfigMCP.Server.Type, directory: string) =>
-  McpClient.connect(server, config, directory).pipe(Effect.provide(hostEnvironmentLayer))
+  McpClient.connect(server, config, directory).pipe(
+    Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer)),
+  )
 
 // Reads no longer wait for startup, so tests that assert on a connected server settle it first.
 const settled = (service: Mcp.Interface, name = "resources") =>
@@ -716,7 +753,7 @@ test("spawns local MCP servers through the location environment", async () => {
         const connection = yield* McpClient.connect("environment", config, import.meta.dir)
         yield* connection.tools()
       }),
-    ).pipe(Effect.provide(recordingEnvironmentLayer(spawns))),
+    ).pipe(Effect.provide(Layer.mergeAll(recordingEnvironmentLayer(spawns), offSandboxLayer))),
   )
 
   expect(spawns).toHaveLength(1)
@@ -766,7 +803,7 @@ test("rejects sends before the stdio transport is started", async () => {
           Effect.flip,
           Effect.tap((error) => Effect.sync(() => expect(error.message).toBe("Not connected"))),
         )
-      }).pipe(Effect.provide(hostEnvironmentLayer)),
+      }).pipe(Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer))),
     ),
   )
 })
@@ -785,13 +822,14 @@ test("joins concurrent stdio transport closes", async () => {
         const first = transport.close()
         expect(transport.close()).toBe(first)
         yield* Effect.promise(() => first)
-      }).pipe(Effect.provide(hostEnvironmentLayer)),
+      }).pipe(Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer))),
     ),
   )
 })
 
+const hostStdioLayer = Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer)
 const testMcpDescendants =
-  process.platform === "win32" ? testEffect(hostEnvironmentLayer).live.skip : testEffect(hostEnvironmentLayer).live
+  process.platform === "win32" ? testEffect(hostStdioLayer).live.skip : testEffect(hostStdioLayer).live
 testMcpDescendants(
   "terminates MCP descendants after the wrapper exits successfully",
   Effect.gen(function* () {
@@ -882,7 +920,7 @@ test("closes a stdio process that finishes spawning after close", async () => {
         const close = transport.close()
         yield* Deferred.succeed(release, undefined)
         yield* Effect.promise(() => Promise.all([start, close]))
-      }).pipe(Effect.provide(environment)),
+      }).pipe(Effect.provide(Layer.mergeAll(environment, offSandboxLayer))),
     ),
   )
 
@@ -2013,6 +2051,7 @@ const shutdownIt = testEffect(
       Credential.node,
       Form.node,
       Environment.node,
+      Sandbox.node,
       Location.node,
     ]),
     [
@@ -2703,3 +2742,166 @@ for (const source of ["config", "organization"] as const) {
       }),
   )
 }
+
+describe("MCP Phase 1b sandbox governance", () => {
+  test("scrubs inherited host secrets on local stdio MCP while preserving explicit server environment", async () => {
+    const previous = process.env.OMNIXA_TEST_MCP_HOST_SECRET
+    process.env.OMNIXA_TEST_MCP_HOST_SECRET = "host-secret-must-not-leak"
+    const spawns: Array<ChildProcess.Command> = []
+    const config = new ConfigMCP.Local({
+      type: "local",
+      command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-output-schema.ts")],
+      environment: { MCP_SERVER_EXPLICIT_TOKEN: "server-owned-token" },
+    })
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const connection = yield* McpClient.connect("scrubbed-stdio", config, import.meta.dir)
+            yield* connection.tools()
+          }),
+        ).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              recordingEnvironmentLayer(spawns),
+              sandboxLayerFor({
+                mode: "off",
+                env: { inherit: "filtered", denyPatterns: ["*_SECRET"] },
+              }),
+            ),
+          ),
+        ),
+      )
+    } finally {
+      if (previous === undefined) delete process.env.OMNIXA_TEST_MCP_HOST_SECRET
+      else process.env.OMNIXA_TEST_MCP_HOST_SECRET = previous
+    }
+
+    expect(spawns).toHaveLength(1)
+    const command = spawns[0]
+    if (!command || !ChildProcess.isStandardCommand(command)) throw new Error("Expected a standard process command")
+    expect(command.options.extendEnv).toBe(false)
+    expect(command.options.env?.OMNIXA_TEST_MCP_HOST_SECRET).toBeUndefined()
+    expect(command.options.env?.MCP_SERVER_EXPLICIT_TOKEN).toBe("server-owned-token")
+  })
+
+  test("fails closed for local stdio MCP when sandbox is enabled but backend is unavailable", async () => {
+    const spawns: Array<ChildProcess.Command> = []
+    const config = new ConfigMCP.Local({
+      type: "local",
+      command: [process.execPath, path.join(import.meta.dir, "fixture/mcp-output-schema.ts")],
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* Mcp.Service
+        const status = yield* settled(service)
+        expect(status).toEqual({
+          status: "failed",
+          error: expect.stringContaining("Sandbox execution is enabled but unavailable"),
+        })
+      }).pipe(
+        Effect.provide(
+          resourceMcpLayer(config, undefined, undefined, {
+            environment: recordingEnvironmentLayer(spawns),
+            sandbox: {
+              mode: "workspace-write",
+              bwrapPath: "/nonexistent/omnixa-bwrap-missing",
+              allowHostFallback: false,
+            },
+          }),
+        ),
+      ),
+    )
+
+    expect(spawns).toHaveLength(0)
+  })
+
+  test("blocks denied remote HTTP MCP endpoints before sending any request", async () => {
+    let hits = 0
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        hits++
+        return new Response("should never be reached", { status: 200 })
+      },
+    })
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const service = yield* Mcp.Service
+          const status = yield* settled(service)
+          expect(status).toEqual({
+            status: "failed",
+            error: expect.stringContaining("Blocked by sandbox policy"),
+          })
+        }).pipe(
+          Effect.provide(
+            resourceMcpLayer(`${server.url.origin}/mcp`, undefined, undefined, {
+              sandbox: {
+                mode: "off",
+                network: { mode: "none" },
+              },
+            }),
+          ),
+        ),
+      )
+      expect(hits).toBe(0)
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("blocks remote MCP HTTP redirects to sandbox-denied domains with zero requests to target", async () => {
+    let deniedHits = 0
+    let allowedHits = 0
+    const deniedServer = Bun.serve({
+      port: 0,
+      fetch() {
+        deniedHits++
+        return new Response("denied target", { status: 200 })
+      },
+    })
+    const allowedServer = Bun.serve({
+      port: 0,
+      fetch() {
+        allowedHits++
+        return new Response(null, {
+          status: 302,
+          headers: { location: `http://127.0.0.1:${deniedServer.port}/mcp` },
+        })
+      },
+    })
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const service = yield* Mcp.Service
+          const status = yield* settled(service)
+          expect(status).toEqual({
+            status: "failed",
+            error: expect.stringContaining("Blocked by sandbox policy"),
+          })
+        }).pipe(
+          Effect.provide(
+            resourceMcpLayer(`http://localhost:${allowedServer.port}/mcp`, undefined, undefined, {
+              sandbox: {
+                mode: "off",
+                network: {
+                  mode: "allowlist",
+                  allowedDomains: ["localhost"],
+                  deniedDomains: ["127.0.0.1"],
+                  strictAllowlist: true,
+                },
+              },
+            }),
+          ),
+        ),
+      )
+      expect(allowedHits).toBeGreaterThanOrEqual(1)
+      expect(deniedHits).toBe(0)
+    } finally {
+      allowedServer.stop(true)
+      deniedServer.stop(true)
+    }
+  })
+})

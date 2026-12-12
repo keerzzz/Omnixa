@@ -67,10 +67,12 @@ import { ManagedPolicy } from "../managed-policy.js"
 import { ModelsDev } from "../models-dev.js"
 import { Mcp } from "../mcp/index.js"
 import { Npm } from "@omnixa/util/npm"
+import { PersistentPty } from "../persistent-pty.js"
 import { Permission } from "../permission.js"
 import { Reference } from "../reference.js"
 import { WebSearch } from "../websearch.js"
 import { Ripgrep } from "../ripgrep.js"
+import { Sandbox } from "../sandbox/index.js"
 import { Session } from "../session.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
@@ -217,6 +219,7 @@ const services = [
   ModelsDev.Service,
   Mcp.Service,
   Npm.Service,
+  PersistentPty.Service,
   Permission.Service,
   ExecutionSourceRegistry.Service,
   Form.Service,
@@ -224,6 +227,7 @@ const services = [
   Reference.Service,
   WebSearch.Service,
   Ripgrep.Service,
+  Sandbox.Service,
   Session.Service,
   SessionStore.Service,
   SessionComposition.Service,
@@ -311,6 +315,7 @@ export const requirements = LayerNode.group([
   ModelsDev.node,
   Mcp.node,
   Npm.node,
+  PersistentPty.node,
   Permission.node,
   ExecutionSourceRegistry.node,
   Form.node,
@@ -318,6 +323,7 @@ export const requirements = LayerNode.group([
   Reference.node,
   WebSearch.node,
   Ripgrep.node,
+  Sandbox.node,
   Session.node,
   SessionStore.node,
   SessionComposition.node,

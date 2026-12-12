@@ -8,6 +8,7 @@ import path from "path"
 import { Location } from "./location.js"
 import { Permission } from "./permission.js"
 import { Project } from "./project.js"
+import { Sandbox } from "./sandbox/index.js"
 import { AbsolutePath } from "./schema.js"
 import type { SessionErrors } from "./session/error.js"
 import type { Tool } from "./tool.js"
@@ -59,6 +60,8 @@ export interface Interface {
     context: Invocation,
     options?: ReadOptions,
   ) => Effect.Effect<Target, FSUtil.Error | Error | SessionErrors.NotFoundError>
+  /** Verify sandbox write boundary rules for resolved write targets. */
+  readonly authorizeWrite: (targets: readonly Target[]) => Effect.Effect<void, Sandbox.DeniedError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/FileAccess") {}
@@ -95,6 +98,7 @@ const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
     const permission = yield* Permission.Service
+    const sandbox = yield* Sandbox.Service
 
     const canonical = (absolute: string): Effect.Effect<string, FSUtil.Error> =>
       fs.realPath(absolute).pipe(
@@ -161,12 +165,19 @@ const layer = Layer.effect(
       })
     })
 
+    const authorizeWrite = Effect.fn("FileAccess.authorizeWrite")(function* (targets: readonly Target[]) {
+      for (const target of targets) {
+        yield* sandbox.assertWrite(target.absolute)
+      }
+    })
+
     const authorizeRead = Effect.fn("FileAccess.authorizeRead")(function* (
       file: string,
       context: Invocation,
       options?: ReadOptions,
     ) {
       const target = yield* resolve({ path: file, kind: options ? "file" : undefined })
+      yield* sandbox.assertRead(target.absolute)
       const sibling = options && path.dirname(target.absolute) === path.dirname(options.siblingOf.absolute)
 
       // Filename recovery shares the directory approval, but checks the recovered file's own read rules.
@@ -180,8 +191,12 @@ const layer = Layer.effect(
       return target
     })
 
-    return Service.of({ resolve, authorizeExternal, authorizeRead })
+    return Service.of({ resolve, authorizeExternal, authorizeRead, authorizeWrite })
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [FSUtil.node, Location.node, Permission.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [FSUtil.node, Location.node, Permission.node, Sandbox.node],
+})
