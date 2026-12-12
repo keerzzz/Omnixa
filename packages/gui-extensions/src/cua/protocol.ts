@@ -141,10 +141,6 @@ export interface CuaHelperDispatchResult {
 
 export interface CuaHelperTransport {
   readonly observe: (signal?: AbortSignal) => Promise<DesktopSnapshot>
-  readonly execute: (
-    actionID: string,
-    action: CuaAction,
-    signal?: AbortSignal,
-  ) => Promise<CuaHelperDispatchResult>
+  readonly execute: (actionID: string, action: CuaAction, signal?: AbortSignal) => Promise<CuaHelperDispatchResult>
   readonly kill: () => Promise<void>
 }

@@ -28,28 +28,6 @@ import { destinationOrigin } from "./policy"
 
 export type DebuggerState = "detached_idle" | "attached" | "user_revoked" | "transport_lost"
 
-const UNSUPPORTED_OPERATIONS = new Set<Browser.Method>([
-  "lighthouse",
-  "trace.start",
-  "trace.stop",
-  "trace.analyze",
-  "cpu.start",
-  "cpu.stop",
-  "cpu.analyze",
-  "heap.snapshot",
-  "heap.summary",
-  "heap.query",
-  "heap.object",
-  "heap.compare",
-  "recording.start",
-  "recording.stop",
-  "files.list",
-  "files.get",
-  "files.upload",
-  "files.drop",
-  "preview",
-])
-
 interface TrackedTab {
   readonly id: Browser.TabID
   readonly chromeTabId: number
@@ -114,6 +92,27 @@ export function createExtensionBackend(input: {
 }): ExtensionBackend {
   const byTabID = new Map<Browser.TabID, TrackedTab>()
   const byChromeId = new Map<number, TrackedTab>()
+  const UNSUPPORTED_OPERATIONS = new Set<Browser.Method>([
+    "lighthouse",
+    "trace.start",
+    "trace.stop",
+    "trace.analyze",
+    "cpu.start",
+    "cpu.stop",
+    "cpu.analyze",
+    "heap.snapshot",
+    "heap.summary",
+    "heap.query",
+    "heap.object",
+    "heap.compare",
+    "recording.start",
+    "recording.stop",
+    "files.list",
+    "files.get",
+    "files.upload",
+    "files.drop",
+    "preview",
+  ])
   let focusedTabID: Browser.TabID | null = null
   let nextRefNum = 1
 
@@ -200,11 +199,7 @@ export function createExtensionBackend(input: {
       )
     }
     await ensureAttached(tab, signal)
-    const raw = await wrapBridgeCall(
-      "debugger.sendCommand",
-      { chromeTabId: tab.chromeTabId, method, params },
-      signal,
-    )
+    const raw = await wrapBridgeCall("debugger.sendCommand", { chromeTabId: tab.chromeTabId, method, params }, signal)
     return isRecord(raw) ? raw : {}
   }
 

@@ -39,7 +39,11 @@ const bwrapBackend = SandboxOS.detectBackend(
 )
 const hasWorkingBwrap = process.platform === "linux" && bwrapBackend.available
 
-function doc(sandbox: ConstructorParameters<typeof ConfigSandbox.Info>[0], origin: "global" | "project", file?: string) {
+function doc(
+  sandbox: ConstructorParameters<typeof ConfigSandbox.Info>[0],
+  origin: "global" | "project",
+  file?: string,
+) {
   return new Document({
     type: "document",
     origin,
@@ -208,131 +212,141 @@ describe("SandboxPolicy trust precedence and monotonic tightening", () => {
 })
 
 describe("Sandbox Fail-Closed degradation and governed channels", () => {
-  it.live("fails closed when bwrap is missing or platform is unsupported, and requires explicit ask for sandbox.bypass", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      const home = path.join(tmp.path, "home")
-      const work = path.join(tmp.path, "work")
-      yield* Effect.promise(() => Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]))
+  it.live(
+    "fails closed when bwrap is missing or platform is unsupported, and requires explicit ask for sandbox.bypass",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const home = path.join(tmp.path, "home")
+        const work = path.join(tmp.path, "work")
+        yield* Effect.promise(() =>
+          Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]),
+        )
 
-      const missingBwrapLayer = AppNodeBuilder.build(Sandbox.node, [
-        Global.node.replace(fakeGlobal(home)),
-        Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) })))),
-        Config.node.replace(
-          Config.testLayer([
-            doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: false }, "global"),
-          ]),
-        ),
-      ])
-
-      const exitMissing = yield* Effect.gen(function* () {
-        const sandbox = yield* Sandbox.Service
-        return yield* sandbox.prepareProcess({
-          executionID: "sh_missing_bwrap",
-          command: "/bin/sh",
-          args: ["-c", "echo hi"],
-          cwd: work,
-          env: {},
-        })
-      }).pipe(Effect.provide(missingBwrapLayer), Effect.exit)
-
-      expect(Exit.isFailure(exitMissing)).toBe(true)
-
-      // Pure platform detection reports Windows unsupported in Phase 1a.
-      const winBackend = SandboxOS.detectBackend(
-        SandboxPolicy.resolve([doc({ mode: "workspace-write" }, "global")]),
-        "win32",
-      )
-      expect(winBackend.available).toBe(false)
-
-      // Unavailable backend with allowHostFallback=true still fails closed when no responder is present,
-      // and passes requireExplicitAsk=true when permission is present.
-      const asks: Permission.AssertInput[] = []
-      const fallbackLayer = AppNodeBuilder.build(Sandbox.node, [
-        Global.node.replace(fakeGlobal(home)),
-        Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) })))),
-        Config.node.replace(
-          Config.testLayer([
-            doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: true }, "global"),
-          ]),
-        ),
-      ])
-
-      const noResponderExit = yield* Effect.gen(function* () {
-        const sandbox = yield* Sandbox.Service
-        return yield* sandbox.prepareProcess({
-          executionID: "sh_fallback_no_responder",
-          command: "/bin/sh",
-          args: ["-c", "echo hi"],
-          cwd: work,
-          env: {},
-        })
-      }).pipe(Effect.provide(fallbackLayer), Effect.exit)
-      expect(Exit.isFailure(noResponderExit)).toBe(true)
-
-      const perm = yield* Effect.provide(
-        Permission.Service,
-        permissionLayer({
-          assert: (input) => Effect.sync(() => asks.push(input)),
-        }),
-      )
-      const prepared = yield* Effect.gen(function* () {
-        const sandbox = yield* Sandbox.Service
-        return yield* sandbox.prepareProcess({
-          executionID: "sh_fallback_explicit_bypass",
-          command: "/bin/sh",
-          args: ["-c", "echo hi"],
-          cwd: work,
-          env: {},
-          context: { sessionID: Session.ID.make("ses_sbx_bypass"), permission: perm },
-        })
-      }).pipe(Effect.provide(fallbackLayer))
-
-      expect(prepared.sandboxed).toBe(false)
-      expect(asks).toHaveLength(1)
-      expect(asks[0]).toMatchObject({ action: "sandbox.bypass", requireExplicitAsk: true })
-
-      // ManagedPolicy ceiling blocks even allowHostFallback=true.
-      const managedLayer = AppNodeBuilder.build(Sandbox.node, [
-        Global.node.replace(fakeGlobal(home)),
-        Location.node.replace(Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) })))),
-        Config.node.replace(
-          Config.testLayer([
-            doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: true }, "global"),
-          ]),
-        ),
-        ManagedPolicy.node.replace(
-          Layer.succeed(
-            ManagedPolicy.Service,
-            ManagedPolicy.Service.of({
-              changes: () => Stream.empty,
-              current: () => ({
-                organization: "Acme",
-                statements: [],
-                sandbox: new ConfigSandbox.Info({
-                  mode: "workspace-write",
-                  bwrapPath: "/nonexistent/bwrap",
-                  allowHostFallback: false,
-                }),
-              }),
-              set: () => Effect.void,
-            }),
+        const missingBwrapLayer = AppNodeBuilder.build(Sandbox.node, [
+          Global.node.replace(fakeGlobal(home)),
+          Location.node.replace(
+            Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
           ),
-        ),
-      ])
-      const managedExit = yield* Effect.gen(function* () {
-        const sandbox = yield* Sandbox.Service
-        return yield* sandbox.prepareProcess({
-          executionID: "sh_managed_fail_closed",
-          command: "/bin/sh",
-          args: ["-c", "echo hi"],
-          cwd: work,
-          env: {},
-          context: { sessionID: Session.ID.make("ses_sbx_managed"), permission: perm },
-        })
-      }).pipe(Effect.provide(managedLayer), Effect.exit)
-      expect(Exit.isFailure(managedExit)).toBe(true)
-    }),
+          Config.node.replace(
+            Config.testLayer([
+              doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: false }, "global"),
+            ]),
+          ),
+        ])
+
+        const exitMissing = yield* Effect.gen(function* () {
+          const sandbox = yield* Sandbox.Service
+          return yield* sandbox.prepareProcess({
+            executionID: "sh_missing_bwrap",
+            command: "/bin/sh",
+            args: ["-c", "echo hi"],
+            cwd: work,
+            env: {},
+          })
+        }).pipe(Effect.provide(missingBwrapLayer), Effect.exit)
+
+        expect(Exit.isFailure(exitMissing)).toBe(true)
+
+        // Pure platform detection reports Windows unsupported in Phase 1a.
+        const winBackend = SandboxOS.detectBackend(
+          SandboxPolicy.resolve([doc({ mode: "workspace-write" }, "global")]),
+          "win32",
+        )
+        expect(winBackend.available).toBe(false)
+
+        // Unavailable backend with allowHostFallback=true still fails closed when no responder is present,
+        // and passes requireExplicitAsk=true when permission is present.
+        const asks: Permission.AssertInput[] = []
+        const fallbackLayer = AppNodeBuilder.build(Sandbox.node, [
+          Global.node.replace(fakeGlobal(home)),
+          Location.node.replace(
+            Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
+          ),
+          Config.node.replace(
+            Config.testLayer([
+              doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: true }, "global"),
+            ]),
+          ),
+        ])
+
+        const noResponderExit = yield* Effect.gen(function* () {
+          const sandbox = yield* Sandbox.Service
+          return yield* sandbox.prepareProcess({
+            executionID: "sh_fallback_no_responder",
+            command: "/bin/sh",
+            args: ["-c", "echo hi"],
+            cwd: work,
+            env: {},
+          })
+        }).pipe(Effect.provide(fallbackLayer), Effect.exit)
+        expect(Exit.isFailure(noResponderExit)).toBe(true)
+
+        const perm = yield* Effect.provide(
+          Permission.Service,
+          permissionLayer({
+            assert: (input) => Effect.sync(() => asks.push(input)),
+          }),
+        )
+        const prepared = yield* Effect.gen(function* () {
+          const sandbox = yield* Sandbox.Service
+          return yield* sandbox.prepareProcess({
+            executionID: "sh_fallback_explicit_bypass",
+            command: "/bin/sh",
+            args: ["-c", "echo hi"],
+            cwd: work,
+            env: {},
+            context: { sessionID: Session.ID.make("ses_sbx_bypass"), permission: perm },
+          })
+        }).pipe(Effect.provide(fallbackLayer))
+
+        expect(prepared.sandboxed).toBe(false)
+        expect(asks).toHaveLength(1)
+        expect(asks[0]).toMatchObject({ action: "sandbox.bypass", requireExplicitAsk: true })
+
+        // ManagedPolicy ceiling blocks even allowHostFallback=true.
+        const managedLayer = AppNodeBuilder.build(Sandbox.node, [
+          Global.node.replace(fakeGlobal(home)),
+          Location.node.replace(
+            Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
+          ),
+          Config.node.replace(
+            Config.testLayer([
+              doc({ mode: "workspace-write", bwrapPath: "/nonexistent/bwrap", allowHostFallback: true }, "global"),
+            ]),
+          ),
+          ManagedPolicy.node.replace(
+            Layer.succeed(
+              ManagedPolicy.Service,
+              ManagedPolicy.Service.of({
+                changes: () => Stream.empty,
+                current: () => ({
+                  organization: "Acme",
+                  statements: [],
+                  sandbox: new ConfigSandbox.Info({
+                    mode: "workspace-write",
+                    bwrapPath: "/nonexistent/bwrap",
+                    allowHostFallback: false,
+                  }),
+                }),
+                set: () => Effect.void,
+              }),
+            ),
+          ),
+        ])
+        const managedExit = yield* Effect.gen(function* () {
+          const sandbox = yield* Sandbox.Service
+          return yield* sandbox.prepareProcess({
+            executionID: "sh_managed_fail_closed",
+            command: "/bin/sh",
+            args: ["-c", "echo hi"],
+            cwd: work,
+            env: {},
+            context: { sessionID: Session.ID.make("ses_sbx_managed"), permission: perm },
+          })
+        }).pipe(Effect.provide(managedLayer), Effect.exit)
+        expect(Exit.isFailure(managedExit)).toBe(true)
+      }),
   )
 
   it.live("enforces denyRead and write boundaries across FileAccess, Ripgrep, and WebFetch using synthetic HOME", () =>
@@ -342,10 +356,7 @@ describe("Sandbox Fail-Closed degradation and governed channels", () => {
       const work = path.join(tmp.path, "synthetic-home", "repo")
       const sshDir = path.join(home, ".ssh")
       yield* Effect.promise(() =>
-        Promise.all([
-          fs.mkdir(sshDir, { recursive: true }),
-          fs.mkdir(work, { recursive: true }),
-        ]),
+        Promise.all([fs.mkdir(sshDir, { recursive: true }), fs.mkdir(work, { recursive: true })]),
       )
       yield* Effect.promise(() =>
         Promise.all([
@@ -519,11 +530,11 @@ describe("Per-execution UDS egress proxy, in-sandbox TCP bridge, and concurrent 
         const runThroughBridge = (socketPath: string, targetUrl: string) => {
           const clientScript = [
             'const http = require("node:http");',
-            'const proxy = new URL(process.env.HTTP_PROXY);',
+            "const proxy = new URL(process.env.HTTP_PROXY);",
             `const target = ${JSON.stringify(targetUrl)};`,
             'const req = http.request({ host: proxy.hostname, port: proxy.port, path: target, method: "GET", headers: { host: new URL(target).host } }, (res) => {',
             '  let body = ""; res.on("data", (c) => body += c); res.on("end", () => console.log(res.statusCode + ":" + body));',
-            '}); req.end();',
+            "}); req.end();",
           ].join(" ")
           return Effect.promise(async () => {
             const proc = Bun.spawn([process.execPath, "-e", SandboxProxy.IN_SANDBOX_BRIDGE_SCRIPT], {
@@ -668,13 +679,11 @@ describe.if(hasWorkingBwrap)("Linux bwrap real kernel sandbox & UDS egress proxy
             `[ -z "$OPENAI_API_KEY" ] && echo SECRET_ENV_SCRUBBED || echo SECRET_ENV_LEAKED`,
             `echo "SAFE=$OMNIXA_TEST_SAFE"`,
           ].join("; ")
-          const fsInfo = yield* shell.create(
-            { command: fsCmd, cwd: work },
-            (invocation) =>
-              Effect.sync(() => {
-                invocation.env.OPENAI_API_KEY = "sk-should-be-stripped"
-                invocation.env.OMNIXA_TEST_SAFE = "kept_value"
-              }),
+          const fsInfo = yield* shell.create({ command: fsCmd, cwd: work }, (invocation) =>
+            Effect.sync(() => {
+              invocation.env.OPENAI_API_KEY = "sk-should-be-stripped"
+              invocation.env.OMNIXA_TEST_SAFE = "kept_value"
+            }),
           )
           const fsRes = yield* shell.result(fsInfo)
           const fsOut = fsRes.capture?.output ?? ""
@@ -691,19 +700,19 @@ describe.if(hasWorkingBwrap)("Linux bwrap real kernel sandbox & UDS egress proxy
             'const net = require("node:net");',
             `const allowedUrl = "http://127.0.0.1:${allowedServer.port}/ok";`,
             `const deniedUrl = "http://localhost:${deniedServer.port}/blocked";`,
-            'const proxy = new URL(process.env.HTTP_PROXY);',
-            'const viaProxy = (target) => new Promise((resolve, reject) => {',
+            "const proxy = new URL(process.env.HTTP_PROXY);",
+            "const viaProxy = (target) => new Promise((resolve, reject) => {",
             '  const req = http.request({ host: proxy.hostname, port: proxy.port, path: target, method: "GET", headers: { host: new URL(target).host } }, (res) => {',
             '    let body = ""; res.on("data", (c) => body += c); res.on("end", () => resolve({ status: res.statusCode, body }));',
             '  }); req.on("error", reject); req.end();',
-            '});',
+            "});",
             `const direct = () => new Promise((resolve) => { const s = net.connect(${allowedServer.port}, "127.0.0.1"); s.on("connect", () => { s.destroy(); resolve("DIRECT_CONNECTED"); }); s.on("error", () => resolve("DIRECT_BLOCKED")); });`,
-            '(async () => {',
-            '  const a = await viaProxy(allowedUrl);',
-            '  const d = await viaProxy(deniedUrl);',
-            '  const dir = await direct();',
-            '  console.log(JSON.stringify({ a, d, dir }));',
-            '})();',
+            "(async () => {",
+            "  const a = await viaProxy(allowedUrl);",
+            "  const d = await viaProxy(deniedUrl);",
+            "  const dir = await direct();",
+            "  console.log(JSON.stringify({ a, d, dir }));",
+            "})();",
           ].join(" ")
 
           const netInfo = yield* shell.create({
@@ -729,91 +738,95 @@ describe.if(hasWorkingBwrap)("Linux bwrap real kernel sandbox & UDS egress proxy
 })
 
 describe("Sandbox redirect, mask & runtime contract regressions", () => {
-  it.live("R02: WebFetch blocks HTTP 302 redirects from an allowed loopback server to a denied target with 0 hits", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      const home = path.join(tmp.path, "home")
-      const work = path.join(tmp.path, "work")
-      yield* Effect.promise(() => Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]))
+  it.live(
+    "R02: WebFetch blocks HTTP 302 redirects from an allowed loopback server to a denied target with 0 hits",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const home = path.join(tmp.path, "home")
+        const work = path.join(tmp.path, "work")
+        yield* Effect.promise(() =>
+          Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]),
+        )
 
-      let deniedHits = 0
-      const deniedServer = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Bun.serve({
-            hostname: "127.0.0.1",
-            port: 0,
-            fetch: () => {
-              deniedHits++
-              return new Response("SECRET_DENIED_BODY", { headers: { "content-type": "text/plain" } })
-            },
-          }),
-        ),
-        (srv) => Effect.sync(() => srv.stop(true)),
-      )
-      const allowedServer = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          Bun.serve({
-            hostname: "127.0.0.1",
-            port: 0,
-            fetch: () =>
-              new Response(null, {
-                status: 302,
-                headers: { location: `http://localhost:${deniedServer.port}/secret` },
-              }),
-          }),
-        ),
-        (srv) => Effect.sync(() => srv.stop(true)),
-      )
-
-      const webFetchToolNode = makeLocationNode({
-        name: "test/webfetch-redirect",
-        layer: Layer.effectDiscard(registerToolPlugin(WebFetchTool.Plugin)),
-        deps: [Tool.node, Permission.node, Sandbox.node, LayerNodePlatform.httpClient],
-      })
-      const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, webFetchToolNode]), [
-        Global.node.replace(fakeGlobal(home)),
-        Location.node.replace(
-          Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
-        ),
-        Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
-        Image.node.replace(imagePassthrough),
-        Config.node.replace(
-          Config.testLayer([
-            doc(
-              {
-                mode: "off",
-                network: {
-                  mode: "allowlist",
-                  allowedDomains: ["127.0.0.1"],
-                  deniedDomains: ["localhost"],
-                  strictAllowlist: true,
-                },
+        let deniedHits = 0
+        const deniedServer = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              hostname: "127.0.0.1",
+              port: 0,
+              fetch: () => {
+                deniedHits++
+                return new Response("SECRET_DENIED_BODY", { headers: { "content-type": "text/plain" } })
               },
-              "global",
-            ),
-          ]),
-        ),
-      ])
+            }),
+          ),
+          (srv) => Effect.sync(() => srv.stop(true)),
+        )
+        const allowedServer = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Bun.serve({
+              hostname: "127.0.0.1",
+              port: 0,
+              fetch: () =>
+                new Response(null, {
+                  status: 302,
+                  headers: { location: `http://localhost:${deniedServer.port}/secret` },
+                }),
+            }),
+          ),
+          (srv) => Effect.sync(() => srv.stop(true)),
+        )
 
-      yield* Effect.gen(function* () {
-        const tools = yield* Tool.Service
-        const webfetch = (yield* tools.list()).find((t) => t.name === "webfetch")
-        if (!webfetch) throw new Error("Expected webfetch tool")
-        const exit = yield* webfetch
-          .execute(
-            { url: `http://127.0.0.1:${allowedServer.port}/redirect`, format: "text" },
-            {
-              sessionID: Session.ID.make("ses_wf_redirect"),
-              ...toolIdentity,
-              id: Tool.CallID.make("call_wf_1"),
-              progress: () => Effect.void,
-            },
-          )
-          .pipe(Effect.exit)
-        expect(Exit.isFailure(exit)).toBe(true)
-        expect(deniedHits).toBe(0)
-      }).pipe(Effect.provide(layer))
-    }),
+        const webFetchToolNode = makeLocationNode({
+          name: "test/webfetch-redirect",
+          layer: Layer.effectDiscard(registerToolPlugin(WebFetchTool.Plugin)),
+          deps: [Tool.node, Permission.node, Sandbox.node, LayerNodePlatform.httpClient],
+        })
+        const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, webFetchToolNode]), [
+          Global.node.replace(fakeGlobal(home)),
+          Location.node.replace(
+            Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(work) }))),
+          ),
+          Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
+          Image.node.replace(imagePassthrough),
+          Config.node.replace(
+            Config.testLayer([
+              doc(
+                {
+                  mode: "off",
+                  network: {
+                    mode: "allowlist",
+                    allowedDomains: ["127.0.0.1"],
+                    deniedDomains: ["localhost"],
+                    strictAllowlist: true,
+                  },
+                },
+                "global",
+              ),
+            ]),
+          ),
+        ])
+
+        yield* Effect.gen(function* () {
+          const tools = yield* Tool.Service
+          const webfetch = (yield* tools.list()).find((t) => t.name === "webfetch")
+          if (!webfetch) throw new Error("Expected webfetch tool")
+          const exit = yield* webfetch
+            .execute(
+              { url: `http://127.0.0.1:${allowedServer.port}/redirect`, format: "text" },
+              {
+                sessionID: Session.ID.make("ses_wf_redirect"),
+                ...toolIdentity,
+                id: Tool.CallID.make("call_wf_1"),
+                progress: () => Effect.void,
+              },
+            )
+            .pipe(Effect.exit)
+          expect(Exit.isFailure(exit)).toBe(true)
+          expect(deniedHits).toBe(0)
+        }).pipe(Effect.provide(layer))
+      }),
   )
 
   it.live("F05: WebFetch cancels and aborts intermediate 302 response streams before fetching the final hop", () =>
@@ -821,7 +834,9 @@ describe("Sandbox redirect, mask & runtime contract regressions", () => {
       const tmp = yield* tmpdirScoped()
       const home = path.join(tmp.path, "home-f05")
       const work = path.join(tmp.path, "work-f05")
-      yield* Effect.promise(() => Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]))
+      yield* Effect.promise(() =>
+        Promise.all([fs.mkdir(home, { recursive: true }), fs.mkdir(work, { recursive: true })]),
+      )
 
       let firstAborted = false
       let firstCancelled = false
@@ -927,10 +942,7 @@ describe("Sandbox redirect, mask & runtime contract regressions", () => {
         ]),
       )
       yield* Effect.promise(() =>
-        Promise.all([
-          fs.writeFile(deepFile, "DEEP_FIXTURE"),
-          fs.writeFile(gitEnv, "GIT_ENV_SECRET"),
-        ]),
+        Promise.all([fs.writeFile(deepFile, "DEEP_FIXTURE"), fs.writeFile(gitEnv, "GIT_ENV_SECRET")]),
       )
 
       const policy = SandboxPolicy.resolve([

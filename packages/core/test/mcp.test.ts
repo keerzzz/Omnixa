@@ -394,7 +394,10 @@ const sandboxLayerFor = (sandbox?: ConstructorParameters<typeof ConfigSandbox.In
             : [],
         ),
         ManagedPolicy.layer,
-        Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) }))),
+        Layer.succeed(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make(import.meta.dir) })),
+        ),
         Layer.succeed(Global.Service, Global.make({})),
       ),
     ),
@@ -403,7 +406,9 @@ const sandboxLayerFor = (sandbox?: ConstructorParameters<typeof ConfigSandbox.In
 const offSandboxLayer = sandboxLayerFor()
 
 const connect = (server: string, config: typeof ConfigMCP.Server.Type, directory: string) =>
-  McpClient.connect(server, config, directory).pipe(Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer)))
+  McpClient.connect(server, config, directory).pipe(
+    Effect.provide(Layer.mergeAll(hostEnvironmentLayer, offSandboxLayer)),
+  )
 
 // Reads no longer wait for startup, so tests that assert on a connected server settle it first.
 const settled = (service: Mcp.Interface, name = "resources") =>

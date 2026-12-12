@@ -354,10 +354,7 @@ describe("CodeMode", () => {
           ]),
         ),
       ])
-      const permission = yield* Effect.provide(
-        Permission.Service,
-        permissionLayer({ assert: () => Effect.void }),
-      )
+      const permission = yield* Effect.provide(Permission.Service, permissionLayer({ assert: () => Effect.void }))
       const result = yield* Effect.gen(function* () {
         const tools = yield* Tool.Service
         const sandbox = yield* Sandbox.Service

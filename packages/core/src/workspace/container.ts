@@ -217,11 +217,7 @@ export function make(options: Options): WorkspaceDriver.Interface {
             ),
           )
         const [stdout, stderr, exitCode] = yield* Effect.all(
-          [
-            collectStream(handle.stdout, MAX_CLI_OUTPUT),
-            collectStream(handle.stderr, MAX_CLI_OUTPUT),
-            handle.exitCode,
-          ],
+          [collectStream(handle.stdout, MAX_CLI_OUTPUT), collectStream(handle.stderr, MAX_CLI_OUTPUT), handle.exitCode],
           { concurrency: "unbounded" },
         ).pipe(
           Effect.mapError(
@@ -284,11 +280,7 @@ export function make(options: Options): WorkspaceDriver.Interface {
       }),
     ).pipe(Effect.timeoutOption(Duration.seconds(5)), Effect.ignore)
 
-  const toBinding = (
-    containerID: string,
-    containerName: string,
-    suspended = false,
-  ): WorkspaceDriver.Binding => ({
+  const toBinding = (containerID: string, containerName: string, suspended = false): WorkspaceDriver.Binding => ({
     containerID,
     containerName,
     image: options.image,
@@ -448,9 +440,7 @@ export function make(options: Options): WorkspaceDriver.Interface {
       Effect.gen(function* () {
         const parsed = binding ? Schema.decodeUnknownOption(ContainerBindingSchema)(binding) : undefined
         const target =
-          parsed && parsed._tag === "Some"
-            ? parsed.value.containerName
-            : deterministicName(namePrefix, workspaceID)
+          parsed && parsed._tag === "Some" ? parsed.value.containerName : deterministicName(namePrefix, workspaceID)
         const existing = yield* inspectContainer(target, workspaceID)
         if (!existing) return
         const removed = yield* runCli(["rm", "-f", target])

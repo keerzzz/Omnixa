@@ -100,13 +100,7 @@ it.live(
 
 const browserPluginIt = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([
-      Database.node,
-      Bus.node,
-      Session.node,
-      LocationServiceMap.node,
-      ApprovalPresence.node,
-    ]),
+    LayerNode.group([Database.node, Bus.node, Session.node, LocationServiceMap.node, ApprovalPresence.node]),
     [Global.node.replace(tempGlobalLayer), offlineModels],
   ),
 )
@@ -132,7 +126,11 @@ browserPluginIt.live(
       const session = yield* sessions.create({
         location: ref,
         permissions: [
-          { action: "browser.tab.claim", resource: `extension:desktop:https://corp.internal:${extTabID}`, effect: "allow" },
+          {
+            action: "browser.tab.claim",
+            resource: `extension:desktop:https://corp.internal:${extTabID}`,
+            effect: "allow",
+          },
           { action: "browser.origin", resource: "extension:desktop:https://corp.internal", effect: "allow" },
           { action: "browser.origin", resource: "extension:desktop:https://denied.internal", effect: "deny" },
           { action: "browser.sensitive", resource: "extension:desktop:https://corp.internal:evaluate", effect: "deny" },
@@ -298,9 +296,7 @@ browserPluginIt.live(
           networkHost: "desktop",
         },
       })
-      const driftCall = yield* Effect.forkScoped(
-        runBrowserTool("browser.click", { tabID: extTabID, ref: "@e1" }),
-      )
+      const driftCall = yield* Effect.forkScoped(runBrowserTool("browser.click", { tabID: extTabID, ref: "@e1" }))
       const pendingRequest = yield* permission.forSession(session.id).pipe(
         Effect.filterOrFail(
           (list) => list.some((req) => req.action === "browser.origin"),

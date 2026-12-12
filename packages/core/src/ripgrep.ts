@@ -166,7 +166,9 @@ const layer = Layer.effect(
             Stream.filter((line) => line.length > 0),
             Stream.mapEffect(input.parse),
             Stream.filter((row): row is A => row !== undefined),
-            Stream.filter((row) => !SandboxPolicy.isReadDenied(path.resolve(input.cwd, input.pathOf(row)), roots, policy, home)),
+            Stream.filter(
+              (row) => !SandboxPolicy.isReadDenied(path.resolve(input.cwd, input.pathOf(row)), roots, policy, home),
+            ),
             Stream.tap((row) => {
               if (!input.onItem || observed++ >= input.limit) return Effect.void
               return input.onItem(row)

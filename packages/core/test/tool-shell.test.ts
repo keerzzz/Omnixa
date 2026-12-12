@@ -1052,11 +1052,11 @@ describe("ShellTool", () => {
                   const proxyReq = (target: string) => {
                     const script = [
                       'const http = require("node:http");',
-                      'const proxy = new URL(process.env.HTTP_PROXY);',
+                      "const proxy = new URL(process.env.HTTP_PROXY);",
                       `const target = ${JSON.stringify(target)};`,
                       'const req = http.request({ host: proxy.hostname, port: proxy.port, path: target, method: "GET", headers: { host: new URL(target).host } }, (res) => {',
                       '  let body = ""; res.on("data", (c) => body += c); res.on("end", () => console.log(res.statusCode + ":" + body));',
-                      '}); req.end();',
+                      "}); req.end();",
                     ].join(" ")
                     return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`
                   }

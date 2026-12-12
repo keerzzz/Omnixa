@@ -149,7 +149,10 @@ export function createIabWebmCapture(cdp: CdpTransport): RecordingCaptureStarter
 
     try {
       await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(RECORDER_HTML)}`)
-      await win.webContents.executeJavaScript(`window.__omnixaStart(${JSON.stringify(options.videoBitsPerSecond)})`, true)
+      await win.webContents.executeJavaScript(
+        `window.__omnixaStart(${JSON.stringify(options.videoBitsPerSecond)})`,
+        true,
+      )
       await cdp.send("Page.startScreencast", {
         format: "jpeg",
         quality: 65,

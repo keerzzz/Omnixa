@@ -262,8 +262,7 @@ function tighten(base: Effective, incoming: ConfigSandbox.Info): Effective {
     mode: nextMode,
     // Never honor repository-supplied bwrapPath.
     bwrapPath: base.bwrapPath,
-    allowHostFallback:
-      incoming.allowHostFallback === false ? false : seed.allowHostFallback && base.allowHostFallback,
+    allowHostFallback: incoming.allowHostFallback === false ? false : seed.allowHostFallback && base.allowHostFallback,
     managedLocked: base.managedLocked,
     filesystem: {
       denyRead: dedupe([...seed.filesystem.denyRead, ...(incoming.filesystem?.denyRead ?? [])]),
@@ -414,12 +413,7 @@ export function matchesPathPattern(
   })
 }
 
-export function isReadDenied(
-  absolutePath: string,
-  workspaceRoots: readonly string[],
-  policy: Effective,
-  home: string,
-) {
+export function isReadDenied(absolutePath: string, workspaceRoots: readonly string[], policy: Effective, home: string) {
   if (policy.filesystem.denyRead.length === 0) return false
   return policy.filesystem.denyRead.some((pattern) => matchesPathPattern(absolutePath, pattern, workspaceRoots, home))
 }
@@ -450,7 +444,11 @@ export function isWriteAllowed(
 }
 
 export function normalizeHostname(hostname: string) {
-  return hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  return hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
 }
 
 export function matchesDomainPattern(hostname: string, pattern: string) {

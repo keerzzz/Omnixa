@@ -1056,10 +1056,7 @@ export function createBrowserPage(
       case "heap.compare":
         return result({ tab: state(), ...(await profiling.analyze(action)) })
       case "recording.start":
-        await recording.start(
-          { durationMs: action.durationMs, videoBitsPerSecond: action.videoBitsPerSecond },
-          signal,
-        )
+        await recording.start({ durationMs: action.durationMs, videoBitsPerSecond: action.videoBitsPerSecond }, signal)
 
         return result({ tab: state(), recording: true })
       case "recording.stop": {
@@ -1141,9 +1138,14 @@ export function createBrowserPage(
       return frame.url
     })
 
-    const capture = ["screenshot", "lighthouse", "trace.start", "cpu.start", "heap.snapshot", "recording.start"].includes(
-      action.type,
-    )
+    const capture = [
+      "screenshot",
+      "lighthouse",
+      "trace.start",
+      "cpu.start",
+      "heap.snapshot",
+      "recording.start",
+    ].includes(action.type)
 
     return {
       resources: [
@@ -1273,7 +1275,12 @@ export function createBrowserPage(
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
 
-  async function click(element: Element, button: "left" | "right" | "middle" = "left", count = 1, modifiers: readonly string[] = []) {
+  async function click(
+    element: Element,
+    button: "left" | "right" | "middle" = "left",
+    count = 1,
+    modifiers: readonly string[] = [],
+  ) {
     await dispatchClick(cdp, await point(element), button, count, modifiers)
   }
 

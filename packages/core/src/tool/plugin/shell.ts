@@ -219,9 +219,7 @@ export const Plugin = {
               const timeout = input.background === true ? (input.timeout ?? 0) : (input.timeout ?? DEFAULT_TIMEOUT_MS)
               if (input.persistent === true) {
                 if (input.background === true) {
-                  return yield* Effect.fail(
-                    new Error("persistent:true cannot be combined with background:true."),
-                  )
+                  return yield* Effect.fail(new Error("persistent:true cannot be combined with background:true."))
                 }
                 const workspaceID =
                   (location._tag === "Some" ? location.value.workspaceID : undefined) ?? ctx.location.workspaceID
@@ -233,9 +231,7 @@ export const Plugin = {
                   )
                 }
                 if (!persistentRunner) {
-                  return yield* Effect.fail(
-                    new Error("Persistent terminal service is unavailable in this runtime."),
-                  )
+                  return yield* Effect.fail(new Error("Persistent terminal service is unavailable in this runtime."))
                 }
                 const shellPath = yield* compatibleShell
                 const invocation: ShellCreateBefore = {

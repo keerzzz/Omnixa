@@ -208,11 +208,7 @@ const layer = (options?: Options) =>
         })
       })
 
-      const loadFile = Effect.fnUntraced(function* (
-        filepath: string,
-        requireRoute = false,
-        origin?: DocumentOrigin,
-      ) {
+      const loadFile = Effect.fnUntraced(function* (filepath: string, requireRoute = false, origin?: DocumentOrigin) {
         const text = requireRoute
           ? yield* fs
               .readFileString(filepath)
@@ -289,9 +285,7 @@ const layer = (options?: Options) =>
       })
 
       const load = Effect.fn("Config.load")(function* (sources: ConfigDiscovery.Sources) {
-        const direct = yield* Effect.forEach(sources.direct, (filepath) =>
-          loadFile(filepath, false, "project"),
-        ).pipe(
+        const direct = yield* Effect.forEach(sources.direct, (filepath) => loadFile(filepath, false, "project")).pipe(
           Effect.orDie,
           Effect.map((entries) => entries.filter((entry): entry is Document => entry !== undefined)),
         )

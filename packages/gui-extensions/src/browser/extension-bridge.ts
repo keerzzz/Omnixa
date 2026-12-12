@@ -89,11 +89,7 @@ export interface ExtensionBridge {
   readonly revoke: (extensionInstanceID: string) => boolean
   readonly revokeAll: () => void
   readonly connectedInstanceID: () => string | undefined
-  readonly call: (
-    method: string,
-    params?: Record<string, unknown>,
-    signal?: AbortSignal,
-  ) => Promise<unknown>
+  readonly call: (method: string, params?: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>
   readonly close: () => Promise<void>
 }
 
@@ -130,11 +126,7 @@ function parseBridgeEvent(value: Record<string, unknown>): BridgeEvent | undefin
     const tabs = value.tabs.map(parseChromeTab).filter((item): item is BridgeChromeTab => item !== undefined)
     return { type: "tabs.sync", tabs }
   }
-  if (
-    value.type === "debugger.event" &&
-    typeof value.chromeTabId === "number" &&
-    typeof value.method === "string"
-  ) {
+  if (value.type === "debugger.event" && typeof value.chromeTabId === "number" && typeof value.method === "string") {
     return {
       type: "debugger.event",
       chromeTabId: value.chromeTabId,
@@ -142,11 +134,7 @@ function parseBridgeEvent(value: Record<string, unknown>): BridgeEvent | undefin
       params: value.params,
     }
   }
-  if (
-    value.type === "debugger.detached" &&
-    typeof value.chromeTabId === "number" &&
-    typeof value.reason === "string"
-  ) {
+  if (value.type === "debugger.detached" && typeof value.chromeTabId === "number" && typeof value.reason === "string") {
     return {
       type: "debugger.detached",
       chromeTabId: value.chromeTabId,
@@ -479,17 +467,26 @@ export async function startExtensionBridge(options: ExtensionBridgeOptions): Pro
       void readJsonBody(req)
         .then((body) => {
           if (!body || typeof body !== "object") {
-            res.writeHead(400, { "content-type": "application/json", "access-control-allow-origin": origin, vary: "Origin" })
+            res.writeHead(400, {
+              "content-type": "application/json",
+              "access-control-allow-origin": origin,
+              vary: "Origin",
+            })
             res.end(JSON.stringify({ error: "invalid_body" }))
             return
           }
-          const pairingCode = "pairingCode" in body && typeof body.pairingCode === "string" ? body.pairingCode.trim() : ""
+          const pairingCode =
+            "pairingCode" in body && typeof body.pairingCode === "string" ? body.pairingCode.trim() : ""
           const extensionInstanceID =
             "extensionInstanceID" in body && typeof body.extensionInstanceID === "string"
               ? body.extensionInstanceID.trim()
               : ""
           if (!pairingCode || !extensionInstanceID || extensionInstanceID.length > 128) {
-            res.writeHead(400, { "content-type": "application/json", "access-control-allow-origin": origin, vary: "Origin" })
+            res.writeHead(400, {
+              "content-type": "application/json",
+              "access-control-allow-origin": origin,
+              vary: "Origin",
+            })
             res.end(JSON.stringify({ error: "invalid_pairing_input" }))
             return
           }
@@ -497,7 +494,11 @@ export async function startExtensionBridge(options: ExtensionBridgeOptions): Pro
           // Single-use: consume immediately regardless of expiry.
           pairingCodes.delete(pairingCode)
           if (!entry || entry.expiresAt < Date.now()) {
-            res.writeHead(401, { "content-type": "application/json", "access-control-allow-origin": origin, vary: "Origin" })
+            res.writeHead(401, {
+              "content-type": "application/json",
+              "access-control-allow-origin": origin,
+              vary: "Origin",
+            })
             res.end(JSON.stringify({ error: "invalid_or_expired_pairing_code" }))
             return
           }
@@ -517,7 +518,11 @@ export async function startExtensionBridge(options: ExtensionBridgeOptions): Pro
           res.end(JSON.stringify({ extensionInstanceID, bearerToken, instanceID }))
         })
         .catch(() => {
-          res.writeHead(400, { "content-type": "application/json", "access-control-allow-origin": origin, vary: "Origin" })
+          res.writeHead(400, {
+            "content-type": "application/json",
+            "access-control-allow-origin": origin,
+            vary: "Origin",
+          })
           res.end(JSON.stringify({ error: "invalid_json" }))
         })
       return
@@ -555,7 +560,10 @@ export async function startExtensionBridge(options: ExtensionBridgeOptions): Pro
       rejectUpgrade("400 Bad Request")
       return
     }
-    const accept = crypto.createHash("sha1").update(key + WS_MAGIC).digest("base64")
+    const accept = crypto
+      .createHash("sha1")
+      .update(key + WS_MAGIC)
+      .digest("base64")
     const headers = [
       "HTTP/1.1 101 Switching Protocols",
       "Upgrade: websocket",

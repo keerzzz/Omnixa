@@ -50,10 +50,7 @@ const makeFixture = () =>
     (fixture) => Effect.promise(() => fs.rm(fixture.root, { recursive: true, force: true })),
   )
 
-const withPersistentPty = <A, E>(
-  ptyRoot: string,
-  effect: (pty: PersistentPty.Interface) => Effect.Effect<A, E>,
-) =>
+const withPersistentPty = <A, E>(ptyRoot: string, effect: (pty: PersistentPty.Interface) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const pty = yield* PersistentPty.Service
     return yield* effect(pty).pipe(Effect.ensuring(pty.shutdown().pipe(Effect.ignore)))
@@ -370,100 +367,103 @@ describe("Phase 4a PersistentPty sandbox integration & deterministic runner", ()
     20_000,
   )
 
-  it.live("R05: rejects ShellTool persistent:true on a workspace-bound Location without touching host PersistentPty", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture()
-      const workspaceID = Workspace.ID.make("wrk_container_placement_test")
-      let hostPtyCreateCalls = 0
+  it.live(
+    "R05: rejects ShellTool persistent:true on a workspace-bound Location without touching host PersistentPty",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture()
+        const workspaceID = Workspace.ID.make("wrk_container_placement_test")
+        let hostPtyCreateCalls = 0
 
-      const stubPty = Layer.succeed(
-        PersistentPty.Service,
-        PersistentPty.Service.of({
-          list: () => Effect.succeed([]),
-          get: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
-          create: () => {
-            hostPtyCreateCalls++
-            return Effect.fail(new PersistentPty.UnavailableError({ message: "must not be called" }))
-          },
-          write: () => Effect.void,
-          resize: () => Effect.void,
-          control: () => Effect.void,
-          input: () => Effect.void,
-          snapshot: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
-          read: () => Effect.succeed(null),
-          remove: () => Effect.void,
-          shutdown: () => Effect.void,
-          handoff: () => Effect.succeed(null),
-          attach: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
-        }),
-      )
+        const stubPty = Layer.succeed(
+          PersistentPty.Service,
+          PersistentPty.Service.of({
+            list: () => Effect.succeed([]),
+            get: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
+            create: () => {
+              hostPtyCreateCalls++
+              return Effect.fail(new PersistentPty.UnavailableError({ message: "must not be called" }))
+            },
+            write: () => Effect.void,
+            resize: () => Effect.void,
+            control: () => Effect.void,
+            input: () => Effect.void,
+            snapshot: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
+            read: () => Effect.succeed(null),
+            remove: () => Effect.void,
+            shutdown: () => Effect.void,
+            handoff: () => Effect.succeed(null),
+            attach: (id) => Effect.fail(new PersistentPty.NotFoundError({ ptyID: id })),
+          }),
+        )
 
-      const memoryDriver = makeMemoryDriver()
-      const fakeWorkspaceDriver = WorkspaceDriver.make({
-        create: () => Effect.succeed({ binding: { id: "mem" } }),
-        connect: () => Effect.succeed(memoryDriver),
-        suspendForIdle: () => Effect.void,
-        destroy: () => Effect.void,
-      })
+        const memoryDriver = makeMemoryDriver()
+        const fakeWorkspaceDriver = WorkspaceDriver.make({
+          create: () => Effect.succeed({ binding: { id: "mem" } }),
+          connect: () => Effect.succeed(memoryDriver),
+          suspendForIdle: () => Effect.void,
+          destroy: () => Effect.void,
+        })
 
-      const shellToolNode = makeLocationNode({
-        name: "test/p4-r05-shell",
-        layer: Layer.effectDiscard(registerToolPlugin(ShellTool.Plugin)),
-        deps: [
-          Config.node,
-          Environment.node,
-          FileAccess.node,
-          Location.node,
-          Permission.node,
-          PersistentPty.node,
-          Sandbox.node,
-          Session.node,
-          Job.node,
-          Shell.node,
-          ShellSelect.node,
-          Tool.node,
-        ],
-      })
+        const shellToolNode = makeLocationNode({
+          name: "test/p4-r05-shell",
+          layer: Layer.effectDiscard(registerToolPlugin(ShellTool.Plugin)),
+          deps: [
+            Config.node,
+            Environment.node,
+            FileAccess.node,
+            Location.node,
+            Permission.node,
+            PersistentPty.node,
+            Sandbox.node,
+            Session.node,
+            Job.node,
+            Shell.node,
+            ShellSelect.node,
+            Tool.node,
+          ],
+        })
 
-      const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, Workspace.node, shellToolNode]), [
-        PersistentPty.node.replace(stubPty),
-        Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
-        WorkspaceDriver.node.replace(WorkspaceDriver.registryNode({ fake: fakeWorkspaceDriver })),
-        Location.node.replace(
-          Layer.succeed(
-            Location.Service,
-            Location.Service.of(
-              location({
-                directory: AbsolutePath.make(fixture.workdir),
-                workspaceID,
-              }),
+        const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, Workspace.node, shellToolNode]), [
+          PersistentPty.node.replace(stubPty),
+          Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
+          WorkspaceDriver.node.replace(WorkspaceDriver.registryNode({ fake: fakeWorkspaceDriver })),
+          Location.node.replace(
+            Layer.succeed(
+              Location.Service,
+              Location.Service.of(
+                location({
+                  directory: AbsolutePath.make(fixture.workdir),
+                  workspaceID,
+                }),
+              ),
             ),
           ),
-        ),
-      ])
+        ])
 
-      yield* Effect.gen(function* () {
-        const workspace = yield* Workspace.Service
-        yield* workspace.create({ id: workspaceID, provider: "fake" })
-        const tools = yield* Tool.Service
-        const shellTool = (yield* tools.list()).find((t) => t.name === "shell")
-        if (!shellTool) throw new Error("Expected shell tool")
+        yield* Effect.gen(function* () {
+          const workspace = yield* Workspace.Service
+          yield* workspace.create({ id: workspaceID, provider: "fake" })
+          const tools = yield* Tool.Service
+          const shellTool = (yield* tools.list()).find((t) => t.name === "shell")
+          if (!shellTool) throw new Error("Expected shell tool")
 
-        const failure = yield* shellTool
-          .execute(
-            { command: "pwd", persistent: true },
-            {
-              sessionID: SessionID.make("ses_p4_r05"),
-              ...toolIdentity,
-              id: Tool.CallID.make("call_r05"),
-              progress: () => Effect.void,
-            },
-          )
-          .pipe(Effect.flip)
-        const reason = failure.error instanceof Error ? failure.error.message : String(failure.error ?? failure.message)
-        expect(reason).toContain("not supported for workspace placement")
-        expect(hostPtyCreateCalls).toBe(0)
-      }).pipe(Effect.provide(layer))
-    }),
+          const failure = yield* shellTool
+            .execute(
+              { command: "pwd", persistent: true },
+              {
+                sessionID: SessionID.make("ses_p4_r05"),
+                ...toolIdentity,
+                id: Tool.CallID.make("call_r05"),
+                progress: () => Effect.void,
+              },
+            )
+            .pipe(Effect.flip)
+          const reason =
+            failure.error instanceof Error ? failure.error.message : String(failure.error ?? failure.message)
+          expect(reason).toContain("not supported for workspace placement")
+          expect(hostPtyCreateCalls).toBe(0)
+        }).pipe(Effect.provide(layer))
+      }),
   )
 })

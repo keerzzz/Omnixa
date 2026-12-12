@@ -941,11 +941,9 @@ capturedPluginTest.live(
       expect(outcomes.wildcardAction).toContain("not authorized to assert permission action 'browser.*'")
 
       // Confirm pure rule evaluation independently: `browser:* allow` does not match `browser.origin`.
-      const rule = Permission.evaluate(
-        "browser.origin",
-        "extension:desktop:https://example.com",
-        [{ action: "browser", resource: "*", effect: "allow" }],
-      )
+      const rule = Permission.evaluate("browser.origin", "extension:desktop:https://example.com", [
+        { action: "browser", resource: "*", effect: "allow" },
+      ])
       expect(rule.effect).toBe("ask")
     }),
 )

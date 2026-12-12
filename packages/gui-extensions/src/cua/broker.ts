@@ -30,7 +30,9 @@ export interface CuaBroker {
   readonly acquireLease: (input: {
     readonly connectionID: string
     readonly attribution: CuaAttribution
-  }) => { readonly ok: true; readonly lease: CuaLease } | { readonly ok: false; readonly code: CuaErrorCode; readonly message: string }
+  }) =>
+    | { readonly ok: true; readonly lease: CuaLease }
+    | { readonly ok: false; readonly code: CuaErrorCode; readonly message: string }
   readonly observe: (input: {
     readonly connectionID: string
     readonly leaseID: string
@@ -75,7 +77,9 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
     ...(tier ? { tier } : {}),
   })
 
-  const checkPlatformAndHelper = (): { readonly ok: true; readonly helper: CuaHelperTransport } | { readonly ok: false; readonly code: CuaErrorCode; readonly message: string } => {
+  const checkPlatformAndHelper = ():
+    | { readonly ok: true; readonly helper: CuaHelperTransport }
+    | { readonly ok: false; readonly code: CuaErrorCode; readonly message: string } => {
     if (platform !== "linux") {
       return {
         ok: false,
@@ -400,10 +404,9 @@ export function createCuaBroker(options: CuaBrokerOptions): CuaBroker {
           dispatchStatus: "possibly_sent",
           actionSent: true,
           code: "HELPER_UNAVAILABLE",
-          message:
-            timedOut
-              ? "CUA action timed out after dispatch (possibly_sent). Do NOT replay automatically; re-observe first."
-              : `CUA transport error after dispatch (possibly_sent): ${error instanceof Error ? error.message : String(error)}. Do NOT replay automatically; re-observe first.`,
+          message: timedOut
+            ? "CUA action timed out after dispatch (possibly_sent). Do NOT replay automatically; re-observe first."
+            : `CUA transport error after dispatch (possibly_sent): ${error instanceof Error ? error.message : String(error)}. Do NOT replay automatically; re-observe first.`,
           tier,
         }
       } finally {

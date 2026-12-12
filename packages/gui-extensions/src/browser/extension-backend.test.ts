@@ -459,10 +459,16 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
     expect(snapValue.content).toContain('@e2 [textbox] "Query"')
     expect(backend.debuggerState(userTabID)).toBe("attached")
 
-    const found = await backend.execute({ action: { type: "find", tabID: userTabID, text: "submit" }, files: [] }, signal)
+    const found = await backend.execute(
+      { action: { type: "find", tabID: userTabID, text: "submit" }, files: [] },
+      signal,
+    )
     expect(Schema.decodeUnknownSync(SnapshotValueSchema)(found.value).content).toContain('[button] "Submit"')
 
-    await backend.execute({ action: { type: "click", tabID: userTabID, ref: Browser.Ref.make("@e3") }, files: [] }, signal)
+    await backend.execute(
+      { action: { type: "click", tabID: userTabID, ref: Browser.Ref.make("@e3") }, files: [] },
+      signal,
+    )
     expect(cdpLog.some((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed")).toBe(true)
 
     await backend.execute(
@@ -638,7 +644,9 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
       revokedFailure = error
     }
     expect(revokedFailure).toBeInstanceOf(BrowserCodeError)
-    expect(browserFailure({ type: "evaluate", tabID: userTabID, script: "1" }, revokedFailure).code).toBe("user_revoked")
+    expect(browserFailure({ type: "evaluate", tabID: userTabID, script: "1" }, revokedFailure).code).toBe(
+      "user_revoked",
+    )
     expect(attachCalls).toBe(attachesAfterRevoke)
 
     // Explicit re-claim transitions out of user_revoked back to detached_idle.

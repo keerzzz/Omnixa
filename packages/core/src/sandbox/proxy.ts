@@ -216,7 +216,11 @@ export async function start(input: StartInput): Promise<Handle> {
 
   if (input.transport === "unix") {
     // Keep socket path short (< 108 bytes Linux sun_path limit).
-    const tag = crypto.createHash("sha256").update(`${input.executionID}:${crypto.randomUUID()}`).digest("hex").slice(0, 16)
+    const tag = crypto
+      .createHash("sha256")
+      .update(`${input.executionID}:${crypto.randomUUID()}`)
+      .digest("hex")
+      .slice(0, 16)
     const socketPath = path.join(os.tmpdir(), `ox-sbx-${tag}.sock`)
     await fs.rm(socketPath, { force: true }).catch(() => undefined)
     await new Promise<void>((resolve, reject) => {
@@ -277,39 +281,39 @@ export const SANDBOX_PROXY_SOCKET_PATH = "/run/omnixa-proxy/proxy.sock"
 export const IN_SANDBOX_BRIDGE_SCRIPT = [
   'const net = require("node:net");',
   'const cp = require("node:child_process");',
-  'const sockPath = process.env.OMNIXA_SANDBOX_PROXY_SOCK;',
-  'const rawCmd = process.env.OMNIXA_SANDBOX_BRIDGE_CMD;',
-  'const cmd = rawCmd ? JSON.parse(rawCmd) : [];',
-  'if (!sockPath || !Array.isArray(cmd) || cmd.length === 0) process.exit(125);',
-  'const server = net.createServer((client) => {',
-  '  const upstream = net.connect(sockPath);',
-  '  client.pipe(upstream);',
-  '  upstream.pipe(client);',
+  "const sockPath = process.env.OMNIXA_SANDBOX_PROXY_SOCK;",
+  "const rawCmd = process.env.OMNIXA_SANDBOX_BRIDGE_CMD;",
+  "const cmd = rawCmd ? JSON.parse(rawCmd) : [];",
+  "if (!sockPath || !Array.isArray(cmd) || cmd.length === 0) process.exit(125);",
+  "const server = net.createServer((client) => {",
+  "  const upstream = net.connect(sockPath);",
+  "  client.pipe(upstream);",
+  "  upstream.pipe(client);",
   '  client.on("error", () => upstream.destroy());',
   '  upstream.on("error", () => client.destroy());',
-  '});',
+  "});",
   'server.listen(0, "127.0.0.1", () => {',
-  '  const addr = server.address();',
+  "  const addr = server.address();",
   '  const proxyUrl = "http://127.0.0.1:" + addr.port;',
-  '  const env = Object.assign({}, process.env, {',
-  '    HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, ALL_PROXY: proxyUrl,',
-  '    http_proxy: proxyUrl, https_proxy: proxyUrl, all_proxy: proxyUrl,',
-  '  });',
-  '  delete env.OMNIXA_SANDBOX_PROXY_SOCK;',
-  '  delete env.OMNIXA_SANDBOX_BRIDGE_CMD;',
+  "  const env = Object.assign({}, process.env, {",
+  "    HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, ALL_PROXY: proxyUrl,",
+  "    http_proxy: proxyUrl, https_proxy: proxyUrl, all_proxy: proxyUrl,",
+  "  });",
+  "  delete env.OMNIXA_SANDBOX_PROXY_SOCK;",
+  "  delete env.OMNIXA_SANDBOX_BRIDGE_CMD;",
   '  const child = cp.spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env });',
-  '  const forward = (sig) => { try { child.kill(sig); } catch {} };',
+  "  const forward = (sig) => { try { child.kill(sig); } catch {} };",
   '  process.on("SIGINT", () => forward("SIGINT"));',
   '  process.on("SIGTERM", () => forward("SIGTERM"));',
   '  child.on("exit", (code, signal) => {',
-  '    server.close();',
-  '    if (signal) process.kill(process.pid, signal);',
-  '    process.exit(code ?? 1);',
-  '  });',
+  "    server.close();",
+  "    if (signal) process.kill(process.pid, signal);",
+  "    process.exit(code ?? 1);",
+  "  });",
   '  child.on("error", (err) => {',
-  '    server.close();',
+  "    server.close();",
   '    process.stderr.write(String(err) + "\\n");',
-  '    process.exit(127);',
-  '  });',
-  '});',
+  "    process.exit(127);",
+  "  });",
+  "});",
 ].join("\n")

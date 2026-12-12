@@ -54,11 +54,7 @@ const send: FetchLike = (url, init) => {
   return share(pending)
 }
 
-const sendWithSandbox = (
-  sandbox: Sandbox.Interface | undefined,
-  url: string | URL,
-  init: RequestInit | undefined,
-) =>
+const sendWithSandbox = (sandbox: Sandbox.Interface | undefined, url: string | URL, init: RequestInit | undefined) =>
   Effect.gen(function* () {
     const initial = new URL(url)
     if (!sandbox) return yield* Effect.tryPromise({ try: () => send(url, init), catch: (error) => error })
@@ -344,9 +340,7 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
   readonly sandbox?: Sandbox.Interface
 }) {
   const credentials = yield* Credential.Service
-  const fetchFn = input.sandbox
-    ? yield* loggedFetch({ server: input.config.url, sandbox: input.sandbox })
-    : undefined
+  const fetchFn = input.sandbox ? yield* loggedFetch({ server: input.config.url, sandbox: input.sandbox }) : undefined
   const run = Effect.runPromiseWith(yield* Effect.context())
   const found = (yield* credentials.list(input.integrationID)).at(-1)
   if (!found || found.value.type !== "oauth") return provider({ config: input.config, store: memoryStore(), fetchFn })

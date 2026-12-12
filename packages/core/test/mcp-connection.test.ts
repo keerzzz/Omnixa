@@ -1702,9 +1702,10 @@ describe("McpConnection remote/OAuth health (Phase C Slice 3)", () => {
           ? echoed.content
           : []
       const first = content[0]
-      const text = typeof first === "object" && first !== null && "text" in first && typeof first.text === "string"
-        ? first.text
-        : ""
+      const text =
+        typeof first === "object" && first !== null && "text" in first && typeof first.text === "string"
+          ? first.text
+          : ""
       expect(JSON.parse(text)).toEqual({
         credentialKey: "bound-mcp-key",
         hostSecret: null,

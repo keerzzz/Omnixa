@@ -55,7 +55,10 @@ async function findMatchingPids(rootPid: number | undefined, sessionTag?: string
     if (!raw) continue
     const rparen = raw.lastIndexOf(")")
     if (rparen === -1) continue
-    const fields = raw.slice(rparen + 2).trim().split(/\s+/)
+    const fields = raw
+      .slice(rparen + 2)
+      .trim()
+      .split(/\s+/)
     const state = fields[0] ?? ""
     const ppid = Number(fields[1] ?? NaN)
     const pgrp = Number(fields[2] ?? NaN)
@@ -261,7 +264,12 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: subagentAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
-    expect(subAct).toMatchObject({ ok: false, code: "SUBAGENT_FORBIDDEN", dispatchStatus: "not_sent", actionSent: false })
+    expect(subAct).toMatchObject({
+      ok: false,
+      code: "SUBAGENT_FORBIDDEN",
+      dispatchStatus: "not_sent",
+      actionSent: false,
+    })
     expect(helperExecuteCalls).toBe(0)
 
     // 3. Concurrent actions on the same stateID: second is rejected with CONCURRENT_ACTION (not_sent).
@@ -299,7 +307,12 @@ describe("Phase 3-Spike CUA Broker state machine & security boundaries", () => {
       attribution: rootAttribution,
       action: { kind: "xtest_click", tier: "tier3_xtest", x: 50, y: 50 },
     })
-    expect(staleOutcome).toMatchObject({ ok: false, code: "STALE_STATE", dispatchStatus: "not_sent", actionSent: false })
+    expect(staleOutcome).toMatchObject({
+      ok: false,
+      code: "STALE_STATE",
+      dispatchStatus: "not_sent",
+      actionSent: false,
+    })
 
     // 4. Connection replacement while action is in flight discards late Helper reply.
     const obs2 = await broker.observe({
@@ -441,10 +454,7 @@ describe("Phase 3-Spike Linux native Rust cua-helper anti-bypass & possibly_sent
     expect(await fileExists(helper.socketPath)).toBe(true)
 
     // Rogue same-UID process connects without valid capabilityToken -> UNAUTHORIZED_CALLER.
-    const rogueNoToken = await sendRawSocketLine(
-      helper.socketPath,
-      JSON.stringify({ id: "rogue_1", op: "observe" }),
-    )
+    const rogueNoToken = await sendRawSocketLine(helper.socketPath, JSON.stringify({ id: "rogue_1", op: "observe" }))
     expect(JSON.parse(rogueNoToken)).toMatchObject({ ok: false, code: "UNAUTHORIZED_CALLER" })
 
     const rogueWrongToken = await sendRawSocketLine(

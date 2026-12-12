@@ -224,9 +224,11 @@ export const layer = (options?: Options) =>
       const connectProvider = Effect.fnUntraced(function* (entry: ServerEntry) {
         if (entry.config.type !== "remote" || !entry.integrationID) return undefined
         const { McpOAuth } = yield* Effect.promise(() => import("./oauth.js"))
-        return yield* McpOAuth.connectProvider({ config: entry.config, integrationID: entry.integrationID, sandbox }).pipe(
-          Effect.provideService(Credential.Service, credentials),
-        )
+        return yield* McpOAuth.connectProvider({
+          config: entry.config,
+          integrationID: entry.integrationID,
+          sandbox,
+        }).pipe(Effect.provideService(Credential.Service, credentials))
       })
 
       const elicitation = {

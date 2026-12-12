@@ -196,7 +196,7 @@ const makeLayer = (options: Options = {}) =>
 
         const useCleanEnv = prepared?.sandboxed === true
         const envBin = existsSync("/usr/bin/env") ? "/usr/bin/env" : "env"
-        const launchProgram = useCleanEnv ? envBin : (prepared ? prepared.command : rawProgram)
+        const launchProgram = useCleanEnv ? envBin : prepared ? prepared.command : rawProgram
         const launchArgs = useCleanEnv
           ? [
               "-i",
@@ -217,14 +217,12 @@ const makeLayer = (options: Options = {}) =>
             cwd,
             title: input.title,
             group_id: sessionID,
-            env: useCleanEnv ? {} : (prepared ? prepared.env : input.env),
+            env: useCleanEnv ? {} : prepared ? prepared.env : input.env,
             cols: input.cols ?? 80,
             rows: input.rows ?? 24,
           },
           true,
-        ).pipe(
-          Effect.tapError(() => (prepared ? prepared.dispose().pipe(Effect.ignore) : Effect.void)),
-        )
+        ).pipe(Effect.tapError(() => (prepared ? prepared.dispose().pipe(Effect.ignore) : Effect.void)))
         if (response.type !== "created") {
           if (prepared) yield* prepared.dispose().pipe(Effect.ignore)
           return yield* unexpected(response)

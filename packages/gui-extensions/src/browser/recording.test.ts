@@ -275,9 +275,7 @@ describe("Bounded 5 MiB IAB .webm recording lifecycle", () => {
     let stops = 0
     let aborts = 0
     const enteredA = Promise.withResolvers<void>()
-    let resolveCaptureA:
-      | ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void)
-      | undefined
+    let resolveCaptureA: ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void) | undefined
     const recordingA = createBrowserRecording({
       cdp,
       files,
@@ -314,9 +312,7 @@ describe("Bounded 5 MiB IAB .webm recording lifecycle", () => {
 
     // Case B: dispose() called while startCapture() is pending aborts the late-returning capture.
     const enteredB = Promise.withResolvers<void>()
-    let resolveCaptureB:
-      | ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void)
-      | undefined
+    let resolveCaptureB: ((session: { stop: () => Promise<void>; abort: () => Promise<void> }) => void) | undefined
     const recordingB = createBrowserRecording({
       cdp,
       files,
@@ -378,7 +374,10 @@ describe("Bounded 5 MiB IAB .webm recording lifecycle", () => {
     if (!match?.[1]) throw new Error("Expected embedded recorder script in recording-iab.ts")
     const scriptBody = match[1]
 
-    const runScript = (delayMs: number, customSetTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>) => {
+    const runScript = (
+      delayMs: number,
+      customSetTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>,
+    ) => {
       let fakeRecorder:
         | {
             state: string

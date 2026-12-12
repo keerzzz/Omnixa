@@ -90,14 +90,12 @@ const fetchAndCollectWithHopChecks = (input: {
     const executeHop = (url: string, userAgent = omnixaUserAgent) =>
       Effect.gen(function* () {
         const hopScope = yield* Scope.make()
-        const response = yield* scopedHttp
-          .execute(request(url, input.format, userAgent))
-          .pipe(
-            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-            Scope.provide(hopScope),
-            Effect.onError(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
-            Effect.onInterrupt(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
-          )
+        const response = yield* scopedHttp.execute(request(url, input.format, userAgent)).pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Scope.provide(hopScope),
+          Effect.onError(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
+          Effect.onInterrupt(() => Scope.close(hopScope, Exit.void).pipe(Effect.ignore)),
+        )
         return { hopScope, response }
       })
 
@@ -138,8 +136,7 @@ const fetchAndCollectWithHopChecks = (input: {
         const mime = mimeFrom(contentType)
         if (isImageAttachment(mime))
           return yield* Effect.fail(new Error(`Unsupported fetched image content type: ${mime}`))
-        if (!isTextualMime(mime))
-          return yield* Effect.fail(new Error(`Unsupported fetched file content type: ${mime}`))
+        if (!isTextualMime(mime)) return yield* Effect.fail(new Error(`Unsupported fetched file content type: ${mime}`))
         return { body: yield* collectBody(ok), contentType }
       }).pipe(Effect.ensuring(releaseHop(current.hopScope, current.response)))
     }

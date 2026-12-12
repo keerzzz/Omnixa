@@ -56,9 +56,9 @@ export function create(pty: PersistentPty.Interface) {
     input: RunInput,
   ) {
     if (slot.ptyID) {
-      const existing = yield* pty.get(slot.ptyID).pipe(
-        Effect.catchTag("PersistentPty.NotFoundError", () => Effect.succeed(undefined)),
-      )
+      const existing = yield* pty
+        .get(slot.ptyID)
+        .pipe(Effect.catchTag("PersistentPty.NotFoundError", () => Effect.succeed(undefined)))
       if (existing && existing.status === "running") return existing
       slot.ptyID = undefined
     }
@@ -148,9 +148,9 @@ export function create(pty: PersistentPty.Interface) {
           Deferred.doneUnsafe(done, Effect.succeed({ output, exitCode }))
         }
 
-        const current = yield* pty.get(terminal.id).pipe(
-          Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))),
-        )
+        const current = yield* pty
+          .get(terminal.id)
+          .pipe(Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))))
         const attachment = yield* pty
           .attach(terminal.id, {
             cursor: current.output.tail,

@@ -24,9 +24,7 @@ export const register = Effect.fn("BrowserTools.register")(function* (
     const target = yield* connection.target(tool.sessionID, action)
     const tabOrigin = target.tab ? extractOrigin(target.tab.url) : undefined
     const destinationOrigin =
-      action.type === "navigate" || action.type === "tabs.open"
-        ? extractOrigin(action.url ?? "about:blank")
-        : tabOrigin
+      action.type === "navigate" || action.type === "tabs.open" ? extractOrigin(action.url ?? "about:blank") : tabOrigin
 
     // Unclaimed external user tabs are strictly read-only until explicitly claimed.
     if (target.backend === "extension" && target.tab?.claimed === false && action.type !== "tabs.claim") {

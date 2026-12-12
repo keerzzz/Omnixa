@@ -62,9 +62,7 @@ describe("Phase 4b ContainerWorkspaceDriver lifecycle & Workspace.Service integr
               const readBack = yield* files.read("/workspace/note.txt")
               expect(new TextDecoder().decode(readBack.bytes)).toBe("inside-container")
 
-              const proc = yield* envDriver.spawner.spawn(
-                ChildProcess.make("sh", ["-c", "cat /workspace/note.txt"]),
-              )
+              const proc = yield* envDriver.spawner.spawn(ChildProcess.make("sh", ["-c", "cat /workspace/note.txt"]))
               const [stdout, code] = yield* Effect.all([collectStream(proc.stdout, 1024), proc.exitCode], {
                 concurrency: "unbounded",
               })
@@ -90,7 +88,9 @@ describe("Phase 4b ContainerWorkspaceDriver lifecycle & Workspace.Service integr
           // 4. destroy works with binding=null (crashed mid-create recovery) and is idempotent on repeat.
           yield* driver.destroy({ workspaceID, binding: null })
           yield* driver.destroy({ workspaceID, binding: null })
-          const inspectAfter = spawnSync("docker", ["inspect", String(first.binding.containerName)], { stdio: "ignore" })
+          const inspectAfter = spawnSync("docker", ["inspect", String(first.binding.containerName)], {
+            stdio: "ignore",
+          })
           expect(inspectAfter.status).not.toBe(0)
         } finally {
           yield* driver.destroy({ workspaceID, binding: null }).pipe(Effect.ignore)
@@ -228,7 +228,13 @@ describe("Phase 4b ContainerWorkspaceDriver lifecycle & Workspace.Service integr
               yield* Effect.scoped(
                 Effect.gen(function* () {
                   yield* envDriver.spawner.spawn(
-                    ChildProcess.make("env", ["-i", "PATH=/usr/bin:/bin", "sh", "-c", `sleep ${cleanDurationA} & wait`]),
+                    ChildProcess.make("env", [
+                      "-i",
+                      "PATH=/usr/bin:/bin",
+                      "sh",
+                      "-c",
+                      `sleep ${cleanDurationA} & wait`,
+                    ]),
                   )
                   yield* Effect.promise(() => new Promise((r) => setTimeout(r, 250)))
                 }),
@@ -258,7 +264,13 @@ describe("Phase 4b ContainerWorkspaceDriver lifecycle & Workspace.Service integr
               expect(Number(yield* okHandle.exitCode)).toBe(0)
               const leftoverPids = spawnSync(
                 "docker",
-                ["exec", String(b2.binding.containerName), "sh", "-c", "ls -A /tmp/.omnixa-exec-*.pids 2>/dev/null | wc -l"],
+                [
+                  "exec",
+                  String(b2.binding.containerName),
+                  "sh",
+                  "-c",
+                  "ls -A /tmp/.omnixa-exec-*.pids 2>/dev/null | wc -l",
+                ],
                 { encoding: "utf8" },
               )
               expect(leftoverPids.stdout.trim()).toBe("0")
@@ -287,9 +299,7 @@ environmentConformance(
       })
       const workspaceID = Workspace.ID.create()
       const { binding } = yield* driver.create({ workspaceID })
-      const envDriver = yield* Effect.scoped(
-        driver.connect({ workspaceID, binding, saveBinding: () => Effect.void }),
-      )
+      const envDriver = yield* Effect.scoped(driver.connect({ workspaceID, binding, saveBinding: () => Effect.void }))
       const root = `/workspace/conf-${crypto.randomUUID()}`
       return {
         files: makeFiles(envDriver),
@@ -297,9 +307,7 @@ environmentConformance(
         symlink: (target: string, link: string) =>
           Effect.scoped(
             Effect.gen(function* () {
-              const handle = yield* envDriver.spawner.spawn(
-                ChildProcess.make("ln", ["-s", "--", target, link]),
-              )
+              const handle = yield* envDriver.spawner.spawn(ChildProcess.make("ln", ["-s", "--", target, link]))
               const code = yield* handle.exitCode
               if (code !== 0) throw new Error(`ln -s failed with exit code ${code}`)
             }),

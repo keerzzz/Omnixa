@@ -71,13 +71,8 @@ export interface Interface {
   readonly home: () => string
   readonly assertRead: (absolutePath: string) => Effect.Effect<void, DeniedError>
   readonly assertWrite: (absolutePath: string) => Effect.Effect<void, DeniedError>
-  readonly assertNetwork: (
-    url: URL,
-    context?: ExecutionContext,
-  ) => Effect.Effect<void, DeniedError | Error>
-  readonly prepareProcess: (
-    input: PrepareProcessInput,
-  ) => Effect.Effect<PreparedProcess, UnavailableError | Error>
+  readonly assertNetwork: (url: URL, context?: ExecutionContext) => Effect.Effect<void, DeniedError | Error>
+  readonly prepareProcess: (input: PrepareProcessInput) => Effect.Effect<PreparedProcess, UnavailableError | Error>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Sandbox") {}
@@ -174,12 +169,13 @@ export const layer = Layer.effect(
         context,
         false,
       ).pipe(
-        Effect.mapError((error) =>
-          new DeniedError({
-            kind: "network",
-            target: url.hostname,
-            reason: error instanceof Error ? error.message : String(error),
-          }),
+        Effect.mapError(
+          (error) =>
+            new DeniedError({
+              kind: "network",
+              target: url.hostname,
+              reason: error instanceof Error ? error.message : String(error),
+            }),
         ),
       )
     })

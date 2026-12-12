@@ -191,7 +191,11 @@ export async function launchCuaHelper(input: {
     id: string,
     payload: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<{ readonly dispatched: boolean; readonly response?: Schema.Schema.Type<typeof HelperResponseSchema>; readonly error?: string }> => {
+  ): Promise<{
+    readonly dispatched: boolean
+    readonly response?: Schema.Schema.Type<typeof HelperResponseSchema>
+    readonly error?: string
+  }> => {
     const sock = socket
     if (killed || !sock || sock.destroyed || !sock.writable) {
       return Promise.resolve({ dispatched: false, error: "Helper socket is not connected." })

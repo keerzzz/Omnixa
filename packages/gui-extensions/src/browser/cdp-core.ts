@@ -265,12 +265,7 @@ export async function dispatchKeyChord(cdp: CdpTransport, chord: string) {
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
 }
 
-export async function fillEditableNode(
-  cdp: CdpTransport,
-  element: CdpElement,
-  value: string,
-  signal: AbortSignal,
-) {
+export async function fillEditableNode(cdp: CdpTransport, element: CdpElement, value: string, signal: AbortSignal) {
   const kind = await callOnNode(
     cdp,
     element,
