@@ -57,6 +57,8 @@ import assetPrompts from "./asset-prompts"
 import assetPromptsRenderer from "./asset-prompts/renderer"
 import assetSkills from "./asset-skills"
 import assetSkillsRenderer from "./asset-skills/renderer"
+import customWorkshop from "./custom-workshop"
+import customWorkshopRenderer from "./custom-workshop/renderer"
 
 // The window renders once every built-in is active, so the small renderer entries load with the app, like the
 // features they replaced. Heavy UI stays behind `lazy()` inside them.
@@ -97,4 +99,5 @@ export const builtins = Extension.compose(
   { ...sessionNavigation, renderer: eager(sessionNavigationRenderer) },
   { ...assetPrompts, renderer: eager(assetPromptsRenderer) },
   { ...assetSkills, renderer: eager(assetSkillsRenderer) },
+  { ...customWorkshop, renderer: eager(customWorkshopRenderer) },
 )

@@ -31,7 +31,7 @@ import {
   type RenderDiff,
 } from "./kinds"
 import type { ReviewModel } from "./model"
-import { ReviewFailure, ReviewPanelEmpty, ReviewTitle } from "./parts"
+import { ReviewEmpty, ReviewFailure, ReviewTitle } from "./parts"
 
 type ReviewPanelState = {
   sidebar: PanelSidebar
@@ -80,7 +80,7 @@ export default function ReviewPanelContent(props: {
 
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <Show when={props.review.renderable().length > 0}>
+      <Show when={props.review.panelDiffs().length > 0}>
         <ReviewFailure review={props.review} />
       </Show>
       <div class="min-h-0 flex-1">
@@ -88,8 +88,8 @@ export default function ReviewPanelContent(props: {
           session={props.session}
           screen={props.review.screen}
           title={<ReviewTitle review={props.review} />}
-          empty={<ReviewPanelEmpty review={props.review} />}
-          diffs={props.review.renderable()}
+          empty={<ReviewEmpty review={props.review} desktop />}
+          diffs={props.review.panelDiffs()}
           kinds={props.review.kinds()}
           diffsReady={props.review.ready()}
           diffVersion={props.review.diffVersion()}

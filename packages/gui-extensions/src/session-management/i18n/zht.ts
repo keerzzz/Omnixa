@@ -707,6 +707,15 @@ export default {
   "session.composition.panel.health.degraded": "存在較新的資產版本或告警。",
   "session.composition.panel.health.broken": "部分引用資產缺失或無效。",
   "session.composition.panel.upgradeHint": "採用新版本會啟動新工作階段，歷史工作階段與快照保持不變。",
+  "session.composition.panel.tuneProfile": "在組合頁調優此設定檔",
+  "session.composition.panel.saveSnapshotAsNew": "另存為新設定檔",
+  "session.composition.panel.temporaryMcpNotice":
+    "暫時快照不保留 MCP 傳輸設定。另存為新設定檔不會修改目前歷史工作階段。",
+  "session.composition.panel.tuneConflictTitle": "原已儲存設定檔已變更或被刪除",
+  "session.composition.panel.tuneConflictHint":
+    "請選擇讀取磁碟最新設定檔進行審閱，或基於此快照另起新草稿（不含 MCP 傳輸設定）。目前歷史工作階段保持不變。",
+  "session.composition.panel.openLatestProfile": "讀取最新設定檔",
+  "session.composition.panel.tuneError": "無法在組合頁開啟此組合設定。",
   "session.composition.panel.actualTitle": "實際執行參與者",
   "session.composition.panel.actualCount": "執行記錄：{{count}}",
   "session.composition.panel.actualHint":

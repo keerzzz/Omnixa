@@ -128,7 +128,7 @@ export function Home() {
             >
               <div data-component="custom-home-navigation">
                 <HomeProjects projects={projects} scroll={scroll} />
-                <HomeSessions sessions={sessions} search={search} scroll={scroll} />
+                <HomeSessions sessions={sessions} search={search} scroll={scroll} sidebar />
               </div>
             </Show>
           </Show>

@@ -19,6 +19,7 @@ import assistantPresets from "./assistant-presets"
 import sessionNavigation from "./session-navigation"
 import assetPrompts from "./asset-prompts"
 import assetSkills from "./asset-skills"
+import customWorkshop from "./custom-workshop"
 
 /**
  * Built-in extensions with their main entries. Lists every built-in so their ids stay reserved. `builtins.typecheck.ts`
@@ -45,4 +46,5 @@ export const builtins = Extension.compose(
   sessionNavigation,
   assetPrompts,
   assetSkills,
+  customWorkshop,
 )

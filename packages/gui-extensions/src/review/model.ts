@@ -6,7 +6,7 @@ import { errorMessage } from "@omnixa/util/error"
 import { showToast } from "@omnixa/ui/toast"
 import { createQuery, useQueryClient } from "@tanstack/solid-query"
 import { debounce } from "@solid-primitives/scheduled"
-import { createMemo, on, onCleanup, type Accessor } from "solid-js"
+import { batch, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import { createStore } from "solid-js/store"
 import {
   createKeyed,
@@ -25,9 +25,23 @@ import {
   reviewRootDirectory,
 } from "./kinds"
 
-export type ChangeMode = "git" | "branch" | "turn"
+type ChangeMode = "git" | "branch" | "turn"
+
+export type ReviewMode = ChangeMode | "response"
 
 type FileSelection = { startLine: number; endLine: number; startChar: number; endChar: number }
+
+type DeliverySelection = {
+  readonly userMessageID: string
+  readonly target?: { readonly file: string; readonly keys: readonly string[] }
+  readonly scope: "workspace" | "response"
+  readonly snapshots: boolean
+  readonly overview: boolean
+}
+
+type DeliveryNotice =
+  | { readonly reason: "missing"; readonly file: string }
+  | { readonly reason: "unavailable"; readonly file?: string }
 
 export type Demand = { tree: number; files: number; panel: number; details: number }
 
@@ -64,6 +78,7 @@ export function createReviewModel(input: {
   // The review panel's scroller and the file it scrolls to belong to the session the view shows.
   const [scroll, setScroll] = createVisitState<HTMLDivElement | undefined>(undefined)
   const [pendingFile, setPendingFile] = createVisitState<string | undefined>(undefined)
+  const [delivery, setDelivery] = createVisitState<DeliverySelection | undefined>(undefined)
   const [rendered, setRendered] = createVisitState(false)
 
   // The routed session's review state. Desktop loads it asynchronously; until it has, its defaults are not the
@@ -95,7 +110,7 @@ export function createReviewModel(input: {
 
   const vcs = createMemo(() => view().server.data.location.vcs.info({ directory: directory() }))
 
-  const options = createMemo<ChangeMode[]>(() => {
+  const standardOptions = createMemo<ChangeMode[]>(() => {
     const list: ChangeMode[] = []
     const project = view().project
 
@@ -118,16 +133,27 @@ export function createReviewModel(input: {
 
   // The session's chosen mode while it is offered. One it no longer offers, such as Branch back on the default branch,
   // shows as the first mode offered; the stored choice stays, so it returns once its mode is offered again.
-  const mode = createMemo<ChangeMode>(() => {
+  const standardMode = createMemo<ChangeMode>(() => {
     const chosen = stored()?.mode ?? "git"
 
     // Until the server and the project answer, what the session offers is unknown.
     if (!view().server.connected || !view().project) return chosen
 
-    const list = options()
+    const list = standardOptions()
 
     return list.includes(chosen) ? chosen : (list[0] ?? "git")
   })
+
+  // A selected response is a visit-scoped source, not the persisted "Last turn" preference.
+  const response = createMemo(() => {
+    const current = delivery()
+
+    return current?.scope === "response" ? current : undefined
+  })
+
+  const mode = createMemo<ReviewMode>(() => (response() ? "response" : standardMode()))
+  const options = createMemo<ReviewMode[]>(() => (response() ? [...standardOptions(), "response"] : standardOptions()))
+  const canRead = () => view().server.connected && (response()?.snapshots ?? !!view().project?.vcs)
 
   const vcsKey = createMemo(
     () =>
@@ -148,28 +174,28 @@ export function createReviewModel(input: {
     return demand.tree + demand.files + demand.panel > 0 || (!layout.narrow() && layout.side.opened(view()))
   })
 
-  const turnKey = () => [ctx.id, view().server.id, "session-turn", view().id] as const
+  const turnKey = (from?: string) => [ctx.id, view().server.id, "session-turn", view().id, from ?? ""] as const
 
   const diffQuery = createQuery(() => {
+    const session = view()
     const value = mode()
-    const turn = value === "turn"
+    const turn = value === "turn" || value === "response"
+    const from = response()?.userMessageID
+    const directoryAtRequest = directory()
 
     return {
-      queryKey: turn ? turnKey() : ([...vcsKey(), value] as const),
+      queryKey: turn ? turnKey(from) : ([...vcsKey(), value] as const),
       // Desktop storage loads asynchronously; until this session's mode is known, a request would use the default.
-      enabled: !!stored() && view().server.connected && wantsReview() && !!view().project?.vcs,
+      enabled: !!stored() && wantsReview() && canRead(),
       refetchOnMount: "always" as const,
       retry: false,
       // A finished turn does not change on focus or filesystem events; refresh it when the session goes idle.
       refetchOnWindowFocus: !turn,
       queryFn: turn
-        ? () => view().server.client.session.diff({ sessionID: view().id })
+        ? () => session.server.client.session.diff({ sessionID: session.id, from })
         : () =>
-            view()
-              .server.client.vcs.diff({
-                location: { directory: directory() },
-                mode: value === "git" ? "working" : value,
-              })
+            session.server.client.vcs
+              .diff({ location: { directory: directoryAtRequest }, mode: value === "git" ? "working" : value })
               .then((result) => result.data),
     }
   })
@@ -217,7 +243,7 @@ export function createReviewModel(input: {
   )
 
   createKeyed(opened, () => {
-    if (diffQuery.isFetching) return
+    if (!canRead() || diffQuery.isFetching) return
 
     if (input.demand.tree > 0) {
       refresh()
@@ -225,14 +251,41 @@ export function createReviewModel(input: {
       return
     }
 
-    if (view().server.connected && view().project?.vcs) void diffQuery.refetch()
+    void diffQuery.refetch()
   })
 
-  const diffs = (): FileDiffInfo[] => (diffQuery.isFetched ? (diffQuery.data ?? []) : [])
+  const responseUnavailable = () => response()?.snapshots === false
+  const diffs = (): FileDiffInfo[] => (!responseUnavailable() && diffQuery.isFetched ? (diffQuery.data ?? []) : [])
   const renderable = createMemo(() => diffs().filter(filterRenderableDiff))
-  const kinds = createMemo(() => reviewDiffKinds(renderable()))
+  const settled = () => diffQuery.isSuccess && !diffQuery.isFetching
+
+  const deliveryFile = createMemo(() => {
+    const target = delivery()?.target
+
+    return target?.keys.find((key) => renderable().some((diff) => diff.file === key))
+  })
+
+  const waitingForTarget = () => !!delivery()?.target && !deliveryFile()
+
+  const deliveryNotice = createMemo<DeliveryNotice | undefined>(() => {
+    const current = delivery()
+
+    if (responseUnavailable()) return { reason: "unavailable", file: current?.target?.file }
+
+    if (!current?.target || deliveryFile() || !settled()) return undefined
+
+    if (current.scope === "workspace" && (current.snapshots || (current.overview && !diffs().length))) return undefined
+
+    return { reason: "missing", file: current.target.file }
+  })
+
+  // Keep unrelated rows and detail fetches out of both surfaces until the exact request resolves or the user opts out.
+  const panelDiffs = createMemo(() => (waitingForTarget() || responseUnavailable() ? [] : renderable()))
+  const kinds = createMemo(() => reviewDiffKinds(panelDiffs()))
 
   const activeFile = () => {
+    if (delivery()?.target) return deliveryFile()
+
     const list = diffs()
     const selected = selectedFile()
 
@@ -248,7 +301,7 @@ export function createReviewModel(input: {
     // A project without VCS never enables diffQuery, so its status stays "pending" forever.
     const project = view().project
 
-    if (project && !project.vcs) return true
+    if (responseUnavailable() || (!response() && project && !project.vcs)) return true
 
     if (!stored()) return false
 
@@ -329,13 +382,16 @@ export function createReviewModel(input: {
     const value = mode()
 
     // Oversized full-file patches come back empty; bounded context usually fits.
-    if (value === "turn") {
+    if (value === "turn" || value === "response") {
+      const session = view()
+      const from = response()?.userMessageID
+
       return queryClient
         .fetchQuery({
-          queryKey: [...turnKey(), "bounded", version] as const,
+          queryKey: [...turnKey(from), "bounded", version] as const,
           staleTime: Number.POSITIVE_INFINITY,
           retry: 2,
-          queryFn: () => view().server.client.session.diff({ sessionID: view().id, context: 3 }),
+          queryFn: () => session.server.client.session.diff({ sessionID: session.id, from, context: 3 }),
         })
         .then((result) => valid(result.find((diff) => diff.file === path)))
         .catch((error) => {
@@ -443,12 +499,13 @@ export function createReviewModel(input: {
     if (!layout.side.opened(view())) layout.side.toggle(view())
   }
 
-  const openPath = (path: string) =>
+  const selectFile = (path: string) => {
     update((draft) => {
-      if (draft.open.includes(path)) return
-
-      draft.open = [...draft.open, path]
+      if (!draft.open.includes(path)) draft.open = [...draft.open, path]
+      draft.file = path
     })
+    setPendingFile(path)
+  }
 
   const reviewDiffId = (path: string): string | undefined => {
     const sum = checksum(path)
@@ -483,12 +540,102 @@ export function createReviewModel(input: {
 
   const focusFile = (path: string) => {
     open()
-    openPath(path)
-    update((draft) => {
-      draft.file = path
+    batch(() => {
+      const current = response()
+
+      setDelivery(current && { ...current, target: undefined })
+      selectFile(path)
     })
-    setPendingFile(path)
   }
+
+  const focusDeliveryTarget = (target: {
+    userMessageID: string
+    file?: DeliverySelection["target"]
+    historical: boolean
+    snapshots: boolean
+    overview: boolean
+  }) => {
+    open()
+
+    const scope =
+      target.historical || mode() === "turn" || mode() === "response" || !view().project?.vcs ? "response" : "workspace"
+
+    batch(() => {
+      setPendingFile(undefined)
+      setDelivery({
+        userMessageID: target.userMessageID,
+        target: target.file,
+        scope,
+        snapshots: target.snapshots,
+        overview: target.overview,
+      })
+
+      // The latest response first searches the working tree, not the entire branch comparison.
+      if (scope === "workspace" && standardMode() === "branch")
+        update((draft) => {
+          draft.mode = "git"
+        })
+    })
+  }
+
+  const setMode = (value: ReviewMode) => {
+    if (value === "response") return
+
+    batch(() => {
+      setPendingFile(undefined)
+      setDelivery(undefined)
+      update((draft) => {
+        draft.mode = value
+      })
+    })
+  }
+
+  const showAvailable = () => !responseUnavailable() && diffs().length > 0
+
+  const dismissDeliveryNotice = () => {
+    const current = delivery()
+
+    if (current && showAvailable()) {
+      setDelivery({ ...current, target: undefined })
+
+      return
+    }
+
+    setMode("git")
+  }
+
+  createKeyed(
+    () => {
+      const current = delivery()
+
+      if (!current?.target) return undefined
+
+      const file = deliveryFile()
+
+      if (file) return { current, file }
+
+      if (current.scope === "response" || !settled()) return undefined
+
+      if (current.snapshots || (current.overview && !diffs().length)) return { current, file: undefined }
+
+      return undefined
+    },
+    (resolved) => {
+      if (resolved.file) {
+        selectFile(resolved.file)
+
+        return
+      }
+
+      if (resolved.current.overview && !diffs().length) {
+        setDelivery(undefined)
+
+        return
+      }
+
+      setDelivery({ ...resolved.current, scope: "response" })
+    },
+  )
 
   // Scrolls the review panel to a focused file once its diff has rendered.
   createKeyed(
@@ -544,6 +691,9 @@ export function createReviewModel(input: {
   createKeyed(idled, () => {
     refresh()
     void queryClient.invalidateQueries({ queryKey: turnKey() })
+    const selected = response()
+
+    if (selected?.snapshots) void queryClient.invalidateQueries({ queryKey: turnKey(selected.userMessageID) })
   })
 
   const deferRender = () => !rendered()
@@ -584,16 +734,24 @@ export function createReviewModel(input: {
         await detailsQuery.refetch()
       },
     }),
-    error: () => (diffQuery.isError ? errorMessage(diffQuery.error, ctx.t("common.requestFailed")) : undefined),
+    error: () =>
+      !responseUnavailable() && diffQuery.isError
+        ? errorMessage(diffQuery.error, ctx.t("common.requestFailed"))
+        : undefined,
     retry: async () => {
       await diffQuery.refetch()
     },
     refreshing: () => diffQuery.isFetching,
     diffVersion: () => diffQuery.dataUpdatedAt,
     diffs,
-    renderable,
+    panelDiffs,
     kinds,
     focusFile,
+    focusDeliveryTarget,
+    deliveryNotice,
+    showAvailable,
+    dismissDeliveryNotice,
+    loading: () => !ready() || (waitingForTarget() && diffQuery.isFetching),
     hasChanges,
     initializeGit,
     initializingGit: () => !!state.initializingGit[view().key],
@@ -618,10 +776,7 @@ export function createReviewModel(input: {
     options,
     panelRendered,
     ready,
-    setMode: (value: ChangeMode) =>
-      update((draft) => {
-        draft.mode = value
-      }),
+    setMode,
     setScroll,
   }
 }

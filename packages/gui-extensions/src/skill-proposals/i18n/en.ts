@@ -31,6 +31,14 @@ export default {
   "profiles.changed": "The reviewed setup or target changed. Review the current declaration before saving again.",
   "profiles.readbackFailed": "Could not confirm the complete saved Profile. Read it again before opening Compose.",
   "profiles.nameConflict": "Another file uses this Profile name. Ask for a proposal with another name.",
+  "profiles.selectedAssetsMismatchTitle": "Selected existing assets do not match this candidate",
+  "profiles.selectedAssetsMismatch":
+    "This Custom Profile candidate omits or replaces one or more existing assets you selected. Ask the assistant to restore the exact references before saving.",
+  "profiles.selectedAssetMissing": "missing from candidate",
+  "profiles.selectedAssetReplaced": "replaced by {{actual}}",
+  "profiles.provenanceChecking": "Loading earlier build input to verify selected assets…",
+  "profiles.provenanceError":
+    "Could not verify the originating build input for this candidate. Refresh dependencies before saving.",
   "profiles.confirmTitle": "Confirm Custom Profile save",
   "profiles.confirm":
     "Save this complete Profile in the displayed Location? An existing file requires a separate replacement confirmation.",

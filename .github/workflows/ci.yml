@@ -280,7 +280,7 @@ jobs:
         env:
           CI: true
           PLAYWRIGHT_WORKERS: ${{ runner.os == 'Windows' && '2' || '3' }}
-        timeout-minutes: ${{ runner.os == 'Windows' && 50 || 90 }}
+        timeout-minutes: 90
 
       - name: Verify service worker precaching and upgrades
         working-directory: packages/app

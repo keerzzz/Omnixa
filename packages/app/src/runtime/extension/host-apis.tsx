@@ -17,6 +17,7 @@ import { createStore, produce, type Store } from "solid-js/store"
 import { createTabComposerState } from "@/composer/persistence"
 import { createComposerEditorActions } from "@/composer/editor/actions"
 import { Schema } from "effect"
+import { isNotFoundError } from "@omnixa/client/promise"
 import { AgentAsset } from "@omnixa/schema/agent-asset"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { MCPAsset } from "@omnixa/schema/mcp-asset"
@@ -60,7 +61,11 @@ import { useExtensionHost, type HostApiFactories } from "./host"
 import { createLocatedWrites } from "./located"
 import type { Region } from "./panels"
 import { deferredHandle, globalStoreTarget, persistedHandle, storeImports, storeName } from "./stores"
-import { stageComposeDraft, stageComposeDraftFromProfile } from "@/home/custom/handoff"
+import {
+  stageComposeDraft,
+  stageComposeDraftFromProfile,
+  stageNewComposeDraftFromSnapshot,
+} from "@/home/custom/handoff"
 import { initialComposeDraft } from "@/home/custom/draft"
 import { ModeRoute } from "@/shell/routes/mode"
 
@@ -946,6 +951,16 @@ export function createExtensionAttachment(apis: HostApis) {
       const view = routedView()?.()
       const targetScope = scope(current.id)
       const asset = { ...input.asset }
+      if (asset.kind === "snapshot") {
+        const conn = connection(current.id)
+        if (!conn) throw new Error(language.t("session.composition.unavailable"))
+        const context = global.ensureServerCtx(conn)
+        context.projects.open(directory)
+        layout.home.setSelection({ server: ServerConnection.Key.make(current.id), directory })
+        stageNewComposeDraftFromSnapshot(targetScope, directory, asset.snapshot)
+        navigate(ModeRoute.href("custom"))
+        return
+      }
       const draft = { ...initialComposeDraft("build") }
       const options = { signal: AbortSignal.any([connectionLifetime(current).signal, AbortSignal.timeout(15_000)]) }
       const live = () =>
@@ -964,7 +979,11 @@ export function createExtensionAttachment(apis: HostApis) {
               .content({ directory, workspace, path: asset.relativePath }, options)
               .then(Schema.decodeUnknownSync(Schema.toCodecJson(CustomProfile.Info)))
               .catch((cause: unknown) => {
-                throw new Error(language.t("session.composition.profileUnreadable"), { cause })
+                const error = new Error(language.t("session.composition.profileUnreadable"), { cause })
+                if (isNotFoundError(cause) && cause.data.message.startsWith("Profile not found:")) {
+                  error.name = "CustomProfileNotFoundError"
+                }
+                throw error
               })
           : undefined
       const info =
@@ -984,8 +1003,11 @@ export function createExtensionAttachment(apis: HostApis) {
       if (
         info.relativePath !== asset.relativePath ||
         (asset.revision !== undefined && info.revision !== asset.revision)
-      )
-        throw new Error(language.t("home.custom.profile.error.changed", { path: asset.relativePath }))
+      ) {
+        const error = new Error(language.t("home.custom.profile.error.changed", { path: asset.relativePath }))
+        if (profile) error.name = "CustomProfileChangedError"
+        throw error
+      }
       const agent =
         info.kind === "agent"
           ? (await client["agent-asset"].list({ directory, workspace }, options)).assets.find(

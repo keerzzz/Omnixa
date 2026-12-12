@@ -31,6 +31,13 @@ export default {
   "profiles.changed": "已审阅的配置或目标已变更。再次保存前请审阅当前声明。",
   "profiles.readbackFailed": "无法确认已保存的完整配置方案。请重新读取后再打开组合工作页。",
   "profiles.nameConflict": "另一文件已使用此配置方案名称。请让助手使用其他名称提供提案。",
+  "profiles.selectedAssetsMismatchTitle": "候选方案与已勾选的已有资产不一致",
+  "profiles.selectedAssetsMismatch":
+    "此自定义配置方案候选遗漏或替换了你勾选的已有资产。请让助手恢复完全一致的引用后再保存。",
+  "profiles.selectedAssetMissing": "候选中已遗漏",
+  "profiles.selectedAssetReplaced": "被替换为 {{actual}}",
+  "profiles.provenanceChecking": "正在读取更早的构建输入以核对已选资产…",
+  "profiles.provenanceError": "无法核对此候选对应的原始构建输入。请刷新依赖后再尝试保存。",
   "profiles.confirmTitle": "确认保存自定义配置方案",
   "profiles.confirm": "将此完整配置方案保存到所示位置？替换现有文件需另行确认。",
   "profiles.save": "保存自定义配置方案",

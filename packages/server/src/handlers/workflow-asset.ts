@@ -18,6 +18,7 @@ export const WorkflowAssetHandler = HttpApiBuilder.group(Api, "workflow-asset", 
         scope.atLocation(
           Effect.gen(function* () {
             const registry = yield* WorkflowAsset.Service
+            yield* registry.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* registry.list())

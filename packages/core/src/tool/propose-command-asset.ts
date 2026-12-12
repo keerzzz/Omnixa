@@ -9,6 +9,7 @@ import path from "node:path"
 import { CommandAssetService } from "../command-asset-service.js"
 import { CommandAssetPath } from "../command-asset/path.js"
 import { Flag } from "../flag/flag.js"
+import { normalizeProposalPath, withProposalSource } from "./proposal-utils.js"
 
 const name = "propose_command_asset"
 
@@ -54,10 +55,9 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) =>
+          execute: (input, context) =>
             Effect.gen(function* () {
-              const explicitPath =
-                input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+              const explicitPath = normalizeProposalPath(input.relativePath, ".md", input.baseRevision !== undefined)
               if (input.baseRevision !== undefined && explicitPath === undefined)
                 return yield* new CommandAssetService.InvalidCandidateError({
                   reason: "baseRevision requires an explicit relativePath",
@@ -91,7 +91,7 @@ export const Plugin = {
                     reason: `Base revision mismatch for "${output.relativePath}": expected ${input.baseRevision}, found ${output.revision}`,
                   })
               }
-              const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+              const pinned = output.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
               const encoded = yield* Schema.encodeEffect(Output)(output)
               return {
                 output,
@@ -101,9 +101,12 @@ export const Plugin = {
                   ? `Name conflicts with an existing command. Choose a different name.`
                   : output.pathConflict
                     ? `Path conflict. Choose a different name.`
-                    : output.exists
-                      ? `Command exists at "${output.relativePath}". Ask user to review before overwriting.`
-                      : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                    : withProposalSource(
+                        output.exists
+                          ? `Command exists at "${output.relativePath}". Ask user to review before overwriting.`
+                          : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                        context,
+                      ),
               }
             }).pipe(
               Effect.mapError(

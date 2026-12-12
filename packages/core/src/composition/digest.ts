@@ -2,6 +2,7 @@ export * as CompositionDigest from "./digest"
 
 import { ToolDefinition } from "@omnixa/ai"
 import { Result, Schema } from "effect"
+import { Agent } from "@omnixa/schema/agent"
 import { Composition } from "@omnixa/schema/composition"
 import { Hash } from "@omnixa/util/hash"
 import type { Tool } from "../tool"
@@ -46,6 +47,15 @@ export function computeCompositionDigest(input: Composition.CompositionInput): C
 /** Hash encoded execution data; the receipt records confirmation of these bytes and is not part of the execution. */
 export function computeExecutionDigest(data: Composition.SnapshotDataV2): Composition.Digest {
   return computeDigest({ ...Schema.encodeSync(Composition.SnapshotDataV2)(data), adoptionReceipt: undefined })
+}
+
+/**
+ * Hash a rendered builtin root definition without its runtime-selected model override.
+ * Managed and session-level model selections are frozen onto `orchestrator.model` and covered by `computeExecutionDigest`.
+ */
+export function computeBuiltinRootRevision(info: Agent.Info): Composition.Revision {
+  const { model: _, ...definition } = Schema.encodeSync(Agent.Info)(info)
+  return Composition.Revision.make(computeDigest(definition))
 }
 
 /** The same ordered capture must determine stored names and fingerprints. */

@@ -285,10 +285,12 @@ export function read(tool: SessionMessageAssistantTool) {
   if (facts.relativePath.includes("/") && !facts.exists)
     return { kind: "invalid", issue: "proposal.factsInvalid" } as const
 
-  const requestedPath =
-    input.value.relativePath !== undefined && input.value.relativePath.trim() !== ""
-      ? input.value.relativePath.trim().replaceAll("\\", "/")
-      : undefined
+  const extension = input.assetKind === "plugin" ? ".plugin.yaml" : input.assetKind === "workflow" ? ".yaml" : ".md"
+  const requestedPath = AssetPlacement.normalizeProposalPath(
+    input.value.relativePath,
+    extension,
+    input.value.baseRevision !== undefined,
+  )?.replaceAll("\\", "/")
 
   if (requestedPath !== undefined && requestedPath !== facts.relativePath)
     return { kind: "invalid", issue: "proposal.factsInvalid" } as const

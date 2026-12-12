@@ -1665,7 +1665,7 @@ test("provider definitions discover and import models, resume saves, and preserv
   await expect(titlePreset).toHaveAttribute("aria-pressed", "true")
   await expect(localizedForm.getByRole("textbox", { name: "请求头", exact: true }).first()).toHaveValue("X-Title")
   await expect(localizedForm.getByRole("textbox", { name: "值", exact: true }).first()).toHaveValue("omnixa")
-  await localizedForm.getByRole("tab", { name: "2. Models", exact: true }).click()
+  await localizedForm.getByRole("tab", { name: "2. 模型列表", exact: true }).click()
   await localizedForm.getByRole("button", { name: "列表选项", exact: true }).click()
   await expect(
     localizedForm.getByRole("group", { name: "模型列表协议", exact: true }).getByRole("button"),

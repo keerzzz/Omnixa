@@ -699,11 +699,13 @@ for (const preset of [timelinePresets[2], timelinePresets[4]]) {
     })
     await expect(page.getByText("No files were changed here.", { exact: true })).toBeVisible()
     await expect(
-      page.locator('[data-message-id="msg_delivery_u1"]').getByRole("button", { name: "Review", exact: true }),
+      page.locator('[data-message-id="msg_delivery_u1"]').getByRole("button", { name: "View diff", exact: true }),
     ).toHaveCount(0)
 
     const toolOnlyDelivery = page.locator('[data-message-id="msg_delivery_u2"] [data-slot="session-response-delivery"]')
-    await expect(toolOnlyDelivery.getByRole("button", { name: "Review", exact: true })).toHaveCount(1)
+    await expect(toolOnlyDelivery.locator('[data-slot="review-delivery-count"]')).toHaveText("1 file changed")
+    await expect(toolOnlyDelivery.getByRole("button", { name: "src/a.ts", exact: true })).toHaveCount(1)
+    await expect(toolOnlyDelivery.getByRole("button", { name: "View diff", exact: true })).toHaveCount(1)
     if (preset.id === "text-only") {
       await expect(page.locator('#message-msg_delivery_u2 [data-slot="session-response-delivery"]')).toHaveCount(1)
     }
@@ -714,8 +716,16 @@ for (const preset of [timelinePresets[2], timelinePresets[4]]) {
     await timelineScroller.evaluate((element) => {
       element.scrollTop = element.scrollHeight
     })
-    const multiTextButton = multiTextDelivery.getByRole("button", { name: "Review", exact: true })
+    const multiTextButton = multiTextDelivery.getByRole("button", { name: "View diff", exact: true })
     await expect(multiTextButton).toHaveCount(1)
+    await expect(multiTextDelivery.locator('[data-slot="review-delivery-count"]')).toHaveText("2 files changed")
+    const expandToggle = multiTextDelivery.getByRole("button", { name: "Show modified files", exact: true })
+    await expect(expandToggle).toHaveAttribute("aria-expanded", "false")
+    await expandToggle.click()
+    await expect(multiTextDelivery.getByRole("button", { name: "src/b.ts", exact: true })).toBeVisible()
+    await expect(multiTextDelivery.getByRole("button", { name: "src/c.ts", exact: true })).toBeVisible()
+    await multiTextDelivery.getByRole("button", { name: "Hide modified files", exact: true }).click()
+    await expect(multiTextDelivery.locator('[data-slot="review-delivery-files"]')).toHaveCount(0)
     const finalTool = page.getByRole("button", { name: "Used 1 Write", exact: true })
     if (preset.id === "text-only") await expect(finalTool).toHaveCount(0)
     const lastVisible =

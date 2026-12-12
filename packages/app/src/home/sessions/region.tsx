@@ -10,6 +10,7 @@ export function HomeSessions(props: {
   search: HomeSessionSearchController
   scroll: HomeScrollController
   embedded?: boolean
+  sidebar?: boolean
   hideCreate?: boolean
 }) {
   const view = useWorkspaceView("home-sessions")
@@ -36,6 +37,7 @@ function HomeSessionsContent(props: Parameters<typeof HomeSessions>[0]) {
           server={server()}
           canCreateSession={!props.embedded && !props.hideCreate && props.sessions.session.canCreate()}
           embedded={props.embedded}
+          sidebar={props.sidebar}
           searchValue={props.search.query.value()}
           searchPlaceholder={props.search.query.placeholder()}
           searchOpen={props.search.query.open()}

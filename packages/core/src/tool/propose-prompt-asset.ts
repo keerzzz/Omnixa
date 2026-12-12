@@ -9,6 +9,7 @@ import path from "node:path"
 import { Flag } from "../flag/flag.js"
 import { PromptAssetPath } from "../prompt-asset/path.js"
 import { PromptAssetService } from "../prompt-asset-service.js"
+import { normalizeProposalPath, withProposalSource, type ProposalSource } from "./proposal-utils.js"
 
 const name = "propose_prompt_asset"
 
@@ -35,10 +36,9 @@ export const Input = Schema.Struct({
 
 const Output = PromptAsset.Inspection
 
-export function propose(input: typeof Input.Type, service: PromptAssetService.Interface) {
+export function propose(input: typeof Input.Type, service: PromptAssetService.Interface, source?: ProposalSource) {
   return Effect.gen(function* () {
-    const explicitPath =
-      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    const explicitPath = normalizeProposalPath(input.relativePath, ".md", input.baseRevision !== undefined)
     if (input.baseRevision !== undefined && explicitPath === undefined)
       return yield* new PromptAssetService.InvalidCandidateError({
         reason: "baseRevision requires an explicit relativePath",
@@ -70,19 +70,22 @@ export function propose(input: typeof Input.Type, service: PromptAssetService.In
           reason: `Base revision mismatch for "${output.relativePath}": expected ${input.baseRevision}, found ${output.revision}`,
         })
     }
-    const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+    const pinned = output.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
     const encoded = yield* Schema.encodeEffect(Output)(output)
     return {
       output,
       // Encode the nested Target instance for durable JSON metadata.
       metadata: pinned ? { ...encoded, pinned: true } : encoded,
-      content: output.nameConflict
-        ? `Name conflicts with an existing asset. Choose a different name.`
-        : output.pathConflict
-          ? `Path conflict. Choose a different name.`
-          : output.exists
-            ? `Asset exists at "${output.relativePath}". Ask user to review before overwriting.`
-            : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+      content: withProposalSource(
+        output.nameConflict
+          ? `Name conflicts with an existing asset. Choose a different name.`
+          : output.pathConflict
+            ? `Path conflict. Choose a different name.`
+            : output.exists
+              ? `Asset exists at "${output.relativePath}". Ask user to review before overwriting.`
+              : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+        source,
+      ),
     }
   }).pipe(
     Effect.mapError(
@@ -106,7 +109,7 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) => propose(input, service),
+          execute: (input, context) => propose(input, service, context),
         }),
       )
       .pipe(Effect.orDie)

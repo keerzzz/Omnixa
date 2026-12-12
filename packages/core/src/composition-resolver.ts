@@ -811,9 +811,7 @@ export const layer = Layer.effect(
             ? rootAsset === undefined
               ? undefined
               : Composition.Revision.make(rootAsset.revision)
-            : Composition.Revision.make(
-                CompositionDigest.computeDigest(Schema.encodeSync(Agent.Info)(frozenOrchestrator)),
-              )
+            : CompositionDigest.computeBuiltinRootRevision(frozenOrchestrator)
       if (
         declaredRoot?.source === "builtin" &&
         declaredRoot.revision !== undefined &&

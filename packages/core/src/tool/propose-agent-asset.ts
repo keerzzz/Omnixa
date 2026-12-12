@@ -12,6 +12,7 @@ import { optional } from "@omnixa/schema/schema"
 import { AgentAssetService } from "../agent-asset-service.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { Flag } from "../flag/flag.js"
+import { normalizeProposalPath, withProposalSource, type ProposalSource } from "./proposal-utils.js"
 
 const name = "propose_agent_asset"
 
@@ -55,10 +56,10 @@ const Output = Schema.Struct({
 export function propose(
   input: Extract<typeof Input.Type, { readonly name: string }>,
   service: AgentAssetService.Interface,
+  source?: ProposalSource,
 ) {
   return Effect.gen(function* () {
-    const explicitPath =
-      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    const explicitPath = normalizeProposalPath(input.relativePath, ".md", input.baseRevision !== undefined)
     if (input.baseRevision !== undefined && explicitPath === undefined)
       return yield* new AgentAssetService.InvalidCandidateError({
         reason: "baseRevision requires an explicit relativePath",
@@ -81,7 +82,7 @@ export function propose(
           reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
         })
     }
-    const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+    const pinned = result.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
     const output = {
       relativePath: result.relativePath,
       exists: result.exists,
@@ -102,9 +103,12 @@ export function propose(
         ? `Name conflicts with an existing agent. Choose a different name.`
         : output.pathConflict
           ? `Path conflict. Choose a different name.`
-          : output.exists
-            ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
-            : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+          : withProposalSource(
+              output.exists
+                ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
+                : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+              source,
+            ),
     }
   }).pipe(
     Effect.mapError(
@@ -132,7 +136,7 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) =>
+          execute: (input, context) =>
             "configAgentID" in input
               ? Effect.gen(function* () {
                   const candidate = yield* ConfigAgentPlugin.candidate(input.configAgentID).pipe(
@@ -162,9 +166,12 @@ export const Plugin = {
                       ? `Name conflicts with an existing agent. Choose a different name.`
                       : output.pathConflict
                         ? `Path conflict. Choose a different name.`
-                        : output.exists
-                          ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
-                          : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                        : withProposalSource(
+                            output.exists
+                              ? `Agent exists at "${output.relativePath}". Ask user to review before overwriting.`
+                              : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                            context,
+                          ),
                   }
                 }).pipe(
                   Effect.mapError(
@@ -174,7 +181,7 @@ export const Plugin = {
                       }),
                   ),
                 )
-              : propose(input, service),
+              : propose(input, service, context),
         }),
       )
       .pipe(Effect.orDie)

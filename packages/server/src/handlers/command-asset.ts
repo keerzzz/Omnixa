@@ -21,6 +21,7 @@ export const CommandAssetHandler = HttpApiBuilder.group(Api, "command-asset", (h
             const registry = yield* CommandAsset.Service
             const selected = query.scope === undefined ? undefined : yield* registry.select(query.scope)
             const view = selected ?? registry
+            yield* view.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* view.list())

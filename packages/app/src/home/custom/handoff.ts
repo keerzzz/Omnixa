@@ -47,6 +47,35 @@ export function stageComposeDraftFromSnapshot(scope: ServerScope, directory: str
 }
 
 /**
+ * Stages a new unsaved Compose draft copied from a Session SnapshotV2 while decoupling any
+ * original saved Profile path and CAS baseRevision so saving never overwrites or deletes it.
+ */
+export function stageNewComposeDraftFromSnapshot(
+  scope: ServerScope,
+  directory: string,
+  snapshot: CompositionSnapshotV2,
+) {
+  const base = composeDraftFromSnapshot(snapshot)
+  sequence += 1
+  setStaged({
+    scope,
+    directory,
+    key: handoffKey(scope, directory),
+    draft: {
+      ...base,
+      kind: "new",
+      profilePath: undefined,
+      baseRevision: undefined,
+      name: "",
+      path: "",
+      dirty: true,
+      editVersion: 1,
+    },
+    nonce: sequence,
+  })
+}
+
+/**
  * Stages a saved Custom Profile into a new Compose draft for the exact server + Location. The draft keeps the
  * Profile's path and revision, and the staged Profile travels with it so the preview resolves that saved Profile
  * instead of the draft's own temporary input.

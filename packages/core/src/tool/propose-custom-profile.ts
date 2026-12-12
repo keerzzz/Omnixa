@@ -27,6 +27,7 @@ import { CustomProfileService } from "../custom-profile-service.js"
 import { CompositionResolver } from "../composition-resolver.js"
 import { SessionStore } from "../session/store.js"
 import { Flag } from "../flag/flag.js"
+import { normalizeProposalPath } from "./proposal-utils.js"
 
 export const name = "propose_custom_profile"
 export const Input = CustomProfileProposal.Input
@@ -257,10 +258,11 @@ export function preview(input: typeof Input.Type, sessionID: Session.ID) {
         }),
       catch: (error) => new ToolFailure({ message: `Canonical Profile validation failed: ${String(error)}` }),
     })
+    const normalizedPath = normalizeProposalPath(input.relativePath, ".yaml", false) ?? input.relativePath
     const candidate = new CustomProfile.Candidate({
       name: input.name,
       description: input.description,
-      relativePath: input.relativePath,
+      relativePath: normalizedPath,
       profile,
     })
     const proposed = yield* profiles.propose(candidate)
@@ -332,7 +334,7 @@ export const Plugin = {
         editor.add({
           name,
           description:
-            "Preview a reusable Custom Profile from a goal, expected inputs, deliverables, acceptance criteria, and a composition draft. Unsaved dependencies must reference exact completed proposal tools in this Session. Pending output is not adoptable. Only after exact saved readback does this tool capture the builtin root revision and return a canonical Profile candidate for apply_asset.",
+            "Preview a reusable Custom Profile from a goal, expected inputs, deliverables, acceptance criteria, and a composition draft. Unsaved dependencies must reference exact completed proposal tools in this Session using the messageID and id returned by each propose_*_asset tool. Pending output is not adoptable. Only after exact saved readback does this tool capture the builtin root revision and return a canonical Profile candidate for apply_asset.",
           options: { codemode: false },
           input: Input,
           output: Output,

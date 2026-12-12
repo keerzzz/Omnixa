@@ -1,4 +1,4 @@
-import type { CompositionSnapshotV2, SkillInfo, WorkflowAssetStepDef } from "@omnixa/client/promise"
+import type { CompositionSnapshotV2, JsonValue, SkillInfo, WorkflowAssetStepDef } from "@omnixa/client/promise"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
@@ -60,24 +60,6 @@ const PendingTaskStartStage = Schema.Literals([
   "admitted",
 ])
 type PendingTaskStartStage = typeof PendingTaskStartStage.Type
-
-export const PendingTaskStart = Schema.Struct({
-  sessionID: Schema.String,
-  firstInputID: Schema.String,
-  text: Schema.String,
-  materials: Schema.Array(TaskMaterial),
-  stage: PendingTaskStartStage,
-  createdSessionID: Schema.optional(Schema.String),
-  composition: Schema.optional(Composition.CompositionInput),
-  expectedPlanDigest: Schema.optional(Composition.Digest),
-  /**
-   * The Server-issued confirmation token for the plan this start adopts, kept as the opaque string the Server
-   * signed. Storing the token rather than the grant class keeps the persisted pending attempt a plain value.
-   */
-  adoptionToken: Schema.optional(Schema.String),
-  model: Schema.optional(Model.Selection),
-})
-export type PendingTaskStart = typeof PendingTaskStart.Type
 
 const StoredTarget = Schema.Struct({
   scope: AssetPlacement.Scope,
@@ -144,6 +126,38 @@ const StoredWorkflowRef = Schema.Struct({
 })
 type StoredWorkflowRef = typeof StoredWorkflowRef.Type
 
+export const BuildAssetReference = AssetPlacement.BuildAssetReference
+export type BuildAssetReference = AssetPlacement.BuildAssetReference
+
+export const PendingBuildContext = Schema.Struct({
+  target: Schema.String,
+  directory: Schema.String,
+  goal: Schema.String,
+  compositionContext: Schema.String,
+  selectedAssets: Schema.optional(Schema.Array(BuildAssetReference)),
+})
+export type PendingBuildContext = typeof PendingBuildContext.Type
+
+export const PendingTaskStart = Schema.Struct({
+  sessionID: Schema.String,
+  firstInputID: Schema.String,
+  text: Schema.String,
+  materials: Schema.Array(TaskMaterial),
+  stage: PendingTaskStartStage,
+  createdSessionID: Schema.optional(Schema.String),
+  composition: Schema.optional(Composition.CompositionInput),
+  expectedPlanDigest: Schema.optional(Composition.Digest),
+  /**
+   * The Server-issued confirmation token for the plan this start adopts, kept as the opaque string the Server
+   * signed. Storing the token rather than the grant class keeps the persisted pending attempt a plain value.
+   */
+  adoptionToken: Schema.optional(Schema.String),
+  model: Schema.optional(Model.Selection),
+  /** Persisted authoring context for explicit Send & build requests so retries and edits keep the build envelope. */
+  build: Schema.optional(PendingBuildContext),
+})
+export type PendingTaskStart = typeof PendingTaskStart.Type
+
 export const StoredMcpBinding = Schema.Struct({
   serverName: Schema.String,
   ref: Schema.Struct({
@@ -202,6 +216,7 @@ export const CustomWorkspaceState = Persistence.struct({
   selectedUse: SelectedUse,
   taskText: Schema.String,
   taskMaterials: Schema.Array(TaskMaterial),
+  selectedBuildAssets: Persistence.optional(Schema.Array(BuildAssetReference)),
   pendingStart: Persistence.optional(PendingTaskStart),
   compose: ComposeDraft,
 })
@@ -245,6 +260,49 @@ export function customCompositionChatContext(draft: ComposeDraft, directory: str
     null,
     2,
   )
+}
+
+export function formatCustomBuildPrompt(input: {
+  target: string
+  task: string
+  compositionContext: string
+  selectedAssets?: ReadonlyArray<BuildAssetReference>
+}) {
+  const sections = [
+    `${AssetPlacement.BUILD_PROMPT_PREFIX}${input.target}.`,
+    "",
+    "Goal:",
+    input.task.trim(),
+    "",
+    AssetPlacement.BUILD_PROMPT_REQUIREMENTS_MARKER.trim(),
+    "- Inspect existing workspace assets with list_assets when helpful.",
+    "- Prefer a single agent unless multiple specialized roles are genuinely required.",
+    "- For any new or updated asset, call the matching propose_*_asset tool first, then pass the exact returned messageID and id in propose_custom_profile dependencies.",
+    "- Preserve all selected existing asset references verbatim by relativePath, revision, and target scope.",
+    "- Stop after proposing the asset(s) and Custom Profile so the user can review, save, and explicitly adopt them.",
+    "",
+    AssetPlacement.BUILD_PROMPT_CONTEXT_MARKER.trim(),
+    input.compositionContext,
+  ]
+
+  sections.push("", AssetPlacement.BUILD_SELECTED_ASSETS_HEADER, JSON.stringify(input.selectedAssets ?? [], null, 2))
+
+  return sections.join("\n")
+}
+
+export function customBuildPrompt(input: {
+  target: string
+  task: string
+  directory: string
+  composition: ComposeDraft
+  selectedAssets?: ReadonlyArray<BuildAssetReference>
+}) {
+  return formatCustomBuildPrompt({
+    target: input.target,
+    task: input.task,
+    compositionContext: customCompositionChatContext(input.composition, input.directory),
+    selectedAssets: input.selectedAssets,
+  })
 }
 
 export function initialCustomWorkspaceState(): CustomWorkspaceState {
@@ -722,6 +780,21 @@ function sameMaterials(a: readonly TaskMaterial[], b: readonly TaskMaterial[]): 
   )
 }
 
+function sameBuildAssets(
+  a: ReadonlyArray<BuildAssetReference> | undefined,
+  b: ReadonlyArray<BuildAssetReference> | undefined,
+): boolean {
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  return left.every((item, index) => JSON.stringify(item) === JSON.stringify(right[index]))
+}
+
+function cloneBuildAssets(assets: ReadonlyArray<BuildAssetReference> | undefined): BuildAssetReference[] | undefined {
+  if (!assets || assets.length === 0) return undefined
+  return assets.map((item) => ("target" in item && item.target ? { ...item, target: { ...item.target } } : { ...item }))
+}
+
 /**
  * Reserves a stable sessionID + firstInputID for a two-stage Start Task attempt.
  * Reuses existing IDs when retrying an unacknowledged start or admission; allocates
@@ -750,17 +823,95 @@ export function preparePendingTaskStart(
   }
 }
 
+/** Captures a new Send & build request before its first create; retries replay this value. */
+export function preparePendingBuildStart(input: {
+  target: string
+  directory: string
+  goal: string
+  compositionContext: string
+  selectedAssets?: ReadonlyArray<BuildAssetReference>
+  materials: readonly TaskMaterial[]
+  model?: Model.Selection
+}): PendingTaskStart {
+  const goal = input.goal.trim()
+  const selectedAssets = cloneBuildAssets(input.selectedAssets)
+  const build: PendingBuildContext = {
+    target: input.target,
+    directory: input.directory,
+    goal,
+    compositionContext: input.compositionContext,
+    ...(selectedAssets ? { selectedAssets } : {}),
+  }
+  const text = formatCustomBuildPrompt({
+    target: build.target,
+    task: build.goal,
+    compositionContext: build.compositionContext,
+    selectedAssets: build.selectedAssets,
+  })
+
+  return {
+    sessionID: Session.ID.create(),
+    firstInputID: SessionMessage.ID.create(),
+    text,
+    materials: input.materials.map((item) => ({ ...item })),
+    stage: "creating",
+    build,
+    ...(input.model ? { model: input.model } : {}),
+  }
+}
+
 /**
  * First-admission-wins: editing task text/materials after admission (or deciding to
  * change the prompt content) MUST allocate a new SessionMessage.ID instead of reusing
- * the admitted ID.
+ * the admitted ID. For pending Send & build attempts, reassembles the full authoring prompt.
  */
 export function nextInputIDAfterEdit(
   pending: PendingTaskStart | undefined,
   nextText: string,
   nextMaterials: readonly TaskMaterial[],
+  nextSelectedAssets?: ReadonlyArray<BuildAssetReference>,
 ): PendingTaskStart | undefined {
   if (!pending) return undefined
+
+  if (pending.build) {
+    const nextGoal = nextText.trim()
+    const assets =
+      nextSelectedAssets !== undefined ? cloneBuildAssets(nextSelectedAssets) : pending.build.selectedAssets
+    if (
+      pending.build.goal === nextGoal &&
+      sameMaterials(pending.materials, nextMaterials) &&
+      sameBuildAssets(pending.build.selectedAssets, assets)
+    ) {
+      return pending
+    }
+
+    if (
+      pending.stage === "creating" ||
+      ((pending.stage === "admitting" || pending.stage === "admit_unknown") && pending.createdSessionID)
+    ) {
+      const nextBuild: PendingBuildContext = {
+        target: pending.build.target,
+        directory: pending.build.directory,
+        goal: nextGoal,
+        compositionContext: pending.build.compositionContext,
+        ...(assets ? { selectedAssets: assets } : {}),
+      }
+      return {
+        ...pending,
+        firstInputID: SessionMessage.ID.create(),
+        text: formatCustomBuildPrompt({
+          target: nextBuild.target,
+          task: nextBuild.goal,
+          compositionContext: nextBuild.compositionContext,
+          selectedAssets: nextBuild.selectedAssets,
+        }),
+        build: nextBuild,
+        materials: nextMaterials.map((item) => ({ ...item })),
+      }
+    }
+
+    return undefined
+  }
 
   if (pending.text === nextText && sameMaterials(pending.materials, nextMaterials)) return pending
 
@@ -795,6 +946,7 @@ export function buildFirstPromptPayload(input: {
   directory: string
   text: string
   materials: readonly TaskMaterial[]
+  selectedBuildAssets?: ReadonlyArray<BuildAssetReference>
 }) {
   const files = input.materials.map((item) => {
     if (item.kind === "image" && item.dataUrl) {
@@ -812,12 +964,40 @@ export function buildFirstPromptPayload(input: {
     }
   })
 
+  const serializedAssets: JsonValue[] | undefined =
+    input.selectedBuildAssets !== undefined
+      ? input.selectedBuildAssets.map((item) => {
+          if (item.kind === "agent" || item.kind === "workflow") {
+            return {
+              kind: item.kind,
+              relativePath: item.relativePath,
+              revision: item.revision,
+              ...(item.name !== undefined ? { name: item.name } : {}),
+            }
+          }
+          return {
+            kind: item.kind,
+            relativePath: item.relativePath,
+            revision: item.revision,
+            ...(item.target ? { target: { scope: item.target.scope, root: item.target.root } } : {}),
+            ...(item.consumer !== undefined ? { consumer: item.consumer } : {}),
+          }
+        })
+      : undefined
+
   return {
     id: input.firstInputID,
     sessionID: input.sessionID,
     delivery: "steer" as const,
     text: input.text.trim(),
     ...(files.length > 0 ? { files } : {}),
+    ...(serializedAssets !== undefined
+      ? {
+          metadata: {
+            [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: serializedAssets,
+          },
+        }
+      : {}),
   }
 }
 

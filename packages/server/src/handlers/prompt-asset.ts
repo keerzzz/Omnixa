@@ -21,6 +21,7 @@ export const PromptAssetHandler = HttpApiBuilder.group(Api, "prompt-asset", (han
             const registry = yield* PromptAsset.Service
             const selected = query.scope === undefined ? undefined : yield* registry.select(query.scope)
             const view = selected ?? registry
+            yield* view.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* view.list())

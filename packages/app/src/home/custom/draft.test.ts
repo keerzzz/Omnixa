@@ -1,20 +1,26 @@
 import { describe, expect, test } from "bun:test"
+import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import { Model } from "@omnixa/schema/model"
 import { Skill } from "@omnixa/schema/skill"
 import type { CompositionSnapshotV2 } from "@omnixa/client/promise"
+import { Schema } from "effect"
 import {
   buildFirstPromptPayload,
   buildProfileCandidate,
   buildSkillDraftPrompt,
   composeDraftFromProfile,
   composeDraftFromSnapshot,
+  customBuildPrompt,
+  customCompositionChatContext,
   diagnoseWorkflowSteps,
   findDanglingBindingConsumers,
   initialComposeDraft,
   isScopedAssetKind,
   matchNativeSkillAsset,
   nextInputIDAfterEdit,
+  preparePendingBuildStart,
   preparePendingTaskStart,
   requiresProfileForMcp,
   toTemporaryCompositionInput,
@@ -475,5 +481,142 @@ describe("custom workspace draft helpers", () => {
     expect(
       matchNativeSkillAsset(nestedAsset, "/repo", [{ ...nativeSkills[0], name: "explicitly-renamed-on-disk" }]),
     ).toBeUndefined()
+  })
+
+  test("builds explicit scoped Meta authoring prompts with preserved asset references", () => {
+    const draft = initialComposeDraft("build")
+    const prompt = customBuildPrompt({
+      target: "Build",
+      task: "Create a docs-maintainer assistant that runs check:docs",
+      directory: "/repo/project",
+      composition: draft,
+      selectedAssets: [
+        {
+          kind: "skill",
+          relativePath: "check-docs.md",
+          revision: revA,
+          target: { scope: "project", root: "/repo/project/.omnixa/skills" },
+        },
+      ],
+    })
+
+    expect(prompt).toContain("Build or refine a reusable Custom Profile for Build.")
+    expect(prompt).toContain("Create a docs-maintainer assistant that runs check:docs")
+    expect(prompt).toContain("propose_*_asset")
+    expect(prompt).toContain("propose_custom_profile dependencies")
+    expect(prompt).toContain("/repo/project")
+    expect(prompt).toContain("check-docs.md")
+    expect(prompt).toContain(revA)
+  })
+
+  test("keeps reserved build IDs for unchanged input and the captured configuration for explicit edits", () => {
+    const draft = initialComposeDraft("build")
+    const selectedAssets = [
+      {
+        kind: "skill" as const,
+        relativePath: "check-docs.md",
+        revision: revA,
+        target: { scope: "project" as const, root: "/repo/project/.omnixa/skills" },
+        consumer: "orchestrator",
+      },
+    ]
+    const alpha = Schema.decodeUnknownSync(Model.Selection)({ providerID: "omnixa", id: "alpha" })
+    const initial = preparePendingBuildStart({
+      target: "Build",
+      directory: "/repo/project",
+      goal: "Build a documentation assistant",
+      compositionContext: customCompositionChatContext(draft, "/repo/project"),
+      selectedAssets,
+      materials: [],
+      model: alpha,
+    })
+
+    expect(nextInputIDAfterEdit(initial, "Build a documentation assistant", [], selectedAssets)).toBe(initial)
+
+    // Unchanged edit after uncertain admission keeps the exact same firstInputID and prompt text.
+    const uncertain = { ...initial, createdSessionID: initial.sessionID, stage: "admit_unknown" as const }
+    expect(nextInputIDAfterEdit(uncertain, "Build a documentation assistant", [], selectedAssets)).toEqual(uncertain)
+
+    // Edited goal after uncertain admission keeps createdSessionID, rotates firstInputID, and rebuilds the full authoring envelope.
+    const edited = nextInputIDAfterEdit(uncertain, "Update the documentation checker", [], selectedAssets)
+    expect(edited).toBeDefined()
+    expect(edited?.sessionID).toBe(initial.sessionID)
+    expect(edited?.createdSessionID).toBe(initial.sessionID)
+    expect(edited?.firstInputID).not.toBe(initial.firstInputID)
+    expect(edited?.build?.goal).toBe("Update the documentation checker")
+    expect(edited?.text).toContain("Update the documentation checker")
+    expect(edited?.text).toContain("propose_custom_profile dependencies")
+    expect(edited?.text).toContain("/repo/project")
+    expect(edited?.text).toContain("check-docs.md")
+    expect(edited?.text).toContain(revA)
+
+    // Editing a creating build preserves the originally captured target, compositionContext, and model while rotating firstInputID.
+    const editedCreating = nextInputIDAfterEdit(initial, "Edited documentation assistant", [], [])
+    expect(editedCreating?.sessionID).toBe(initial.sessionID)
+    expect(editedCreating?.firstInputID).not.toBe(initial.firstInputID)
+    expect(editedCreating?.model).toEqual(alpha)
+    expect(editedCreating?.build?.target).toBe(initial.build?.target)
+    expect(editedCreating?.build?.compositionContext).toBe(initial.build?.compositionContext)
+  })
+
+  test("format/parse preserves exact selected assets when quoting an earlier build brief or passing empty selection", () => {
+    const draft = initialComposeDraft("build")
+    const target = { scope: "project" as const, root: "/repo/project/.omnixa/skills" }
+    const skillA = {
+      kind: "skill" as const,
+      relativePath: "original-docs.md",
+      revision: revA,
+      target,
+      consumer: "orchestrator",
+    }
+    const skillB = {
+      kind: "skill" as const,
+      relativePath: "later-checklist.md",
+      revision: revB,
+      target,
+      consumer: "orchestrator",
+    }
+
+    const prior = customBuildPrompt({
+      target: "Build",
+      task: "Earlier request",
+      directory: "/repo/project",
+      composition: draft,
+      selectedAssets: [skillB],
+    })
+    const quotedWithA = customBuildPrompt({
+      target: "Build",
+      task: `Revise our earlier brief:\n${prior}`,
+      directory: "/repo/project",
+      composition: draft,
+      selectedAssets: [skillA],
+    })
+    expect(AssetPlacement.parseBuildAssetReferences(quotedWithA)).toEqual([skillA])
+    expect(AssetPlacement.parseBuildAssetSelection(quotedWithA)).toEqual([skillA])
+
+    const quotedWithEmpty = customBuildPrompt({
+      target: "Build",
+      task: `Start fresh without prior assets:\n${prior}`,
+      directory: "/repo/project",
+      composition: draft,
+      selectedAssets: [],
+    })
+    expect(AssetPlacement.parseBuildAssetSelection(quotedWithEmpty)).toEqual([])
+    expect(AssetPlacement.parseBuildAssetReferences(quotedWithEmpty)).toEqual([])
+
+    // Ordinary chat messages quoting a full build prompt at the end are NOT treated as a new build selection.
+    const ordinaryChatQuote = `Keep the asset I selected. Follow this wording example:\n\n${quotedWithEmpty}`
+    expect(AssetPlacement.parseBuildAssetSelection(ordinaryChatQuote)).toBeUndefined()
+    expect(AssetPlacement.readBuildAssetSelection({ text: ordinaryChatQuote })).toBeUndefined()
+
+    const payload = buildFirstPromptPayload({
+      sessionID: "ses_meta_test",
+      firstInputID: "msg_meta_test",
+      directory: "/repo/project",
+      text: quotedWithA,
+      materials: [],
+      selectedBuildAssets: [skillA],
+    })
+    expect(payload.metadata).toEqual({ [AssetPlacement.BUILD_SELECTED_ASSETS_METADATA_KEY]: [skillA] })
   })
 })

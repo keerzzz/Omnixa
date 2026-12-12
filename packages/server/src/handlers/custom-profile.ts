@@ -32,6 +32,7 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
         atLocation(
           Effect.gen(function* () {
             const profiles = yield* CustomProfile.Service
+            yield* profiles.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             const assets = (yield* profiles.list()).filter(
               (asset) =>
@@ -58,10 +59,21 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
       .handle("custom-profile.content", ({ query }) =>
         atLocation(
           Effect.gen(function* () {
-            const profiles = yield* CustomProfile.Service
-            return yield* profiles.getByPath(query.path).pipe(
-              Effect.mapError((error) => notFound(`Profile not found: ${error.relativePath}`)),
-              Effect.map((asset) => new Info(asset)),
+            const profiles = yield* CustomProfileService.Service
+            return yield* profiles.content(query.path).pipe(
+              Effect.mapError((error) => {
+                if (error._tag === "PlatformError" && error.reason._tag === "NotFound")
+                  return notFound(`Profile not found: ${query.path}`)
+                return new InvalidRequestError({
+                  field: "path",
+                  kind: "read_failed",
+                  message:
+                    error._tag === "PlatformError" || error._tag === "FileSystemError"
+                      ? `Could not read Profile: ${query.path}`
+                      : error.reason,
+                })
+              }),
+              Effect.map((file) => new Info(file)),
             )
           }),
         ),

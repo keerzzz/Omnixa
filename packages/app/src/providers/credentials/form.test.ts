@@ -852,4 +852,26 @@ describe("structured zero-JSON model overrides", () => {
     expect(withoutSeed.valid).toBe(false)
     expect(withoutSeed.fieldErrors.quoteValidFrom).toBe("provider.model.override.quoteNeedsPrice")
   })
+
+  test("rejects a URL entered as a model display name", () => {
+    const result = validateCustomProvider({
+      form: {
+        providerID: "freegg",
+        name: "freegg",
+        baseURL: "https://freegg.app/v1",
+        protocol: "responses",
+        credentialAction: "keep",
+        credentialID: "",
+        apiKey: "",
+        headers: [],
+        err: {},
+        models: [{ row: "m0", id: "gpt-6.1-sol", name: "https://freegg.app/", err: {} }],
+      },
+      t,
+      existingProviderIDs: new Set(),
+    })
+
+    expect(result.models[0]?.name).toBe("provider.custom.error.modelName.url")
+    expect(result.result).toBeUndefined()
+  })
 })

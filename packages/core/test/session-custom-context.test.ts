@@ -855,7 +855,7 @@ describe("SessionContext custom snapshots", () => {
           root: new Composition.BuiltinRoot({
             source: "builtin",
             id: "build",
-            revision: Composition.Revision.make(CompositionDigest.computeDigest(Schema.encodeSync(Agent.Info)(info))),
+            revision: CompositionDigest.computeBuiltinRootRevision(info),
           }),
           orchestrator: info,
           agents: [],

@@ -27,6 +27,7 @@ import { selectGlobalMode } from "../utils/home-mode"
 import { openSidePanel } from "../utils/side-panel"
 import { mockWorkspace } from "../utils/workspace"
 import { installSseTransport } from "../utils/sse-transport"
+import { expectAppVisible } from "../utils/waits"
 
 const revA = "a".repeat(64)
 const revB = "b".repeat(64)
@@ -1172,7 +1173,7 @@ test("Custom AI draft handoff discards held hydration after changing the selecte
 })
 
 test("Custom surfaces explain how to enable the server feature while disconnected", async ({ page }) => {
-  const transport = await installSseTransport(page, { server: SERVER, retry: 60_000 })
+  const transport = await installSseTransport(page, { server: SERVER, manualReconnectHandshake: true })
   await mockWorkspace(page, {
     name: "Custom Feature Gate",
     directory: "/custom/feature-gate",
@@ -1186,13 +1187,15 @@ test("Custom surfaces explain how to enable the server feature while disconnecte
   const use = page.getByRole("region", { name: "Start a Custom task", exact: true })
   const guidance = /Set OMNIXA_CUSTOM_MODE=true on the server process before startup, then connect to it/
   const catalog = use.getByRole("region", { name: "My agents and teams", exact: true })
-  await transport.waitForConnection()
+  const initial = await transport.waitForConnection()
   await expect(catalog).toBeVisible()
   await expect(use.getByText(guidance)).toHaveCount(0)
   await transport.disconnect()
   await expect(catalog.getByRole("status").filter({ hasText: guidance })).toBeVisible()
+  await transport.waitForConnection({ after: initial.id })
   await page.getByRole("tab", { name: "Compose", exact: true }).click()
   const compose = page.getByRole("region", { name: "Custom composition", exact: true })
+  await expectAppVisible(compose)
   await expect(compose.getByRole("status").filter({ hasText: guidance })).toBeVisible()
 })
 
@@ -1662,3 +1665,373 @@ test("Responsive narrow viewport, dark theme, and Chinese locale render cleanly 
   expect(assetsOverflow).toBeLessThanOrEqual(2)
   await page.screenshot({ path: testInfo.outputPath("surface3-narrow-dark-zh.png") })
 })
+
+test("Slice 3: Use Home renders Hero composer above My Agents without nested catalog scroll, and Quick Asset Drawer restores focus on Escape", async ({
+  page,
+}) => {
+  const directory = "/custom/slice3-use-hero"
+  const assetRequests: string[] = []
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname
+    if (/^\/(?:agent|prompt|skill|command|workflow|mcp|plugin)-asset/.test(pathname)) assetRequests.push(pathname)
+  })
+
+  await mockWorkspace(page, {
+    name: "Slice 3 Use Hero",
+    directory,
+    project: { id: "proj_slice3_use" },
+    sessions: [],
+    profiles: [CustomProfileFixture.info("build", { name: "Docs Auditor" })],
+    skillAssets: [
+      {
+        ...skillFixture(directory),
+        target: { scope: "project", root: `${directory}/.omnixa/skills` },
+      },
+    ],
+    seed: { tabs: [] },
+  })
+
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.goto("/mode/custom")
+  await page.locator('[data-component="home-project-row"]').filter({ hasText: "Slice 3 Use Hero" }).click()
+
+  const hero = page.locator('[data-component="custom-hero-composer"]')
+  const catalog = page.locator('[data-component="custom-team-catalog"]')
+  await expect(hero).toBeVisible()
+  await expect(catalog).toBeVisible()
+
+  // Hero composer appears above My Agents & Teams along a single vertical scroll axis (no inner catalog scrollbar).
+  const geometry = await page.evaluate(() => {
+    const heroBox = document.querySelector('[data-component="custom-hero-composer"]')?.getBoundingClientRect()
+    const catalogEl = document.querySelector('[data-component="custom-team-catalog"]')
+    const catalogBox = catalogEl?.getBoundingClientRect()
+    const overflowY = catalogEl ? getComputedStyle(catalogEl).overflowY : ""
+    return {
+      heroBottom: heroBox?.bottom ?? 0,
+      catalogTop: catalogBox?.top ?? 0,
+      overflowY,
+    }
+  })
+  expect(geometry.heroBottom).toBeLessThanOrEqual(geometry.catalogTop + 2)
+  expect(geometry.overflowY).not.toBe("auto")
+  expect(geometry.overflowY).not.toBe("scroll")
+
+  // Zero asset catalog I/O while the quick asset drawer is closed.
+  expect(assetRequests).toEqual([])
+
+  // Opening Quick Asset Library Drawer via keyboard fetches on demand; immediate Escape from trigger closes it without moving focus.
+  await page.getByRole("textbox", { name: "Task instructions" }).fill("Keep this draft")
+  const trigger = hero.locator('[data-action="custom-toggle-build-assets"]')
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  const drawer = hero.getByRole("region", { name: "Quick asset library", exact: true })
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByRole("button", { name: /verify-diffs/ })).toBeVisible()
+  expect(assetRequests.length).toBeGreaterThan(0)
+  await page.keyboard.press("Escape")
+  await expect(drawer).toHaveCount(0)
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  await expect(trigger).toBeFocused()
+
+  // Escape from inside the drawer also closes and restores focus to trigger.
+  await page.keyboard.press("Enter")
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole("button", { name: "Close asset drawer", exact: true }).focus()
+  await page.keyboard.press("Escape")
+  await expect(drawer).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  // Re-open via keyboard and hand off to full Assets tab via Enter: destination receives keyboard focus and task draft persists.
+  await page.keyboard.press("Enter")
+  await expect(drawer).toBeVisible()
+  const openFull = drawer.getByRole("button", { name: "Open full Assets library", exact: true })
+  await page.keyboard.press("Tab")
+  await expect(openFull).toBeFocused()
+  await page.keyboard.press("Enter")
+  const assetsTab = page.getByRole("tab", { name: "Assets", exact: true })
+  await expect(page.getByRole("region", { name: "Asset library", exact: true })).toBeVisible()
+  await expect(assetsTab).toHaveAttribute("aria-selected", "true")
+  await expect(assetsTab).toBeFocused()
+  await page.keyboard.press("Tab")
+  const focusedInsideAssets = await page.evaluate(
+    () => !!document.activeElement?.closest('[role="region"][aria-label="Asset library"]'),
+  )
+  expect(focusedInsideAssets).toBe(true)
+
+  // Arrow keys move both selection and keyboard focus smoothly back across Compose -> Use while preserving the draft.
+  await assetsTab.focus()
+  await page.keyboard.press("ArrowLeft")
+  const composeTab = page.getByRole("tab", { name: "Compose", exact: true })
+  await expect(composeTab).toHaveAttribute("aria-selected", "true")
+  await expect(composeTab).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  const useTab = page.getByRole("tab", { name: "Use", exact: true })
+  await expect(useTab).toHaveAttribute("aria-selected", "true")
+  await expect(useTab).toBeFocused()
+  await expect(page.getByRole("textbox", { name: "Task instructions" })).toHaveValue("Keep this draft")
+})
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Slice 3: Compose 3-step workbench keeps Preview/Save sticky on desktop, avoids 1024px occlusion, and meets WCAG 2.2 AA contrast in ${scheme} theme`, async ({
+    page,
+  }) => {
+    const directory = `/custom/slice3-compose-${scheme}`
+    const longWorkflowFile = "quarterlyReconciliationVerificationWorkflow.yaml"
+    await mockWorkspace(page, {
+      name: `Slice 3 Compose ${scheme}`,
+      directory,
+      project: { id: `proj_slice3_compose_${scheme}` },
+      sessions: [],
+      profiles: [CustomProfileFixture.info("build", { name: "Release Team" })],
+      workflowAssets: [
+        {
+          kind: "workflow",
+          name: "release-check",
+          description: "Quarterly reconciliation",
+          relativePath: longWorkflowFile,
+          revision: revB,
+          version: "1",
+          triggers: ["manual"],
+          content:
+            "kind: workflow\nname: release-check\nsteps:\n  - id: review\n    name: Review\n    agent: reviewer\n",
+          steps: [{ id: "review", name: "Review", agent: "reviewer", next: "END" }],
+        },
+      ],
+      seed: {
+        tabs: [],
+        locale: "en",
+        theme: { id: "oc-2", scheme },
+      },
+    })
+
+    await page.setViewportSize({ width: 1360, height: 900 })
+    await page.goto("/mode/custom")
+    await page
+      .locator('[data-component="home-project-row"]')
+      .filter({ hasText: `Slice 3 Compose ${scheme}` })
+      .click()
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
+
+    // Measure sRGB canvas-composited WCAG 2.2 AA contrast on real Use Home and Compose controls.
+    const measureContrast = (stage: "home" | "compose") =>
+      page.evaluate((currentStage) => {
+        const canvas = document.createElement("canvas")
+        canvas.width = 1
+        canvas.height = 1
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!
+        const pixel = () => Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)
+        const paint = (css: string, opacity = 1) => {
+          ctx.globalAlpha = opacity
+          ctx.fillStyle = css
+          ctx.fillRect(0, 0, 1, 1)
+          ctx.globalAlpha = 1
+        }
+        const luminance = (rgb: number[]) =>
+          rgb
+            .map((value) => value / 255)
+            .map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4))
+            .reduce((sum, channel, idx) => sum + channel * [0.2126, 0.7152, 0.0722][idx], 0)
+        const sample = (selector: string, pseudo: string | null = null, focus = false) => {
+          const el = document.querySelector(selector)
+          if (!el) throw new Error(`Missing contrast target: ${selector}`)
+          const style = getComputedStyle(el, pseudo)
+          const ancestors: Element[] = []
+          for (let node: Element | null = focus ? el.parentElement : el; node; node = node.parentElement) {
+            ancestors.unshift(node)
+          }
+          ctx.clearRect(0, 0, 1, 1)
+          paint("white")
+          for (const node of ancestors) paint(getComputedStyle(node).backgroundColor)
+          const bg = pixel()
+          paint(focus ? style.outlineColor : style.color, Number(style.opacity))
+          const fg = pixel()
+          const l1 = luminance(bg)
+          const l2 = luminance(fg)
+          return {
+            selector,
+            pseudo,
+            focus,
+            outlineStyle: focus ? style.outlineStyle : undefined,
+            ratio: (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05),
+          }
+        }
+        return currentStage === "home"
+          ? [
+              sample("#custom-use-task-input"),
+              sample("#custom-use-task-input", "::placeholder"),
+              sample('[data-action="custom-toggle-build-assets"]'),
+            ]
+          : [
+              sample('[data-slot="custom-compose-step-button"]'),
+              sample('[data-slot="custom-compose-step-button"]', null, true),
+              sample('[data-slot="custom-compose-rail"] p.text-v2-text-text-muted'),
+              sample('[data-slot="custom-compose-rail"] label'),
+              sample('[data-slot="custom-compose-rail"] input[placeholder]', "::placeholder"),
+              sample('[data-compose-step="capabilities"] input[placeholder]', "::placeholder"),
+            ]
+      }, stage)
+
+    for (const item of await measureContrast("home")) {
+      expect(item.ratio, `${scheme} home ${item.selector} ${item.pseudo ?? ""}`).toBeGreaterThanOrEqual(4.5)
+    }
+
+    // Switch to Compose workbench and verify 3-step keyboard jump navigation + 2-column sticky rail.
+    await page.getByRole("tab", { name: "Compose", exact: true }).click()
+    const stepsNav = page.getByRole("navigation", { name: "Manual setup steps", exact: true })
+    await expect(stepsNav).toBeVisible()
+    await expect(stepsNav.getByRole("button", { name: "1. Roles & team", exact: true })).toBeVisible()
+    await expect(stepsNav.getByRole("button", { name: "2. Equipment & tools", exact: true })).toBeVisible()
+    await expect(stepsNav.getByRole("button", { name: "3. Preview & save", exact: true })).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "Profile name", exact: true })).toBeEditable()
+    await expect(page.getByRole("textbox", { name: "Profile path", exact: true })).toBeEditable()
+
+    // Trigger real keyboard :focus-visible on step button and measure Compose labels, placeholders, and focus ring.
+    await page.locator('[data-slot="custom-compose-step-button"]').nth(1).focus()
+    await page.keyboard.press("Shift+Tab")
+    await expect(page.locator('[data-slot="custom-compose-step-button"]').first()).toBeFocused()
+    for (const item of await measureContrast("compose")) {
+      if (item.focus) expect(item.outlineStyle).toBe("solid")
+      expect(
+        item.ratio,
+        `${scheme} compose ${item.selector} ${item.pseudo ?? ""} ${item.focus ? "focus" : "text"}`,
+      ).toBeGreaterThanOrEqual(item.focus ? 3 : 4.5)
+    }
+
+    const desktopLayout = await page.evaluate(() => {
+      const main = document.querySelector('[data-slot="custom-compose-main"]')?.getBoundingClientRect()
+      const railEl = document.querySelector('[data-slot="custom-compose-rail"]')
+      const rail = railEl?.getBoundingClientRect()
+      return {
+        mainRight: main?.right ?? 0,
+        railLeft: rail?.left ?? 0,
+        railPosition: railEl ? getComputedStyle(railEl).position : "",
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })
+    expect(desktopLayout.railLeft).toBeGreaterThan(desktopLayout.mainRight)
+    expect(desktopLayout.railPosition).toBe("sticky")
+    expect(desktopLayout.overflow).toBeLessThanOrEqual(2)
+
+    // Step buttons move keyboard focus to the exact target group.
+    await stepsNav.getByRole("button", { name: "2. Equipment & tools", exact: true }).click()
+    await expect(page.locator('[data-compose-step="capabilities"]')).toBeFocused()
+    await stepsNav.getByRole("button", { name: "3. Preview & save", exact: true }).click()
+    await expect(page.locator('[data-compose-step="launch"]')).toBeFocused()
+
+    // Select a long workflow filename and verify zero occlusion at 1360, 1024, and 1023 viewports.
+    const workflowRegion = page.getByRole("region", { name: "Workflow", exact: true })
+    await workflowRegion.getByRole("group", { name: "Select workflow", exact: true }).getByRole("button").click()
+    await page.getByRole("option", { name: `release-check (${longWorkflowFile})`, exact: true }).click()
+    const workflowPath = workflowRegion.locator("p code").filter({ hasText: longWorkflowFile })
+    await expect(workflowPath).toHaveText(longWorkflowFile)
+
+    for (const width of [1360, 1024, 1023]) {
+      await page.setViewportSize({ width, height: 800 })
+      await workflowPath.evaluate(async (el) => {
+        const main = el.closest('[data-slot="custom-compose-main"]')!
+        for (let p = main.parentElement; p; p = p.parentElement) {
+          if (!["auto", "scroll"].includes(getComputedStyle(p).overflowY) || p.scrollHeight <= p.clientHeight + 2) {
+            continue
+          }
+          p.scrollTop += el.getBoundingClientRect().y - p.getBoundingClientRect().y - p.clientHeight / 2
+          break
+        }
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      })
+      const coveredChars = await workflowPath.evaluate((el) => {
+        const textNode = el.firstChild!
+        const range = document.createRange()
+        const covered: string[] = []
+        const text = textNode.textContent ?? ""
+        for (let i = 0; i < text.length; i++) {
+          range.setStart(textNode, i)
+          range.setEnd(textNode, i + 1)
+          const rect = range.getBoundingClientRect()
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          if (!el.contains(hit)) covered.push(text[i] ?? "")
+        }
+        return covered
+      })
+      const arrowAccessible = await workflowRegion
+        .getByRole("group", { name: "Select workflow", exact: true })
+        .getByRole("button")
+        .evaluate((button) => {
+          const chevron = button.querySelector('[data-slot="select-v2-chevron"]')
+          if (!chevron) return false
+          const rect = chevron.getBoundingClientRect()
+          const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+          return button.contains(hit)
+        })
+      expect(coveredChars, `workflow path covered chars at ${width}`).toEqual([])
+      expect(arrowAccessible, `workflow chevron accessible at ${width}`).toBe(true)
+    }
+
+    // Narrow phone viewports collapse to 1 column with static rail, zero real scroll-container overflow, and zero horizontal pan.
+    const workflowButton = workflowRegion
+      .getByRole("group", { name: "Select workflow", exact: true })
+      .getByRole("button")
+    for (const width of [390, 375, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      await workflowButton.evaluate(async (el) => {
+        const wait = () =>
+          new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        await wait()
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          p.scrollLeft = 0
+          if (!["auto", "scroll"].includes(getComputedStyle(p).overflowY) || p.scrollHeight <= p.clientHeight + 2) {
+            continue
+          }
+          p.scrollTop += el.getBoundingClientRect().top - p.getBoundingClientRect().top - p.clientHeight / 2
+          break
+        }
+        await wait()
+      })
+      const measureNarrow = () =>
+        workflowButton.evaluate((el) => {
+          const main = document.querySelector('[data-slot="custom-compose-main"]')?.getBoundingClientRect()
+          const railEl = document.querySelector('[data-slot="custom-compose-rail"]')
+          const rail = railEl?.getBoundingClientRect()
+          const viewport = el.closest(".scroll-view__viewport")!
+          let scrollContainerOverflow = 0
+          for (let p = el.parentElement; p; p = p.parentElement) {
+            const st = getComputedStyle(p)
+            if (["auto", "scroll"].includes(st.overflowY) || ["auto", "scroll"].includes(st.overflowX)) {
+              scrollContainerOverflow = Math.max(scrollContainerOverflow, p.scrollWidth - p.clientWidth)
+            }
+          }
+          const buttonBox = el.getBoundingClientRect()
+          return {
+            mainBottom: main?.bottom ?? 0,
+            railTop: rail?.top ?? 0,
+            railPosition: railEl ? getComputedStyle(railEl).position : "",
+            documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            scrollContainerOverflow,
+            scrollLeft: viewport.scrollLeft,
+            buttonX: buttonBox.x,
+            buttonY: buttonBox.y + buttonBox.height / 2,
+          }
+        })
+      const before = await measureNarrow()
+      expect(before.railTop, `rail stacked below main at ${width}`).toBeGreaterThanOrEqual(before.mainBottom - 2)
+      expect(before.railPosition, `rail static at ${width}`).toBe("static")
+      expect(before.documentOverflow, `document overflow at ${width}`).toBeLessThanOrEqual(2)
+      expect(before.scrollContainerOverflow, `scroll container overflow at ${width}`).toBeLessThanOrEqual(2)
+
+      await page.mouse.move(before.buttonX + 12, before.buttonY)
+      await page.mouse.wheel(550, 0)
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            let frames = 0
+            function tick() {
+              if (++frames >= 6) resolve()
+              else requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+          }),
+      )
+      const after = await measureNarrow()
+      expect(Math.abs(after.scrollLeft - before.scrollLeft), `horizontal wheel pan at ${width}`).toBeLessThanOrEqual(2)
+    }
+  })
+}

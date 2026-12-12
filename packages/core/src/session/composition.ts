@@ -32,7 +32,11 @@ export class SnapshotNotFoundError extends Schema.TaggedError<SnapshotNotFoundEr
   {
     sessionID: Schema.String,
   },
-) {}
+) {
+  override get message() {
+    return `Session composition snapshot not found for session '${this.sessionID}'`
+  }
+}
 
 export class SnapshotDecodeError extends Schema.TaggedError<SnapshotDecodeError>()(
   "SessionComposition.SnapshotDecodeError",
@@ -40,14 +44,22 @@ export class SnapshotDecodeError extends Schema.TaggedError<SnapshotDecodeError>
     sessionID: Schema.String,
     details: Schema.String,
   },
-) {}
+) {
+  override get message() {
+    return `Session composition snapshot could not be decoded for session '${this.sessionID}': ${this.details}`
+  }
+}
 
 export class SnapshotAlreadyExistsError extends Schema.TaggedError<SnapshotAlreadyExistsError>()(
   "SessionComposition.SnapshotAlreadyExistsError",
   {
     sessionID: Schema.String,
   },
-) {}
+) {
+  override get message() {
+    return `Session composition snapshot already exists for session '${this.sessionID}'`
+  }
+}
 
 export class AgentDelegationForbiddenError extends Schema.TaggedError<AgentDelegationForbiddenError>()(
   "SessionComposition.AgentDelegationForbiddenError",
@@ -56,7 +68,13 @@ export class AgentDelegationForbiddenError extends Schema.TaggedError<AgentDeleg
     agentID: Schema.String,
     allowedAgentID: Schema.optional(Schema.String),
   },
-) {}
+) {
+  override get message() {
+    return this.allowedAgentID
+      ? `Agent '${this.agentID}' is not allowed in session '${this.sessionID}' (allowed: ${this.allowedAgentID})`
+      : `Agent '${this.agentID}' is not allowed in session '${this.sessionID}'`
+  }
+}
 
 export class DependencyMissingError extends Schema.TaggedError<DependencyMissingError>()(
   "SessionComposition.DependencyMissingError",
@@ -65,7 +83,13 @@ export class DependencyMissingError extends Schema.TaggedError<DependencyMissing
     reason: Schema.String,
     details: Schema.optional(Schema.String),
   },
-) {}
+) {
+  override get message() {
+    return this.details
+      ? `Session composition dependency invalid (${this.reason}): ${this.details}`
+      : `Session composition dependency invalid (${this.reason})`
+  }
+}
 
 export type Error = SnapshotNotFoundError | SnapshotDecodeError | DependencyMissingError | AgentDelegationForbiddenError
 
@@ -654,10 +678,7 @@ export const layer = Layer.effect(
             "missing_builtin_root_revision",
             "the frozen builtin root requires its definition revision",
           )
-        if (
-          snapshot.data.root.revision !==
-          Composition.Revision.make(CompositionDigest.computeDigest(Schema.encodeSync(Agent.Info)(orchestrator)))
-        )
+        if (snapshot.data.root.revision !== CompositionDigest.computeBuiltinRootRevision(orchestrator))
           return yield* missing(
             "builtin_root_revision_mismatch",
             "the frozen builtin root definition does not match its revision",
