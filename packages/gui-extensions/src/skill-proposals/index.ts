@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Extension, Store } from "../sdk"
 import en from "./i18n/en"
-import { SkillProposalContract } from "./contract"
+import { ProposalReview, SkillProposalContract } from "./contract"
 
 /** The persisted assistant/tool selection used by response actions and the existing candidate list. */
 export function candidateKey(messageID: string, toolID: string) {
@@ -10,6 +10,7 @@ export function candidateKey(messageID: string, toolID: string) {
 
 export default Extension.define({
   id: "skill-proposals",
+  provides: { review: ProposalReview },
   stores: {
     responses: Store.session(
       Schema.Struct({

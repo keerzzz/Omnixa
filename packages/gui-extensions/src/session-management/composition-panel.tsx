@@ -16,6 +16,11 @@ type PanelState = {
   healthLoading: boolean
   healthError: string | undefined
   health: CompositionHealth | undefined
+  tuning: boolean
+  tuneSequence: number
+  tuneToken: number | undefined
+  tuneError: string | undefined
+  tuneConflict: { readonly profilePath: string; readonly message: string } | undefined
 }
 
 type ActualParticipant = {
@@ -70,6 +75,11 @@ function CompositionPanelContent(props: Props) {
         healthLoading: false,
         healthError: undefined,
         health: undefined,
+        tuning: false,
+        tuneSequence: 0,
+        tuneToken: undefined,
+        tuneError: undefined,
+        tuneConflict: undefined,
       },
     }),
   )
@@ -206,6 +216,90 @@ function CompositionPanelContent(props: Props) {
         draft.healthLoading = false
         draft.healthError = errorMessage(error, ctx.t("session.composition.panel.healthError"))
       })
+    }
+  }
+
+  async function tuneProfile(profilePath: string, profileRevision?: string) {
+    const captured = scope()
+    const location = props.session.location
+    if (!props.active || !captured || !captured.connected || !location || state().tuning) return
+    const sessionMemory = memory()
+    const token = sessionMemory[0].tuneSequence + 1
+    sessionMemory[1]((draft) => {
+      draft.tuneSequence = token
+      draft.tuning = true
+      draft.tuneToken = token
+      draft.tuneError = undefined
+      draft.tuneConflict = undefined
+    })
+
+    try {
+      await ctx.sessions.compose({
+        source: props.session,
+        location: { ...location },
+        asset: {
+          kind: "profile",
+          relativePath: profilePath,
+          ...(profileRevision ? { revision: profileRevision } : {}),
+        },
+      })
+    } catch (error) {
+      if (!isCurrent(captured) || sessionMemory[0].tuneToken !== token) return
+      const message = errorMessage(error, ctx.t("session.composition.panel.tuneError"))
+      const isConflict =
+        error instanceof Error &&
+        (error.name === "CustomProfileChangedError" || error.name === "CustomProfileNotFoundError")
+      sessionMemory[1]((draft) => {
+        if (profileRevision && isConflict) {
+          draft.tuneConflict = { profilePath, message }
+          return
+        }
+        draft.tuneError = message
+      })
+    } finally {
+      if (!ctx.signal.aborted) {
+        sessionMemory[1]((draft) => {
+          if (draft.tuneToken !== token) return
+          draft.tuning = false
+          draft.tuneToken = undefined
+        })
+      }
+    }
+  }
+
+  async function draftFromSnapshot(snapshot: CompositionSnapshotV2) {
+    const captured = scope()
+    const location = props.session.location
+    if (!props.active || !captured || !captured.connected || !location || state().tuning) return
+    const sessionMemory = memory()
+    const token = sessionMemory[0].tuneSequence + 1
+    sessionMemory[1]((draft) => {
+      draft.tuneSequence = token
+      draft.tuning = true
+      draft.tuneToken = token
+      draft.tuneError = undefined
+      draft.tuneConflict = undefined
+    })
+
+    try {
+      await ctx.sessions.compose({
+        source: props.session,
+        location: { ...location },
+        asset: { kind: "snapshot", snapshot },
+      })
+    } catch (error) {
+      if (!isCurrent(captured) || sessionMemory[0].tuneToken !== token) return
+      sessionMemory[1]((draft) => {
+        draft.tuneError = errorMessage(error, ctx.t("session.composition.panel.tuneError"))
+      })
+    } finally {
+      if (!ctx.signal.aborted) {
+        sessionMemory[1]((draft) => {
+          if (draft.tuneToken !== token) return
+          draft.tuning = false
+          draft.tuneToken = undefined
+        })
+      }
     }
   }
 
@@ -503,10 +597,39 @@ function CompositionPanelContent(props: Props) {
                 </div>
               </Show>
 
-              {/* On-demand freshness / drift check (never mutates current Session) */}
-              <Show when={v2().profilePath}>
+              {/* On-demand freshness / drift check & Profile vs Temporary dual-path tuning (never mutates current Session) */}
+              <Show
+                when={v2().profilePath}
+                fallback={
+                  <div data-slot="composition-row" data-component="composition-temporary-tuning">
+                    <p data-slot="composition-muted">{ctx.t("session.composition.panel.temporaryMcpNotice")}</p>
+                    <div data-slot="composition-header">
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outline"
+                        data-action="composition-save-snapshot-as-new"
+                        disabled={!props.session.server.connected || !props.session.location || state().tuning}
+                        onClick={() => void draftFromSnapshot(v2())}
+                      >
+                        {ctx.t("session.composition.panel.saveSnapshotAsNew")}
+                      </Button>
+                    </div>
+                  </div>
+                }
+              >
                 {(path) => (
                   <div data-slot="composition-header">
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="outline"
+                      data-action="composition-tune-profile"
+                      disabled={!props.session.server.connected || !props.session.location || state().tuning}
+                      onClick={() => void tuneProfile(path(), v2().profileRevision)}
+                    >
+                      {ctx.t("session.composition.panel.tuneProfile")}
+                    </Button>
                     <Button
                       type="button"
                       size="small"
@@ -523,6 +646,38 @@ function CompositionPanelContent(props: Props) {
                   </div>
                 )}
               </Show>
+              <Show when={state().tuneConflict}>
+                {(conflict) => (
+                  <div role="alert" data-slot="composition-row" data-component="composition-tune-conflict">
+                    <strong>{ctx.t("session.composition.panel.tuneConflictTitle")}</strong>
+                    <p data-slot="composition-muted">{conflict().message}</p>
+                    <p data-slot="composition-muted">{ctx.t("session.composition.panel.tuneConflictHint")}</p>
+                    <div class="flex flex-wrap gap-1">
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outline"
+                        data-action="composition-open-latest-profile"
+                        disabled={!props.session.server.connected || !props.session.location || state().tuning}
+                        onClick={() => void tuneProfile(conflict().profilePath)}
+                      >
+                        {ctx.t("session.composition.panel.openLatestProfile")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="ghost"
+                        data-action="composition-draft-from-snapshot"
+                        disabled={!props.session.server.connected || !props.session.location || state().tuning}
+                        onClick={() => void draftFromSnapshot(v2())}
+                      >
+                        {ctx.t("session.composition.panel.saveSnapshotAsNew")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </Show>
+              <Show when={state().tuneError}>{(error) => <p role="alert">{error()}</p>}</Show>
               <Show when={state().healthError}>{(error) => <p role="alert">{error()}</p>}</Show>
               <Show when={state().health}>
                 {(health) => (

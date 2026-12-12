@@ -18,6 +18,7 @@ export const McpAssetHandler = HttpApiBuilder.group(Api, "mcp-asset", (handlers)
         scope.atLocation(
           Effect.gen(function* () {
             const registry = yield* MCPAsset.Service
+            yield* registry.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* registry.list())

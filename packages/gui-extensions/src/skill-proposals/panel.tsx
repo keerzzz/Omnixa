@@ -25,10 +25,11 @@ import type en from "./i18n/en"
 import { SkillProposal } from "./proposal"
 import type { SkillProposalContract } from "./contract"
 
-type Props = PanelProps & {
+type Props = Pick<PanelProps, "session" | "screen"> & {
   kind?: SkillProposal.Ready["assetKind"]
   target?: SessionTargetRef
   candidateKey?: string
+  embedded?: boolean
 }
 
 type Entry = ReturnType<typeof SkillProposal.list>[number]
@@ -161,17 +162,22 @@ function ProposalList(props: Props & { owner: Scope }) {
   }
 
   return (
-    <section data-component={`${props.kind ?? "skill"}-proposals-panel`}>
-      <header data-slot="proposal-header">
-        <div data-slot="proposal-title-row">
-          <div data-slot="proposal-title-copy">
-            <Icon name={iconName()} size="small" />
-            <h2>{text("panel.title")}</h2>
+    <section
+      data-component={`${props.kind ?? "skill"}-proposals-panel`}
+      data-embedded={props.embedded ? "true" : undefined}
+    >
+      <Show when={!props.embedded}>
+        <header data-slot="proposal-header">
+          <div data-slot="proposal-title-row">
+            <div data-slot="proposal-title-copy">
+              <Icon name={iconName()} size="small" />
+              <h2>{text("panel.title")}</h2>
+            </div>
+            <Badge>{entries().length}</Badge>
           </div>
-          <Badge>{entries().length}</Badge>
-        </div>
-        <p data-slot="proposal-description">{text("panel.description")}</p>
-      </header>
+          <p data-slot="proposal-description">{text("panel.description")}</p>
+        </header>
+      </Show>
       <Show
         when={entries().length > 0}
         fallback={
@@ -181,20 +187,22 @@ function ProposalList(props: Props & { owner: Scope }) {
           </div>
         }
       >
-        <nav data-slot="proposal-candidates" aria-label={text("panel.candidates")}>
-          <For each={entries()}>
-            {(entry) => (
-              <Button
-                size="small"
-                variant="outline"
-                aria-pressed={selected()?.key === entry.key}
-                onClick={() => select(entry.key)}
-              >
-                {entry.name}
-              </Button>
-            )}
-          </For>
-        </nav>
+        <Show when={!props.embedded}>
+          <nav data-slot="proposal-candidates" aria-label={text("panel.candidates")}>
+            <For each={entries()}>
+              {(entry) => (
+                <Button
+                  size="small"
+                  variant="outline"
+                  aria-pressed={selected()?.key === entry.key}
+                  onClick={() => select(entry.key)}
+                >
+                  {entry.name}
+                </Button>
+              )}
+            </For>
+          </nav>
+        </Show>
         <Show
           when={selected()}
           keyed

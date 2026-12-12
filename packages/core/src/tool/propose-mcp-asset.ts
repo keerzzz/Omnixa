@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect"
 import { MCPAsset } from "@omnixa/schema/mcp-asset"
 import { Flag } from "../flag/flag.js"
 import { MCPAssetService } from "../mcp-asset-service.js"
+import { normalizeProposalPath, withProposalSource } from "./proposal-utils.js"
 
 const name = "propose_mcp_asset"
 
@@ -57,10 +58,9 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) =>
+          execute: (input, context) =>
             Effect.gen(function* () {
-              const explicitPath =
-                input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+              const explicitPath = normalizeProposalPath(input.relativePath, ".md", input.baseRevision !== undefined)
               if (input.baseRevision !== undefined && explicitPath === undefined)
                 return yield* new MCPAssetService.InvalidCandidateError({
                   reason: "baseRevision requires an explicit relativePath",
@@ -85,7 +85,7 @@ export const Plugin = {
                     reason: `Base revision mismatch for "${result.relativePath}": expected ${input.baseRevision}, found ${result.revision}`,
                   })
               }
-              const pinned = explicitPath !== undefined || input.baseRevision !== undefined
+              const pinned = result.exists && (explicitPath !== undefined || input.baseRevision !== undefined)
               const output = {
                 relativePath: result.relativePath,
                 exists: result.exists,
@@ -96,13 +96,16 @@ export const Plugin = {
               return {
                 output,
                 metadata: { ...output, revision: result.revision, ...(pinned ? { pinned: true } : {}) },
-                content: output.nameConflict
-                  ? `Name conflicts with an existing MCP. Choose a different name.`
-                  : output.pathConflict
-                    ? `Path conflict. Choose a different name.`
-                    : output.exists
-                      ? `MCP exists at "${output.relativePath}". Ask user to review before overwriting.`
-                      : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                content: withProposalSource(
+                  output.nameConflict
+                    ? `Name conflicts with an existing MCP. Choose a different name.`
+                    : output.pathConflict
+                      ? `Path conflict. Choose a different name.`
+                      : output.exists
+                        ? `MCP exists at "${output.relativePath}". Ask user to review before overwriting.`
+                        : `Candidate is valid at "${output.relativePath}". Ask user to apply.`,
+                  context,
+                ),
               }
             }).pipe(
               Effect.mapError(

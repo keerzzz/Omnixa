@@ -19,6 +19,7 @@ export const AgentAssetHandler = HttpApiBuilder.group(Api, "agent-asset", (handl
         scope.atLocation(
           Effect.gen(function* () {
             const registry = yield* AgentAsset.Service
+            yield* registry.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* registry.list())

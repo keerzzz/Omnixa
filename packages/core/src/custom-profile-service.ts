@@ -1,5 +1,6 @@
 export * as CustomProfileService from "./custom-profile-service"
 
+import path from "node:path"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { AssetYaml } from "./util/asset-yaml"
 import { DeleteResult, Profile, type Candidate } from "@omnixa/schema/custom-profile"
@@ -129,6 +130,12 @@ type DeleteError =
   | FSUtil.Error
 
 export interface Interface {
+  readonly content: (
+    path: string,
+  ) => Effect.Effect<
+    CustomProfile.Info,
+    InvalidCandidateError | CustomProfilePath.PathValidationError | LocationMutation.PathError | FSUtil.Error
+  >
   readonly propose: (candidate: Candidate) => Effect.Effect<ProposeResult, InvalidCandidateError | FSUtil.Error>
   readonly apply: (input: ApplyInput) => Effect.Effect<CustomProfile.Info, ApplyError>
   readonly delete: (input: DeleteInput) => Effect.Effect<DeleteResult, DeleteError>
@@ -145,6 +152,19 @@ export const locationLayer = Layer.effect(
     const fileMutation = yield* FileMutation.Service
 
     const locks = KeyedMutex.makeUnsafe<string>()
+
+    // A content read needs one declaration, not a complete name/ownership catalog.
+    const content = Effect.fn("CustomProfileService.content")(function* (requestedPath: string) {
+      const target = yield* CustomProfilePath.resolveSafeTarget(requestedPath, locationMutation)
+      const relativePath = path.posix.relative(CustomProfile.CUSTOM_PROFILES_DIR, target.resource)
+      if ((yield* fs.stat(target.absolute)).type !== "File") {
+        return yield* new InvalidCandidateError({ reason: `Expected a regular Profile file: ${relativePath}` })
+      }
+      const file = CustomProfile.decodeFile(relativePath, yield* fs.readFile(target.absolute))
+      if ("errorTag" in file)
+        return yield* new InvalidCandidateError({ reason: `Invalid Profile ${relativePath}: ${file.errorTag}` })
+      return file
+    })
 
     const propose = Effect.fn("CustomProfileService.propose")(function* (input: Candidate) {
       if (input.profile.name !== input.name) {
@@ -453,6 +473,7 @@ export const locationLayer = Layer.effect(
     })
 
     return Service.of({
+      content,
       propose,
       apply,
       delete: deleteProfile,

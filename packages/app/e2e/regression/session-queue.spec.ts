@@ -963,17 +963,17 @@ for (const delivery of ["steer", "queue"] as const) {
     expect(mock.rows.map((row) => ({ id: row.id, delivery: row.delivery }))).toEqual([
       { id: inboxID, delivery: "steer" },
     ])
-    const review = transcript.getByRole("button", { name: "Review", exact: true })
+    const review = transcript.getByRole("button", { name: "View diff", exact: true })
     await expect(review).toBeVisible()
     await expect(
       transcript.locator(`[data-message-id="${userID}"] [data-slot="session-response-delivery"]`).getByRole("button", {
-        name: "Review",
+        name: "View diff",
         exact: true,
       }),
     ).toHaveCount(1)
     await transcript.screenshot({ path: testInfo.outputPath("pending-steer.png") })
 
-    await expect(tools.or(review).or(pending)).toHaveText([toolSummary, "Review", /U2: Also check the retry path\./])
+    await expect(tools.or(review).or(pending)).toHaveText([toolSummary, "View diff", /U2: Also check the retry path\./])
     await expect(transcript.locator('[data-timeline-row="AssistantPart"]').filter({ has: tools })).toHaveAttribute(
       "data-message-id",
       userID,
@@ -1058,7 +1058,7 @@ test("keeps Review above an undelivered synthetic notice", async ({ page }) => {
   await openQueue(page, mock)
 
   const transcript = page.locator("[data-timeline-virtual-content]")
-  const review = transcript.getByRole("button", { name: "Review", exact: true })
+  const review = transcript.getByRole("button", { name: "View diff", exact: true })
   await expect(review).toBeVisible()
 
   // Expand the Compact group so a notice merged into it is visible when checking order.
@@ -1076,5 +1076,5 @@ test("keeps Review above an undelivered synthetic notice", async ({ page }) => {
 
   const notice = transcript.getByText(description, { exact: true })
   await expect(notice).toBeVisible()
-  await expect(review.or(notice)).toHaveText(["Review", description])
+  await expect(review.or(notice)).toHaveText(["View diff", description])
 })

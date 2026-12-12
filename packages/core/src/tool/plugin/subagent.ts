@@ -159,7 +159,6 @@ export const Plugin = {
                         (error) =>
                           new ToolFailure({
                             message: `Custom subagent ${input.agent} is unavailable: ${error._tag}`,
-                            error,
                           }),
                       ),
                     )).info

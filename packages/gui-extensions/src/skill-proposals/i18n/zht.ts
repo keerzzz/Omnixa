@@ -31,6 +31,13 @@ export default {
   "profiles.changed": "已審閱的設定或目標已變更。再次儲存前請審閱目前宣告。",
   "profiles.readbackFailed": "無法確認已儲存的完整設定檔。請重新讀取後再開啟組合。",
   "profiles.nameConflict": "另一個檔案已使用此設定檔名稱。請讓助手使用其他名稱提供提案。",
+  "profiles.selectedAssetsMismatchTitle": "候選方案與已勾選的既有資產不一致",
+  "profiles.selectedAssetsMismatch":
+    "此自訂設定檔候選遺漏或替換了你勾選的既有資產。請讓助手恢復完全一致的引用後再儲存。",
+  "profiles.selectedAssetMissing": "候選中已遺漏",
+  "profiles.selectedAssetReplaced": "被替換為 {{actual}}",
+  "profiles.provenanceChecking": "正在讀取更早的建構輸入以核對已選資產…",
+  "profiles.provenanceError": "無法核對此候選對應的原始建構輸入。請重新整理相依項目後再嘗試儲存。",
   "profiles.confirmTitle": "確認儲存自訂設定檔",
   "profiles.confirm": "將此完整設定檔儲存至所示位置？替換現有檔案需另行確認。",
   "profiles.save": "儲存自訂設定檔",

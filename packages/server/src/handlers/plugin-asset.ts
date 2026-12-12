@@ -18,6 +18,7 @@ export const PluginAssetHandler = HttpApiBuilder.group(Api, "plugin-asset", (han
         scope.atLocation(
           Effect.gen(function* () {
             const registry = yield* PluginAsset.Service
+            yield* registry.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
               assets: (yield* registry.list())

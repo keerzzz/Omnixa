@@ -7,7 +7,10 @@ import { PromptAsset } from "@omnixa/schema/prompt-asset"
 import { SkillAsset } from "@omnixa/schema/skill-asset"
 import { WorkflowAsset } from "@omnixa/schema/workflow-asset"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
+import type { CustomProfileProposal } from "@omnixa/schema/custom-profile-proposal"
 import { Schema } from "effect"
+import type { Component } from "solid-js"
+import { Contract, type MountedSession, type SessionScreen, type SessionTargetRef } from "../sdk"
 
 const DISALLOWED_SEGMENT_CHARS = /[<>:"/\\|?*\x00-\x1F\x7F]/
 
@@ -247,5 +250,42 @@ export const ProfileWriteIntent = Schema.Struct({
 })
 
 export type ProfileWriteIntent = typeof ProfileWriteIntent.Type
+
+export type ProposalAssetKind = "skill" | "prompt" | "command" | "agent" | "mcp" | "plugin" | "workflow"
+
+export interface EmbeddedAssetReviewProps {
+  /** Owning mounted session whose extension stores retain write intents and reconciliation state. */
+  readonly session: MountedSession
+  /** Owning session screen for composer actions such as inserting a saved prompt template. */
+  readonly screen: SessionScreen
+  /** Target session whose messages contain the proposed tool call. */
+  readonly target: SessionTargetRef
+  /** Asset proposal family to review and save. */
+  readonly kind: ProposalAssetKind
+  /** Exact candidate key (`${messageID}:${toolID}`) to render inline. */
+  readonly candidateKey: string
+}
+
+export interface EmbeddedProfileReviewProps {
+  /** Owning mounted session whose extension stores retain Profile write intents and reconciliation state. */
+  readonly session: MountedSession
+  /** Owning session screen for layout and compose handoffs. */
+  readonly screen: SessionScreen
+  /** Target session whose messages contain the Custom Profile proposal. */
+  readonly target: SessionTargetRef
+  /** Optional candidate key (`${messageID}:${toolID}`); defaults to the latest Profile proposal. */
+  readonly candidateKey?: string
+  /** Optional inline handler when the user clicks "Review dependency candidate" inside an aggregated view. */
+  readonly onSelectDependency?: (dependency: CustomProfileProposal.Dependency) => void
+}
+
+export interface ProposalReview {
+  /** Production single-asset review/save component bound to `skill-proposals`'s context and write intents. */
+  readonly AssetReview: Component<EmbeddedAssetReviewProps>
+  /** Production Custom Profile review/save component bound to `skill-proposals`'s context and write intents. */
+  readonly ProfileReview: Component<EmbeddedProfileReviewProps>
+}
+
+export const ProposalReview = Contract.define<ProposalReview, "skill-proposals.review">("skill-proposals.review")
 
 export * as SkillProposalContract from "./contract"

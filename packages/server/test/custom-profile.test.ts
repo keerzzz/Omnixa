@@ -2,16 +2,20 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
 import { AssetYaml } from "@omnixa/core/util/asset-yaml"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
+import { Model } from "@omnixa/core/model"
+import { Provider } from "@omnixa/core/provider"
 import { CustomCompositionReferencesResponse } from "@omnixa/protocol/groups/custom-composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { Agent } from "@omnixa/schema/agent"
 import { Session } from "@omnixa/schema/session"
 import { AbsolutePath } from "@omnixa/schema/schema"
-import { Effect, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
+import { AssetHttpFixture } from "./fixture/asset-http"
 
 const candidate = CustomProfile.Candidate.make({
   name: CustomProfile.Name.make("review-team"),
@@ -619,6 +623,165 @@ it.live("deletes Custom Profiles and all seven asset kinds at Location scope wit
         })).status,
       ).toBe(200)
       expect((yield* listAsset(`/${kind}?scope=location`)).assets).toHaveLength(0)
+    }
+  }),
+)
+
+for (const op of ["edit", "delete"] as const) {
+  it.live(`custom-profile.content observes external disk ${op} without watcher or prior catalog list`, () =>
+    Effect.gen(function* () {
+      const makeProfileYaml = (name: string) =>
+        AssetYaml.stringify(
+          CustomProfile.decodeProfile({
+            kind: "custom-profile",
+            name,
+            description: "Direct disk verification",
+            root: { source: "builtin", id: "build", revision: "a".repeat(64) },
+            agents: [],
+            bindings: {},
+            presentation: "native",
+            requestedCapabilities: [],
+          }),
+        )
+
+      const fixture = yield* AssetHttpFixture.setup({
+        prefix: "omnixa-profile-fresh-disk-",
+        assetDirectory: ".omnixa/custom-profiles",
+        files: [{ relativePath: "saved.yaml", content: makeProfileYaml("Version A") }],
+        model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("test-model") }),
+        watcher: Watcher.layer({ enabled: false }).pipe(Layer.provide(Watcher.nativeLayer)),
+      })
+
+      const initialResponse = yield* fixture.request("/custom-profile/content?path=saved.yaml")
+      expect(initialResponse.status).toBe(200)
+      const before = Schema.decodeUnknownSync(CustomProfile.Info)(yield* Effect.promise(() => initialResponse.json()))
+      expect(before.name).toBe(CustomProfile.Name.make("Version A"))
+
+      const filename = path.join(fixture.directory, ".omnixa/custom-profiles/saved.yaml")
+      if (op === "edit") {
+        yield* Effect.promise(() => Bun.write(filename, makeProfileYaml("Version B")))
+      } else {
+        yield* Effect.promise(() => fs.unlink(filename))
+      }
+
+      // Direct GET /custom-profile/content before any /custom-profile list refresh must see the real disk state.
+      const directResponse = yield* fixture.request("/custom-profile/content?path=saved.yaml")
+      if (op === "edit") {
+        expect(directResponse.status).toBe(200)
+        const after = Schema.decodeUnknownSync(CustomProfile.Info)(yield* Effect.promise(() => directResponse.json()))
+        expect(after.name).toBe(CustomProfile.Name.make("Version B"))
+        expect(after.revision).not.toBe(before.revision)
+      } else {
+        expect(directResponse.status).toBe(404)
+        expect(yield* Effect.promise(() => directResponse.json())).toMatchObject({
+          name: "NotFoundError",
+          data: { message: "Profile not found: saved.yaml" },
+        })
+      }
+
+      const missingLocation = yield* fixture.request("/custom-profile/content?path=saved.yaml", {
+        directory: path.join(fixture.directory, "missing-location"),
+      })
+      expect(missingLocation.status).toBe(404)
+      expect(yield* Effect.promise(() => missingLocation.json())).toMatchObject({
+        name: "NotFoundError",
+        data: { message: expect.stringContaining("Location not found:") },
+      })
+    }),
+  )
+}
+
+// Root bypasses POSIX permissions; Windows does not implement directory search bits.
+const permissionTest = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live
+
+function contentFixture(prepare?: (directory: string) => Promise<void>) {
+  return AssetHttpFixture.setup({
+    prepare,
+    prefix: "omnixa-profile-read-isolation-",
+    assetDirectory: ".omnixa/custom-profiles",
+    files: [
+      { relativePath: candidate.relativePath, content: AssetYaml.stringify(candidate.profile) },
+      { relativePath: "archive.yaml", content: AssetYaml.stringify({ ...candidate.profile, name: "Archive" }) },
+    ],
+    model: Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("test-model") }),
+    watcher: Watcher.layer({ enabled: false }).pipe(Layer.provide(Watcher.nativeLayer)),
+  })
+}
+
+permissionTest(
+  "custom-profile.content isolates the requested file and distinguishes inaccessible parents from absence",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* contentFixture()
+      const root = path.join(fixture.directory, ".omnixa/custom-profiles")
+      const read = () => fixture.request("/custom-profile/content?path=team%2Freview.yaml")
+      const initial = yield* read()
+      expect(initial.status).toBe(200)
+      const expected = yield* Effect.promise(() => initial.json())
+      for (const locked of ["archive.yaml", "team"]) {
+        const file = path.join(root, locked)
+        const mode = (yield* Effect.promise(() => fs.stat(file))).mode & 0o777
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* Effect.acquireRelease(
+              Effect.promise(() => fs.chmod(file, 0)),
+              () => Effect.promise(() => fs.chmod(file, mode)),
+            )
+            const results = yield* Effect.all([read(), read()], { concurrency: 2 })
+            for (const response of results) {
+              if (locked === "archive.yaml") {
+                expect(response.status).toBe(200)
+                expect(yield* Effect.promise(() => response.json())).toEqual(expected)
+              } else {
+                expect(response.status).toBe(400)
+                expect(yield* Effect.promise(() => response.json())).toMatchObject({
+                  _tag: "InvalidRequestError",
+                  field: "path",
+                  kind: "read_failed",
+                })
+              }
+            }
+          }),
+        )
+        const restored = yield* read()
+        expect(restored.status).toBe(200)
+        expect(yield* Effect.promise(() => restored.json())).toEqual(expected)
+      }
+    }),
+)
+
+permissionTest("a cold Location can read a healthy Profile without opening an inaccessible catalog entry", () =>
+  Effect.gen(function* () {
+    const fixture = yield* contentFixture((directory) =>
+      fs.chmod(path.join(directory, ".omnixa/custom-profiles/archive.yaml"), 0),
+    )
+    const response = yield* fixture.request("/custom-profile/content?path=team%2Freview.yaml")
+    expect(response.status).toBe(200)
+    expect(yield* Effect.promise(() => response.json())).toMatchObject({
+      relativePath: candidate.relativePath,
+      name: candidate.name,
+    })
+  }),
+)
+
+it.live("exact Profile reads and the catalog use the same strict file decoder", () =>
+  Effect.gen(function* () {
+    const fixture = yield* contentFixture()
+    const name = "invalid.yaml"
+    const filename = path.join(fixture.directory, ".omnixa/custom-profiles", name)
+    for (const [content, errorTag] of [
+      ["[unterminated", "parse_error"],
+      [AssetYaml.stringify({ ...candidate.profile, unknownField: true }), "bad_yaml"],
+    ]) {
+      yield* Effect.promise(() => Bun.write(filename, content))
+      const direct = yield* fixture.request(`/custom-profile/content?path=${name}`)
+      expect(direct.status).toBe(400)
+      expect(yield* Effect.promise(() => direct.json())).toMatchObject({
+        kind: "read_failed",
+        message: expect.stringContaining(errorTag),
+      })
+      const list = yield* fixture.request("/custom-profile")
+      expect(yield* Effect.promise(() => list.json())).toMatchObject({ invalid: [{ relativePath: name, errorTag }] })
     }
   }),
 )

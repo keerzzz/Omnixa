@@ -19,6 +19,7 @@ import {
   CUSTOM_WORKSPACE_STORAGE_KEY,
   CustomWorkspaceState,
   initialCustomWorkspaceState,
+  type BuildAssetReference,
   type ComposeDraft,
   type CustomTab,
   type PendingTaskStart,
@@ -236,6 +237,14 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
     })
   })
 
+  // Restore any persisted pending-start model after storage hydration so the selector matches recovery state.
+  createEffect(() => {
+    if (!storageReady()) return
+    const pendingModel = workspace.pendingStart?.model
+    if (!pendingModel || modelState.model) return
+    untrack(() => setModelState("model", pendingModel))
+  })
+
   // Load Session models ONLY after storage is hydrated and connection is up.
   createEffect(() => {
     const hydrated = storageReady()
@@ -297,6 +306,8 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
       })
   }
 
+  const tabButtons: Partial<Record<CustomTab, HTMLButtonElement>> = {}
+
   function handleTabKeyDown(event: KeyboardEvent, index: number) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") return
     event.preventDefault()
@@ -312,7 +323,9 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
 
     const nextTab = tabsOrder[nextIndex]
 
-    if (nextTab) patchWorkspace({ activeTab: nextTab })
+    if (!nextTab) return
+    patchWorkspace({ activeTab: nextTab })
+    queueMicrotask(() => tabButtons[nextTab]?.focus())
   }
 
   return (
@@ -322,6 +335,7 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
           <For each={tabsOrder}>
             {(tab, index) => (
               <button
+                ref={(element) => (tabButtons[tab] = element)}
                 type="button"
                 role="tab"
                 data-slot="custom-tab"
@@ -361,12 +375,36 @@ function CustomWorkspaceContent(props: { home: HomeController; owner: CustomOwne
             }}
             workspace={workspace}
             setSelectedUse={(next: SelectedUse) => patchWorkspace({ selectedUse: next })}
-            setTaskInput={(text: string, materials: TaskMaterial[], pending?: PendingTaskStart) => {
-              patchWorkspace({ taskText: text, taskMaterials: materials, pendingStart: pending })
+            setTaskInput={(
+              text: string,
+              materials: TaskMaterial[],
+              pending?: PendingTaskStart,
+              selectedBuildAssets?: BuildAssetReference[],
+            ) => {
+              patchWorkspace(
+                selectedBuildAssets === undefined
+                  ? { taskText: text, taskMaterials: materials, pendingStart: pending }
+                  : {
+                      taskText: text,
+                      taskMaterials: materials,
+                      pendingStart: pending,
+                      selectedBuildAssets,
+                    },
+              )
+            }}
+            setSelectedBuildAssets={(assets: BuildAssetReference[], pending?: PendingTaskStart | null) => {
+              patchWorkspace(
+                pending === undefined
+                  ? { selectedBuildAssets: assets }
+                  : { selectedBuildAssets: assets, pendingStart: pending ?? undefined },
+              )
             }}
             setPendingStart={(pending: PendingTaskStart | undefined) => patchWorkspace({ pendingStart: pending })}
             openCompose={(draft) => void openCompose(draft)}
-            openAssets={() => patchWorkspace({ activeTab: "assets" })}
+            openAssets={() => {
+              patchWorkspace({ activeTab: "assets" })
+              queueMicrotask(() => tabButtons.assets?.focus())
+            }}
             openChatDraft={openChatDraft}
             model={() => modelState.model}
             defaultModel={() => modelState.defaultModel}

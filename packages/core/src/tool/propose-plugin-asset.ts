@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect"
 import { Flag } from "../flag/flag.js"
 import { PluginAsset } from "../plugin-asset.js"
 import { PluginAssetService } from "../plugin-asset-service.js"
+import { normalizeProposalPath, withProposalSource } from "./proposal-utils.js"
 
 const name = "propose_plugin_asset"
 
@@ -40,8 +41,7 @@ const Output = Schema.Struct({
 
 export function propose(input: typeof Input.Type, service: PluginAssetService.Interface) {
   return Effect.gen(function* () {
-    const explicitPath =
-      input.relativePath !== undefined && input.relativePath.trim() !== "" ? input.relativePath : undefined
+    const explicitPath = normalizeProposalPath(input.relativePath, ".plugin.yaml", input.baseRevision !== undefined)
     if (input.baseRevision !== undefined && explicitPath === undefined)
       return yield* new PluginAssetService.InvalidCandidateError({
         reason: "baseRevision requires an explicit relativePath",
@@ -95,22 +95,26 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input) =>
+          execute: (input, context) =>
             propose(input, service).pipe(
               Effect.map((result) => {
                 const pinned =
-                  (input.relativePath !== undefined && input.relativePath.trim() !== "") ||
-                  input.baseRevision !== undefined
+                  result.exists &&
+                  ((input.relativePath !== undefined && input.relativePath.trim() !== "") ||
+                    input.baseRevision !== undefined)
                 return {
                   output: { ...result, revision: result.revision ?? undefined },
                   metadata: pinned ? { ...result, pinned: true } : { ...result },
-                  content: result.nameConflict
-                    ? "Name conflicts with an existing plugin asset. Choose a different name."
-                    : result.pathConflict
-                      ? "The target file has another plugin name. Review it before replacing it."
-                      : result.exists
-                        ? `Plugin asset exists at "${result.relativePath}". Ask user to review before overwriting.`
-                        : `Candidate is valid at "${result.relativePath}". Ask user to apply.`,
+                  content: withProposalSource(
+                    result.nameConflict
+                      ? "Name conflicts with an existing plugin asset. Choose a different name."
+                      : result.pathConflict
+                        ? "The target file has another plugin name. Review it before replacing it."
+                        : result.exists
+                          ? `Plugin asset exists at "${result.relativePath}". Ask user to review before overwriting.`
+                          : `Candidate is valid at "${result.relativePath}". Ask user to apply.`,
+                    context,
+                  ),
                 }
               }),
             ),

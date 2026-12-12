@@ -737,4 +737,130 @@ describe("propose_custom_profile persisted dependency closure", () => {
       expect((yield* profiles.getByPath(ready.candidate.relativePath)).profile).toEqual(ready.candidate.profile)
     }),
   )
+
+  it.live(
+    "returns messageID and id from propose_agent_asset, omits pinned on new normalized paths, preserves CAS, and reads back in profile",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* setup
+        yield* registerToolPlugin(ProposeAgentAssetTool.Plugin)
+        const agents = yield* AgentAsset.Service
+        const rawInput = {
+          name: "docs-maintainer",
+          description: "Maintains README documentation",
+          config: "mode: primary",
+          source: "Inspect docs and fix drift.",
+          relativePath: "docs-maintainer",
+        }
+        const agentResult = yield* executeTool(f.tools, call("propose_agent_asset", rawInput, "call-agent-source"))
+        if (agentResult.status !== "completed") throw new Error(JSON.stringify(agentResult))
+        expect(agentResult.output).toMatchObject({ relativePath: "docs-maintainer.md", exists: false })
+        expect(agentResult.metadata).toMatchObject({
+          relativePath: "docs-maintainer.md",
+          exists: false,
+          revision: null,
+        })
+        expect((agentResult.metadata as Record<string, unknown> | undefined)?.pinned).toBeUndefined()
+        const text = (agentResult.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("\n")
+        expect(text).toContain(`messageID="msg_tool_test"`)
+        expect(text).toContain(`id="call-agent-source"`)
+
+        // Persist the proposed agent via ApplyAssetTool, then verify existing-target pinning and strict baseRevision CAS.
+        const savedAgentResult = yield* executeTool(
+          f.tools,
+          call(
+            ApplyAssetTool.name,
+            {
+              kind: "agent",
+              candidate: { ...rawInput, relativePath: "docs-maintainer.md" },
+              baseRevision: null,
+              overwrite: false,
+            },
+            "call-apply-agent-normalized",
+          ),
+        )
+        expect(savedAgentResult.status).toBe("completed")
+        const savedAgent = yield* agents.getByPath("docs-maintainer.md")
+        const existingProposal = yield* executeTool(
+          f.tools,
+          call("propose_agent_asset", rawInput, "call-agent-existing"),
+        )
+        if (existingProposal.status !== "completed") throw new Error(JSON.stringify(existingProposal))
+        expect(existingProposal.metadata).toMatchObject({
+          relativePath: "docs-maintainer.md",
+          exists: true,
+          revision: savedAgent.revision,
+          pinned: true,
+        })
+        const casWithoutExt = yield* executeTool(
+          f.tools,
+          call("propose_agent_asset", { ...rawInput, baseRevision: savedAgent.revision }, "call-agent-cas-no-ext"),
+        )
+        expect(casWithoutExt.status).toBe("error")
+
+        // Record the original agent proposal in session history and confirm profile dependency readback resolves it.
+        const database = yield* Database.Service
+        const agentMsgID = SessionMessage.ID.make("msg_agent_dep_normalized")
+        const encodedAgentMsg = Schema.encodeSync(SessionMessage.Assistant)(
+          SessionMessage.Assistant.make({
+            type: "assistant",
+            id: agentMsgID,
+            agent: Agent.ID.make("build"),
+            model: Schema.decodeUnknownSync(Model.Ref)({ id: "fixture-model", providerID: "fixture-provider" }),
+            content: [
+              SessionMessage.AssistantTool.make({
+                type: "tool",
+                id: "call-agent-source",
+                name: "propose_agent_asset",
+                state: {
+                  status: "completed",
+                  input: rawInput,
+                  content: [{ type: "text", text }],
+                  metadata: agentResult.metadata,
+                },
+                time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
+              }),
+            ],
+            time: { created: DateTime.makeUnsafe(0), completed: DateTime.makeUnsafe(1) },
+          }),
+        )
+        const { id, type, ...data } = encodedAgentMsg
+        yield* database.db
+          .insert(SessionMessageTable)
+          .values({ id: SessionMessage.ID.make(id), type, data, session_id: sessionID, seq: 1 })
+          .run()
+
+        const profileResult = yield* executeTool(
+          f.tools,
+          call(
+            ProposeCustomProfileTool.name,
+            {
+              ...Schema.encodeSync(CustomProfileProposal.Input)(profileInput()),
+              relativePath: "docs-maintainer-profile",
+              dependencies: [
+                {
+                  kind: "agent",
+                  role: "executor",
+                  candidate: { ...rawInput, relativePath: "docs-maintainer.md" },
+                  source: { messageID: agentMsgID, id: "call-agent-source" },
+                },
+              ],
+            },
+            "call-profile-normalized-path",
+          ),
+        )
+        if (profileResult.status !== "completed") throw new Error(JSON.stringify(profileResult))
+        const decodedProfile = Schema.decodeUnknownSync(CustomProfileProposal.Output)(profileResult.output)
+        expect(decodedProfile.status).toBe("ready")
+        if (decodedProfile.status !== "ready") throw new Error("Expected ready profile")
+        expect(decodedProfile.candidate.relativePath).toBe("docs-maintainer-profile.yaml")
+        expect(decodedProfile.candidate.profile.agents).toEqual([
+          expect.objectContaining({
+            kind: "agent",
+            relativePath: "docs-maintainer.md",
+            revision: savedAgent.revision,
+          }),
+        ])
+      }),
+  )
 })
