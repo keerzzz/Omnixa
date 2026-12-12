@@ -25,6 +25,7 @@ export type StructuredBrowserCode =
   | "target_drifted"
   | "user_revoked"
   | "transport_lost"
+  | "recording_limit_exceeded"
 
 export class BrowserCodeError extends Error {
   readonly code: StructuredBrowserCode

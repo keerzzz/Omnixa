@@ -174,3 +174,19 @@ test("Phase 2a backend/networkHost metadata, tabs.claim action, and release cont
     reason: "session_idle",
   })
 })
+
+test("Phase 2b bounded IAB recording operations enforce duration and bitrate limits", () => {
+  const decode = Schema.decodeUnknownSync(Browser.Action)
+  expect(decode({ type: "recording.start", tabID })).toEqual({ type: "recording.start", tabID })
+  expect(decode({ type: "recording.start", tabID, durationMs: 15_000, videoBitsPerSecond: 500_000 })).toEqual({
+    type: "recording.start",
+    tabID,
+    durationMs: 15_000,
+    videoBitsPerSecond: 500_000,
+  })
+  expect(() => decode({ type: "recording.start", tabID, durationMs: 30_001 })).toThrow()
+  expect(() => decode({ type: "recording.start", tabID, durationMs: 500 })).toThrow()
+  expect(() => decode({ type: "recording.start", tabID, videoBitsPerSecond: 2_000_000 })).toThrow()
+  expect(decode({ type: "recording.stop", tabID })).toEqual({ type: "recording.stop", tabID })
+  expect(Browser.MAX_FILE_BYTES).toBe(5 * 1024 * 1024)
+})

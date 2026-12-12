@@ -62,4 +62,10 @@ test("structured BrowserCodeError preserves deterministic failure codes", () => 
     new BrowserCodeError("user_revoked", "canceled_by_user"),
   )
   expect(revoked.code).toBe("user_revoked")
+
+  const overLimit = browserFailure(
+    { type: "recording.stop", tabID },
+    new BrowserCodeError("recording_limit_exceeded", "Video recording exceeded 5 MiB"),
+  )
+  expect(overLimit.code).toBe("recording_limit_exceeded")
 })

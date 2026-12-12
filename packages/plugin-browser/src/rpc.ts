@@ -500,6 +500,28 @@ export const Operations = [
     }),
   ),
   operation(
+    "recording.start",
+    "Start a bounded .webm video recording of this IAB tab. Only supported on the built-in iab backend; capped at 30 seconds and 5 MiB (low bitrate). Stop with browser.recording.stop({tabID}).",
+    {
+      ...tab,
+      durationMs: optional(Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 30_000 }))).annotate({
+        description: "Maximum recording duration in milliseconds, 1000–30000. Default 30000.",
+      }),
+      videoBitsPerSecond: optional(
+        Schema.Int.check(Schema.isBetween({ minimum: 100_000, maximum: 1_000_000 })),
+      ).annotate({
+        description: "Target video bitrate in bits per second, 100000–1000000. Default 500000.",
+      }),
+    },
+    recording,
+  ),
+  operation(
+    "recording.stop",
+    "Stop this tab's .webm video recording and copy the bounded video file (<= 5 MiB) to the server. Reports durationMs and whether auto-stop occurred at the duration ceiling.",
+    tab,
+    Schema.Struct({ ...page, ...files, durationMs: Schema.Finite, autoStopped: Schema.Boolean }),
+  ),
+  operation(
     "lighthouse",
     "Audit the current tab with Lighthouse for accessibility, SEO and best practices. Does not emulate a device or run a performance benchmark. Returns scores and server-local reports.",
     tab,

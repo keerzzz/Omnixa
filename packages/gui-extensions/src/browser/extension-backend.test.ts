@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import crypto from "node:crypto"
+import { readFile } from "node:fs/promises"
 import http from "node:http"
+import path from "node:path"
 import type { Duplex } from "node:stream"
 import { Browser } from "@omnixa/plugin-browser/rpc"
 import { Schema } from "effect"
@@ -37,6 +39,8 @@ const NetworkListValueSchema = Schema.Struct({
 const NetworkDetailValueSchema = Schema.Struct({
   tab: Browser.Tab,
   request: Browser.NetworkRequest,
+  requestHeaders: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
+  responseHeaders: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
   responseBody: Browser.Body,
 })
 
@@ -409,6 +413,9 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
           if (method === "DOM.resolveNode") {
             return { ok: true, result: { object: { objectId: "obj_502" } } }
           }
+          if (method === "Runtime.callFunctionOn") {
+            return { ok: true, result: { result: { value: "text" } } }
+          }
           if (method === "Runtime.evaluate") {
             return { ok: true, result: { result: { value: { ok: true } } } }
           }
@@ -448,20 +455,27 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
 
     const snap = await backend.execute({ action: { type: "snapshot", tabID: userTabID }, files: [] }, signal)
     const snapValue = Schema.decodeUnknownSync(SnapshotValueSchema)(snap.value)
-    expect(snapValue.content).toContain('button "Submit" [@e1]')
-    expect(snapValue.content).toContain('textbox "Query" [@e2]')
+    expect(snapValue.content).toContain('@e1 [button] "Submit"')
+    expect(snapValue.content).toContain('@e2 [textbox] "Query"')
     expect(backend.debuggerState(userTabID)).toBe("attached")
 
-    await backend.execute({ action: { type: "click", tabID: userTabID, ref: Browser.Ref.make("@e1") }, files: [] }, signal)
+    const found = await backend.execute({ action: { type: "find", tabID: userTabID, text: "submit" }, files: [] }, signal)
+    expect(Schema.decodeUnknownSync(SnapshotValueSchema)(found.value).content).toContain('[button] "Submit"')
+
+    await backend.execute({ action: { type: "click", tabID: userTabID, ref: Browser.Ref.make("@e3") }, files: [] }, signal)
     expect(cdpLog.some((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed")).toBe(true)
 
     await backend.execute(
-      { action: { type: "fill", tabID: userTabID, ref: Browser.Ref.make("@e2"), text: "hello" }, files: [] },
+      { action: { type: "fill", tabID: userTabID, ref: Browser.Ref.make("@e4"), text: "hello" }, files: [] },
       signal,
     )
     expect(cdpLog.some((c) => c.method === "Runtime.callFunctionOn")).toBe(true)
+    expect(cdpLog.some((c) => c.method === "Input.insertText" && c.params.text === "hello")).toBe(true)
 
-    // Simulate real CDP console + network events streamed from Chrome extension.
+    await backend.execute({ action: { type: "press", tabID: userTabID, key: "Enter" }, files: [] }, signal)
+    expect(cdpLog.some((c) => c.method === "Input.dispatchKeyEvent" && c.params.key === "Enter")).toBe(true)
+
+    // Simulate real CDP console + network events streamed from Chrome extension (including sensitive headers).
     ws.send(
       JSON.stringify({
         type: "event",
@@ -480,7 +494,21 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
           type: "debugger.event",
           chromeTabId: 101,
           method: "Network.requestWillBeSent",
-          params: { requestId: "req_1", request: { url: "https://app.example/api", method: "GET", headers: {} }, type: "Fetch" },
+          params: {
+            requestId: "req_1",
+            timestamp: 100,
+            wallTime: 1700000000,
+            request: {
+              url: "https://app.example/api",
+              method: "GET",
+              headers: {
+                Authorization: "Bearer super-secret-token",
+                Cookie: "sid=secret-cookie",
+                Accept: "application/json",
+              },
+            },
+            type: "Fetch",
+          },
         },
       }),
     )
@@ -491,7 +519,14 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
           type: "debugger.event",
           chromeTabId: 101,
           method: "Network.responseReceived",
-          params: { requestId: "req_1", response: { status: 200, headers: { "content-type": "application/json" } } },
+          params: {
+            requestId: "req_1",
+            response: {
+              status: 200,
+              mimeType: "application/json",
+              headers: { "content-type": "application/json", "Set-Cookie": "session=xyz" },
+            },
+          },
         },
       }),
     )
@@ -502,7 +537,7 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
           type: "debugger.event",
           chromeTabId: 101,
           method: "Network.loadingFinished",
-          params: { requestId: "req_1" },
+          params: { requestId: "req_1", timestamp: 100.05 },
         },
       }),
     )
@@ -512,17 +547,24 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
     expect(Schema.decodeUnknownSync(ConsoleValueSchema)(consoleOut.value).messages[0]?.text).toBe("boom")
 
     const netList = await backend.execute({ action: { type: "network.list", tabID: userTabID }, files: [] }, signal)
-    expect(Schema.decodeUnknownSync(NetworkListValueSchema)(netList.value).requests[0]?.id).toBe("req_1")
+    const firstRequest = Schema.decodeUnknownSync(NetworkListValueSchema)(netList.value).requests[0]
+    if (!firstRequest) throw new Error("Expected captured network request")
+    expect(firstRequest.url).toBe("https://app.example/api")
 
     const netDetail = await backend.execute(
-      { action: { type: "network.get", tabID: userTabID, id: "req_1", includeBody: true }, files: [] },
+      { action: { type: "network.get", tabID: userTabID, id: firstRequest.id, includeBody: true }, files: [] },
       signal,
     )
-    expect(Schema.decodeUnknownSync(NetworkDetailValueSchema)(netDetail.value).responseBody).toEqual({
+    const parsedDetail = Schema.decodeUnknownSync(NetworkDetailValueSchema)(netDetail.value)
+    expect(parsedDetail.responseBody).toEqual({
       state: "text",
       text: '{"items":[1,2]}',
       truncated: false,
     })
+    // Shared zero-Electron diagnostics redacts sensitive auth/cookie headers identically to IAB.
+    expect(parsedDetail.requestHeaders.find((h) => h.name === "authorization")?.value).toBe("<redacted>")
+    expect(parsedDetail.requestHeaders.find((h) => h.name === "cookie")?.value).toBe("<redacted>")
+    expect(parsedDetail.responseHeaders.find((h) => h.name === "set-cookie")?.value).toBe("<redacted>")
 
     const shot = await backend.execute({ action: { type: "screenshot", tabID: userTabID }, files: [] }, signal)
     expect(shot.files).toHaveLength(1)
@@ -581,6 +623,8 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
       { type: "trace.start", tabID: userTabID },
       { type: "cpu.start", tabID: userTabID },
       { type: "heap.snapshot", tabID: userTabID },
+      { type: "recording.start", tabID: userTabID },
+      { type: "recording.stop", tabID: userTabID },
       { type: "files.list", tabID: userTabID },
       { type: "preview", path: "/tmp/a.png" },
     ] as const) {
@@ -606,5 +650,23 @@ describe("External Chrome backend minimal loop & 3-state debugger machine", () =
     }
     expect(browserFailure({ type: "evaluate", tabID: userTabID, script: "1" }, lostError).code).toBe("transport_lost")
     expect(backend.debuggerState(userTabID)).toBe("transport_lost")
+  })
+
+  test("shared pure-CDP, diagnostics, recording controller, and extension modules have zero Electron imports", async () => {
+    const dir = import.meta.dir
+    const zeroElectronFiles = [
+      "cdp-core.ts",
+      "diagnostics.ts",
+      "files.ts",
+      "recording.ts",
+      "extension-bridge.ts",
+      "extension-backend.ts",
+    ]
+    for (const file of zeroElectronFiles) {
+      const source = await readFile(path.join(dir, file), "utf8")
+      expect(source).not.toMatch(/from\s+["']electron["']/)
+      expect(source).not.toMatch(/import\s+["']electron["']/)
+      expect(source).not.toMatch(/require\(\s*["']electron["']\s*\)/)
+    }
   })
 })
