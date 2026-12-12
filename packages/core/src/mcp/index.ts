@@ -15,6 +15,7 @@ import { Form } from "../form.js"
 import { Integration } from "../integration.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { Location } from "../location.js"
+import { Sandbox } from "../sandbox/index.js"
 import { waitForAbort } from "@omnixa/util/process"
 import { State } from "../state.js"
 import type { McpClient } from "./client.js"
@@ -155,6 +156,7 @@ export const layer = (options?: Options) =>
     Effect.gen(function* () {
       const location = yield* Location.Service
       const environment = yield* Environment.Service
+      const sandbox = yield* Sandbox.Service
       const bus = yield* Bus.Service
       const forms = yield* Form.Service
       const integration = yield* Integration.Service
@@ -204,7 +206,7 @@ export const layer = (options?: Options) =>
               authorize: () =>
                 Effect.gen(function* () {
                   const { McpOAuth } = yield* Effect.promise(() => import("./oauth.js"))
-                  return yield* McpOAuth.authorize({ name, config: remote, integrationID, methodID }).pipe(
+                  return yield* McpOAuth.authorize({ name, config: remote, integrationID, methodID, sandbox }).pipe(
                     Effect.provideService(Credential.Service, credentials),
                   )
                 }),
@@ -222,7 +224,7 @@ export const layer = (options?: Options) =>
       const connectProvider = Effect.fnUntraced(function* (entry: ServerEntry) {
         if (entry.config.type !== "remote" || !entry.integrationID) return undefined
         const { McpOAuth } = yield* Effect.promise(() => import("./oauth.js"))
-        return yield* McpOAuth.connectProvider({ config: entry.config, integrationID: entry.integrationID }).pipe(
+        return yield* McpOAuth.connectProvider({ config: entry.config, integrationID: entry.integrationID, sandbox }).pipe(
           Effect.provideService(Credential.Service, credentials),
         )
       })
@@ -446,6 +448,7 @@ export const layer = (options?: Options) =>
             Effect.flatMap((connection) => connection.tools().pipe(Effect.map((tools) => ({ connection, tools })))),
             // A stdio server is spawned on this location's execution plane, not the host's.
             Effect.provideService(Environment.Service, environment),
+            Effect.provideService(Sandbox.Service, sandbox),
             Scope.provide(scope),
           )
           const result = yield* (
@@ -774,7 +777,7 @@ export function configured(options?: Options) {
   return makeLocationNode({
     service: Service,
     layer: layer(options),
-    deps: [Location.node, Environment.node, Bus.node, Form.node, Integration.node, Credential.node],
+    deps: [Location.node, Environment.node, Sandbox.node, Bus.node, Form.node, Integration.node, Credential.node],
   })
 }
 

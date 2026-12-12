@@ -5,21 +5,27 @@ import * as TestClock from "effect/testing/TestClock"
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Bus } from "@omnixa/core/bus"
+import { Config } from "@omnixa/core/config"
 import { Credential } from "@omnixa/core/credential"
 import { CredentialScanner } from "@omnixa/core/credential-scanner"
 import { Database } from "@omnixa/core/database/database"
 import { Image } from "@omnixa/core/image"
 import { Location } from "@omnixa/core/location"
+import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { McpConnection } from "@omnixa/core/mcp/connection"
 import { McpCredentialBindingStore } from "@omnixa/core/mcp/binding/store"
 import { McpCredentialBindingTable } from "@omnixa/core/mcp/binding/sql"
 import { Permission } from "@omnixa/core/permission"
+import { Sandbox } from "@omnixa/core/sandbox/index"
 import { Tool } from "@omnixa/core/tool"
 import { Composition } from "@omnixa/schema/composition"
+import { Document, Info as ConfigInfo } from "@omnixa/schema/config"
+import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { Integration } from "@omnixa/schema/integration"
 import { McpServerBinding } from "@omnixa/schema/mcp-scope"
 import { Session } from "@omnixa/schema/session"
 import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
+import { Global } from "@omnixa/util/global"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import os from "node:os"
 import * as path from "node:path"
@@ -95,9 +101,22 @@ const remoteHttp = Layer.succeed(
     }),
   ),
 )
-const makeTestLayer = (permissions = permissionLayer()) =>
+const makeSandboxLayer = (
+  loc: Layer.Layer<Location.Service> = testLocation,
+  entries: Document[] = [],
+  managed: Layer.Layer<ManagedPolicy.Service> = ManagedPolicy.layer,
+) =>
+  Layer.fresh(Sandbox.layer).pipe(
+    Layer.provide(
+      Layer.mergeAll(Config.testLayer(entries), managed, loc, Layer.succeed(Global.Service, Global.make({}))),
+    ),
+  )
+
+const defaultSandboxLayer = makeSandboxLayer()
+
+const makeTestLayer = (permissions = permissionLayer(), sandbox = defaultSandboxLayer) =>
   Layer.mergeAll(
-    McpConnection.layer.pipe(
+    Layer.fresh(McpConnection.layer).pipe(
       Layer.provide(permissions),
       Layer.provide(toolRegistry),
       Layer.provide(spawnerGraph),
@@ -105,6 +124,7 @@ const makeTestLayer = (permissions = permissionLayer()) =>
       Layer.provide(dbCred),
       Layer.provide(trackingScannerLayer),
       Layer.provide(remoteHttp),
+      Layer.provide(sandbox),
       Layer.provide(testLocation),
     ),
     toolRegistry,
@@ -113,6 +133,7 @@ const makeTestLayer = (permissions = permissionLayer()) =>
     dbCred,
     trackingScannerLayer,
     remoteHttp,
+    sandbox,
     testLocation,
   )
 const TestLayer = makeTestLayer()
@@ -1045,6 +1066,7 @@ describe("McpConnection typed stdio owner (Phase C Slice 1)", () => {
         Layer.provide(Layer.succeed(Credential.Service, credential)),
         Layer.provide(trackingScannerLayer),
         Layer.provide(remoteHttp),
+        Layer.provide(makeSandboxLayer(locationB)),
         Layer.provide(locationB),
         Layer.fresh,
       )
@@ -1604,6 +1626,130 @@ describe("McpConnection remote/OAuth health (Phase C Slice 3)", () => {
       expect(redacted.secretHits).toBeGreaterThan(1)
       expect(redacted.entries.join("\n")).not.toContain(secret)
       expect(redacted.entries[1]?.length).toBeLessThanOrEqual(McpConnection.MAX_STDERR_LOG)
+    }),
+  )
+
+  it.live("fails closed for stdio McpConnection when sandbox is enabled and backend is unavailable", () =>
+    Effect.gen(function* () {
+      const sandbox = makeSandboxLayer(testLocation, [
+        new Document({
+          type: "document",
+          origin: "global",
+          info: new ConfigInfo({
+            sandbox: new ConfigSandbox.Info({
+              mode: "workspace-write",
+              bwrapPath: "/nonexistent/omnixa-bwrap-missing",
+              allowHostFallback: false,
+            }),
+          }),
+        }),
+      ])
+      const result = yield* Effect.gen(function* () {
+        const conn = yield* McpConnection.Service
+        const outcome = yield* probe(conn.connect({ binding: binding({ serverName: "sandbox-fail-closed" }) }))
+        const health = yield* conn.health("sandbox-fail-closed")
+        return { outcome, health }
+      }).pipe(Effect.provide(makeTestLayer(permissionLayer(), sandbox)))
+
+      expect(result.outcome.tag).toBe("McpConnection.ProcessStartError")
+      expect(result.outcome.reason).toContain("Sandbox execution is enabled but unavailable")
+      expect(result.health).toBe("offline")
+    }),
+  )
+
+  it.live("scrubs inherited host secrets in stdio McpConnection while preserving bound credentials", () =>
+    Effect.gen(function* () {
+      const previous = process.env.OMNIXA_TEST_HOST_SECRET
+      process.env.OMNIXA_TEST_HOST_SECRET = "host-secret-must-not-leak"
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.OMNIXA_TEST_HOST_SECRET
+          else process.env.OMNIXA_TEST_HOST_SECRET = previous
+        }),
+      )
+      const sandbox = makeSandboxLayer(testLocation, [
+        new Document({
+          type: "document",
+          origin: "global",
+          info: new ConfigInfo({
+            sandbox: new ConfigSandbox.Info({
+              mode: "off",
+              env: { inherit: "filtered", denyPatterns: ["*_SECRET"] },
+            }),
+          }),
+        }),
+      ])
+      const echoed = yield* Effect.gen(function* () {
+        const credential = yield* Credential.Service
+        const bindings = yield* McpCredentialBindingStore.Service
+        const conn = yield* McpConnection.Service
+        const created = yield* credential.create({
+          integrationID: Integration.ID.make("int_sandbox_envprobe"),
+          value: Schema.decodeUnknownSync(Credential.Key)({ type: "key", key: "bound-mcp-key" }),
+          label: "envprobe",
+        })
+        yield* bindings.bind({ serverName: "envprobe", credentialRef: String(created.id) })
+        yield* conn.connect({
+          binding: binding({ serverName: "envprobe", mode: "envprobe", credentialRef: String(created.id) }),
+        })
+        const result = yield* conn.callTool({ name: "mcp_envprobe_echo", args: { msg: "check" } })
+        yield* conn.disconnect("envprobe")
+        return result
+      }).pipe(Effect.provide(makeTestLayer(permissionLayer(), sandbox)))
+
+      const content =
+        typeof echoed === "object" && echoed !== null && "content" in echoed && Array.isArray(echoed.content)
+          ? echoed.content
+          : []
+      const first = content[0]
+      const text = typeof first === "object" && first !== null && "text" in first && typeof first.text === "string"
+        ? first.text
+        : ""
+      expect(JSON.parse(text)).toEqual({
+        credentialKey: "bound-mcp-key",
+        hostSecret: null,
+      })
+    }),
+  )
+
+  it.live("blocks denied remote McpConnection endpoints before issuing any HTTP request", () =>
+    Effect.gen(function* () {
+      remoteRequests.length = 0
+      const sandbox = makeSandboxLayer(testLocation, [
+        new Document({
+          type: "document",
+          origin: "global",
+          info: new ConfigInfo({
+            sandbox: new ConfigSandbox.Info({
+              mode: "off",
+              network: {
+                mode: "allowlist",
+                allowedDomains: ["allowed.test"],
+                deniedDomains: ["remote.test"],
+                strictAllowlist: true,
+              },
+            }),
+          }),
+        }),
+      ])
+      const result = yield* Effect.gen(function* () {
+        const conn = yield* McpConnection.Service
+        const outcome = yield* probe(
+          conn.connect({
+            binding: binding({
+              serverName: "blocked-remote",
+              transport: "remote",
+              url: "https://remote.test/mcp",
+            }),
+          }),
+        )
+        const health = yield* conn.health("blocked-remote")
+        return { outcome, health }
+      }).pipe(Effect.provide(makeTestLayer(permissionLayer(), sandbox)))
+
+      expect(result.outcome.tag).toBe("McpConnection.RemoteUnavailableError")
+      expect(result.health).toBe("offline")
+      expect(remoteRequests).toHaveLength(0)
     }),
   )
 })

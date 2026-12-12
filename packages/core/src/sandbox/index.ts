@@ -49,6 +49,8 @@ export interface PrepareProcessInput {
   readonly args: readonly string[]
   readonly cwd: string
   readonly env: Readonly<Record<string, string | undefined>>
+  /** Explicitly granted process-scoped variables (e.g. MCP server config or bound credentials) merged after host scrubbing. */
+  readonly extraEnv?: Readonly<Record<string, string>>
   readonly context?: ExecutionContext
 }
 
@@ -80,7 +82,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Sandbox") {}
 
-const layer = Layer.effect(
+export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const config = yield* Config.Service
@@ -184,7 +186,10 @@ const layer = Layer.effect(
 
     const prepareProcess = Effect.fn("Sandbox.prepareProcess")(function* (input: PrepareProcessInput) {
       const current = yield* resolvePolicy()
-      const scrubbed = SandboxPolicy.scrubEnvironment(input.env, current)
+      const scrubbed = {
+        ...SandboxPolicy.scrubEnvironment(input.env, current),
+        ...input.extraEnv,
+      }
       if (current.mode === "off") {
         return {
           executionID: input.executionID,

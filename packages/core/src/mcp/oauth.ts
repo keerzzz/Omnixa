@@ -22,7 +22,12 @@ import { ConfigMCP } from "@omnixa/schema/config/mcp"
 import { Credential } from "../credential.js"
 import { OauthCallbackPage } from "../oauth/page.js"
 import type { Integration } from "../integration.js"
+import type { Sandbox } from "../sandbox/index.js"
+import { SandboxPolicy } from "../sandbox/policy.js"
 import { ErrorSummary } from "../util/error-summary.js"
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const MAX_REDIRECTS = 10
 
 // Refresh tokens rotate, so concurrent refreshes of the same token share one request or the second gets invalid_grant.
 const refreshes = new Map<string, ReturnType<FetchLike>>()
@@ -49,9 +54,73 @@ const send: FetchLike = (url, init) => {
   return share(pending)
 }
 
-export const loggedFetch = (fields: { readonly server: string; readonly directory?: string }) =>
+const sendWithSandbox = (
+  sandbox: Sandbox.Interface | undefined,
+  url: string | URL,
+  init: RequestInit | undefined,
+) =>
+  Effect.gen(function* () {
+    const initial = new URL(url)
+    if (!sandbox) return yield* Effect.tryPromise({ try: () => send(url, init), catch: (error) => error })
+    yield* sandbox.assertNetwork(initial)
+    const policy = yield* sandbox.policy()
+    const redirectMode = init?.redirect ?? "follow"
+    if (!SandboxPolicy.hasNetworkPolicy(policy) || redirectMode !== "follow") {
+      return yield* Effect.tryPromise({ try: () => send(url, init), catch: (error) => error })
+    }
+
+    let currentUrl = initial
+    let currentInit: RequestInit = { ...init, redirect: "manual" }
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (hop > 0) yield* sandbox.assertNetwork(currentUrl)
+      const response = yield* Effect.tryPromise({
+        try: () => send(currentUrl, currentInit),
+        catch: (error) => error,
+      })
+      if (!REDIRECT_STATUSES.has(response.status)) return response
+      const location = response.headers.get("location")
+      if (!location) return response
+      if (hop >= MAX_REDIRECTS) return yield* Effect.fail(new Error("Too many redirects"))
+      void response.body?.cancel()
+      const nextUrl = yield* Effect.try({
+        try: () => new URL(location, currentUrl),
+        catch: () => new Error(`Invalid redirect location: ${location}`),
+      })
+      if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
+        return yield* Effect.fail(new Error(`Blocked redirect to unsupported protocol: ${nextUrl.protocol}`))
+      }
+      const method = (currentInit.method ?? "GET").toUpperCase()
+      const headers = new Headers(currentInit.headers)
+      if (nextUrl.origin !== currentUrl.origin) headers.delete("authorization")
+      const switchToGet =
+        response.status === 303 || ((response.status === 301 || response.status === 302) && method === "POST")
+      if (switchToGet) {
+        headers.delete("content-type")
+        headers.delete("content-length")
+      }
+      currentInit = {
+        ...currentInit,
+        method: switchToGet ? "GET" : method,
+        body: switchToGet ? undefined : currentInit.body,
+        headers,
+        redirect: "manual",
+      }
+      currentUrl = nextUrl
+    }
+    return yield* Effect.fail(new Error("Too many redirects"))
+  })
+
+export const loggedFetch = (fields: {
+  readonly server: string
+  readonly directory?: string
+  readonly sandbox?: Sandbox.Interface
+}) =>
   Effect.gen(function* () {
     const run = Effect.runPromiseWith(yield* Effect.context())
+    const logFields = {
+      server: fields.server,
+      ...(fields.directory ? { directory: fields.directory } : {}),
+    }
     const request: FetchLike = (url, init) => {
       const grant = init?.body instanceof URLSearchParams ? init.body.get("grant_type") : undefined
       const operation = grant === "refresh_token" ? "refresh" : grant === "authorization_code" ? "exchange" : undefined
@@ -59,7 +128,7 @@ export const loggedFetch = (fields: { readonly server: string; readonly director
       return run(
         Effect.gen(function* () {
           if (operation) yield* Effect.logInfo("mcp oauth request started")
-          const response = yield* Effect.tryPromise({ try: () => send(url, init), catch: (error) => error })
+          const response = yield* sendWithSandbox(fields.sandbox, url, init)
           const result = { status: response.status, durationMs: Date.now() - started }
           if (operation && !response.ok) {
             const error = yield* Effect.tryPromise(async () => parseErrorResponse(await response.clone().text())).pipe(
@@ -87,7 +156,7 @@ export const loggedFetch = (fields: { readonly server: string; readonly director
             })
           }),
           Effect.annotateLogs({
-            ...fields,
+            ...logFields,
             requestID: crypto.randomUUID(),
             origin: new URL(url).origin,
             method: init?.method ?? "GET",
@@ -138,6 +207,7 @@ export interface Options {
   }
   readonly clientMetadataUrl?: string
   readonly discovery?: OAuthDiscoveryState
+  readonly fetchFn?: FetchLike
   readonly invalidate?: OAuthClientProvider["invalidateCredentials"]
 }
 
@@ -154,7 +224,7 @@ export const provider = (options: Options): OAuthClientProvider => {
   return {
     redirectUrl,
     discoveryState: async () => {
-      discovery ??= await configuredDiscovery({ config: options.config, fetchFn: send })
+      discovery ??= await configuredDiscovery({ config: options.config, fetchFn: options.fetchFn ?? send })
       return discovery
     },
     saveDiscoveryState: (state) => {
@@ -271,11 +341,15 @@ export const toTokens = (credential: Credential.OAuth): StoredOAuthTokens => {
 export const connectProvider = Effect.fnUntraced(function* (input: {
   readonly config: typeof ConfigMCP.Remote.Type
   readonly integrationID: Integration.ID
+  readonly sandbox?: Sandbox.Interface
 }) {
   const credentials = yield* Credential.Service
+  const fetchFn = input.sandbox
+    ? yield* loggedFetch({ server: input.config.url, sandbox: input.sandbox })
+    : undefined
   const run = Effect.runPromiseWith(yield* Effect.context())
   const found = (yield* credentials.list(input.integrationID)).at(-1)
-  if (!found || found.value.type !== "oauth") return provider({ config: input.config, store: memoryStore() })
+  if (!found || found.value.type !== "oauth") return provider({ config: input.config, store: memoryStore(), fetchFn })
   const id = found.id
   const methodID = found.value.methodID
   const read = async () => {
@@ -286,6 +360,7 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
   let presented = found.value.refresh
   return provider({
     config: input.config,
+    fetchFn,
     invalidate: async (scope) => {
       if (scope === "verifier" || scope === "discovery") return
       const oauth = await read()
@@ -331,6 +406,7 @@ export const authorize = (input: {
   readonly config: typeof ConfigMCP.Remote.Type
   readonly integrationID: Integration.ID
   readonly methodID: Integration.MethodID
+  readonly sandbox?: Sandbox.Interface
 }) =>
   Effect.gen(function* () {
     const fields = { server: input.name, methodID: input.methodID, oauthAttemptID: crypto.randomUUID() }
@@ -338,7 +414,7 @@ export const authorize = (input: {
     const run = Effect.runPromiseWith(context)
     const runFork = Effect.runForkWith(context)
     const credentials = yield* Credential.Service
-    const fetchFn = yield* loggedFetch({ server: input.name }).pipe(Effect.annotateLogs(fields))
+    const fetchFn = yield* loggedFetch({ server: input.name, sandbox: input.sandbox }).pipe(Effect.annotateLogs(fields))
     yield* Effect.logInfo("mcp oauth authorization started", fields)
     const oauth = input.config.oauth || undefined
     const store = memoryStore()
@@ -438,6 +514,7 @@ export const authorize = (input: {
     const oauthProvider = provider({
       config: input.config,
       store,
+      fetchFn,
       discovery: { ...discovery, resourceMetadataUrl: resourceMetadataUrl?.toString() },
       redirect: {
         url: oauth?.redirect_uri ?? `http://127.0.0.1:${port}${redirectPath}`,

@@ -326,6 +326,14 @@ export function resolve(
   return effective
 }
 
+export function shouldSandboxProcess(policy: Effective) {
+  return policy.mode !== "off" || policy.env.inherit !== "all" || policy.env.denyPatterns.length > 0
+}
+
+export function hasNetworkPolicy(policy: Effective) {
+  return policy.network.mode !== "unrestricted" || policy.network.deniedDomains.length > 0
+}
+
 export function slash(value: string) {
   return value.replaceAll("\\", "/")
 }
