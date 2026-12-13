@@ -197,4 +197,4 @@ slash command 需要单独看待。上述固定提交的 command 分支会在提
 
 OpenCode slash command 仍标记 unsupported；2026-12-14 对 v2.5.1 的独立 ACP wire 复验确认注册命令与项目 Markdown/template 命令各连续两次均在约 830ms 先以无文本 end_turn 结束，而延迟约 800ms 的本地模型请求约 870ms 才抵达；普通 prompt 两轮文本流及普通 prompt 首段后的取消通过，不能据此提升 slash command 能力。2026-12-13 本机用 agy 1.5.30 验证了版本先读、模型目录后读，代理环境显式指向系统手动代理时返回 20 个模型；没有发送真实模型推理请求，也未验证其生成权限。目录刷新按检测到的 CLI 版本读取。agy、OpenCode 与 Codex 的运行时仍限制在已验证版本，Codex 新版目录可读取但执行需等适配器完成版本验证。Claude CLI 版本变化时不恢复旧原生会话，而是新建原生会话并重新交接可见历史；Codex 版本不符时不恢复旧线程，且在发送 prompt 前拒绝执行。刷新只使用 Server 进程环境中的代理变量，不会自行读取或改写系统代理设置。跨物理机器 Server 部署未验证。
 
-本地验证包括受影响包的测试与类型检查、相对 `main` 的增量 lint，以及隔离的真实浏览器 → Server → OpenCode ACP → 本地 SSE fixture 端到端链路。端到端覆盖显式检索与项目 cwd、不同 Server/Location 的快照隔离、正常完成、用户取消、Server 关闭、崩溃恢复及不重放；四种运行终态均验证只保留一个助手消息和一次主模型请求。Playwright 相关设置页及时间线测试 8 项通过。取消链路在最近的传输修复后再次通过。单项命令和范围以本次交付记录为准，以上不替代 CI 的全量检查。
+本地验证覆盖 Core 执行来源与 Session 场景测试、Server 执行来源测试、Core 包类型检查、App 生产构建、相对 `main` 的增量 lint，以及隔离的真实浏览器 → Server → OpenCode ACP → 本地 SSE fixture 端到端链路。端到端覆盖显式检索与项目 cwd、不同 Server/Location 的快照隔离、正常完成、用户取消、Server 关闭、崩溃恢复及不重放；四种运行终态均验证只保留一个助手消息和一次主模型请求。Playwright 相关设置页及时间线测试 8 项通过。取消链路在最近的传输修复后再次通过。单项命令和范围以本次交付记录为准，以上不替代 CI 的全量检查。
