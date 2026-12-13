@@ -396,22 +396,18 @@ export function make<
       const globalPrefs = yield* loadPreferences(globalTarget.root)
       const locationPrefs = locationTarget.root === globalTarget.root ? {} : yield* loadPreferences(locationTarget.root)
 
-      const applyPrefs = (preset: Preset): Preset => {
-        const glob = globalPrefs[preset.id]
-        const loc = locationPrefs[preset.id]
-        return {
+      for (const [id, preset] of resolved) {
+        const glob = globalPrefs[id]
+        const loc = locationPrefs[id]
+        if (!glob && !loc) continue
+        resolved.set(id, {
           ...preset,
           pinned: loc?.pinned ?? glob?.pinned ?? preset.pinned,
           enabled: loc?.enabled ?? glob?.enabled ?? preset.enabled,
-        }
+        })
       }
 
-      const withPrefs = new Map<string, Preset>()
-      for (const [id, preset] of resolved.entries()) {
-        withPrefs.set(id, applyPrefs(preset))
-      }
-
-      return { resolved: withPrefs, broken, invalid: allInvalid }
+      return { resolved, broken, invalid: allInvalid }
     })
 
     const list = Effect.fn(`${options.serviceName}.list`)(function* () {
