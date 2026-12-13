@@ -70,23 +70,23 @@ export function checkBindingCompatibility(input: {
     return { compatible: false, reason: "Credential reference changed" }
   }
   if (
-    input.expectedProtocol?.cliVersion &&
-    binding.protocolIdentity.cliVersion &&
-    binding.protocolIdentity.cliVersion !== input.expectedProtocol.cliVersion
+    input.expectedProtocol &&
+    "cliVersion" in input.expectedProtocol &&
+    (!input.expectedProtocol.cliVersion || binding.protocolIdentity.cliVersion !== input.expectedProtocol.cliVersion)
   ) {
     return {
       compatible: false,
-      reason: `CLI version changed from ${binding.protocolIdentity.cliVersion} to ${input.expectedProtocol.cliVersion}`,
+      reason: `CLI version changed from ${binding.protocolIdentity.cliVersion ?? "unknown"} to ${input.expectedProtocol.cliVersion ?? "unavailable"}`,
     }
   }
   if (
-    input.expectedProtocol?.sdkVersion &&
-    binding.protocolIdentity.sdkVersion &&
-    binding.protocolIdentity.sdkVersion !== input.expectedProtocol.sdkVersion
+    input.expectedProtocol &&
+    "sdkVersion" in input.expectedProtocol &&
+    (!input.expectedProtocol.sdkVersion || binding.protocolIdentity.sdkVersion !== input.expectedProtocol.sdkVersion)
   ) {
     return {
       compatible: false,
-      reason: `SDK version changed from ${binding.protocolIdentity.sdkVersion} to ${input.expectedProtocol.sdkVersion}`,
+      reason: `SDK version changed from ${binding.protocolIdentity.sdkVersion ?? "unknown"} to ${input.expectedProtocol.sdkVersion ?? "unavailable"}`,
     }
   }
   return { compatible: true }

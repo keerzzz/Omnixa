@@ -1,8 +1,10 @@
 export * as CodexAppServer from "./codex-app-server.js"
 
+import { execFile } from "node:child_process"
 import { Cause, Duration, Effect, Scope, Deferred, Exit, Option, Queue, Schema, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
+import { CliExecutable } from "./cli-executable.js"
 import { which } from "../util/which"
 import { CliAdapter } from "./cli-adapter.js"
 import type { CliAdapterValue } from "./cli-adapter.js"
@@ -1132,14 +1134,14 @@ export function makeCodexAppServerAdapter(
 /**
  * Real production connection factory backed by ChildProcessSpawner and stdio.
  */
-const resolveCodexAppServerCommand = (env: NodeJS.ProcessEnv = process.env) => {
+const resolveCodexAppServerCommand = (command = "codex", env: NodeJS.ProcessEnv = process.env) => {
   const delimiter = process.platform === "win32" ? ";" : ":"
   const pathValue = env.PATH ?? env.Path ?? ""
   const userPath = pathValue
     .split(delimiter)
     .filter((entry) => !/(^|[\\/])node_modules[\\/]\.bin([\\/]|$)/.test(entry))
     .join(delimiter)
-  return which("codex", { ...env, PATH: userPath, Path: userPath }) ?? which("codex", env) ?? "codex"
+  return which(command, { ...env, PATH: userPath, Path: userPath }) ?? which(command, env) ?? command
 }
 
 export const makeCodexAppServerProcessConnection: CodexAppServerConnectionFactory = (input) =>
@@ -1451,7 +1453,21 @@ export interface MainSessionExecutionResult {
 }
 
 const PINNED_CODEX_VERSION = "0.162.1"
-const PINNED_CODEX_RE = /\/0\.162\.1(?:$|[ (])/
+
+export const readCliVersion = (command = "codex") =>
+  new Promise<string>((resolve, reject) => {
+    execFile(
+      CliExecutable.resolve("codex", resolveCodexAppServerCommand(command)),
+      ["--version"],
+      { encoding: "utf8", maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
+      (error, stdout) => {
+        if (error) return reject(new Error("Codex CLI version is unavailable"))
+        const version = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/.exec(stdout)?.[1]
+        if (!version) return reject(new Error("Codex CLI reported an invalid version"))
+        resolve(version)
+      },
+    )
+  })
 
 const toSandboxPolicy = (input: {
   readonly sandbox: MainSessionSandboxMode
@@ -1491,13 +1507,23 @@ const connectAndHandshake = (
     readonly resumeId?: string
     readonly command?: string
     readonly env?: Readonly<Record<string, string | undefined>>
+    readonly requirePinnedVersion?: boolean
   },
 ) =>
   Effect.gen(function* () {
     const conn = yield* connectionFactory(input)
     yield* Effect.addFinalizer(() => conn.close())
     const initialized = yield* initializeConnection(conn)
-    if (!PINNED_CODEX_RE.test(initialized.userAgent)) {
+    const cliVersion = /\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=$|[ (])/.exec(
+      initialized.userAgent,
+    )?.[1]
+    if (!cliVersion) {
+      return yield* new CliAdapter.UnavailableError({
+        target: "codex",
+        reason: `Codex app-server did not report a valid CLI version: ${initialized.userAgent}`,
+      })
+    }
+    if (input.requirePinnedVersion !== false && cliVersion !== PINNED_CODEX_VERSION) {
       return yield* new CliAdapter.UnavailableError({
         target: "codex",
         reason: `requires Codex app-server ${PINNED_CODEX_VERSION}, got ${initialized.userAgent}`,
@@ -1510,7 +1536,7 @@ const connectAndHandshake = (
       })
     }
     yield* conn.notify("initialized")
-    return { conn, userAgent: initialized.userAgent, cliVersion: PINNED_CODEX_VERSION }
+    return { conn, userAgent: initialized.userAgent, cliVersion }
   })
 
 export const listModels = (
@@ -1528,6 +1554,7 @@ export const listModels = (
       const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
         ...input,
         maxOutputBytes: 4 * 1024 * 1024,
+        requirePinnedVersion: false,
       })
       const models: (typeof ModelDescriptor.Type)[] = []
       const visited = new Set<string>()

@@ -118,6 +118,8 @@ export interface ExecutionSourceContribution {
   readonly sdkVersion?: string
   readonly protocolVersion?: string
   readonly defaultEnabled?: boolean
+  /** Reads the current local CLI version when an existing native binding may be resumed. */
+  readonly readCliVersion?: () => Effect.Effect<string, Error>
   /** Only the explicit discovery operation may call this. Never provide a command from HTTP. */
   readonly discover?: (input: {
     readonly cwd: string

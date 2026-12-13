@@ -117,6 +117,11 @@ export const claudeCodeContribution = (options?: {
     kind: "external",
     sdkVersion: ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION,
     protocolVersion: `claude-agent-sdk@${ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION}`,
+    readCliVersion: () =>
+      Effect.tryPromise({
+        try: () => ClaudeCodeSdkAdapter.readCliVersion(command),
+        catch: () => new Error("Claude Code CLI version is unavailable"),
+      }),
     capabilities: {
       streaming: "supported",
       persistentSession: "supported",
@@ -366,6 +371,11 @@ export const codexContribution = (options?: {
     description: "Codex app-server 0.162.1 persistent main-session execution",
     kind: "external",
     protocolVersion: "codex-app-server@0.162.1",
+    readCliVersion: () =>
+      Effect.tryPromise({
+        try: () => CodexAppServer.readCliVersion(command),
+        catch: () => new Error("Codex CLI version is unavailable"),
+      }),
     capabilities: {
       streaming: "supported",
       persistentSession: "supported",

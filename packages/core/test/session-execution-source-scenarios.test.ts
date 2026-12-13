@@ -1023,6 +1023,18 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
           expect(movedCompat.compatible).toBe(false)
           expect(movedCompat.reason).toContain("moved")
 
+          const upgradedCompat = ExecutionSourceHandoff.checkBindingCompatibility({
+            binding: active!,
+            location: { directory: AbsolutePath.make("/repo/a12") },
+            sourceID: "crash-agent",
+            contributionID: "test-plugin:crash-agent",
+            producer: { id: "test-plugin", revision: "r1" },
+            connectionKey: "native_default",
+            expectedProtocol: { cliVersion: "2.0.0" },
+          })
+          expect(upgradedCompat.compatible).toBe(false)
+          expect(upgradedCompat.reason).toContain("CLI version changed")
+
           // A15a: Forked Session gets ZERO shared native bindings from parent
           const forked = yield* createProjectAndSession("ses_a15a_fork", "/repo/a12")
           const forkedBindings = yield* ExecutionSourceStore.listBindings(db, forked.id)

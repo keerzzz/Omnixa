@@ -358,6 +358,16 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
         return { handled: true }
       }
 
+      // Detect CLI upgrades before choosing native resume versus a fresh history handoff.
+      const existingBinding = yield* ExecutionSourceStore.activeBindingForSource(db, session.id, acquired.sourceID)
+      const expectedProtocol =
+        existingBinding && acquired.readCliVersion
+          ? yield* acquired.readCliVersion().pipe(
+              Effect.map((cliVersion) => ({ cliVersion })),
+              Effect.orElseSucceed(() => ({ cliVersion: undefined })),
+            )
+          : undefined
+
       // Step 5: Compute handoff plan (watermark derived from accepted receipts, A->B->A delta, attachments, omissions).
       const handoff = yield* ExecutionSourceHandoff.buildHandoffPlan(db, {
         sessionID: session.id,
@@ -370,6 +380,7 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
         connectionKey,
         credentialID: selection.connection?.mode === "managed" ? selection.connection.credentialID : undefined,
         capabilities: acquired.capabilities,
+        expectedProtocol,
       })
 
       // Enforce Assistant frozen capability ceiling and Plan mode read-only constraints (A09).

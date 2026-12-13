@@ -69,18 +69,35 @@ esac
       })
       expect(await Bun.file(calls).exists()).toBe(false)
       await Bun.write(version, "1.5.30")
+      await Bun.write(output, "Fetching available models...\nagy-gemini-4-high  Gemini 4 (High)\n")
+      expect(await discover()).toMatchObject({
+        success: { cliVersion: "1.5.30", models: [{ id: "agy-gemini-4-high", name: "Gemini 4 (High)" }] },
+      })
+      expect(await Bun.file(calls).text()).toBe("--version\nmodels\n")
+
+      await Bun.write(version, "not-a-version")
       expect(await discover()).toMatchObject({ failure: "incompatible" })
-      expect(await Bun.file(calls).text()).toBe("--version\n")
-      await Bun.write(version, "1.5.29")
+      expect(await Bun.file(calls).text()).toBe("--version\nmodels\n--version\n")
+
+      await Bun.write(version, "1.5.31")
       await Bun.write(output, "Please sign in: private-fixture-value")
       expect(await discover()).toMatchObject({ failure: "configuration_required" })
       await Bun.write(output, "Unsupported output: private-fixture-value")
       expect(await discover()).toMatchObject({ failure: "incompatible" })
       await Bun.write(output, "Available models:\nfixture-model  Fixture Model\n")
       expect(await discover()).toMatchObject({
-        success: { cliVersion: "1.5.29", models: [{ id: "fixture-model", name: "Fixture Model" }] },
+        success: { cliVersion: "1.5.31", models: [{ id: "fixture-model", name: "Fixture Model" }] },
       })
-      expect(await Bun.file(calls).text()).toBe("--version\n" + "--version\nmodels\n".repeat(3))
+      expect(await Bun.file(calls).text()).toBe("--version\nmodels\n--version\n" + "--version\nmodels\n".repeat(3))
+
+      const execution = await Effect.runPromise(
+        agy.startRun!({
+          ...runInput(directory.path),
+          selection: { ...runInput(directory.path).selection, source: ExecutionSource.ID.make("agy") },
+        }).pipe(Effect.scoped),
+      )
+      expect(execution).toMatchObject({ status: "failed", phase: "not_sent", errorCode: "unsupported" })
+      expect(await Bun.file(calls).text()).toEndWith("--version\n")
     },
   )
 

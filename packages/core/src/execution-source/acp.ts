@@ -186,7 +186,7 @@ export function contribution(
         const binary = command()
         if (!binary) return yield* Effect.fail("not_installed" as const)
         const cliVersion = (yield* read(binary, "--version", cwd)).replace(/^(?:opencode )?v/, "")
-        if (cliVersion !== versions[id]) return yield* Effect.fail("incompatible" as const)
+        if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
         const models = modelsOf(id, yield* read(binary, "models", cwd))
         if (!models) return yield* Effect.fail("incompatible" as const)
         return { cliVersion, models }

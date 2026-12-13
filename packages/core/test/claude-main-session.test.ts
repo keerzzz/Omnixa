@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test"
+import { chmod } from "node:fs/promises"
+import path from "node:path"
 import { Deferred, Effect, Fiber, Redacted } from "effect"
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import {
   CLAUDE_SDK_PINNED_VERSION,
   executeMainSession,
+  readCliVersion,
   readMainSessionHistory,
   type ClaudeSdk,
 } from "@omnixa/core/tool/claude-code-sdk"
@@ -16,11 +19,27 @@ import { tmpdir } from "./fixture/tmpdir"
 import { awaitWithTimeout } from "./lib/effect"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
+const posixTest = process.platform === "win32" ? test.skip : test
 
 describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
+  posixTest("reads the installed CLI version before native-session compatibility checks", async () => {
+    await using directory = await tmpdir("omnixa-claude-version-")
+    const command = path.join(directory.path, "claude")
+    await Bun.write(
+      command,
+      `#!/bin/sh
+[ "$1" = "--version" ] || exit 64
+printf '%s\n' 'Claude Code 2.1.301'
+`,
+    )
+    await chmod(command, 0o755)
+    expect(await readCliVersion(command)).toBe("2.1.301")
+  })
+
   test("reads supportedModels with an empty prompt and closes each isolated discovery query", async () => {
     await using directory = await tmpdir("omnixa-claude-discovery-")
     const calls: Parameters<ClaudeSdk["query"]>[0][] = []
+    const discoveryOrder: string[] = []
     let closed = 0
     const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
       dataDir: directory.path,
@@ -28,11 +47,17 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
         query: (input) => {
           calls.push(input)
           return Object.assign((async function* () {})(), {
-            supportedModels: async () => [
-              { value: "default", displayName: "CLI default", description: "" },
-              { value: "model-a", displayName: "A", description: "", supportedEffortLevels: ["high" as const] },
-            ],
-            initializationResult: async () => ({ claude_code_version: "2.1.300" }),
+            supportedModels: async () => {
+              discoveryOrder.push("models")
+              return [
+                { value: "default", displayName: "CLI default", description: "" },
+                { value: "model-a", displayName: "A", description: "", supportedEffortLevels: ["high" as const] },
+              ]
+            },
+            initializationResult: async () => {
+              discoveryOrder.push("version")
+              return { claude_code_version: "2.1.300" }
+            },
             close: () => {
               closed++
             },
@@ -61,6 +86,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
       })
     }
     expect(closed).toBe(2)
+    expect(discoveryOrder).toEqual(["version", "models", "version", "models"])
     for (const call of calls) {
       expect(call.options).toMatchObject({
         cwd: directory.path,

@@ -65,6 +65,7 @@ export interface AcquiredExecutionRun {
   readonly verifiedProducer: boolean
   readonly activationRevision: string
   readonly capabilities: ExecutionSource.Capabilities
+  readonly readCliVersion?: () => Effect.Effect<string, Error>
   readonly runScope: Scope.Closeable
   readonly execute: (input: ExecutionRunInput) => Effect.Effect<ExecutionRunResult, Error>
   readonly release: () => Effect.Effect<void>
@@ -495,6 +496,7 @@ export const layer = Layer.effect(
           verifiedProducer: entry.verifiedProducer,
           activationRevision: entry.activationRevision,
           capabilities: entry.contribution.capabilities,
+          ...(entry.contribution.readCliVersion ? { readCliVersion: entry.contribution.readCliVersion } : {}),
           runScope,
           execute: (runInput) => startRun(runInput).pipe(Effect.provideService(Scope.Scope, runScope)),
           release,

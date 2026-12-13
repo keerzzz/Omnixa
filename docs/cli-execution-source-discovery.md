@@ -134,6 +134,7 @@ slash command 需要单独看待。上述固定提交的 command 分支会在提
 ### 阶段三：四个首期 CLI 适配器与模型选择器
 
 - 先以动态目录替换 Claude/Codex 常量，再加入 agy、OpenCode 的注册、版本识别、目录读取和执行协议。
+- 目录刷新先检测 Server 主机上的实际 CLI/SDK 版本，再调用目录接口；目录接口及其输出必须通过当前解析/Schema 校验。模型目录读取与运行支持版本分开：目录快照记录检测版本，未经验证的执行版本仍由运行适配器拒绝，不自动升级 CLI 或放宽执行协议。
 - 模型选择器显示来源品牌、模型名、完整 ID/provider；模型选择仍存来源身份和精确模型 ID。
 - OpenCode 目录按项目 Location 取值；Codex/agy 的发现状态区分 CLI 报告目录与实际运行可达性。
 
@@ -194,6 +195,6 @@ slash command 需要单独看待。上述固定提交的 command 分支会在提
 
 首期实现已落地：Claude Code、Codex、Antigravity CLI 与 OpenCode 的目录检索由显式 Server 操作触发；按 Location 和连接身份保存快照，刷新失败保留最后成功目录并标记 stale；Composer、设置页与 TUI 使用目录快照选择模型。外部执行复用 Session 指令准备，持久化单一 assistant 消息的增量与终态，并在 Server 重启后将未决执行恢复为 unknown，避免自动重放。Protocol 与 Client 生成结果已更新。
 
-OpenCode slash command 仍标记 unsupported；普通 ACP prompt 的验证不作为该能力的支持依据。Antigravity CLI 在本机未登录，因此只验证了目录读取，未验证登录态或生成权限。未发送真实模型推理请求；跨物理机器 Server 部署未验证。
+OpenCode slash command 仍标记 unsupported；普通 ACP prompt 的验证不作为该能力的支持依据。2026-12-13 本机用 agy 1.5.30 验证了版本先读、模型目录后读，代理环境显式指向系统手动代理时返回 20 个模型；没有发送真实模型推理请求，也未验证其生成权限。目录刷新按检测到的 CLI 版本读取。agy、OpenCode 与 Codex 的运行时仍限制在已验证版本，Codex 新版目录可读取但执行需等适配器完成版本验证。Claude CLI 版本变化时不恢复旧原生会话，而是新建原生会话并重新交接可见历史；Codex 版本不符时不恢复旧线程，且在发送 prompt 前拒绝执行。刷新只使用 Server 进程环境中的代理变量，不会自行读取或改写系统代理设置。跨物理机器 Server 部署未验证。
 
 本地验证包括受影响包的测试与类型检查、相对 `main` 的增量 lint，以及隔离的真实浏览器 → Server → OpenCode ACP → 本地 SSE fixture 端到端链路。端到端覆盖显式检索与项目 cwd、不同 Server/Location 的快照隔离、正常完成、用户取消、Server 关闭、崩溃恢复及不重放；取消链路在最近的传输修复后再次通过。单项命令和范围以本次交付记录为准，以上不替代 CI 的全量检查。

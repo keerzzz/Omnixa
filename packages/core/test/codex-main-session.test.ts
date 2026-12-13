@@ -1,5 +1,5 @@
-import { describe, expect } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { describe, expect, test } from "bun:test"
+import { chmod, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
@@ -12,6 +12,7 @@ import { which } from "@omnixa/core/util/which"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
 const it = testEffect(Layer.empty)
+const posixTest = process.platform === "win32" ? test.skip : test
 
 function makePeer(options?: {
   readonly ephemeral?: boolean
@@ -23,6 +24,7 @@ function makePeer(options?: {
   readonly pages?: ReadonlyArray<{ readonly turns: readonly unknown[]; readonly nextCursor?: string | null }>
   readonly modelPages?: ReadonlyArray<{ readonly data: readonly unknown[]; readonly nextCursor?: string | null }>
   readonly failTurnStart?: Error
+  readonly userAgent?: string
   readonly onTurnStart?: (emit: {
     readonly notify: (notification: CodexAppServer.CodexAppServerServerNotification) => void
     readonly request: (req: CodexAppServer.ServerRequest) => void
@@ -64,7 +66,7 @@ function makePeer(options?: {
         }
         const response =
           method === "initialize"
-            ? { userAgent: "codex/0.162.1 (linux)" }
+            ? { userAgent: options?.userAgent ?? "codex/0.162.1 (linux)" }
             : method === "model/list"
               ? (options?.modelPages?.[modelPageIndex++] ?? {
                   data: [
@@ -146,6 +148,24 @@ function makePeer(options?: {
 }
 
 describe("Codex 0.162.1 main-session protocol contract (fixture)", () => {
+  posixTest("reads the installed CLI version without starting the app-server", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "omnixa-codex-version-"))
+    try {
+      const command = path.join(directory, "codex")
+      await Bun.write(
+        command,
+        `#!/bin/sh
+[ "$1" = "--version" ] || exit 64
+printf '%s\n' 'Codex 0.163.0'
+`,
+      )
+      await chmod(command, 0o755)
+      expect(await CodexAppServer.readCliVersion(command)).toBe("0.163.0")
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it.effect("lists paginated models and reasoning efforts via model/list", () =>
     Effect.gen(function* () {
       const peer = makePeer({
@@ -165,6 +185,26 @@ describe("Codex 0.162.1 main-session protocol contract (fixture)", () => {
       expect(result.cliVersion).toBe("0.162.1")
       expect(peer.requests.filter((r) => r.method === "model/list")).toHaveLength(2)
       expect(peer.closed).toBe(1)
+    }),
+  )
+
+  it.effect("detects a newer Codex app-server version for catalog reads but keeps execution pinned", () =>
+    Effect.gen(function* () {
+      const catalogPeer = makePeer({ userAgent: "codex/0.163.0 (linux)" })
+      const catalog = yield* CodexAppServer.listModels(catalogPeer.factory, { cwd: "/project" })
+      expect(catalog.cliVersion).toBe("0.163.0")
+      expect(catalog.models.map((model) => model.id)).toContain("gpt-5.3-codex")
+
+      const executionPeer = makePeer({ userAgent: "codex/0.163.0 (linux)" })
+      const execution = yield* CodexAppServer.executeMainSession(executionPeer.factory, {
+        cwd: "/project",
+        sandbox: "read-only",
+        approvalPolicy: "never",
+        input: [{ type: "text", text: "hi" }],
+      }).pipe(Effect.result)
+      expect(execution._tag).toBe("Failure")
+      expect(executionPeer.requests.map((request) => request.method)).toEqual(["initialize"])
+      expect(executionPeer.closed).toBe(1)
     }),
   )
 

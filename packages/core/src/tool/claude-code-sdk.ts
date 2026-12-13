@@ -1,6 +1,6 @@
 export * as ClaudeCodeSdkAdapter from "./claude-code-sdk.js"
 
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -377,6 +377,25 @@ function errorMessage(error: unknown, route?: DelegatedRoute) {
   return route ? detail.replaceAll(Redacted.value(route.apiKey), "[redacted]") : detail
 }
 
+export const readCliVersion = (command = "claude") =>
+  new Promise<string>((resolve, reject) => {
+    const executable = CliExecutable.resolve("claude", which(command))
+    const useNode = process.platform === "win32" && path.extname(executable).toLowerCase() === ".js"
+    const binary = useNode ? which("node") : executable
+    if (!binary) return reject(new Error("Claude Code CLI version is unavailable"))
+    execFile(
+      binary,
+      useNode ? [executable, "--version"] : ["--version"],
+      { encoding: "utf8", maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
+      (error, stdout) => {
+        if (error) return reject(new Error("Claude Code CLI version is unavailable"))
+        const version = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/.exec(stdout)?.[1]
+        if (!version) return reject(new Error("Claude Code CLI reported an invalid version"))
+        resolve(version)
+      },
+    )
+  })
+
 // Explicitly use the user's installation instead of the CLI shipped with the SDK.
 export const loadProductionClaudeSdk = async (command = "claude"): Promise<ClaudeSdk> => {
   const pathToClaudeCodeExecutable = CliExecutable.resolve("claude", which(command))
@@ -442,7 +461,6 @@ export const listModels = (
       signal.addEventListener("abort", close, { once: true })
       try {
         if (!query.supportedModels || !query.initializationResult) throw new Error("incompatible")
-        const rows = await query.supportedModels()
         const init = await query.initializationResult()
         if (
           !isRecord(init) ||
@@ -450,6 +468,7 @@ export const listModels = (
           !/^\d+\.\d+\.\d+$/.test(init.claude_code_version)
         )
           throw new Error("incompatible")
+        const rows = await query.supportedModels()
         return {
           cliVersion: init.claude_code_version,
           models: rows.map((model) => ({
