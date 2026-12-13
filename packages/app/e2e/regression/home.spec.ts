@@ -59,6 +59,7 @@ for (const copy of [
     locale: "en",
     modes: "Modes",
     assistant: "Assistant",
+    assistantView: "Assistant home view",
     work: "Work",
     memory: "Personal memory",
     memoryRow: "Memory",
@@ -82,6 +83,7 @@ for (const copy of [
     locale: "zh",
     modes: "模式",
     assistant: "助手",
+    assistantView: "助手主页视图",
     work: "工作",
     memory: "个人记忆",
     memoryRow: "记忆",
@@ -133,8 +135,8 @@ for (const copy of [
 
     const state = { unreadable: false }
     const calls: string[] = []
-    const mount = (client: Page) =>
-      mockWorkspace(client, {
+    const openMemory = async (client: Page) => {
+      await mockWorkspace(client, {
         name: "Memory Consumer",
         sessions: [{ id: "ses_memory_source", title: "Memory source", mode: "assistant" }],
         memory,
@@ -170,27 +172,27 @@ for (const copy of [
         },
         seed: { tabs: [], locale: copy.locale },
       })
-    await mount(page)
-    await page.goto("/")
-    await page
-      .getByRole("navigation", { name: copy.modes, exact: true })
-      .getByRole("button", { name: copy.assistant, exact: true })
-      .click()
-    await page.getByRole("button", { name: copy.memory, exact: true }).click()
-    const inspector = page.getByRole("region", { name: copy.memory, exact: true })
+      await client.goto("/")
+      await client
+        .getByRole("navigation", { name: copy.modes, exact: true })
+        .getByRole("button", { name: copy.assistant, exact: true })
+        .click()
+      await expectPath(client, "/mode/assistant")
+      // The root Home has a separate button with the same name.
+      await client
+        .getByRole("group", { name: copy.assistantView, exact: true })
+        .getByRole("button", { name: copy.memory, exact: true })
+        .click()
+      return client.getByRole("region", { name: copy.memory, exact: true })
+    }
+
+    const inspector = await openMemory(page)
     const first = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
     const second = inspector.getByRole("listitem", { name: `${copy.memoryRow} pm_second`, exact: true })
     await expect(first.getByText(memory[0].content, { exact: true })).toBeVisible()
     // Both windows read v1. Only the other window edits it; the stale confirm must leave v2 pending.
     const reviewer = await page.context().newPage()
-    await mount(reviewer)
-    await reviewer.goto("/")
-    await reviewer
-      .getByRole("navigation", { name: copy.modes, exact: true })
-      .getByRole("button", { name: copy.assistant, exact: true })
-      .click()
-    await reviewer.getByRole("button", { name: copy.memory, exact: true }).click()
-    const otherInspector = reviewer.getByRole("region", { name: copy.memory, exact: true })
+    const otherInspector = await openMemory(reviewer)
     const otherItem = otherInspector.getByRole("listitem", { name: `${copy.memoryRow} pm_first`, exact: true })
     await expect(otherItem.getByText("Prefer precise updates 中文", { exact: true })).toBeVisible()
     await otherItem.getByRole("button", { name: copy.edit, exact: true }).click()
