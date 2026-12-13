@@ -1,15 +1,14 @@
 export * as WorkflowAssetService from "./workflow-asset-service"
 
-import path from "path"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { Candidate, StepDef, validateGraph } from "@omnixa/schema/workflow-asset"
 import { FSUtil } from "@omnixa/util/fs-util"
-import { Hash } from "@omnixa/util/hash"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { FileMutation } from "./file-mutation"
 import { LocationMutation } from "./location-mutation"
 import { WorkflowAsset } from "./workflow-asset"
 import { WorkflowAssetPath } from "./workflow-asset/path"
+import { YamlAssetCrud } from "./yaml-asset-crud"
 
 const sameSteps = Schema.toEquivalence(Schema.Array(StepDef))
 
@@ -131,248 +130,52 @@ const locationLayer = Layer.effect(
     const mutation = yield* LocationMutation.Service
     const registry = yield* WorkflowAsset.Service
     const files = yield* FileMutation.Service
-    const readBytes = (absolute: string) =>
-      fs.readFile(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)))
-    const resolveTarget = (relativePath: string) =>
-      WorkflowAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
-        Effect.mapError((error) =>
-          error instanceof WorkflowAssetPath.PathValidationError || error instanceof LocationMutation.PathError
-            ? new InvalidCandidateError({ reason: error.reason })
-            : error,
-        ),
-      )
-
-    const prepare = Effect.fnUntraced(function* (input: Candidate) {
-      if (new TextEncoder().encode(input.content).length > 100_000)
-        return yield* new InvalidCandidateError({ reason: "Workflow content exceeds maximum 100000 UTF-8 bytes." })
-      const parsed = WorkflowAsset.parseContent(input.content)
-      if (parsed.kind === "invalid")
-        return yield* new InvalidCandidateError({ reason: `Invalid workflow content: ${parsed.errorTag}` })
-      if (parsed.value.name !== input.name || parsed.value.description !== input.description)
-        return yield* new InvalidCandidateError({ reason: "Candidate name or description does not match its YAML" })
-
-      const graph = validateGraph(parsed.value.steps)
-      if (!graph.valid)
-        return yield* new InvalidCandidateError({
-          reason: `Invalid workflow graph: ${graph.errors.map((error) => error.message).join("; ")}`,
-        })
-
-      const derivedPath = (() => {
-        try {
-          return WorkflowAssetPath.validateRelativePath(path.basename(WorkflowAssetPath.nameToRelativePath(input.name)))
-        } catch {
-          return undefined
-        }
-      })()
-      const explicitPath =
-        input.relativePath !== undefined && input.relativePath !== "" ? input.relativePath : undefined
-      const relativePath = yield* Effect.try({
-        try: () => {
-          if (explicitPath !== undefined) return WorkflowAssetPath.validateRelativePath(explicitPath)
-          if (!derivedPath) throw new Error("Invalid workflow name or path")
-          return derivedPath
-        },
-        catch: () => new InvalidCandidateError({ reason: "Invalid workflow name or path" }),
-      })
-
-      return {
-        relativePath,
-        inPlaceOnly: relativePath !== derivedPath,
-        declaration: parsed.value,
-        target: yield* resolveTarget(relativePath),
-      }
-    })
-
-    const rollback = Effect.fnUntraced(function* (
-      target: LocationMutation.Target,
-      relativePath: string,
-      previous: Uint8Array | null,
-      expected: Uint8Array | null,
-    ) {
-      const current = yield* readBytes(target.absolute).pipe(
-        Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read the rollback target" })),
-      )
-      if (!FileMutation.sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
-
-      if (previous === null) {
-        yield* files
-          .remove({ target })
-          .pipe(
-            Effect.mapError(
-              () => new RollbackFailedError({ relativePath, reason: "Cannot remove the new workflow file" }),
+    return Service.of(
+      YamlAssetCrud.make({
+        kind: "workflow",
+        spanPrefix: "WorkflowAssetService",
+        fs,
+        registry,
+        files,
+        validateRelativePath: WorkflowAssetPath.validateRelativePath,
+        nameToRelativePath: WorkflowAssetPath.nameToRelativePath,
+        resolveTarget: (relativePath) =>
+          WorkflowAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
+            Effect.mapError((error) =>
+              error instanceof WorkflowAssetPath.PathValidationError || error instanceof LocationMutation.PathError
+                ? new InvalidCandidateError({ reason: error.reason })
+                : error,
             ),
-          )
-      }
-      if (previous !== null) {
-        yield* files
-          .writeAtomic({ target, content: previous })
-          .pipe(
-            Effect.mapError(
-              () => new RollbackFailedError({ relativePath, reason: "Cannot restore the previous workflow file" }),
-            ),
-          )
-      }
-
-      const restored = yield* readBytes(target.absolute).pipe(
-        Effect.mapError(
-          () => new RollbackFailedError({ relativePath, reason: "Cannot verify the restored workflow file" }),
-        ),
-      )
-      if (!FileMutation.sameBytes(restored, previous))
-        return yield* new RollbackFailedError({
-          relativePath,
-          reason: "Restored content does not match the original file",
-        })
-      yield* registry
-        .reload()
-        .pipe(
-          Effect.mapError(
-            () => new RollbackFailedError({ relativePath, reason: "Cannot reload the restored workflow registry" }),
           ),
-        )
-    })
-
-    const propose = Effect.fn("WorkflowAssetService.propose")(function* (input: Candidate) {
-      const prepared = yield* prepare(input)
-      return yield* files.withLock([prepared.target.absolute])(
-        Effect.gen(function* () {
-          yield* registry.reload()
-          const bytes = yield* readBytes(prepared.target.absolute)
-          if (prepared.inPlaceOnly && bytes === null)
-            return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
-          const nameConflict = yield* registry.hasNameConflict(input.name, prepared.relativePath)
-          const existingPath = yield* registry.getByPath(prepared.relativePath).pipe(Effect.option)
-          return {
-            relativePath: prepared.relativePath,
-            exists: bytes !== null,
-            revision: bytes === null ? null : Hash.sha256(Buffer.from(bytes)),
-            nameConflict,
-            pathConflict: bytes !== null && Option.isSome(existingPath) && existingPath.value.name !== input.name,
-          } satisfies ProposeResult
-        }),
-      )
-    })
-
-    const apply = Effect.fn("WorkflowAssetService.apply")(function* (input: ApplyInput) {
-      const prepared = yield* prepare(input.candidate)
-      if (prepared.inPlaceOnly && input.baseRevision === null)
-        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
-      const relativePath = prepared.relativePath
-      const target = prepared.target
-      return yield* files.withLock([target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const previous = yield* readBytes(target.absolute)
-            const revision = previous === null ? null : Hash.sha256(Buffer.from(previous))
-            if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
-            if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
-
-            // Compute the intended bytes before writing, so even the first failed readback can roll back safely.
-            const expected = new TextEncoder().encode(input.candidate.content)
-            const writtenRevision = Hash.sha256(Buffer.from(expected))
-            yield* files
-              .writeAtomic({ target, content: expected })
-              .pipe(
-                Effect.mapError(() => new WriteFailedError({ relativePath, reason: "Cannot write the workflow file" })),
-              )
-
-            return yield* Effect.gen(function* () {
-              const bytes = yield* readBytes(target.absolute).pipe(
-                Effect.mapError(
-                  () => new WriteFailedError({ relativePath, reason: "Cannot read the written workflow file" }),
-                ),
-              )
-              if (!FileMutation.sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
-              yield* registry
-                .reload()
-                .pipe(
-                  Effect.mapError(
-                    () => new WriteFailedError({ relativePath, reason: "Cannot reload the workflow registry" }),
-                  ),
-                )
-              const info = yield* registry
-                .getByPath(relativePath)
-                .pipe(Effect.mapError(() => new ReadbackMismatchError({ relativePath })))
-              const declaration = prepared.declaration
-              const triggers = declaration.triggers ?? []
-              if (
-                info.kind !== "workflow" ||
-                info.relativePath !== relativePath ||
-                info.revision !== writtenRevision ||
-                info.content !== input.candidate.content ||
-                info.name !== declaration.name ||
-                info.description !== declaration.description ||
-                info.version !== declaration.version ||
-                info.triggers.length !== triggers.length ||
-                info.triggers.some((trigger, index) => trigger !== triggers[index]) ||
-                !sameSteps(info.steps, declaration.steps)
-              )
-                return yield* new ReadbackMismatchError({ relativePath })
-              return info
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(target, relativePath, previous, expected)
-                  return yield* Effect.fail(error)
-                }),
-              ),
-            )
-          }),
-        ),
-      )
-    })
-
-    const deleteAsset = Effect.fn("WorkflowAssetService.delete")(function* (input: DeleteInput) {
-      const relativePath = yield* Effect.try({
-        try: () => WorkflowAssetPath.validateRelativePath(input.relativePath),
-        catch: () => new InvalidCandidateError({ reason: "Invalid workflow path" }),
-      })
-      const target = yield* resolveTarget(relativePath)
-      return yield* files.withLock([target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const previous = yield* readBytes(target.absolute)
-            if (previous === null) {
-              if (input.baseRevision !== null) return yield* new StaleRevisionError({ relativePath })
-              yield* registry.reload()
-              return
-            }
-            if (input.baseRevision !== Hash.sha256(Buffer.from(previous)))
-              return yield* new StaleRevisionError({ relativePath })
-
-            yield* files
-              .remove({ target })
-              .pipe(
-                Effect.mapError(
-                  () => new WriteFailedError({ relativePath, reason: "Cannot delete the workflow file" }),
-                ),
-              )
-            yield* Effect.gen(function* () {
-              if ((yield* readBytes(target.absolute)) !== null)
-                return yield* new ConcurrentModificationError({ relativePath })
-              yield* registry
-                .reload()
-                .pipe(
-                  Effect.mapError(
-                    () => new WriteFailedError({ relativePath, reason: "Cannot reload after workflow deletion" }),
-                  ),
-                )
-              const present = yield* registry.getByPath(relativePath).pipe(Effect.option)
-              if (Option.isSome(present)) return yield* new ReadbackMismatchError({ relativePath })
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(target, relativePath, previous, null)
-                  return yield* Effect.fail(error)
-                }),
-              ),
-            )
-          }),
-        ),
-      )
-    })
-
-    return Service.of({ propose, apply, delete: deleteAsset })
+        parseContent: WorkflowAsset.parseContent,
+        validateContent: (content) =>
+          new TextEncoder().encode(content).length > 100_000
+            ? "Workflow content exceeds maximum 100000 UTF-8 bytes."
+            : undefined,
+        validateDeclaration: (declaration) => {
+          const graph = validateGraph(declaration.steps)
+          if (!graph.valid) return `Invalid workflow graph: ${graph.errors.map((error) => error.message).join("; ")}`
+          return undefined
+        },
+        matchesDeclaration: (info, declaration) => {
+          const triggers = declaration.triggers ?? []
+          return (
+            info.triggers.length === triggers.length &&
+            info.triggers.every((trigger, index) => trigger === triggers[index]) &&
+            sameSteps(info.steps, declaration.steps)
+          )
+        },
+        errors: {
+          invalidCandidate: (reason) => new InvalidCandidateError({ reason }),
+          staleRevision: (relativePath) => new StaleRevisionError({ relativePath }),
+          overwriteRequired: (relativePath) => new OverwriteRequiredError({ relativePath }),
+          writeFailed: (relativePath, reason) => new WriteFailedError({ relativePath, reason }),
+          readbackMismatch: (relativePath) => new ReadbackMismatchError({ relativePath }),
+          rollbackFailed: (relativePath, reason) => new RollbackFailedError({ relativePath, reason }),
+          concurrentModification: (relativePath) => new ConcurrentModificationError({ relativePath }),
+        },
+      }),
+    )
   }),
 )
 
