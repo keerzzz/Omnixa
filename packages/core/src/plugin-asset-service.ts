@@ -1,15 +1,14 @@
 export * as PluginAssetService from "./plugin-asset-service"
 
-import path from "path"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import type { Candidate } from "@omnixa/schema/plugin-asset"
 import { FSUtil } from "@omnixa/util/fs-util"
-import { Hash } from "@omnixa/util/hash"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { FileMutation } from "./file-mutation"
 import { LocationMutation } from "./location-mutation"
 import { PluginAsset } from "./plugin-asset"
 import { PluginAssetPath } from "./plugin-asset/path"
+import { YamlAssetCrud } from "./yaml-asset-crud"
 
 export class InvalidCandidateError extends Schema.TaggedError<InvalidCandidateError>()(
   "PluginAssetService.InvalidCandidate",
@@ -129,248 +128,53 @@ const locationLayer = Layer.effect(
     const mutation = yield* LocationMutation.Service
     const registry = yield* PluginAsset.Service
     const files = yield* FileMutation.Service
-    const readBytes = (absolute: string) =>
-      fs.readFile(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)))
-    const resolveTarget = (relativePath: string) =>
-      PluginAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
-        Effect.mapError((error) =>
-          error instanceof PluginAssetPath.PathValidationError || error instanceof LocationMutation.PathError
-            ? new InvalidCandidateError({ reason: error.reason })
-            : error,
-        ),
-      )
-
-    const prepare = Effect.fnUntraced(function* (input: Candidate) {
-      const parsed = PluginAsset.parseContent(input.content)
-      if (parsed.kind === "invalid")
-        return yield* new InvalidCandidateError({ reason: `Invalid plugin content: ${parsed.errorTag}` })
-      if (parsed.value.name !== input.name || parsed.value.description !== input.description)
-        return yield* new InvalidCandidateError({ reason: "Candidate name or description does not match its YAML" })
-
-      const derivedPath = (() => {
-        try {
-          return PluginAssetPath.validateRelativePath(path.basename(PluginAssetPath.nameToRelativePath(input.name)))
-        } catch {
-          return undefined
-        }
-      })()
-      const explicitPath =
-        input.relativePath !== undefined && input.relativePath !== "" ? input.relativePath : undefined
-      const relativePath = yield* Effect.try({
-        try: () => {
-          if (explicitPath !== undefined) return PluginAssetPath.validateRelativePath(explicitPath)
-          if (!derivedPath) throw new Error("Invalid plugin name or path")
-          return derivedPath
-        },
-        catch: () => new InvalidCandidateError({ reason: "Invalid plugin name or path" }),
-      })
-
-      return {
-        relativePath,
-        inPlaceOnly: relativePath !== derivedPath,
-        declaration: parsed.value,
-        target: yield* resolveTarget(relativePath),
-      }
-    })
-
-    const rollback = Effect.fnUntraced(function* (
-      target: LocationMutation.Target,
-      relativePath: string,
-      previous: Uint8Array | null,
-      expected: Uint8Array | null,
-    ) {
-      const current = yield* readBytes(target.absolute).pipe(
-        Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read the rollback target" })),
-      )
-      if (!FileMutation.sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
-
-      if (previous === null) {
-        yield* files
-          .remove({ target })
-          .pipe(
-            Effect.mapError(
-              () => new RollbackFailedError({ relativePath, reason: "Cannot remove the new plugin file" }),
+    return Service.of(
+      YamlAssetCrud.make({
+        kind: "plugin",
+        spanPrefix: "PluginAssetService",
+        fs,
+        registry,
+        files,
+        validateRelativePath: PluginAssetPath.validateRelativePath,
+        nameToRelativePath: PluginAssetPath.nameToRelativePath,
+        resolveTarget: (relativePath) =>
+          PluginAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
+            Effect.mapError((error) =>
+              error instanceof PluginAssetPath.PathValidationError || error instanceof LocationMutation.PathError
+                ? new InvalidCandidateError({ reason: error.reason })
+                : error,
             ),
-          )
-      }
-      if (previous !== null) {
-        yield* files
-          .writeAtomic({ target, content: previous })
-          .pipe(
-            Effect.mapError(
-              () => new RollbackFailedError({ relativePath, reason: "Cannot restore the previous plugin file" }),
-            ),
-          )
-      }
-
-      const restored = yield* readBytes(target.absolute).pipe(
-        Effect.mapError(
-          () => new RollbackFailedError({ relativePath, reason: "Cannot verify the restored plugin file" }),
-        ),
-      )
-      if (!FileMutation.sameBytes(restored, previous))
-        return yield* new RollbackFailedError({
-          relativePath,
-          reason: "Restored content does not match the original file",
-        })
-      yield* registry
-        .reload()
-        .pipe(
-          Effect.mapError(
-            () => new RollbackFailedError({ relativePath, reason: "Cannot reload the restored plugin registry" }),
           ),
-        )
-    })
-
-    const propose = Effect.fn("PluginAssetService.propose")(function* (input: Candidate) {
-      const prepared = yield* prepare(input)
-      return yield* files.withLock([prepared.target.absolute])(
-        Effect.gen(function* () {
-          yield* registry.reload()
-          const bytes = yield* readBytes(prepared.target.absolute)
-          if (prepared.inPlaceOnly && bytes === null)
-            return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
-          const nameConflict = yield* registry.hasNameConflict(input.name, prepared.relativePath)
-          const existingPath = yield* registry.getByPath(prepared.relativePath).pipe(Effect.option)
-          return {
-            relativePath: prepared.relativePath,
-            exists: bytes !== null,
-            revision: bytes === null ? null : Hash.sha256(Buffer.from(bytes)),
-            nameConflict,
-            pathConflict: bytes !== null && Option.isSome(existingPath) && existingPath.value.name !== input.name,
-          } satisfies ProposeResult
-        }),
-      )
-    })
-
-    const apply = Effect.fn("PluginAssetService.apply")(function* (input: ApplyInput) {
-      const prepared = yield* prepare(input.candidate)
-      if (prepared.inPlaceOnly && input.baseRevision === null)
-        return yield* new InvalidCandidateError({ reason: "Candidate target does not match its name" })
-      const relativePath = prepared.relativePath
-      const target = prepared.target
-      return yield* files.withLock([target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const previous = yield* readBytes(target.absolute)
-            const revision = previous === null ? null : Hash.sha256(Buffer.from(previous))
-            if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
-            if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
-
-            // Compute the intended bytes before writing, so even the first failed readback can roll back safely.
-            const expected = new TextEncoder().encode(input.candidate.content)
-            const writtenRevision = Hash.sha256(Buffer.from(expected))
-            yield* files
-              .writeAtomic({ target, content: expected })
-              .pipe(
-                Effect.mapError(() => new WriteFailedError({ relativePath, reason: "Cannot write the plugin file" })),
-              )
-
-            return yield* Effect.gen(function* () {
-              const bytes = yield* readBytes(target.absolute).pipe(
-                Effect.mapError(
-                  () => new WriteFailedError({ relativePath, reason: "Cannot read the written plugin file" }),
-                ),
-              )
-              if (!FileMutation.sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
-              yield* registry
-                .reload()
-                .pipe(
-                  Effect.mapError(
-                    () => new WriteFailedError({ relativePath, reason: "Cannot reload the plugin registry" }),
-                  ),
-                )
-              const info = yield* registry
-                .getByPath(relativePath)
-                .pipe(Effect.mapError(() => new ReadbackMismatchError({ relativePath })))
-              const declaration = prepared.declaration
-              const hooks = declaration.hooks ?? []
-              if (
-                info.kind !== "plugin" ||
-                info.relativePath !== relativePath ||
-                info.revision !== writtenRevision ||
-                info.content !== input.candidate.content ||
-                info.name !== declaration.name ||
-                info.description !== declaration.description ||
-                info.version !== declaration.version ||
-                info.category !== declaration.category ||
-                info.author?.name !== declaration.author?.name ||
-                info.author?.email !== declaration.author?.email ||
-                info.source?.type !== declaration.source?.type ||
-                info.source?.mcp?.name !== declaration.source?.mcp?.name ||
-                info.source?.openapi?.url !== declaration.source?.openapi?.url ||
-                info.hooks.length !== hooks.length ||
-                info.hooks.some(
-                  (hook, index) =>
-                    hook.event !== hooks[index].event ||
-                    hook.command !== hooks[index].command ||
-                    !Object.is(hook.timeout, hooks[index].timeout),
-                )
-              )
-                return yield* new ReadbackMismatchError({ relativePath })
-              return info
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(target, relativePath, previous, expected)
-                  return yield* Effect.fail(error)
-                }),
-              ),
+        parseContent: PluginAsset.parseContent,
+        matchesDeclaration: (info, declaration) => {
+          const hooks = declaration.hooks ?? []
+          return (
+            info.category === declaration.category &&
+            info.author?.name === declaration.author?.name &&
+            info.author?.email === declaration.author?.email &&
+            info.source?.type === declaration.source?.type &&
+            info.source?.mcp?.name === declaration.source?.mcp?.name &&
+            info.source?.openapi?.url === declaration.source?.openapi?.url &&
+            info.hooks.length === hooks.length &&
+            info.hooks.every(
+              (hook, index) =>
+                hook.event === hooks[index].event &&
+                hook.command === hooks[index].command &&
+                Object.is(hook.timeout, hooks[index].timeout),
             )
-          }),
-        ),
-      )
-    })
-
-    const deleteAsset = Effect.fn("PluginAssetService.delete")(function* (input: DeleteInput) {
-      const relativePath = yield* Effect.try({
-        try: () => PluginAssetPath.validateRelativePath(input.relativePath),
-        catch: () => new InvalidCandidateError({ reason: "Invalid plugin path" }),
-      })
-      const target = yield* resolveTarget(relativePath)
-      return yield* files.withLock([target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const previous = yield* readBytes(target.absolute)
-            if (previous === null) {
-              if (input.baseRevision !== null) return yield* new StaleRevisionError({ relativePath })
-              yield* registry.reload()
-              return
-            }
-            if (input.baseRevision !== Hash.sha256(Buffer.from(previous)))
-              return yield* new StaleRevisionError({ relativePath })
-
-            yield* files
-              .remove({ target })
-              .pipe(
-                Effect.mapError(() => new WriteFailedError({ relativePath, reason: "Cannot delete the plugin file" })),
-              )
-            yield* Effect.gen(function* () {
-              if ((yield* readBytes(target.absolute)) !== null)
-                return yield* new ConcurrentModificationError({ relativePath })
-              yield* registry
-                .reload()
-                .pipe(
-                  Effect.mapError(
-                    () => new WriteFailedError({ relativePath, reason: "Cannot reload after plugin deletion" }),
-                  ),
-                )
-              const present = yield* registry.getByPath(relativePath).pipe(Effect.option)
-              if (Option.isSome(present)) return yield* new ReadbackMismatchError({ relativePath })
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(target, relativePath, previous, null)
-                  return yield* Effect.fail(error)
-                }),
-              ),
-            )
-          }),
-        ),
-      )
-    })
-
-    return Service.of({ propose, apply, delete: deleteAsset })
+          )
+        },
+        errors: {
+          invalidCandidate: (reason) => new InvalidCandidateError({ reason }),
+          staleRevision: (relativePath) => new StaleRevisionError({ relativePath }),
+          overwriteRequired: (relativePath) => new OverwriteRequiredError({ relativePath }),
+          writeFailed: (relativePath, reason) => new WriteFailedError({ relativePath, reason }),
+          readbackMismatch: (relativePath) => new ReadbackMismatchError({ relativePath }),
+          rollbackFailed: (relativePath, reason) => new RollbackFailedError({ relativePath, reason }),
+          concurrentModification: (relativePath) => new ConcurrentModificationError({ relativePath }),
+        },
+      }),
+    )
   }),
 )
 
