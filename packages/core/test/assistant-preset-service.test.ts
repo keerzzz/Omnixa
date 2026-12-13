@@ -3,6 +3,7 @@ import path from "path"
 import { describe, expect } from "bun:test"
 import { Context, Effect, Layer } from "effect"
 import { AssistantPresetService } from "@omnixa/core/assistant-preset-service"
+import { AssistantPresetRegistry } from "@omnixa/core/session/assistant-preset"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { FileMutation } from "@omnixa/core/file-mutation"
 import { Location } from "@omnixa/core/location"
@@ -394,5 +395,63 @@ describe("AssistantPresetService readback and rollback snapshot comparison", () 
       expect(err._tag).toBe("AssistantPresetService.RollbackFailed")
       expect(faulty.stats()).toEqual({ writesToTarget: 2, postWriteReads: 3 })
     }),
+  )
+})
+
+describe("AssistantPresetService preferences and catalog immutability", () => {
+  it.live(
+    "preserves list order, builtin immutability, content stripping, and location explicit false overrides over global preferences",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tmpdirScoped()
+        const projectDir = path.join(root.path, "repo")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(projectDir, { recursive: true })
+          await initRepo(projectDir)
+        })
+
+        const builtinGeneral = AssistantPresetRegistry.list().find((item) => item.id === "general-assistant")
+        expect(builtinGeneral?.pinned).toBe(true)
+        expect(builtinGeneral?.enabled).toBe(true)
+        expect(builtinGeneral?.content).toBeUndefined()
+
+        const service = yield* openScope(projectDir)
+        const baselineOrder = (yield* service.list()).presets.map((item) => item.id)
+
+        yield* service.setPreferences({ id: "general-assistant", scope: "global", pinned: true, enabled: true })
+        yield* service.setPreferences({ id: "research-companion", scope: "global", pinned: true, enabled: false })
+        yield* service.setPreferences({ id: "general-assistant", scope: "location", pinned: false, enabled: false })
+        yield* service.setPreferences({ id: "research-companion", scope: "location", pinned: false })
+
+        const listed = yield* service.list()
+        expect(listed.presets.map((item) => item.id)).toEqual(baselineOrder)
+
+        const general = listed.presets.find((item) => item.id === "general-assistant")
+        expect(general?.pinned).toBe(false)
+        expect(general?.enabled).toBe(false)
+        expect(general?.content).toBeUndefined()
+
+        const research = listed.presets.find((item) => item.id === "research-companion")
+        expect(research?.pinned).toBe(false)
+        expect(research?.enabled).toBe(false)
+        expect(research?.content).toBeUndefined()
+
+        const fetched = yield* service.get("general-assistant")
+        expect(fetched.pinned).toBe(false)
+        expect(fetched.enabled).toBe(false)
+        expect(fetched.content).toBeUndefined()
+
+        const full = yield* service.content({ id: "general-assistant" })
+        expect(full.pinned).toBe(false)
+        expect(full.enabled).toBe(false)
+        expect(full.content).toBe(full.guidance)
+
+        const adoptErr = yield* service.resolveForAdoption("general-assistant").pipe(Effect.flip)
+        expect(adoptErr._tag).toBe("AssistantPresetService.Disabled")
+
+        expect(builtinGeneral?.pinned).toBe(true)
+        expect(builtinGeneral?.enabled).toBe(true)
+        expect(builtinGeneral?.content).toBeUndefined()
+      }),
   )
 })
