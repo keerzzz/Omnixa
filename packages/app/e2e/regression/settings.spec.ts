@@ -4283,3 +4283,125 @@ test("Extensions Execution Sources toggles showInComposer via POST /api/executio
   await page.locator('[data-action="return-to-omnixa"]').click()
   await expect(modelTrigger).toContainText("Omnixa Default")
 })
+
+test("CLI discovery uses the active project only on explicit action and keeps stale models selectable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const calls: Array<{ sourceID: string; instanceID: string; directory: string }> = []
+  const entries = sampleExecutionSources()
+  const source = {
+    ...entries[1],
+    id: "opencode",
+    name: "OpenCode",
+    contributionID: "builtin:opencode",
+    localID: "opencode",
+    protocolVersion: "ACP 1",
+    models: [],
+    snapshots: entries[1].instances.map((instance) => ({
+      instanceID: instance.id,
+      status: "not_checked" as const,
+      models: [],
+    })),
+  }
+  const workspace = await openSession(page, {
+    name: "CLI discovery",
+    executionSources: [entries[0], source],
+    discoverExecutionSource(input) {
+      calls.push(input)
+      const work = input.instanceID === "work-profile"
+      return {
+        instanceID: input.instanceID,
+        status: calls.length > 2 ? "stale" : "ready",
+        cliVersion: "2.5.1",
+        succeededAt: 1700000000000,
+        ...(calls.length > 2 ? { error: "timeout" as const } : {}),
+        models: [
+          {
+            id: work ? "work/only" : "fixture/wire",
+            name: work ? "Work only" : "Wire",
+            modelProvider: work ? "work" : "fixture",
+            isDefault: true,
+          },
+        ],
+      }
+    },
+  })
+  const trigger = page.locator('[data-action="composer-model"]')
+  await trigger.click()
+  await page.locator('[data-execution-source-tab="opencode"]').click()
+  await expect(page.getByText("No catalog yet. Check settings.")).toBeVisible()
+  await expect(page.locator('[data-execution-source-model="default"]')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("tab", { name: "Extensions", exact: true }).click()
+  await page.getByRole("tab", { name: "Execution sources", exact: true }).click()
+  const row = page.locator('[data-execution-source-setting="opencode"]')
+  await expect(row).toContainText("Not checked")
+  expect(calls).toEqual([])
+  const discover = page.getByRole("button", { name: "Discover supported CLIs" })
+  await discover.click()
+  await expect(row).toContainText("CLI 2.5.1")
+  await expect(row).toContainText("Models: 1")
+  expect(calls.map((call) => call.directory)).toEqual([workspace.directory, workspace.directory])
+  expect(calls.map((call) => call.instanceID).sort()).toEqual(["native-default", "work-profile"])
+  await discover.click()
+  await expect(row).toContainText("Using an outdated catalog")
+  await expect(row).toContainText("Discovery timed out")
+  await page.getByRole("button", { name: "Back to app" }).click()
+  await trigger.click()
+  await page.locator('[data-execution-source-tab="opencode"]').click()
+  await expect(page.locator('[data-execution-source-model="default"]')).toContainText("Follow OpenCode default")
+  await expect(page.locator('[data-execution-source-model="fixture/wire"]')).toContainText("fixture · fixture/wire")
+  await expect(page.locator('[data-execution-source-model="work/only"]')).toHaveCount(0)
+  await page.locator('[data-execution-source-instance="work-profile"]').click()
+  await expect(page.locator('[data-execution-source-model="fixture/wire"]')).toHaveCount(0)
+  await page.locator('[data-execution-source-model="work/only"]').click()
+  await expect(trigger).toContainText("OpenCode · Work only")
+  await trigger.click()
+  await page.locator('[data-execution-source-model="default"]').click()
+  await expect(trigger).toContainText("OpenCode · default")
+  expect(calls).toHaveLength(4)
+})
+
+test("CLI discovery on another server leaves disabled sources off and skips OpenCode without a project", async ({
+  page,
+}) => {
+  const calls: string[] = []
+  const entries = sampleExecutionSources()
+  const sources = ["agy", "opencode"].map((id) => ({
+    ...entries[1],
+    id,
+    name: id === "agy" ? "Antigravity CLI" : "OpenCode",
+    capabilities: {
+      ...entries[1].capabilities,
+      streaming: id === "agy" ? ("unverified" as const) : ("supported" as const),
+    },
+    contributionID: `builtin:${id}`,
+    localID: id,
+    enabled: false,
+    instances: [entries[1].instances[0]],
+    models: [],
+    snapshots: [{ instanceID: "native-default", status: "not_checked" as const, models: [] }],
+  }))
+  await mockRemoteServer(page, {
+    executionSources: sources,
+    discoverExecutionSource(input) {
+      calls.push(input.sourceID)
+      return { instanceID: input.instanceID, status: "failed", error: "configuration_required", models: [] }
+    },
+  })
+  const { settings } = await open(page)
+  await page.goto(`/settings?server=${encodeURIComponent(REMOTE_SERVER)}&tab=extensions`)
+  await settings.getByRole("tab", { name: "Execution sources", exact: true }).click()
+  await expect(settings.getByText(new URL(REMOTE_SERVER).host, { exact: true }).last()).toBeVisible()
+  await expect(settings.getByText("Open a workspace on this server to discover OpenCode models.")).toBeVisible()
+  expect(calls).toEqual([])
+  await settings.getByRole("button", { name: "Discover supported CLIs" }).click()
+  await expect(settings.getByText(/Sign in or configure the CLI on this server/)).toBeVisible()
+  const antigravity = settings.getByRole("switch", { name: "Antigravity CLI" })
+  await expect(antigravity).not.toBeChecked()
+  await expect(antigravity).toBeDisabled()
+  await expect(settings.getByText("Catalog only. Streaming has not been verified for this CLI.")).toBeVisible()
+  expect(calls).toEqual(["agy"])
+})

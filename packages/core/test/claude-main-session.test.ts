@@ -10,13 +10,146 @@ import {
 import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
 import { Location } from "@omnixa/schema/location"
 import { SessionID } from "@omnixa/schema/session-id"
-import { ID as SessionMessageID } from "@omnixa/schema/session-message-id"
+import { SessionMessageID } from "@omnixa/schema/session-message-id"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { tmpdir } from "./fixture/tmpdir"
 import { awaitWithTimeout } from "./lib/effect"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
 
 describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
+  test("reads supportedModels with an empty prompt and closes each isolated discovery query", async () => {
+    await using directory = await tmpdir("omnixa-claude-discovery-")
+    const calls: Parameters<ClaudeSdk["query"]>[0][] = []
+    let closed = 0
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      dataDir: directory.path,
+      sdk: {
+        query: (input) => {
+          calls.push(input)
+          return Object.assign((async function* () {})(), {
+            supportedModels: async () => [
+              { value: "default", displayName: "CLI default", description: "" },
+              { value: "model-a", displayName: "A", description: "", supportedEffortLevels: ["high" as const] },
+            ],
+            initializationResult: async () => ({ claude_code_version: "2.1.300" }),
+            close: () => {
+              closed++
+            },
+          })
+        },
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    expect(calls).toHaveLength(0)
+    for (const configProfile of ["team-a", "team-b"]) {
+      const result = await run(
+        contribution.discover!({
+          cwd: directory.path,
+          instance: {
+            ...instance,
+            connection: { mode: "native_default", configProfile },
+          },
+        }),
+      )
+      expect(result).toMatchObject({
+        cliVersion: "2.1.300",
+        models: [
+          { id: "default", isDefault: true },
+          { id: "model-a", name: "A", isDefault: false, supportedEfforts: ["high"] },
+        ],
+      })
+    }
+    expect(closed).toBe(2)
+    for (const call of calls) {
+      expect(call.options).toMatchObject({
+        cwd: directory.path,
+        persistSession: false,
+        tools: [],
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+      })
+      expect(call.options?.env?.CLAUDE_CONFIG_DIR).toContain(directory.path)
+      if (typeof call.prompt === "string") throw new Error("Discovery must not send a prompt")
+      expect(await Array.fromAsync(call.prompt)).toEqual([])
+    }
+    expect(calls[0]?.options?.env?.CLAUDE_CONFIG_DIR).not.toBe(calls[1]?.options?.env?.CLAUDE_CONFIG_DIR)
+  })
+
+  test("streams partial text before the final response and deduplicates complete assistant frames", async () => {
+    const output = await run(
+      Effect.gen(function* () {
+        const firstDelta = yield* Deferred.make<void>()
+        const releaseFinal = yield* Deferred.make<void>()
+        const awaitFinal = Effect.runPromise(Deferred.await(releaseFinal))
+        const chunks: string[] = []
+        let partialMessages: boolean | undefined
+        const sdk: ClaudeSdk = {
+          query: (input) => {
+            partialMessages = input.options?.includePartialMessages
+            return (async function* () {
+              yield { type: "system", subtype: "init", session_id: "stream-1" }
+              yield { type: "stream_event", event: { type: "message_start", message: { id: "native-message-1" } } }
+              yield {
+                type: "stream_event",
+                event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
+              }
+              await awaitFinal
+              yield {
+                type: "stream_event",
+                event: {
+                  type: "content_block_delta",
+                  index: 0,
+                  delta: { type: "thinking_delta", thinking: "private" },
+                },
+              }
+              yield {
+                type: "stream_event",
+                parent_tool_use_id: "child-tool",
+                event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "child private" } },
+              }
+              yield {
+                type: "assistant",
+                message: { id: "native-message-1", content: [{ type: "text", text: "Hello world" }] },
+              }
+              yield {
+                type: "assistant",
+                message: { id: "native-message-1", content: [{ type: "text", text: "Hello world" }] },
+              }
+              yield {
+                type: "result",
+                session_id: "stream-1",
+                uuid: "result-1",
+                result: "Hello world",
+                usage: { input_tokens: 11, output_tokens: 2 },
+              }
+            })()
+          },
+        }
+        const fiber = yield* executeMainSession(sdk, {
+          prompt: "Hello",
+          cwd: "/project",
+          readOnly: true,
+          onText: (delta) =>
+            Effect.sync(() => void chunks.push(delta)).pipe(
+              Effect.andThen(Deferred.succeed(firstDelta, undefined)),
+              Effect.asVoid,
+            ),
+        }).pipe(Effect.forkChild)
+        yield* awaitWithTimeout(Deferred.await(firstDelta), "Partial output was not delivered")
+        expect(chunks).toEqual(["Hello"])
+        yield* Deferred.succeed(releaseFinal, undefined)
+        return { result: yield* Fiber.join(fiber), chunks, partialMessages }
+      }),
+    )
+    expect(output.partialMessages).toBe(true)
+    expect(output.chunks).toEqual(["Hello", " world"])
+    expect(output.result.status).toBe("completed")
+    expect(output.result.text).toBe("Hello world")
+    expect(output.result.usage).toEqual({ input_tokens: 11, output_tokens: 2 })
+  })
+
   test("persists session with isolated configDir, separates requested vs resolved model, and delivers multimodal attachments", async () => {
     let capturedOptions: Parameters<ClaudeSdk["query"]>[0]["options"] | undefined
     const capturedMessages: SDKUserMessage[] = []
@@ -106,6 +239,26 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     expect(Array.isArray(content)).toBe(true)
     if (!Array.isArray(content)) throw new Error("Expected structured content blocks")
     expect(content.map((b) => b.type)).toEqual(["text", "image", "text"])
+  })
+
+  test("preserves observed partial text when the transport fails after acknowledgement", async () => {
+    const sdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          yield { type: "system", subtype: "init", session_id: "partial-failure" }
+          yield { type: "stream_event", event: { type: "message_start", message: { id: "native-partial" } } }
+          yield {
+            type: "stream_event",
+            event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Saved progress" } },
+          }
+          throw new Error("Transport disconnected")
+        })(),
+    }
+    const result = await run(executeMainSession(sdk, { prompt: "Continue", cwd: "/project", readOnly: true }))
+    expect(result.status).toBe("unknown")
+    expect(result.text).toBe("Saved progress")
+    expect(result.errorCode).toBe("transport_unknown")
+    expect(result.sessionID).toBe("partial-failure")
   })
 
   test("enforces readOnly policy via PreToolUse hook even when SDK skips canUseTool", async () => {
@@ -306,9 +459,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
 
     const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ sdk })
     const inspected = await run(contribution.inspect())
-    const opus = inspected.models.find((m) => m.id === "claude-opus-4-6")
-    expect(opus?.supportedEfforts).toContain("max")
-    expect(opus?.supportedEfforts).not.toContain("ultra")
+    expect(inspected.models).toEqual([])
 
     await run(
       Effect.scoped(
@@ -317,7 +468,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
           executionID: "ex-1",
           bindingID: "b-1",
           generation: 1,
-          inputID: SessionMessageID.make("msg_1"),
+          inputID: SessionMessageID.ID.make("msg_1"),
           cwd: "/project",
           location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
           selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "max" } },
@@ -335,7 +486,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
           executionID: "ex-2",
           bindingID: "b-2",
           generation: 1,
-          inputID: SessionMessageID.make("msg_2"),
+          inputID: SessionMessageID.ID.make("msg_2"),
           cwd: "/project",
           location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
           selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "ultra" } },

@@ -11,6 +11,8 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionNotification,
+  SessionConfigOption,
+  Usage,
   Stream,
 } from "@agentclientprotocol/sdk"
 
@@ -30,6 +32,7 @@ export type ReadTextFileHandler = (request: ReadTextFileRequest) => Promise<Read
 
 /** Request identity belongs to this connection's prompt call, not a native turn. */
 type PromptResult = {
+  usage?: Usage
   stopReason: string
   sessionID: string
   requestID: NonNullable<RequestId>
@@ -40,6 +43,7 @@ type PromptScope = {
   sessionID: string
   requestID?: NonNullable<RequestId>
   active: boolean
+  updates: Promise<void>
 }
 
 /**
@@ -55,6 +59,8 @@ export interface AcpClientConnectionValue {
   initialize(): Promise<InitializeResponse>
   /** Create a session and return its id. */
   newSession(cwd: string): Promise<string>
+  /** Open a fresh session, selecting the requested model only over an advertised protocol. */
+  openSession?(cwd: string, model?: string): Promise<{ sessionID: string; model?: string }>
   /** Load an existing session; the original request owns the resumed SID. */
   loadSession(cwd: string, sessionId: string): Promise<void>
   /** Send one prompt and retain its actual connection-local request identity. */
@@ -138,8 +144,12 @@ export function makeClientConnection(
   const conn = new ClientSideConnection(
     (): Client => ({
       sessionUpdate: async (params) => {
-        if (!pending?.active || pending.requestID === undefined || params.sessionId !== pending.sessionID) return
-        await handlers.onUpdate(params)
+        const owner = pending
+        if (!owner?.active || owner.requestID === undefined || params.sessionId !== owner.sessionID) return
+        // The SDK dispatches notifications without awaiting their handlers. Retain
+        // accepted updates in wire order so the prompt result cannot overtake text.
+        owner.updates = owner.updates.then(() => handlers.onUpdate(params))
+        await owner.updates
       },
       requestPermission: async (params) => {
         const owner = pending
@@ -172,6 +182,22 @@ export function makeClientConnection(
         ...(readTextFile ? { clientCapabilities: { fs: { readTextFile: true } } } : {}),
       }),
     newSession: async (cwd) => (await conn.newSession({ cwd, mcpServers: [] })).sessionId,
+    openSession: async (cwd, model) => {
+      const session = await conn.newSession({ cwd, mcpServers: [] })
+      const sessionId = session.sessionId
+      const modelOption = (options?: SessionConfigOption[] | null) =>
+        options?.find((option) => option.category === "model" && option.type === "select")
+      const option = modelOption(session.configOptions)
+      const current = option?.type === "select" ? option.currentValue : session.models?.currentModelId
+      if (!model || model === current) return { sessionID: sessionId, model: current }
+      if (option) {
+        const result = await conn.setSessionConfigOption({ sessionId, configId: option.id, value: model })
+        if (modelOption(result.configOptions)?.currentValue !== model) throw new Error("ACP model was not applied")
+      } else if (session.models?.availableModels.some((item) => item.modelId === model)) {
+        await conn.unstable_setSessionModel({ sessionId, modelId: model })
+      } else throw new Error("ACP model selection unavailable")
+      return { sessionID: sessionId, model }
+    },
     loadSession: async (cwd, sessionId) => {
       await conn.loadSession({ sessionId, cwd, mcpServers: [] })
     },
@@ -179,13 +205,15 @@ export function makeClientConnection(
       // Updates carry no prompt request ID, so this connection owns one pending prompt.
       if (pending) throw new Error("ACP connection already has a pending prompt")
       if (closing) throw new Error("ACP connection is closing")
-      const current: PromptScope = { sessionID: sessionId, active: true }
+      const current: PromptScope = { sessionID: sessionId, active: true, updates: Promise.resolve() }
       pending = current
       try {
         const response = await conn.prompt({ sessionId, prompt: [{ type: "text", text: prompt }] })
+        await current.updates
         if (current.requestID === undefined) throw new Error("ACP prompt has no observed wire request identity")
         return {
           stopReason: response.stopReason,
+          ...(response.usage ? { usage: response.usage } : {}),
           sessionID: current.sessionID,
           requestID: current.requestID,
           ...(response.userMessageId === undefined ? {} : { userMessageID: response.userMessageId }),
@@ -194,22 +222,35 @@ export function makeClientConnection(
         if (pending === current) pending = undefined
       }
     },
-    cancel: (sessionId) => {
+    cancel: async (sessionId) => {
       if (pending?.sessionID === sessionId) pending.active = false
-      return conn.cancel({ sessionId })
+      // Send cancellation through the already-owned transport writer. The SDK
+      // serializes notifications behind its request queue, which can be closed
+      // with the in-flight prompt before a queued cancel reaches an ACP agent.
+      await Promise.race([
+        writer.write({
+          jsonrpc: "2.0",
+          method: "session/cancel",
+          params: { sessionId },
+        } satisfies AnyMessage),
+        shutdown.promise.then(() => {
+          throw closedError
+        }),
+      ])
     },
     close: () => {
       if (closing) return closing
       if (pending) pending.active = false
       closing = (async () => {
         shutdown.resolve()
-        // Pending transport writes may need the enclosing process Scope to end.
-        // Stop observation and release our locks before waiting for that transport.
-        void reader.cancel().catch(() => {})
+        // Pending writes may need process teardown. Let the SDK observe shutdown
+        // before releasing the reader so pending calls get the connection error.
         void writer.abort(closedError).catch(() => {})
-        reader.releaseLock()
         writer.releaseLock()
         await conn.closed
+        // ndJsonStream drains stdout until process exit. Cancelling its decoded
+        // stream would make the SDK log valid late frames as malformed JSON.
+        reader.releaseLock()
       })()
       return closing
     },

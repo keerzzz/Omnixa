@@ -57,6 +57,8 @@ import { SessionExecution } from "@omnixa/core/session/execution"
 import { SessionRunCoordinator } from "@omnixa/core/session/run-coordinator"
 import { SessionRunner } from "@omnixa/core/session/runner/index"
 import { SessionRunnerLLM } from "@omnixa/core/session/runner/llm"
+import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
+import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionStep } from "@omnixa/core/session/runner/step"
 import { SessionUsage } from "@omnixa/core/session/usage"
@@ -517,6 +519,7 @@ const layerFor = <Memory extends boolean>(memory: Memory, realModels = false, tr
           Form.node,
           SessionProjector.node,
           SessionStore.node,
+          ExecutionSourceRegistry.node,
           SessionInbox.node,
           SessionGoal.node,
           ScheduleService.node,
@@ -4732,6 +4735,66 @@ describe("SessionRunnerLLM", () => {
 
     expect(s.requests).toHaveLength(1)
     expect(messageRoles(s.requests[0])).toEqual(["user"])
+  })
+
+  scenario("prepares external instructions before promotion and hands current updates to the CLI", function* (s) {
+    const registry = yield* ExecutionSourceRegistry.Service
+    const observed: Array<{ instructions?: string; handoff?: string }> = []
+    yield* registry.register({
+      pluginID: "builtin",
+      contribution: {
+        ...ExecutionSourceBuiltins.claudeCodeContribution(),
+        inspect: () => Effect.succeed({ availability: { status: "ready" }, instances: [], models: [] }),
+        startRun: (input) =>
+          Effect.sync(() => {
+            observed.push({ instructions: input.instructionsText, handoff: input.handoffPrompt })
+            return { status: "completed", phase: "settled", text: "External reply" }
+          }),
+      },
+    })
+    const first = SessionMessage.ID.create()
+    s.systemUnavailable = true
+    yield* s.session.prompt({
+      id: first,
+      sessionID,
+      text: "X".repeat(32_000),
+      executionSource: { source: "claude-code" },
+      resume: false,
+    })
+    const blocked = yield* s.resume.pipe(Effect.exit)
+    expect(Exit.isFailure(blocked) && Cause.squash(blocked.cause)).toBeInstanceOf(Instructions.InitializationBlocked)
+    expect(observed).toHaveLength(0)
+    expect(yield* SessionInbox.has(s.db, sessionID, "steer")).toBe(true)
+    s.systemUnavailable = false
+    yield* s.resume
+    expect(observed).toHaveLength(1)
+    expect(observed[0]?.instructions).toContain("Initial context")
+    expect(s.requests).toHaveLength(0)
+    s.systemBaseline = "Changed external context"
+    yield* s.session.prompt({
+      sessionID,
+      text: "External second",
+      executionSource: { source: "claude-code" },
+      resume: false,
+    })
+    yield* s.resume
+    expect(observed).toHaveLength(2)
+    expect(observed[1]?.instructions).toContain("Initial context")
+    expect(observed[1]?.instructions).toContain("Changed external context")
+    expect(observed[1]?.handoff).toContain("X".repeat(32_000))
+    expect(s.requests).toHaveLength(0)
+
+    // Resuming settled external history must not synthesize a built-in response.
+    yield* s.resume
+    expect(observed).toHaveLength(2)
+    expect(s.requests).toHaveLength(0)
+
+    // A newly admitted built-in prompt has its own ownership even after external history.
+    yield* s.session.switchExecutionSource({ sessionID, executionSource: { source: "builtin" } })
+    yield* s.session.prompt({ sessionID, text: "Continue in built-in", resume: false })
+    yield* s.resume
+    expect(observed).toHaveLength(2)
+    expect(s.requests).toHaveLength(1)
   })
 
   scenario(

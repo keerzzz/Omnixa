@@ -7,6 +7,8 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { ExecutionSourceIcon } from "@/providers/models/execution-source-icon"
 import {
   canAcceptCustomExecutionSourceModel,
+  executionSourceModels,
+  executionSourceSnapshot,
   resolveActiveExecutionSourceConnection,
   sameExecutionSourceConnection,
   type ExecutionSourceControl,
@@ -37,7 +39,7 @@ export function ExecutionSourceSegmentTabs(props: {
         role="tablist"
         aria-label={language.t("settings.executionSources.title")}
         class="grid gap-0.5 rounded-lg bg-v2-background-bg-base p-0.5 border border-v2-border-border-muted"
-        style={{ "grid-template-columns": `repeat(${props.sources.length + 1}, minmax(0, 1fr))` }}
+        style={{ "grid-template-columns": `repeat(${Math.min(3, props.sources.length + 1)}, minmax(0, 1fr))` }}
       >
         <button
           type="button"
@@ -63,6 +65,7 @@ export function ExecutionSourceSegmentTabs(props: {
                 type="button"
                 role="tab"
                 aria-selected={active()}
+                title={entry.name}
                 data-execution-source-tab={entry.id}
                 class="flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-12-medium transition-colors"
                 classList={{
@@ -117,8 +120,14 @@ export function ExecutionSourceExternalPanel(props: {
     return resolved.ok ? resolved.connection : props.selectedConnection
   }
 
+  const snapshot = createMemo(() =>
+    resolvedConnection().ok ? executionSourceSnapshot(props.entry, activeConnection()) : undefined,
+  )
+  const choices = createMemo(() =>
+    resolvedConnection().ok ? executionSourceModels(props.entry, activeConnection()) : [],
+  )
   const filteredModels = createMemo(() => {
-    const models = props.entry?.models ?? []
+    const models = choices()
     const query = props.search.trim().toLowerCase()
     if (!query) return models
     return models.filter(
@@ -132,9 +141,7 @@ export function ExecutionSourceExternalPanel(props: {
   const exactModelMatch = createMemo(() => {
     const query = props.search.trim().toLowerCase()
     if (!query) return false
-    return (props.entry?.models ?? []).some(
-      (item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query,
-    )
+    return choices().some((item) => item.id.toLowerCase() === query || item.name.toLowerCase() === query)
   })
 
   const customAllowed = () => {
@@ -227,6 +234,25 @@ export function ExecutionSourceExternalPanel(props: {
       <Show when={sourceReady() && props.entry}>
         {(entry) => (
           <>
+            <Show when={snapshot() && snapshot()?.status !== "ready"}>
+              <div
+                role="status"
+                class="flex items-center justify-between gap-2 px-2.5 py-1 text-11-regular text-v2-text-text-muted"
+              >
+                {language.t(
+                  snapshot()?.status === "stale"
+                    ? "settings.executionSources.stale"
+                    : "settings.executionSources.noCatalog",
+                )}
+                <Show when={props.onOpenSettings}>
+                  {(open) => (
+                    <Button type="button" size="small" variant="ghost" onClick={open()}>
+                      {language.t("composer.executionSource.openSettings")}
+                    </Button>
+                  )}
+                </Show>
+              </div>
+            </Show>
             <Show when={props.search.trim().length > 0 && !exactModelMatch() && customAllowed()}>
               <button
                 type="button"
@@ -234,7 +260,8 @@ export function ExecutionSourceExternalPanel(props: {
                 class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-v2-overlay-simple-overlay-hover focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
                 onClick={props.onCommitCustomModel}
               >
-                <div class="flex min-w-0 flex-col gap-0.5">
+                <ExecutionSourceIcon sourceID={entry().id} size={15} />
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span class="truncate font-medium text-v2-text-text-base">
                     {language.t("composer.executionSource.useCustomModel", { id: props.search.trim() })}
                   </span>
@@ -262,13 +289,17 @@ export function ExecutionSourceExternalPanel(props: {
                   {(model) => {
                     const active = () =>
                       isSelectedSource() &&
-                      sameExecutionSourceConnection(currentSelection()?.connection, activeConnection()) &&
+                      sameExecutionSourceConnection(
+                        currentSelection()?.connection ?? entry().instances[0]?.connection,
+                        activeConnection(),
+                      ) &&
                       (currentSelection()?.model === model.id ||
-                        (!currentSelection()?.model && Boolean(model.isDefault)))
+                        (!currentSelection()?.model &&
+                          (entry().snapshots ? model.id === "default" : Boolean(model.isDefault))))
                     const label = () =>
                       model.id === "default"
                         ? language.t("composer.executionSource.followDefaultNamed", {
-                            source: executionSourceShortLabel(entry(), entry().id, language.t),
+                            source: entry().name,
                           })
                         : model.name
 
@@ -283,12 +314,19 @@ export function ExecutionSourceExternalPanel(props: {
                       >
                         <div class="flex min-w-0 items-center gap-2">
                           <ExecutionSourceIcon sourceID={entry().id} size={15} class="text-v2-icon-icon-base" />
-                          <span
-                            class="truncate text-13-regular text-v2-text-text-base"
-                            classList={{ "font-medium": active() }}
-                          >
-                            {label()}
-                          </span>
+                          <div class="flex min-w-0 flex-col gap-0.5">
+                            <span
+                              class="truncate text-13-regular text-v2-text-text-base"
+                              classList={{ "font-medium": active() }}
+                            >
+                              {label()}
+                            </span>
+                            <Show when={model.id !== "default"}>
+                              <span class="break-all text-11-regular text-v2-text-text-muted">
+                                {[model.modelProvider, model.id].filter(Boolean).join(" · ")}
+                              </span>
+                            </Show>
+                          </div>
                         </div>
                         <div class="flex shrink-0 items-center gap-1.5">
                           <Show when={model.isDefault && !active()}>

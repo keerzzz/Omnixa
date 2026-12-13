@@ -71,6 +71,14 @@ export type ExecutionSourceManagedConnection = {
   baseURL?: string
 }
 
+export type ExecutionSourceDiscoveryError =
+  | "not_installed"
+  | "configuration_required"
+  | "incompatible"
+  | "read_failed"
+  | "timeout"
+  | "output_limit"
+
 export type ExecutionSourceModelDescriptor = {
   id: string
   name: string
@@ -1642,6 +1650,8 @@ export type AgentCardValue = AgentCard | AgentCardIssue
 export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
 
 export type ExecutionSourceCapabilities = {
+  streaming?: ExecutionSourceCapabilityStatus
+  slashCommands?: ExecutionSourceCapabilityStatus
   persistentSession: ExecutionSourceCapabilityStatus
   resume: ExecutionSourceCapabilityStatus
   nativeInject: ExecutionSourceCapabilityStatus
@@ -1670,6 +1680,16 @@ export type ExecutionSourceCapabilities = {
 }
 
 export type ExecutionSourceConnection = ExecutionSourceNativeDefaultConnection | ExecutionSourceManagedConnection
+
+export type ExecutionSourceModelSnapshot = {
+  instanceID: string
+  status: "not_checked" | "ready" | "stale" | "failed"
+  checkedAt?: number
+  succeededAt?: number
+  cliVersion?: string
+  error?: ExecutionSourceDiscoveryError
+  models: Array<ExecutionSourceModelDescriptor>
+}
 
 export type PathIdentityUnknown = { status: "unknown"; reason: PathIdentityUnknownReason }
 
@@ -5819,6 +5839,40 @@ export type SessionGoalCommandEvidence1 = {
   outputIncludes: Array<string>
 }
 
+export type SessionExternalMessageStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.external_message.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    messageID: SessionMessageID
+    executionID: string
+    agent: AgentID
+    model: ModelRef
+    executionMeta: ExecutionSourceAssistantExecutionMeta
+  }
+}
+
+export type V2EventSessionExternalMessageStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.external_message.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    messageID: SessionMessageID
+    executionID: string
+    agent: AgentID
+    model: ModelRef
+    executionMeta: ExecutionSourceAssistantExecutionMeta
+  }
+}
+
 export type ModelSourceQuote =
   | { status: "unknown" }
   | {
@@ -6769,6 +6823,7 @@ export type ExecutionSourceCatalogEntry = {
   availability: ExecutionSourceAvailability
   capabilities: ExecutionSourceCapabilities
   instances: Array<ExecutionSourceInstanceDescriptor>
+  snapshots?: Array<ExecutionSourceModelSnapshot>
   models: Array<ExecutionSourceModelDescriptor>
   sdkVersion?: string
   cliVersion?: string
@@ -10444,6 +10499,7 @@ export type SessionEventDurable =
   | SessionNativeBindingRecorded
   | SessionHandoffReceiptRecorded
   | SessionExternalExecutionUpdated
+  | SessionExternalMessageStarted
   | SessionExternalMessageRecorded
   | SessionMoved
   | SessionRenamed
@@ -10513,6 +10569,7 @@ export type V2Event =
   | V2EventSessionNativeBindingRecorded
   | V2EventSessionHandoffReceiptRecorded
   | V2EventSessionExternalExecutionUpdated
+  | V2EventSessionExternalMessageStarted
   | V2EventSessionExternalMessageRecorded
   | V2EventSessionMoved
   | V2EventSessionRenamed
@@ -11323,6 +11380,14 @@ export type ServerExecutionSourceListInput = {
 }
 
 export type ServerExecutionSourceListOutput = { location: LocationPublicRef; data: Array<ExecutionSourceCatalogEntry> }
+
+export type ServerExecutionSourceDiscoverInput = {
+  readonly sourceID: { readonly sourceID: string }["sourceID"]
+  readonly location?: { readonly location?: { readonly directory?: string | undefined } | undefined }["location"]
+  readonly instanceID: { readonly instanceID: string }["instanceID"]
+}
+
+export type ServerExecutionSourceDiscoverOutput = { location: LocationPublicRef; data: ExecutionSourceModelSnapshot }
 
 export type ServerExecutionSourceGetPreferencesOutput = { data: ExecutionSourcePreferences }["data"]
 

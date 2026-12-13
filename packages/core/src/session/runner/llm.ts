@@ -120,6 +120,14 @@ const layer = Layer.effect(
       }
       yield* plugins.awaitActivation
       yield* ProductModePolicy.assertRuntimeSupported((yield* store.get(sessionID))?.mode)
+      // External requests cannot be replayed as built-in Steps after restart or an unknown receipt.
+      const externalRecovery = yield* SessionExternalRunner.recover({ db, bus, store, sessionID })
+      if (externalRecovery) {
+        force = false
+        continuing = false
+        anchorInputID = undefined
+        if (!(yield* SessionInbox.nextPromotable(db, sessionID, promotable))) return DrainResult.Complete()
+      }
       yield* settleStaleCompactions(sessionID)
       yield* SessionStep.reconcile(db, bus, goals, sessionID)
 
@@ -247,18 +255,33 @@ const layer = Layer.effect(
                 SessionExternalRunner.effectiveSelectionForInput(latestSession, pending) !== undefined
               ) {
                 const externalOutcome = yield* restore(
-                  SessionExternalRunner.tryDrainExternal({
-                    db,
-                    bus,
-                    store,
-                    location,
-                    registry: executionSources,
-                    permission,
-                    credentials,
-                    compositions,
-                    session: latestSession,
-                    pending,
-                    promotable: entering && !continuing ? promotable : "steer",
+                  Effect.gen(function* () {
+                    const selected = yield* prepareContext(sessionID)
+                    const instructionsText = [
+                      selected.agent.info.system,
+                      yield* InstructionState.initial(db, sessionID, selected.instructions),
+                      selected.update?.data.text,
+                    ]
+                      .filter(Boolean)
+                      .join("\n\n")
+                    return yield* SessionExternalRunner.tryDrainExternal({
+                      db,
+                      bus,
+                      store,
+                      location,
+                      registry: executionSources,
+                      permission,
+                      credentials,
+                      compositions,
+                      session: selected.session,
+                      pending,
+                      promotable: entering && !continuing ? promotable : "steer",
+                      instructionsText,
+                      instructionUpdateID: selected.update?.data.text
+                        ? SessionMessage.ID.fromEvent(selected.update.id)
+                        : undefined,
+                      isClosed: lifecycle.isClosed,
+                    })
                   }),
                 )
                 if (externalOutcome.handled) {
@@ -348,8 +371,8 @@ const layer = Layer.effect(
     const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
       const selected = yield* context.select(sessionID)
       // A blocked initial instruction baseline must leave admitted input pending.
-      yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
-      return selected
+      const update = yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
+      return { ...selected, update }
     })
 
     const reloadMemoryContext = Effect.fnUntraced(function* (

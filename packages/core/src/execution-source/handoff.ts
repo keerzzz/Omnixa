@@ -115,7 +115,7 @@ function summarizeMessageForHandoff(message: SessionMessage.Info):
       readonly role: "user" | "assistant" | "system"
       readonly text: string
       readonly omittedReasoning?: boolean
-      readonly completedTools?: number
+      readonly summarizedTools?: number
     }
   | undefined {
   if (message.type === "user") {
@@ -136,7 +136,7 @@ function summarizeMessageForHandoff(message: SessionMessage.Info):
   if (message.type === "assistant") {
     const parts: string[] = []
     let omittedReasoning = false
-    let completedTools = 0
+    let summarizedTools = 0
     for (const part of message.content) {
       if (part.type === "text" && part.text.trim()) {
         parts.push(part.text)
@@ -148,7 +148,7 @@ function summarizeMessageForHandoff(message: SessionMessage.Info):
       }
       if (part.type === "tool") {
         if (part.state.status === "completed") {
-          completedTools += 1
+          summarizedTools += 1
           const out = part.state.content
             .map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
             .join("\n")
@@ -157,13 +157,18 @@ function summarizeMessageForHandoff(message: SessionMessage.Info):
           continue
         }
         if (part.state.status === "error") {
-          parts.push(`[Tool error: ${part.name}] ${part.state.error.message}`)
+          summarizedTools += 1
+          parts.push(`[Tool error: ${part.name}] ${part.state.error.message.slice(0, 1200)}`)
         }
       }
     }
-    if (parts.length === 0) return undefined
     const sourceTag = message.executionMeta ? `[via ${message.executionMeta.sourceID}] ` : ""
-    return { role: "assistant", text: `${sourceTag}${parts.join("\n")}`, omittedReasoning, completedTools }
+    return {
+      role: "assistant",
+      text: parts.length ? `${sourceTag}${parts.join("\n")}` : "",
+      omittedReasoning,
+      summarizedTools,
+    }
   }
   return undefined
 }
@@ -216,6 +221,7 @@ export const buildHandoffPlan = Effect.fn("ExecutionSourceHandoff.buildHandoffPl
   input: {
     readonly sessionID: SessionSchema.ID
     readonly currentInputID: SessionMessage.ID
+    readonly instructionUpdateID?: SessionMessage.ID
     readonly location: Location.Ref
     readonly sourceID: ExecutionSource.ID
     readonly contributionID: string
@@ -291,16 +297,24 @@ export const buildHandoffPlan = Effect.fn("ExecutionSourceHandoff.buildHandoffPl
   const omissions: ExecutionSource.HandoffOmission[] = []
   const includedMessageIDs: string[] = []
   const renderedBlocks: Array<{ readonly role: "user" | "assistant" | "system"; readonly text: string }> = []
-  let omittedReasoningCount = 0
+  const omittedReasoningIDs: string[] = []
+  const summarizedToolIDs: string[] = []
   let totalChars = 0
-  let truncatedCount = 0
+  const truncatedIDs: string[] = []
 
   for (const entry of deltaEntries) {
+    // The freshly committed update travels with the system instructions, outside the transcript budget.
+    if (entry.message.id === input.instructionUpdateID) {
+      includedMessageIDs.push(entry.message.id)
+      continue
+    }
     const summary = summarizeMessageForHandoff(entry.message)
     if (!summary) continue
-    if (summary.omittedReasoning) omittedReasoningCount += 1
+    if (summary.omittedReasoning) omittedReasoningIDs.push(entry.message.id)
+    if (summary.summarizedTools) summarizedToolIDs.push(entry.message.id)
+    if (!summary.text) continue
     if (totalChars + summary.text.length > MAX_HANDOFF_CHARS) {
-      truncatedCount += 1
+      truncatedIDs.push(entry.message.id)
       continue
     }
     totalChars += summary.text.length
@@ -309,18 +323,29 @@ export const buildHandoffPlan = Effect.fn("ExecutionSourceHandoff.buildHandoffPl
   }
   if (currentEntry) includedMessageIDs.push(currentEntry.message.id)
 
-  if (omittedReasoningCount > 0) {
+  if (omittedReasoningIDs.length > 0) {
     omissions.push({
       kind: "private_reasoning",
       reason: "Private/native reasoning blocks are not transferred across execution sources",
-      count: omittedReasoningCount,
+      count: omittedReasoningIDs.length,
+      ids: omittedReasoningIDs,
     })
   }
-  if (truncatedCount > 0) {
+  if (summarizedToolIDs.length > 0) {
+    omissions.push({
+      kind: "tool_history_summarized",
+      reason:
+        "Historical tool calls are not replayed; only result summaries of at most 1200 characters are transferred",
+      count: summarizedToolIDs.length,
+      ids: summarizedToolIDs,
+    })
+  }
+  if (truncatedIDs.length > 0) {
     omissions.push({
       kind: "history_budget_truncated",
-      reason: `Handoff history exceeded ${MAX_HANDOFF_CHARS} character budget; older messages omitted`,
-      count: truncatedCount,
+      reason: `Messages exceeding the remaining ${MAX_HANDOFF_CHARS} character handoff budget were omitted`,
+      count: truncatedIDs.length,
+      ids: truncatedIDs,
     })
   }
   for (const att of attachments) {

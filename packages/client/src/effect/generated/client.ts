@@ -18,6 +18,8 @@ import type {
   AgentGetOutput,
   ServerExecutionSourceListInput,
   ServerExecutionSourceListOutput,
+  ServerExecutionSourceDiscoverInput,
+  ServerExecutionSourceDiscoverOutput,
   ServerExecutionSourceGetPreferencesOutput,
   ServerExecutionSourceSetPreferencesInput,
   ServerExecutionSourceSetPreferencesOutput,
@@ -953,6 +955,16 @@ const EndpointServerExecutionSourceList =
       raw["executionSource.list"]({ query: { location: input?.["location"] } }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointServerExecutionSourceDiscover =
+  (raw: RawClient["server.executionSource"]) => (input: ServerExecutionSourceDiscoverInput) =>
+    preserveEffect<ServerExecutionSourceDiscoverOutput>()(
+      raw["executionSource.discover"]({
+        params: { sourceID: input["sourceID"] },
+        query: { location: input["location"] },
+        payload: { instanceID: input["instanceID"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointServerExecutionSourceGetPreferences = (raw: RawClient["server.executionSource"]) => () =>
   preserveEffect<ServerExecutionSourceGetPreferencesOutput>()(
     raw["executionSource.getPreferences"]({}).pipe(
@@ -1009,6 +1021,7 @@ const EndpointServerExecutionSourceRemoveInstance =
 
 const adaptGroupServerExecutionSource = (raw: RawClient["server.executionSource"]) => ({
   list: EndpointServerExecutionSourceList(raw),
+  discover: EndpointServerExecutionSourceDiscover(raw),
   getPreferences: EndpointServerExecutionSourceGetPreferences(raw),
   setPreferences: EndpointServerExecutionSourceSetPreferences(raw),
   setEnabled: EndpointServerExecutionSourceSetEnabled(raw),

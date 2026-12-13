@@ -1,10 +1,11 @@
 export * as ClaudeCodeSdkAdapter from "./claude-code-sdk.js"
 
+import { spawn } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Duration, Effect, Option, Redacted, Schema } from "effect"
-import type { CanUseTool, HookCallback, Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { CanUseTool, HookCallback, ModelInfo, Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { DelegatedRoute } from "./delegated-model.js"
 import { CliExecutable } from "./cli-executable.js"
 import { which } from "../util/which"
@@ -24,10 +25,13 @@ interface ClaudeQuery
     claude_code_version?: string
     tools?: readonly string[]
     mcp_servers?: readonly unknown[]
+    event?: unknown
+    parent_tool_use_id?: string | null
     message?:
       | string
       | {
           readonly role?: string
+          readonly id?: string
           readonly model?: string
           readonly content?: unknown
           readonly usage?: unknown
@@ -36,6 +40,8 @@ interface ClaudeQuery
     total_cost_usd?: number
     errors?: readonly string[]
   }> {
+  supportedModels?: () => Promise<ModelInfo[]>
+  initializationResult?: () => Promise<unknown>
   close?: () => void
 }
 
@@ -68,6 +74,7 @@ export interface ClaudeSdk {
       | "settingSources"
       | "strictMcpConfig"
       | "mcpServers"
+      | "spawnClaudeCodeProcess"
       | "hooks"
     >
   }): ClaudeQuery
@@ -382,6 +389,90 @@ export const loadProductionClaudeSdk = async (command = "claude"): Promise<Claud
   }
 }
 
+// Keep the input stream open only for initialization. No SDKUserMessage is ever sent.
+export const listModels = (
+  sdk: ClaudeSdk | ((command: string) => Promise<ClaudeSdk>),
+  input: {
+    command: string
+    cwd: string
+    configDir?: string
+  },
+) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const client = typeof sdk === "function" ? await sdk(input.command) : sdk
+      signal.throwIfAborted()
+      const end = Promise.withResolvers<void>()
+      async function* empty() {
+        await end.promise
+      }
+      let overflow = false
+      const query = client.query({
+        prompt: empty(),
+        options: {
+          cwd: input.cwd,
+          env: buildMainSessionEnv(input),
+          persistSession: false,
+          tools: [],
+          settingSources: [],
+          strictMcpConfig: true,
+          mcpServers: {},
+          spawnClaudeCodeProcess: (options) => {
+            const child = spawn(options.command, options.args, {
+              cwd: options.cwd,
+              env: options.env,
+              signal: options.signal,
+              stdio: ["pipe", "pipe", "ignore"],
+            })
+            let bytes = 0
+            child.stdout.on("data", (chunk: Buffer) => {
+              bytes += chunk.byteLength
+              if (bytes <= 4 * 1024 * 1024) return
+              overflow = true
+              child.kill("SIGKILL")
+            })
+            return child
+          },
+        },
+      })
+      const close = () => {
+        end.resolve()
+        query.close?.()
+      }
+      signal.addEventListener("abort", close, { once: true })
+      try {
+        if (!query.supportedModels || !query.initializationResult) throw new Error("incompatible")
+        const rows = await query.supportedModels()
+        const init = await query.initializationResult()
+        if (
+          !isRecord(init) ||
+          typeof init.claude_code_version !== "string" ||
+          !/^\d+\.\d+\.\d+$/.test(init.claude_code_version)
+        )
+          throw new Error("incompatible")
+        return {
+          cliVersion: init.claude_code_version,
+          models: rows.map((model) => ({
+            id: model.value,
+            name: model.displayName,
+            isDefault: model.value === "default",
+            supportedEfforts: model.supportedEffortLevels,
+          })),
+        }
+      } finally {
+        signal.removeEventListener("abort", close)
+        close()
+        if (overflow) throw new Error("output_limit")
+      }
+    },
+    catch: (error) =>
+      error instanceof Error && error.message === "output_limit"
+        ? ("output_limit" as const)
+        : error instanceof Error && error.message === "incompatible"
+          ? ("incompatible" as const)
+          : ("read_failed" as const),
+  })
+
 export const adapter: CliAdapterValue = makeClaudeCodeSdkAdapter(loadProductionClaudeSdk)
 
 export const CLAUDE_SDK_PINNED_VERSION = "0.3.220"
@@ -455,7 +546,9 @@ const READ_ONLY_CLAUDE_TOOLS = ["Read", "Grep", "Glob"]
 const redactSecret = (text: string, secret?: Redacted.Redacted<string>) =>
   secret ? text.replaceAll(Redacted.value(secret), "[redacted]") : text
 
-const buildMainSessionEnv = (input: ClaudeMainSessionInput): Record<string, string | undefined> | undefined => {
+const buildMainSessionEnv = (
+  input: Pick<ClaudeMainSessionInput, "configDir" | "managedRoute">,
+): Record<string, string | undefined> | undefined => {
   if (!input.configDir && !input.managedRoute) return undefined
   const base: Record<string, string | undefined> = {
     ...process.env,
@@ -553,6 +646,7 @@ export const executeMainSession = (
       let observedCliVersion: string | undefined
       let resolvedModel: string | undefined
       let userInterrupted = false
+      let streamedText = ""
 
       // Enforce Omnixa permission boundaries on EVERY tool call via PreToolUse hook,
       // because SDK permission rules / auto-allow lists can bypass canUseTool.
@@ -622,6 +716,7 @@ export const executeMainSession = (
                 cwd: input.cwd,
                 resume: input.resumeId,
                 persistSession: input.persistSession ?? true,
+                includePartialMessages: true,
                 ...(requestedModel ? { model: requestedModel } : {}),
                 ...(input.effort ? { effort: input.effort } : {}),
                 ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
@@ -671,7 +766,6 @@ export const executeMainSession = (
       const collected = yield* Effect.tryPromise({
         try: async () => {
           let finalText = ""
-          let streamedText = ""
           let isError = false
           let sawResult = false
           let sawAnyFrame = false
@@ -679,6 +773,10 @@ export const executeMainSession = (
           let messageID: string | undefined
           let usage: unknown
           let costUSD: number | undefined
+          let partialMessageID: string | undefined
+          const partialBlocks = new Map<number, string>()
+          const completedTextBlocks = new Map<string, string>()
+          const completedToolUses = new Set<string>()
 
           if (!abortController.signal.aborted) {
             for await (const frame of { [Symbol.asyncIterator]: () => sdkQuery.iterator }) {
@@ -703,18 +801,49 @@ export const executeMainSession = (
                 }
                 continue
               }
+              // Only top-level text is shared. Thinking and tool-input deltas stay private to the CLI.
+              if (frame.parent_tool_use_id) continue
+              if (frame.type === "stream_event" && isRecord(frame.event)) {
+                const event = frame.event
+                if (event.type === "message_start" && isRecord(event.message)) {
+                  partialMessageID = typeof event.message.id === "string" ? event.message.id : undefined
+                  partialBlocks.clear()
+                }
+                if (
+                  event.type === "content_block_delta" &&
+                  typeof event.index === "number" &&
+                  isRecord(event.delta) &&
+                  event.delta.type === "text_delta" &&
+                  typeof event.delta.text === "string"
+                ) {
+                  const clean = redactSecret(event.delta.text, secret)
+                  partialBlocks.set(event.index, (partialBlocks.get(event.index) ?? "") + clean)
+                  streamedText += clean
+                  if (input.onText) await runEffect(input.onText(clean), { signal: abortController.signal })
+                }
+                continue
+              }
               if (frame.type === "assistant" && typeof frame.message === "object" && frame.message !== null) {
                 if (frame.message.model) resolvedModel = frame.message.model
                 if (frame.message.usage) usage = frame.message.usage
                 if (Array.isArray(frame.message.content)) {
-                  for (const block of frame.message.content) {
+                  for (const [index, block] of frame.message.content.entries()) {
                     if (!isRecord(block)) continue
                     if (block.type === "text" && typeof block.text === "string") {
                       const clean = redactSecret(block.text, secret)
-                      streamedText += clean
-                      if (input.onText) await runEffect(input.onText(clean), { signal: abortController.signal })
+                      const key = frame.message.id ? `${frame.message.id}:${index}` : undefined
+                      const partial =
+                        (key ? completedTextBlocks.get(key) : undefined) ??
+                        (frame.message.id === partialMessageID ? (partialBlocks.get(index) ?? "") : "")
+                      const delta = clean.startsWith(partial) ? clean.slice(partial.length) : ""
+                      if (key) completedTextBlocks.set(key, clean)
+                      streamedText += delta
+                      if (delta && input.onText)
+                        await runEffect(input.onText(delta), { signal: abortController.signal })
                     }
                     if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+                      if (completedToolUses.has(block.id)) continue
+                      completedToolUses.add(block.id)
                       const toolInput = isRecord(block.input) ? block.input : {}
                       if (input.onToolUse) {
                         await runEffect(input.onToolUse({ id: block.id, name: block.name, input: toolInput }), {
@@ -783,7 +912,7 @@ export const executeMainSession = (
           duration: Duration.millis(input.timeoutMs ?? 300_000),
           orElse: () =>
             Effect.succeed({
-              text: "",
+              text: streamedText,
               isError: true,
               sawResult: false,
               sawAnyFrame: observedSessionID !== undefined,
@@ -797,7 +926,7 @@ export const executeMainSession = (
         }),
         Effect.catch((error) =>
           Effect.succeed({
-            text: "",
+            text: streamedText,
             isError: true,
             sawResult: false,
             sawAnyFrame: observedSessionID !== undefined,

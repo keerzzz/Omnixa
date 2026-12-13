@@ -125,6 +125,7 @@ describe("public event manifest", () => {
         "session.native_binding.recorded.1",
         "session.handoff_receipt.recorded.1",
         "session.external_execution.updated.1",
+        "session.external_message.started.1",
         "session.external_message.recorded.1",
         "session.executor.selected.1",
         "session.moved.1",

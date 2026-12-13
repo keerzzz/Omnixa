@@ -7,6 +7,8 @@ import { Keybind } from "@omnixa/ui/keybind"
 import { ProviderModelIcon } from "@/providers/models/provider-group"
 import { ExecutionSourceIcon } from "@/providers/models/execution-source-icon"
 import {
+  findSelectedModelDescriptor,
+  executionSourceSnapshot,
   formatExecutionSourceTriggerLabel,
   isExecutionSourceCandidateReady,
   type ExecutionSourceControl,
@@ -255,7 +257,26 @@ function ComposerModelControl(props: {
       const blocked = props.executionSource?.sendBlockReason?.()
       if (blocked === "checking") return language.t("composer.executionSource.protectionChecking")
       if (blocked === "error") return language.t("composer.executionSource.protectionError")
-      return props.executionSource?.unavailableReason()
+      const selection = activeExternal()
+      const entry = props.executionSource?.entry()
+      const model = findSelectedModelDescriptor(selection, entry)
+      const identity =
+        selection?.model && selection.model !== "default"
+          ? [selection.modelProvider ?? model?.modelProvider, selection.model].filter(Boolean).join(" · ")
+          : language.t("composer.executionSource.followDefaultNamed", {
+              source: entry?.name ?? selection?.source ?? "",
+            })
+      return (
+        props.executionSource?.unavailableReason() ??
+        [
+          identity,
+          executionSourceSnapshot(entry, selection?.connection)?.status === "stale"
+            ? language.t("settings.executionSources.stale")
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      )
     }
     return props.unavailable
   }

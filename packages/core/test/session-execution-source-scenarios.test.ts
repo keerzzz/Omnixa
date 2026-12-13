@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Agent } from "@omnixa/schema/agent"
@@ -9,6 +9,9 @@ import { Project } from "@omnixa/schema/project"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionMessage } from "@omnixa/core/session/message"
+import { SessionInputResult } from "@omnixa/core/session/input-result"
+import { EventTable } from "@omnixa/core/event/sql"
+import { eq } from "drizzle-orm"
 import { Bus } from "@omnixa/core/bus"
 import { Credential } from "@omnixa/core/credential"
 import { Database } from "@omnixa/core/database/database"
@@ -32,6 +35,8 @@ import type {
   ExecutionRunResult,
 } from "@omnixa/core/execution-source/types"
 import { Session } from "@omnixa/schema/session"
+import { Model } from "@omnixa/schema/model"
+import { Provider } from "@omnixa/schema/provider"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
@@ -153,6 +158,501 @@ const createProjectAndSession = Effect.fn("test.createProjectAndSession")(functi
 })
 
 describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A15a)", () => {
+  it.effect("streams into one durable assistant owner and settles complete text, identity, and usage", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        const bus = yield* Bus.Service
+        const store = yield* SessionStore.Service
+        const inbox = yield* SessionInbox.Service
+        const registry = yield* ExecutionSourceRegistry.Service
+        const permission = yield* Permission.Service
+        const credentials = yield* Credential.Service
+        const compositions = yield* SessionComposition.Service
+        const location = yield* LocationService.Service
+        const session = yield* createProjectAndSession("ses_external_stream", "/repo/stream")
+        const started = yield* Deferred.make<void>()
+        const finish = yield* Deferred.make<void>()
+        const deltas: string[] = []
+        const unsubscribe = yield* bus.listen((event) =>
+          Effect.sync(() => {
+            if (Schema.is(SessionEvent.Text.Delta)(event)) deltas.push(event.data.delta)
+          }),
+        )
+        let owner: SessionMessage.ID | undefined
+        yield* registry.register({
+          pluginID: "test-plugin",
+          producer: new Plugin.Producer({ id: "test-plugin", revision: "r1" }),
+          contribution: {
+            id: "stream-agent",
+            localID: "stream-agent",
+            name: "Stream Agent",
+            description: "Streams text",
+            kind: "external",
+            capabilities: fullCapabilities,
+            inspect: () => Effect.succeed({ availability: { status: "ready" }, instances: [], models: [] }),
+            startRun: (input) =>
+              Effect.gen(function* () {
+                const placeholder = (yield* store.messages({ sessionID: session.id, type: "assistant" }))[0]
+                expect(placeholder).toMatchObject({ type: "assistant", content: [], model: { id: "requested" } })
+                owner = placeholder?.id
+                expect(placeholder?.time).not.toHaveProperty("completed.epochMilliseconds")
+                expect(input.instructionsText).toBe("Prepared initial instructions")
+                yield* input.onNativeBinding!({
+                  nativeID: "stream-native",
+                  protocolIdentity: { transport: "test" },
+                  resolvedRuntime: { provider: "actual-provider", model: "actual-model" },
+                })
+                yield* input.onText!("part")
+                yield* Deferred.succeed(started, undefined)
+                yield* Deferred.await(finish)
+                yield* input.onText!("ial")
+                return {
+                  status: "completed",
+                  phase: "settled",
+                  text: "authoritative complete text",
+                  tokens: { input: 7, output: 9, reasoning: 0, cache: { read: 0, write: 0 } },
+                }
+              }),
+          },
+        })
+        const inputID = SessionMessage.ID.create()
+        yield* inbox.admit({
+          id: inputID,
+          sessionID: session.id,
+          item: {
+            type: "user",
+            delivery: "steer",
+            payload: { text: "Go", executionSource: { source: "stream-agent", model: "requested" } },
+          },
+        })
+        const running = yield* SessionExternalRunner.tryDrainExternal({
+          db,
+          bus,
+          store,
+          location,
+          registry,
+          permission,
+          credentials,
+          compositions,
+          session,
+          pending: (yield* SessionInbox.list(db, session.id))[0],
+          promotable: "input",
+          instructionsText: "Prepared initial instructions",
+        }).pipe(Effect.forkChild({ startImmediately: true }))
+        yield* Deferred.await(started)
+        expect(deltas).toEqual(["part"])
+        expect(yield* store.messages({ sessionID: session.id, type: "assistant" })).toHaveLength(1)
+        yield* Deferred.succeed(finish, undefined)
+        expect(yield* Fiber.join(running)).toMatchObject({ outcome: "completed" })
+        const assistants = yield* store.messages({ sessionID: session.id, type: "assistant" })
+        expect(assistants).toHaveLength(1)
+        expect(assistants[0]).toMatchObject({
+          id: owner,
+          model: { providerID: "actual-provider", id: "actual-model" },
+          content: [{ type: "text", text: "authoritative complete text" }],
+          tokens: { input: 7, output: 9 },
+          finish: "stop",
+        })
+        expect(assistants[0]?.time).toHaveProperty("completed.epochMilliseconds", expect.any(Number))
+        expect(yield* SessionInputResult.read(db, { sessionID: session.id, inputID })).toMatchObject({
+          status: "completed",
+          assistant: { id: owner },
+        })
+        expect((yield* store.get(session.id))?.tokens.input).toBe(7)
+        const records = yield* db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, session.id))
+          .all()
+          .pipe(Effect.orDie)
+        expect(records.filter((event) => event.type === "session.external_message.started.1")).toHaveLength(1)
+        expect(records.filter((event) => event.type === "session.external_message.recorded.1")).toHaveLength(1)
+        expect(records.some((event) => event.type === "session.text.delta")).toBe(false)
+        yield* unsubscribe
+      }),
+    ).pipe(Effect.provide(makeRuntime("/repo/stream"))),
+  )
+
+  for (const shutdown of [false, true]) {
+    it.effect(`settles an interrupted external placeholder (${shutdown ? "Server shutdown" : "user cancel"})`, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const bus = yield* Bus.Service
+          const store = yield* SessionStore.Service
+          const inbox = yield* SessionInbox.Service
+          const registry = yield* ExecutionSourceRegistry.Service
+          const permission = yield* Permission.Service
+          const credentials = yield* Credential.Service
+          const compositions = yield* SessionComposition.Service
+          const location = yield* LocationService.Service
+          const session = yield* createProjectAndSession(`ses_external_cancel_${shutdown}`, "/repo/cancel")
+          const started = yield* Deferred.make<void>()
+          let interrupted = false
+          yield* registry.register({
+            pluginID: "test-plugin",
+            producer: new Plugin.Producer({ id: "test-plugin", revision: "r1" }),
+            contribution: {
+              id: "cancel-agent",
+              localID: "cancel-agent",
+              name: "Cancel Agent",
+              description: "Waits for cancellation",
+              kind: "external",
+              capabilities: fullCapabilities,
+              inspect: () => Effect.succeed({ availability: { status: "ready" }, instances: [], models: [] }),
+              startRun: (input) =>
+                Effect.gen(function* () {
+                  yield* input.onActiveHandle!({
+                    interrupt: () =>
+                      Effect.sync(() => {
+                        interrupted = true
+                      }),
+                  })
+                  yield* input.onText!("observed partial")
+                  yield* Deferred.succeed(started, undefined)
+                  return yield* Effect.never
+                }),
+            },
+          })
+          const inputID = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: inputID,
+            sessionID: session.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: { text: "Run", executionSource: { source: "cancel-agent" } },
+            },
+          })
+          const running = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session,
+            pending: (yield* SessionInbox.list(db, session.id))[0],
+            promotable: "input",
+            isClosed: () => shutdown,
+          }).pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Deferred.await(started)
+          yield* Fiber.interrupt(running)
+          expect(interrupted).toBe(true)
+          const assistants = yield* store.messages({ sessionID: session.id, type: "assistant" })
+          expect(assistants).toHaveLength(1)
+          expect(assistants[0]).toMatchObject({
+            content: [{ type: "text", text: "observed partial" }],
+            error: { type: shutdown ? "external.unknown" : "external.interrupted" },
+            finish: "error",
+          })
+          expect(assistants[0]?.time).toHaveProperty("completed.epochMilliseconds", expect.any(Number))
+          expect((yield* ExecutionSourceStore.listExecutions(db, session.id))[0]?.phase).toBe(
+            shutdown ? "unknown" : "interrupted",
+          )
+          expect(yield* SessionInputResult.read(db, { sessionID: session.id, inputID })).toMatchObject({
+            status: shutdown ? "unverified" : "interrupted",
+          })
+        }),
+      ).pipe(Effect.provide(makeRuntime("/repo/cancel"))),
+    )
+  }
+
+  it.effect("recovers an abandoned streamed message as unknown without replaying external input", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        const bus = yield* Bus.Service
+        const store = yield* SessionStore.Service
+        const inbox = yield* SessionInbox.Service
+        const session = yield* createProjectAndSession("ses_external_crash_placeholder", "/repo/recover")
+        const inputID = SessionMessage.ID.create()
+        const messageID = SessionMessage.ID.create()
+        const selection = { source: "crashed-agent", model: "requested-model" }
+        yield* inbox.admit({
+          id: inputID,
+          sessionID: session.id,
+          item: { type: "user", delivery: "steer", payload: { text: "Do not replay", executionSource: selection } },
+        })
+        yield* SessionInbox.promoteBoundUser(db, bus, session.id, inputID, "input")
+        yield* bus.publish(SessionEvent.ExternalMessageStarted, {
+          sessionID: session.id,
+          messageID,
+          executionID: "crashed-execution",
+          agent: Agent.ID.make("build"),
+          model: Model.Ref.make({
+            id: Model.ID.make("requested-model"),
+            providerID: Provider.ID.make("crashed-agent"),
+          }),
+          executionMeta: {
+            sourceID: "crashed-agent",
+            contributionID: "test:crashed-agent",
+            executionID: "crashed-execution",
+            requestedModel: selection.model,
+            handoffReceiptID: "receipt-before-crash",
+          },
+        })
+        yield* bus.publish(SessionEvent.Text.Started, {
+          sessionID: session.id,
+          assistantMessageID: messageID,
+          ordinal: 0,
+        })
+        // Delta is deliberately absent from durable storage after process death.
+        yield* bus.publish(SessionEvent.Text.Delta, {
+          sessionID: session.id,
+          assistantMessageID: messageID,
+          ordinal: 0,
+          delta: "lost volatile text",
+        })
+        yield* bus.publish(SessionEvent.ExternalExecutionUpdated, {
+          sessionID: session.id,
+          execution: {
+            executionID: "crashed-execution",
+            sessionID: session.id,
+            inputID,
+            sourceID: "crashed-agent",
+            contributionID: "test:crashed-agent",
+            requestedSelection: selection,
+            assistantMessageID: messageID,
+            phase: "running",
+            nativeID: "native-before-crash",
+            resolvedRuntime: { provider: "actual-provider", model: "actual-model", cliVersion: "1.2.3" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        })
+        expect(yield* SessionExternalRunner.recover({ db, bus, store, sessionID: session.id })).toBe(true)
+        const assistants = yield* store.messages({ sessionID: session.id, type: "assistant" })
+        expect(assistants).toHaveLength(1)
+        expect(assistants[0]).toMatchObject({
+          id: messageID,
+          error: { type: "external.unknown" },
+          finish: "error",
+          model: { providerID: "actual-provider", id: "actual-model" },
+          executionMeta: {
+            requestedModel: "requested-model",
+            handoffReceiptID: "receipt-before-crash",
+            nativeID: "native-before-crash",
+            resolvedRuntime: { provider: "actual-provider", model: "actual-model", cliVersion: "1.2.3" },
+          },
+        })
+        expect(JSON.stringify(assistants[0])).not.toContain("lost volatile text")
+        expect(assistants[0]?.time).toHaveProperty("completed.epochMilliseconds", expect.any(Number))
+        expect((yield* ExecutionSourceStore.listExecutions(db, session.id))[0]?.phase).toBe("unknown")
+        expect(yield* SessionInputResult.read(db, { sessionID: session.id, inputID })).toMatchObject({
+          status: "unverified",
+        })
+        yield* SessionExternalRunner.recover({ db, bus, store, sessionID: session.id })
+        const records = yield* db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, session.id))
+          .all()
+          .pipe(Effect.orDie)
+        expect(records.filter((event) => event.type === "session.external_message.recorded.1")).toHaveLength(1)
+        expect(yield* SessionInbox.list(db, session.id)).toHaveLength(0)
+      }),
+    ).pipe(Effect.provide(makeRuntime("/repo/recover"))),
+  )
+
+  it.effect("recovers a committed terminal message without changing its outcome or recording it twice", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        const bus = yield* Bus.Service
+        const store = yield* SessionStore.Service
+        const inbox = yield* SessionInbox.Service
+        for (const terminal of [
+          { phase: "completed", result: "completed", receipt: "accepted", error: undefined },
+          { phase: "failed", result: "failed", receipt: "failed", error: "external.failed" },
+          { phase: "interrupted", result: "interrupted", receipt: "failed", error: "external.interrupted" },
+          { phase: "unknown", result: "unverified", receipt: "unknown", error: "external.unknown" },
+        ] as const) {
+          const session = yield* createProjectAndSession(
+            `ses_recovery_terminal_${terminal.phase}`,
+            "/repo/terminal-recovery",
+          )
+          const inputID = SessionMessage.ID.create()
+          const messageID = SessionMessage.ID.create()
+          const executionID = `terminal-${terminal.phase}`
+          const model = Model.Ref.make({ id: Model.ID.make("test-model"), providerID: Provider.ID.make("test-source") })
+          const executionMeta = { sourceID: "test-source", contributionID: "test-source", executionID }
+          yield* inbox.admit({
+            id: inputID,
+            sessionID: session.id,
+            item: { type: "user", delivery: "steer", payload: { text: "Run once" } },
+          })
+          yield* SessionInbox.promoteBoundUser(db, bus, session.id, inputID, "input")
+          yield* bus.publish(SessionEvent.ExternalMessageStarted, {
+            sessionID: session.id,
+            messageID,
+            executionID,
+            agent: Agent.ID.make("build"),
+            model,
+            executionMeta,
+          })
+          yield* bus.publish(SessionEvent.ExternalExecutionUpdated, {
+            sessionID: session.id,
+            execution: {
+              executionID,
+              sessionID: session.id,
+              inputID,
+              sourceID: "test-source",
+              contributionID: "test-source",
+              requestedSelection: { source: "test-source" },
+              assistantMessageID: messageID,
+              phase: "sent",
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          })
+          yield* bus.publish(SessionEvent.HandoffReceiptRecorded, {
+            sessionID: session.id,
+            receipt: {
+              receiptID: `receipt-${executionID}`,
+              sessionID: session.id,
+              bindingID: "test-binding",
+              generation: 1,
+              executionID,
+              strategy: "fresh_session",
+              status: "sent",
+              fromMessageSeq: 0,
+              throughMessageSeq: 1,
+              instructionEpoch: 0,
+              includedMessageIDs: [inputID],
+              omissions: [],
+              attachments: [],
+              createdAt: 1,
+            },
+          })
+          yield* bus.publish(SessionEvent.ExternalMessageRecorded, {
+            sessionID: session.id,
+            messageID,
+            executionID,
+            agent: Agent.ID.make("build"),
+            model,
+            executionMeta,
+            content: [{ type: "text", text: "Persisted terminal text" }],
+            completed: 2,
+            needsContinuation: false,
+            inputMembership: { anchorInputID: inputID },
+            error: terminal.error ? { type: terminal.error, message: terminal.phase } : undefined,
+          })
+          expect(yield* SessionExternalRunner.recover({ db, bus, store, sessionID: session.id })).toBe(true)
+          expect((yield* ExecutionSourceStore.listExecutions(db, session.id))[0]?.phase).toBe(terminal.phase)
+          expect((yield* ExecutionSourceStore.listReceipts(db, session.id))[0]?.status).toBe(terminal.receipt)
+          expect(yield* SessionInputResult.read(db, { sessionID: session.id, inputID })).toMatchObject({
+            status: terminal.result,
+            ...(terminal.result === "completed" ? { assistant: { id: messageID } } : {}),
+          })
+          expect(yield* store.messages({ sessionID: session.id, type: "assistant" })).toMatchObject([
+            { id: messageID, content: [{ type: "text", text: "Persisted terminal text" }] },
+          ])
+          const records = yield* db
+            .select()
+            .from(EventTable)
+            .where(eq(EventTable.aggregate_id, session.id))
+            .all()
+            .pipe(Effect.orDie)
+          expect(records.filter((event) => event.type === "session.external_message.recorded.1")).toHaveLength(1)
+        }
+      }),
+    ).pipe(Effect.provide(makeRuntime("/repo/terminal-recovery"))),
+  )
+
+  it.effect("handoff receipts identify private reasoning, tool summaries, and messages omitted by the budget", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { db } = yield* Database.Service
+        const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
+        const session = yield* createProjectAndSession("ses_handoff_omissions", "/repo/handoff")
+        const messageIDs = [SessionMessage.ID.create(), SessionMessage.ID.create(), SessionMessage.ID.create()]
+        const content = [
+          [
+            { type: "reasoning" as const, text: "private-reasoning-secret" },
+            {
+              type: "tool" as const,
+              id: "tool-result",
+              name: "Read",
+              state: {
+                status: "completed" as const,
+                input: {},
+                content: [{ type: "text" as const, text: `${"r".repeat(1200)}result-hidden-tail` }] as const,
+              },
+              time: { created: 1, completed: 2 },
+            },
+            {
+              type: "tool" as const,
+              id: "tool-error",
+              name: "Bash",
+              state: {
+                status: "error" as const,
+                input: {},
+                error: { type: "tool.error", message: `${"e".repeat(1200)}error-hidden-tail` },
+              },
+              time: { created: 1, completed: 2 },
+            },
+          ],
+          [{ type: "reasoning" as const, text: "reasoning-only-secret" }],
+          [{ type: "text" as const, text: "budget-overflow".repeat(3000) }],
+        ]
+        for (const [index, messageID] of messageIDs.entries()) {
+          yield* bus.publish(SessionEvent.ExternalMessageRecorded, {
+            sessionID: session.id,
+            messageID,
+            executionID: `history-${index}`,
+            agent: Agent.ID.make("build"),
+            model: Model.Ref.make({
+              id: Model.ID.make("history-model"),
+              providerID: Provider.ID.make("history-source"),
+            }),
+            executionMeta: {
+              sourceID: "history-source",
+              contributionID: "history-source",
+              executionID: `history-${index}`,
+            },
+            content: content[index],
+            completed: 2,
+            needsContinuation: false,
+          })
+        }
+        const inputID = SessionMessage.ID.create()
+        yield* inbox.admit({
+          id: inputID,
+          sessionID: session.id,
+          item: { type: "user", delivery: "steer", payload: { text: "Continue" } },
+        })
+        yield* SessionInbox.promoteBoundUser(db, bus, session.id, inputID, "input")
+        const plan = yield* ExecutionSourceHandoff.buildHandoffPlan(db, {
+          sessionID: session.id,
+          currentInputID: inputID,
+          location: session.location,
+          sourceID: "next-source",
+          contributionID: "next-source",
+          connectionKey: "native_default",
+          capabilities: fullCapabilities,
+        })
+        if (!("handoffPrompt" in plan)) throw new Error("Expected an inline transcript")
+        expect(plan.handoffPrompt).toContain("r".repeat(1200))
+        expect(plan.handoffPrompt).toContain("e".repeat(1200))
+        expect(plan.handoffPrompt).not.toContain("result-hidden-tail")
+        expect(plan.handoffPrompt).not.toContain("error-hidden-tail")
+        expect(plan.handoffPrompt).not.toContain("secret")
+        expect(plan.handoffPrompt).not.toContain("budget-overflow")
+        expect(plan.includedMessageIDs).toEqual([messageIDs[0], inputID])
+        expect(plan.omissions).toEqual([
+          expect.objectContaining({ kind: "private_reasoning", count: 2, ids: messageIDs.slice(0, 2) }),
+          expect.objectContaining({ kind: "tool_history_summarized", count: 1, ids: [messageIDs[0]] }),
+          expect.objectContaining({ kind: "history_budget_truncated", count: 1, ids: [messageIDs[2]] }),
+        ])
+      }),
+    ).pipe(Effect.provide(makeRuntime("/repo/handoff"))),
+  )
+
   it.effect(
     "A06 & A07: Handoff classifies attachments (inline_bytes, server_path, omitted) and records instruction epoch",
     () =>

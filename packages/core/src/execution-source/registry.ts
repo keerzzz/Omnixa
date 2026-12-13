@@ -1,5 +1,6 @@
 export * as ExecutionSourceRegistry from "./registry.js"
 
+import { createHash } from "node:crypto"
 import { Context, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { ExecutionSource, ExecutionSourceEvent } from "@omnixa/schema/execution-source"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
@@ -91,6 +92,10 @@ export interface Interface {
   }) => Effect.Effect<string, ConflictError, Scope.Scope>
   /** Lists the safe metadata catalog for this Location without starting native processes. */
   readonly list: () => Effect.Effect<readonly ExecutionSource.CatalogEntry[]>
+  readonly discover: (
+    sourceID: string,
+    instanceID: string,
+  ) => Effect.Effect<ExecutionSource.ModelSnapshot, UnavailableError>
   /** Reads one catalog entry by logical ID or contributionID. */
   readonly get: (idOrContributionID: string) => Effect.Effect<ExecutionSource.CatalogEntry | undefined>
   /** Resolves a registered entry for read-only inspection or reconciliation. */
@@ -258,16 +263,43 @@ export const layer = Layer.effect(
         return contributionID
       })
 
+    const enabledFor = (entry: RegisteredContribution, settings: StoredSourceSettings) => {
+      if (entry.contribution.capabilities.streaming === "unverified") return false
+      const disabled = settings.disabled[entry.contribution.id] ?? entry.contribution.defaultEnabled === false
+      return !settings.disabled[entry.contributionID] && !disabled
+    }
+
+    // Identity excludes presentation labels, transient activation IDs and credentials themselves.
+    const snapshotKey = (entry: RegisteredContribution, instance: ExecutionSource.InstanceDescriptor) => {
+      const identity = JSON.stringify([
+        entry.contributionID,
+        entry.contribution.id,
+        entry.producer,
+        locationRef.directory,
+        locationRef.workspaceID,
+        instance.id,
+        instance.connection,
+      ])
+      return `execution_source:models:v1:${createHash("sha256").update(identity).digest("hex")}`
+    }
+    const readSnapshot = (entry: RegisteredContribution, instance: ExecutionSource.InstanceDescriptor) =>
+      kv.get(snapshotKey(entry, instance)).pipe(
+        Effect.map((value): ExecutionSource.ModelSnapshot => {
+          const saved = Schema.decodeUnknownOption(ExecutionSource.ModelSnapshot)(value)
+          return saved._tag === "Some" ? saved.value : { instanceID: instance.id, status: "not_checked", models: [] }
+        }),
+      )
+
     const toCatalogEntry = (
       entry: RegisteredContribution,
       settings: StoredSourceSettings,
     ): Effect.Effect<ExecutionSource.CatalogEntry> =>
       Effect.gen(function* () {
-        const enabled = !(settings.disabled[entry.contribution.id] || settings.disabled[entry.contributionID])
+        const enabled = enabledFor(entry, settings)
         const inspected: ExecutionSourceInspection = yield* entry.contribution.inspect().pipe(
-          Effect.catch((error) =>
+          Effect.catch(() =>
             Effect.succeed<ExecutionSourceInspection>({
-              availability: { status: "unavailable", reason: String(error) },
+              availability: { status: "unavailable", reason: "Execution source inspection failed" },
               instances: [],
               models: [],
             }),
@@ -301,7 +333,12 @@ export const layer = Layer.effect(
           availability,
           capabilities: entry.contribution.capabilities,
           instances: mergedInstances,
-          models: [...inspected.models],
+          ...(entry.contribution.discover && entry.verifiedProducer
+            ? {
+                snapshots: yield* Effect.forEach(mergedInstances, (instance) => readSnapshot(entry, instance)),
+              }
+            : {}),
+          models: entry.contribution.discover ? [] : [...inspected.models],
           sdkVersion: entry.contribution.sdkVersion,
           cliVersion: inspected.cliVersion,
           protocolVersion: inspected.protocolVersion ?? entry.contribution.protocolVersion,
@@ -329,6 +366,46 @@ export const layer = Layer.effect(
         return yield* toCatalogEntry(entry, settings)
       })
 
+    const discover: Interface["discover"] = (sourceID, instanceID) =>
+      Effect.gen(function* () {
+        const entry = findActiveEntry(sourceID)
+        if (!entry?.verifiedProducer || entry.revoked || !entry.contribution.discover)
+          return yield* new UnavailableError({
+            sourceID,
+            code: "not_found",
+            reason: "Source does not support discovery",
+          })
+        const catalog = yield* toCatalogEntry(entry, yield* readSettings())
+        const instance = catalog.instances.find((item) => item.id === instanceID)
+        if (!instance)
+          return yield* new UnavailableError({ sourceID, code: "not_found", reason: "Unknown connection instance" })
+        const result = yield* entry.contribution
+          .discover({ cwd: location.directory, instance })
+          .pipe(
+            Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.fail("timeout" as const) }),
+            Effect.result,
+          )
+        if (entry.revoked)
+          return yield* new UnavailableError({ sourceID, code: "revoked", reason: "Source was unloaded" })
+        const previous = yield* readSnapshot(entry, instance)
+        const checkedAt = Date.now()
+        const snapshot: ExecutionSource.ModelSnapshot =
+          result._tag === "Success"
+            ? { instanceID, checkedAt, succeededAt: checkedAt, status: "ready", ...result.success }
+            : {
+                ...previous,
+                checkedAt,
+                status: previous.succeededAt === undefined ? "failed" : "stale",
+                error: result.failure,
+              }
+        yield* kv.set(
+          snapshotKey(entry, instance),
+          Schema.encodeSync(Schema.toCodecJson(ExecutionSource.ModelSnapshot))(snapshot),
+        )
+        yield* emitCatalogChanged()
+        return snapshot
+      })
+
     const resolveRegistered: Interface["resolveRegistered"] = (idOrContributionID) =>
       Effect.sync(() => {
         const entry = findActiveEntry(idOrContributionID)
@@ -353,7 +430,7 @@ export const layer = Layer.effect(
           })
         }
         const settings = yield* readSettings()
-        if (settings.disabled[entry.contribution.id] || settings.disabled[entry.contributionID]) {
+        if (!enabledFor(entry, settings)) {
           return yield* new UnavailableError({
             sourceID,
             code: "disabled",
@@ -427,8 +504,7 @@ export const layer = Layer.effect(
     const setEnabled: Interface["setEnabled"] = (sourceID, enabled) =>
       Effect.gen(function* () {
         const settings = yield* readSettings()
-        if (enabled) delete settings.disabled[sourceID]
-        if (!enabled) settings.disabled[sourceID] = true
+        settings.disabled[sourceID] = !enabled
         yield* writeSettings(settings)
       })
 
@@ -458,6 +534,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       register,
+      discover,
       list,
       get,
       resolveRegistered,

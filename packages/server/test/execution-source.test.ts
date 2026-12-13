@@ -1,12 +1,20 @@
 import { describe, expect } from "bun:test"
+import { chmod, mkdir } from "node:fs/promises"
+import path from "node:path"
+import { Omnixa } from "@omnixa/client/promise"
+import { ExecutionSourceRegistry } from "@omnixa/core/execution-source/registry"
+import { Producer } from "@omnixa/core/plugin/service"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Model } from "@omnixa/schema/model"
 import { Provider } from "@omnixa/schema/provider"
 import { Session } from "@omnixa/schema/session"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
-import { Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
+import { withEnv } from "../../core/test/fixture/env"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { AssetHttpFixture } from "./fixture/asset-http"
+import { startServer } from "./fixture/server"
 
 const it = testEffect(Layer.empty)
 
@@ -16,6 +24,146 @@ const jsonData = (res: Response) =>
   Effect.promise(() => res.json()).pipe(Effect.map((raw) => Schema.decodeUnknownSync(ResponseEnvelope)(raw).data))
 
 describe("Server HTTP ExecutionSource catalog, production enable/disable, and Session binding routes", () => {
+  const posix = process.platform === "win32" ? it.live.skip : it.live
+  posix("persists the project CLI catalog across HTTP server restarts without re-running discovery on GET", () =>
+    Effect.gen(function* () {
+      const root = yield* tmpdirScoped("omnixa-cli-catalog-")
+      const command = path.join(root.path, "opencode")
+      const location = { directory: path.join(root.path, "project") }
+      const other = { directory: path.join(root.path, "other") }
+      const calls = path.join(root.path, "calls")
+      yield* Effect.promise(async () => {
+        await mkdir(location.directory)
+        await mkdir(other.directory)
+        await Bun.write(
+          command,
+          `#!/bin/sh
+printf '%s %s\\n' "$PWD" "$*" >> "$(dirname "$0")/calls"
+case "$1" in
+  --version) echo '2.5.1' ;;
+  models) if test -f fail; then echo 'Please sign in: private-fixture-value' >&2; exit 1; fi
+          echo "fixture/$(basename "$PWD")" ;;
+  *) exit 64 ;;
+esac
+`,
+        )
+        await chmod(command, 0o755)
+      })
+      const boot = startServer(path.join(root.path, "config"), path.join(root.path, "server.db")).pipe(
+        Effect.map((host) => Omnixa.make({ baseUrl: host.base, headers: host.headers })["server.executionSource"]),
+      )
+      const input = { sourceID: "opencode", instanceID: "native-default", location }
+      yield* withEnv({ PATH: root.path + path.delimiter + process.env.PATH }, () =>
+        Effect.gen(function* () {
+          const first = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const api = yield* boot
+              return yield* Effect.promise(async () => {
+                const catalog = await api.list({ location })
+                expect(catalog.data.find((entry) => entry.id === "opencode")?.snapshots?.[0].status).toBe("not_checked")
+                expect(await Bun.file(calls).exists()).toBe(false)
+                const result = await api.discover(input)
+                expect(result.location).toEqual(location)
+                expect(result.data).toMatchObject({ status: "ready", models: [{ id: "fixture/project" }] })
+                return result.data
+              })
+            }),
+          )
+          const api = yield* boot
+          yield* Effect.promise(async () => {
+            const list = async (target: typeof location) =>
+              (await api.list({ location: target })).data.find((entry) => entry.id === "opencode")
+            expect(await list(location)).toMatchObject({ enabled: false, snapshots: [first] })
+            expect((await list(other))?.snapshots?.[0]).toMatchObject({ status: "not_checked", models: [] })
+            expect(await Bun.file(calls).text()).toBe(`${location.directory} --version\n${location.directory} models\n`)
+            const second = await api.discover({ ...input, location: other })
+            expect(second.data.models).toMatchObject([{ id: "fixture/other" }])
+            await Bun.write(path.join(location.directory, "fail"), "")
+            const stale = await api.discover(input)
+            expect(stale.data).toMatchObject({
+              status: "stale",
+              error: "configuration_required",
+              models: first.models,
+              succeededAt: first.succeededAt,
+            })
+            expect(JSON.stringify(stale)).not.toContain("private-fixture-value")
+            expect((await list(other))?.snapshots).toEqual([second.data])
+            expect((await list(location))?.snapshots).toEqual([stale.data])
+            expect((await Bun.file(calls).text()).trim().split("\n")).toHaveLength(6)
+          })
+        }).pipe(Effect.scoped),
+      )
+    }),
+  )
+
+  it.live("discovers only by explicit request in the selected Location and keeps the last successful directory", () =>
+    Effect.gen(function* () {
+      const fixture = yield* AssetHttpFixture.setup({
+        prefix: "omnixa-exec-discover-",
+        assetDirectory: ".omnixa",
+        files: [],
+        model: Model.Ref.make({ id: Model.ID.make("fixture"), providerID: Provider.ID.make("test") }),
+      })
+      const registry = Context.get(fixture.local, ExecutionSourceRegistry.Service)
+      const builtin = yield* registry.get("builtin")
+      const calls: string[] = []
+      yield* registry.register({
+        pluginID: "test",
+        producer: new Producer({ id: "test", revision: "1" }),
+        contribution: {
+          localID: "demo",
+          id: "demo",
+          name: "Demo",
+          description: "Test",
+          kind: "external",
+          defaultEnabled: false,
+          capabilities: builtin!.capabilities,
+          inspect: () =>
+            Effect.succeed({ availability: { status: "ready" }, instances: builtin!.instances, models: [] }),
+          discover: ({ cwd }) => {
+            calls.push(cwd)
+            return calls.length === 1
+              ? Effect.succeed({ cliVersion: "1", models: [{ id: "model", name: "Model" }] })
+              : Effect.fail("read_failed" as const)
+          },
+        },
+      })
+      const route = "/api/execution-source/demo/discover"
+      const body = { instanceID: "default" }
+      const list = () =>
+        fixture
+          .request("/api/execution-source")
+          .pipe(
+            Effect.flatMap(jsonData),
+            Effect.map(Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))),
+          )
+      expect((yield* list()).find((entry) => entry.id === "demo")?.snapshots?.[0].status).toBe("not_checked")
+      expect((yield* fixture.request(route, { body: { ...body, command: "invalid" } })).status).toBe(400)
+      expect((yield* fixture.request(route, { body: { instanceID: "missing" } })).status).toBe(400)
+      expect((yield* fixture.request("/api/execution-source/missing/discover", { body })).status).toBe(400)
+      expect(
+        (yield* fixture.request("/api/execution-source/opencode/discover", {
+          body: { instanceID: "native-default" },
+          directory: "",
+        })).status,
+      ).toBe(400)
+      expect(calls).toEqual([])
+      const first = yield* fixture.request(route, { body })
+      expect(first.status).toBe(200)
+      const snapshot = Schema.decodeUnknownSync(ExecutionSource.ModelSnapshot)(yield* jsonData(first))
+      expect(snapshot.status).toBe("ready")
+      expect(calls).toEqual([fixture.directory])
+      const second = yield* fixture.request(route, { body })
+      expect(second.status).toBe(200)
+      expect(yield* jsonData(second)).toMatchObject({ status: "stale", models: snapshot.models, error: "read_failed" })
+      expect((yield* list()).find((entry) => entry.id === "demo")).toMatchObject({
+        enabled: false,
+        snapshots: [{ status: "stale" }],
+      })
+      expect(calls).toHaveLength(2)
+    }),
+  )
+
   it.live(
     "lists catalog, toggles production enable/disable, manages instances, previews/switches Session source, and freezes prompt executionSource",
     () =>
@@ -36,6 +184,12 @@ describe("Server HTTP ExecutionSource catalog, production enable/disable, and Se
         expect(catalog.map((c) => c.id)).toContain("builtin")
         expect(catalog.map((c) => c.id)).toContain("claude-code")
         expect(catalog.map((c) => c.id)).toContain("codex")
+        expect(catalog.find((entry) => entry.id === "agy")).toMatchObject({
+          enabled: false,
+          capabilities: { streaming: "unverified" },
+        })
+        const unverified = yield* fixture.request("/api/execution-source/agy/enabled", { body: { enabled: true } })
+        expect(unverified.status).toBe(400)
         expect(catalog.every((c) => c.verifiedProducer)).toBe(true)
 
         // 2) Production disable/enable on codex works via shared API; disabling builtin is rejected

@@ -85,6 +85,8 @@ export const PermissionHandling = Schema.Literals(["native", "omnixa_intercept",
 export type PermissionHandling = typeof PermissionHandling.Type
 
 export const Capabilities = Schema.Struct({
+  streaming: CapabilityStatus.pipe(optional),
+  slashCommands: CapabilityStatus.pipe(optional),
   persistentSession: CapabilityStatus,
   resume: CapabilityStatus,
   nativeInject: CapabilityStatus,
@@ -149,6 +151,33 @@ export const ModelDescriptor = Schema.Struct({
 }).annotate({ identifier: "ExecutionSource.ModelDescriptor" })
 export type ModelDescriptor = typeof ModelDescriptor.Type
 
+export interface DiscoverInput extends Schema.Schema.Type<typeof DiscoverInput> {}
+export const DiscoverInput = Schema.Struct({
+  instanceID: Schema.String.check(Schema.isNonEmpty()),
+}).annotate({ identifier: "ExecutionSource.DiscoverInput", parseOptions: { onExcessProperty: "error" } })
+
+export const DiscoveryError = Schema.Literals([
+  "not_installed",
+  "configuration_required",
+  "incompatible",
+  "read_failed",
+  "timeout",
+  "output_limit",
+]).annotate({ identifier: "ExecutionSource.DiscoveryError" })
+export type DiscoveryError = typeof DiscoveryError.Type
+
+/** One instance of the enclosing contribution at the response Location. Never contains raw CLI output. */
+export interface ModelSnapshot extends Schema.Schema.Type<typeof ModelSnapshot> {}
+export const ModelSnapshot = Schema.Struct({
+  instanceID: Schema.String,
+  status: Schema.Literals(["not_checked", "ready", "stale", "failed"]),
+  checkedAt: Schema.Finite.pipe(optional),
+  succeededAt: Schema.Finite.pipe(optional),
+  cliVersion: Schema.String.pipe(optional),
+  error: DiscoveryError.pipe(optional),
+  models: Schema.Array(ModelDescriptor),
+}).annotate({ identifier: "ExecutionSource.ModelSnapshot" })
+
 export const CatalogEntry = Schema.Struct({
   id: ID,
   contributionID: Schema.String,
@@ -164,6 +193,7 @@ export const CatalogEntry = Schema.Struct({
   availability: Availability,
   capabilities: Capabilities,
   instances: Schema.Array(InstanceDescriptor),
+  snapshots: Schema.Array(ModelSnapshot).pipe(optional),
   models: Schema.Array(ModelDescriptor),
   sdkVersion: Schema.String.pipe(optional),
   cliVersion: Schema.String.pipe(optional),

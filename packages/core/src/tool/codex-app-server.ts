@@ -493,6 +493,7 @@ export type CodexAppServerConnectionFactory = (input: {
   resumeId?: string
   command?: string
   env?: Readonly<Record<string, string | undefined>>
+  maxOutputBytes?: number
 }) => Effect.Effect<CodexAppServerConnection, Error, Scope.Scope>
 
 interface CodexAppServerNegotiation {
@@ -1200,7 +1201,13 @@ export const makeCodexAppServerProcessConnection: CodexAppServerConnectionFactor
         for (const listener of closures) listener(error)
       })
 
+    let remaining = input.maxOutputBytes
     const pump = handle.stdout.pipe(
+      Stream.tap((chunk) => {
+        if (remaining === undefined) return Effect.void
+        remaining -= chunk.byteLength
+        return remaining < 0 ? Effect.fail(new Error("output_limit")) : Effect.void
+      }),
       Stream.decodeText(),
       Stream.splitLines,
       Stream.runForEach((line) =>
@@ -1479,6 +1486,7 @@ const sandboxApplied = (
 const connectAndHandshake = (
   connectionFactory: CodexAppServerConnectionFactory,
   input: {
+    readonly maxOutputBytes?: number
     readonly cwd: string
     readonly resumeId?: string
     readonly command?: string
@@ -1517,8 +1525,12 @@ export const listModels = (
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, input)
+      const { conn, userAgent, cliVersion } = yield* connectAndHandshake(connectionFactory, {
+        ...input,
+        maxOutputBytes: 4 * 1024 * 1024,
+      })
       const models: (typeof ModelDescriptor.Type)[] = []
+      const visited = new Set<string>()
       let cursor: string | null | undefined = undefined
       while (true) {
         const page: typeof ModelListResponse.Type = yield* request(
@@ -1535,6 +1547,9 @@ export const listModels = (
         )
         models.push(...page.data)
         if (!page.nextCursor) break
+        if (visited.has(page.nextCursor))
+          return yield* new ProtocolError({ method: "model/list", reason: "Repeated cursor" })
+        visited.add(page.nextCursor)
         cursor = page.nextCursor
       }
       return { models, userAgent, cliVersion }

@@ -6,6 +6,8 @@ import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node"
 import { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
+import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { which } from "@omnixa/core/util/which"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
@@ -162,6 +164,65 @@ describe("Codex 0.162.1 main-session protocol contract (fixture)", () => {
       expect(result.models.map((m) => m.id)).toEqual(["gpt-5.3-codex", "gpt-5.3-codex-mini"])
       expect(result.cliVersion).toBe("0.162.1")
       expect(peer.requests.filter((r) => r.method === "model/list")).toHaveLength(2)
+      expect(peer.closed).toBe(1)
+    }),
+  )
+
+  it.effect("isolates discovery profiles, preserves effort choices and never starts a thread", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped("omnixa-codex-discovery-")
+      const peer = makePeer()
+      const homes: (string | undefined)[] = []
+      const contribution = ExecutionSourceBuiltins.codexContribution({
+        dataDir: directory.path,
+        connectionFactory: (input) => {
+          homes.push(input.env?.CODEX_HOME)
+          return peer.factory()
+        },
+      })
+      const instance = (yield* contribution.inspect()).instances[0]
+      expect(homes).toEqual([])
+      for (const configProfile of ["team-a", "team-b"]) {
+        const result = yield* contribution.discover!({
+          cwd: directory.path,
+          instance: {
+            ...instance,
+            connection: { mode: "native_default", configProfile },
+          },
+        })
+        expect(result.models).toEqual([
+          {
+            id: "gpt-5.3-codex",
+            name: "GPT-5.3 Codex",
+            isDefault: true,
+            supportedEfforts: ["low", "high"],
+            defaultEffort: "high",
+          },
+        ])
+      }
+      expect(homes[0]).toContain(directory.path)
+      expect(homes[1]).toContain(directory.path)
+      expect(homes[0]).not.toBe(homes[1])
+      expect(peer.requests.map((request) => request.method)).toEqual([
+        "initialize",
+        "model/list",
+        "initialize",
+        "model/list",
+      ])
+      expect(peer.closed).toBe(2)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect("rejects repeated model/list cursors without publishing a partial catalog", () =>
+    Effect.gen(function* () {
+      const peer = makePeer({
+        modelPages: [
+          { data: [{ id: "first" }], nextCursor: "repeated" },
+          { data: [{ id: "second" }], nextCursor: "repeated" },
+        ],
+      })
+      const result = yield* CodexAppServer.listModels(peer.factory, { cwd: "/project" }).pipe(Effect.result)
+      expect(result).toMatchObject({ failure: { method: "model/list", reason: "Repeated cursor" } })
       expect(peer.closed).toBe(1)
     }),
   )

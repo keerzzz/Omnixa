@@ -1,7 +1,7 @@
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Location } from "@omnixa/schema/location"
 import { Context, Schema } from "effect"
-import { HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, OpenApi } from "effect/http-api"
 import { InvalidRequestError } from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
@@ -24,6 +24,24 @@ export const makeExecutionSourceGroup = <LocationId extends HttpApiMiddleware.An
             summary: "List execution sources",
             description:
               "Retrieve registered execution sources, capabilities, instances, and availability for a Location.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("executionSource.discover", "/api/execution-source/:sourceID/discover", {
+        query: LocationQuery,
+        params: { sourceID: ExecutionSource.ID },
+        payload: ExecutionSource.DiscoverInput,
+        success: Location.response(ExecutionSource.ModelSnapshot),
+        error: InvalidRequestError,
+      })
+        .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error", errors: "all" })
+        .middleware(locationMiddleware)
+        .annotateMerge(locationQueryOpenApi)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "executionSource.discover",
+            summary: "Read the server CLI model catalog for a connection without enabling it",
           }),
         ),
     )

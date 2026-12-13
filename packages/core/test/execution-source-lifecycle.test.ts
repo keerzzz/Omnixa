@@ -30,8 +30,7 @@ const it = testEffect(
   ]),
 )
 
-function makeIsolatedRegistryLayer(directory: string) {
-  const store = new Map<string, Schema.Json>()
+function makeIsolatedRegistryLayer(directory: string, store = new Map<string, Schema.Json>()) {
   const kvLayer = Layer.succeed(
     KV.Service,
     KV.Service.of({
@@ -86,6 +85,88 @@ function makeFakeContribution(overrides?: Partial<ExecutionSourceContribution>):
 }
 
 describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () => {
+  it.effect("reads old settings and isolates durable discovery by producer, connection, config and Location", () =>
+    Effect.gen(function* () {
+      const store = new Map<string, Schema.Json>([
+        [
+          "execution_source:settings:v1",
+          {
+            disabled: { "fake-agent": true },
+            instances: {
+              "fake-agent": [
+                {
+                  id: "work",
+                  label: "Work",
+                  available: true,
+                  connection: { mode: "native_default", instanceID: "work", configProfile: "one" },
+                },
+              ],
+            },
+          },
+        ],
+      ])
+      const observed: string[] = []
+      let fail = false
+      const open = (directory: string, revision = "r1", registryStore = store) =>
+        Effect.gen(function* () {
+          const registry = yield* ExecutionSourceRegistry.Service
+          yield* registry.register({
+            pluginID: "plugin.a",
+            producer: new Plugin.Producer({ id: "plugin.a", revision }),
+            contribution: makeFakeContribution({
+              discover: ({ cwd, instance }) => {
+                observed.push(`${cwd}/${instance.id}`)
+                return fail
+                  ? Effect.fail("read_failed" as const)
+                  : Effect.succeed({
+                      cliVersion: "1.0",
+                      models: [{ id: `m${observed.length}`, name: "Live" }],
+                    })
+              },
+            }),
+          })
+          return registry
+        }).pipe(Effect.provide(makeIsolatedRegistryLayer(directory, registryStore)))
+      const a = yield* open("/project/a")
+      const legacy = yield* open("/project/legacy", "r1", new Map())
+      expect((yield* legacy.get("fake-agent"))?.enabled).toBe(true)
+      const initial = (yield* a.list())[0]
+      expect(initial?.enabled).toBe(false)
+      expect(initial?.snapshots?.map((snapshot) => snapshot.status)).toEqual(["not_checked", "not_checked"])
+      expect(observed).toEqual([])
+      const first = yield* a.discover("fake-agent", "work")
+      expect(first).toMatchObject({ status: "ready", models: [{ id: "m1" }] })
+      expect(observed).toEqual(["/project/a/work"])
+      const restarted = yield* open("/project/a")
+      expect((yield* restarted.get("fake-agent"))?.snapshots?.[1]).toEqual(first)
+      expect((yield* restarted.get("fake-agent"))?.enabled).toBe(false)
+      expect((yield* restarted.get("fake-agent"))?.snapshots?.[0].models).toEqual([])
+      const other = yield* open("/project/b")
+      const upgraded = yield* open("/project/a", "r2")
+      expect((yield* other.list())[0]?.snapshots?.[1].status).toBe("not_checked")
+      expect((yield* upgraded.list())[0]?.snapshots?.[1].status).toBe("not_checked")
+      fail = true
+      expect(yield* restarted.discover("fake-agent", "work")).toMatchObject({
+        status: "stale",
+        error: "read_failed",
+        succeededAt: first.succeededAt,
+        models: first.models,
+      })
+      expect(yield* other.discover("fake-agent", "work")).toMatchObject({ status: "failed", models: [] })
+      fail = false
+      expect((yield* restarted.discover("fake-agent", "work")).models).toEqual([{ id: "m4", name: "Live" }])
+      yield* restarted.upsertInstance("fake-agent", {
+        id: "work",
+        label: "Work",
+        available: true,
+        connection: { mode: "native_default", instanceID: "work", configProfile: "two" },
+      })
+      expect((yield* restarted.get("fake-agent"))?.snapshots?.[1].status).toBe("not_checked")
+      expect(Exit.isFailure(yield* restarted.discover("fake-agent", "missing").pipe(Effect.exit))).toBe(true)
+      expect(observed).toHaveLength(4)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect("A21 isolates two Locations and rejects duplicate contribution/source IDs without last-write-wins", () =>
     Effect.gen(function* () {
       const locA = makeIsolatedRegistryLayer("/workspace/loc-a")
@@ -599,6 +680,22 @@ describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () =
                       queueMicrotask(() => {
                         for (const l of listeners) {
                           l({
+                            method: "thread/tokenUsage/updated",
+                            params: {
+                              threadId: "thr-eff",
+                              turnId: "turn-eff",
+                              tokenUsage: {
+                                total: { inputTokens: 900 },
+                                last: {
+                                  inputTokens: 120,
+                                  outputTokens: 45,
+                                  cachedInputTokens: 20,
+                                  reasoningOutputTokens: 10,
+                                },
+                              },
+                            },
+                          })
+                          l({
                             method: "turn/completed",
                             params: {
                               threadId: "thr-eff",
@@ -632,7 +729,7 @@ describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () =
             expect(inspected.cliVersion).toBeUndefined()
             expect(inspected.models.every((m) => !(m.supportedEfforts ?? []).includes("ultra"))).toBe(true)
 
-            yield* codex.startRun!({
+            const result = yield* codex.startRun!({
               sessionID: SessionID.make("ses_codex_eff_1"),
               executionID: "ex-1",
               bindingID: "b-1",
@@ -645,6 +742,7 @@ describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () =
               prompt: "hi",
               readOnly: true,
             })
+            expect(result.tokens).toEqual({ input: 100, output: 35, reasoning: 10, cache: { read: 20, write: 0 } })
             yield* codex.startRun!({
               sessionID: SessionID.make("ses_codex_eff_2"),
               executionID: "ex-2",

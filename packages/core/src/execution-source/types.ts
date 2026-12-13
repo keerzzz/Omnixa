@@ -117,6 +117,18 @@ export interface ExecutionSourceContribution {
   readonly capabilities: ExecutionSource.Capabilities
   readonly sdkVersion?: string
   readonly protocolVersion?: string
+  readonly defaultEnabled?: boolean
+  /** Only the explicit discovery operation may call this. Never provide a command from HTTP. */
+  readonly discover?: (input: {
+    readonly cwd: string
+    readonly instance: ExecutionSource.InstanceDescriptor
+  }) => Effect.Effect<
+    {
+      readonly models: readonly ExecutionSource.ModelDescriptor[]
+      readonly cliVersion: string
+    },
+    ExecutionSource.DiscoveryError
+  >
   /** Pure read-only capability/installation inspection; must never log in, install, or run a model. */
   readonly inspect: () => Effect.Effect<ExecutionSourceInspection>
   /** Starts one concrete external run inside a Session-owned Scope, decoupled from plugin registration Scope. */
