@@ -58,7 +58,8 @@ function safeRealpath(target: string) {
 
 function safeStat(target: string) {
   try {
-    return fs.statSync(target)
+    // Directory identities must stay exact: rounded 64-bit inodes can silently skip masks.
+    return fs.statSync(target, { bigint: true })
   } catch {
     return undefined
   }
