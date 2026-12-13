@@ -107,9 +107,13 @@ esac
     await Bun.write(
       command,
       `#!/bin/sh
+printf '%s\\n' "$*" >> calls
 case "$1" in
   --version) printf '%s\\n' 'opencode v2.5.1' ;;
-  models) printf '%s\\n' 'fixture/model-one' 'fixture/model-two' ;;
+  models)
+    [ "$2" = "--standalone" ] || exit 65
+    printf '%s\\n' 'fixture/model-one' 'fixture/model-two'
+    ;;
   *) exit 64 ;;
 esac
 `,
@@ -188,6 +192,7 @@ esac
         { id: "fixture/model-two", name: "model-two", modelProvider: "fixture" },
       ],
     })
+    expect(await Bun.file(path.join(directory.path, "calls")).text()).toBe("--version\nmodels --standalone\n")
     expect(contribution.capabilities.permissions).toEqual({
       command: "omnixa_intercept",
       fileWrite: "omnixa_intercept",

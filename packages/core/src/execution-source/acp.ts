@@ -27,13 +27,13 @@ function executable(id: Source) {
     : command
 }
 
-function read(command: string, arg: "models" | "--version", cwd: string) {
+function read(command: string, args: readonly string[], cwd: string) {
   return Effect.tryPromise({
     try: (signal) =>
       new Promise<string>((resolve, reject) => {
         const child = execFile(
           command,
-          [arg],
+          [...args],
           {
             cwd,
             signal,
@@ -185,9 +185,9 @@ export function contribution(
         if (!native(instance.connection)) return yield* Effect.fail("configuration_required" as const)
         const binary = command()
         if (!binary) return yield* Effect.fail("not_installed" as const)
-        const cliVersion = (yield* read(binary, "--version", cwd)).replace(/^(?:opencode )?v/, "")
+        const cliVersion = (yield* read(binary, ["--version"], cwd)).replace(/^(?:opencode )?v/, "")
         if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
-        const models = modelsOf(id, yield* read(binary, "models", cwd))
+        const models = modelsOf(id, yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd))
         if (!models) return yield* Effect.fail("incompatible" as const)
         return { cliVersion, models }
       }),
@@ -208,7 +208,7 @@ export function contribution(
           return failed(`${name} requires its native default connection`)
         const binary = command()
         if (!binary) return failed(`${name} CLI unavailable`)
-        const version = yield* read(binary, "--version", input.cwd).pipe(Effect.orElseSucceed(() => ""))
+        const version = yield* read(binary, ["--version"], input.cwd).pipe(Effect.orElseSucceed(() => ""))
         if (version.replace(/^(?:opencode )?v/, "") !== versions[id]) return failed(`${name} requires ${versions[id]}`)
         const factory =
           options?.connectionFactory ??
