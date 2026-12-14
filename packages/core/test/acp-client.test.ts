@@ -631,7 +631,6 @@ processFx.live("ACP process bridge forwards cancellation after a pending prompt"
   }),
 )
 
-
 processFx.live("ACP process bridge rejects a pending write when the child exits", () =>
   Effect.gen(function* () {
     const connection = yield* makeBridgeConnectionFactory({

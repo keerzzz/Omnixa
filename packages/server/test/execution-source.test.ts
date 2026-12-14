@@ -75,7 +75,9 @@ esac
               (await api.list({ location: target })).data.find((entry) => entry.id === "opencode")
             expect(await list(location)).toMatchObject({ enabled: false, snapshots: [first] })
             expect((await list(other))?.snapshots?.[0]).toMatchObject({ status: "not_checked", models: [] })
-            expect(await Bun.file(calls).text()).toBe(`${location.directory} --version\n${location.directory} models --standalone\n`)
+            expect(await Bun.file(calls).text()).toBe(
+              `${location.directory} --version\n${location.directory} models --standalone\n`,
+            )
             const second = await api.discover({ ...input, location: other })
             expect(second.data.models).toMatchObject([{ id: "fixture/other" }])
             await Bun.write(path.join(location.directory, "fail"), "")

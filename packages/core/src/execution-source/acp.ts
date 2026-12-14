@@ -187,7 +187,10 @@ export function contribution(
         if (!binary) return yield* Effect.fail("not_installed" as const)
         const cliVersion = (yield* read(binary, ["--version"], cwd)).replace(/^(?:opencode )?v/, "")
         if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
-        const models = modelsOf(id, yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd))
+        const models = modelsOf(
+          id,
+          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd),
+        )
         if (!models) return yield* Effect.fail("incompatible" as const)
         return { cliVersion, models }
       }),
