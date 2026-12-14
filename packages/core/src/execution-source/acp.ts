@@ -1,0 +1,317 @@
+export * as AcpExecutionSource from "./acp.js"
+
+import { execFile } from "node:child_process"
+import { realpathSync } from "node:fs"
+import path from "node:path"
+import { stripVTControlCharacters } from "node:util"
+import { Effect, Schema } from "effect"
+import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
+import type { ExecutionSource } from "@omnixa/schema/execution-source"
+import { AcpProcessConnection } from "../acp-client/process.js"
+import { AcpUpdate } from "../acp-client/update.js"
+import type { AcpConnectionFactory } from "../tool/acp.js"
+import { which } from "../util/which.js"
+import type { ExecutionPermissionRequest, ExecutionRunResult, ExecutionSourceContribution } from "./types.js"
+
+export const versions = { agy: "1.5.30", opencode: "2.5.1" } as const
+
+type Source = keyof typeof versions
+
+function executable(id: Source) {
+  const command = which(id)
+  if (!command || id !== "opencode") return command
+  // Some desktop distributions link `opencode` to Electron. Only run the adjacent CLI.
+  const entry = realpathSync(command)
+  return path.basename(entry) === "ai.opencode"
+    ? which(path.join(path.dirname(entry), "resources", "opencode-cli"))
+    : command
+}
+
+function read(command: string, args: readonly string[], cwd: string) {
+  return Effect.tryPromise({
+    try: (signal) =>
+      new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          command,
+          [...args],
+          {
+            cwd,
+            signal,
+            timeout: 12_000,
+            maxBuffer: 1024 * 1024,
+            killSignal: "SIGKILL",
+            windowsHide: true,
+            env: { ...process.env, NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" },
+          },
+          (error, stdout, stderr) => {
+            if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return reject("output_limit")
+            if (error?.killed) return reject("timeout")
+            if (/please sign in|login required|not authenticated|authentication required/i.test(stderr + stdout))
+              return reject("configuration_required")
+            if (error) return reject("read_failed")
+            resolve(stripVTControlCharacters(stdout).trim())
+          },
+        )
+        child.stdin?.end()
+      }),
+    catch: (error): ExecutionSource.DiscoveryError =>
+      error === "output_limit" || error === "configuration_required" || error === "timeout" ? error : "read_failed",
+  })
+}
+
+function native(connection?: ExecutionSource.Connection) {
+  return (
+    !connection ||
+    (connection.mode === "native_default" &&
+      !connection.configProfile &&
+      (!connection.instanceID || connection.instanceID === "native-default"))
+  )
+}
+
+function permissionInput(request: RequestPermissionRequest, cwd: string): ExecutionPermissionRequest {
+  const kind = request.toolCall.kind
+  const rawInput = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(request.toolCall.rawInput)
+  const input = rawInput._tag === "Some" ? rawInput.value : {}
+  const permissionKind =
+    kind === "execute"
+      ? "command"
+      : kind === "edit" || kind === "delete" || kind === "move"
+        ? "file_write"
+        : kind === "switch_mode"
+          ? "permissions"
+          : "tool"
+  return {
+    kind: permissionKind,
+    toolName: permissionKind === "command" ? "bash" : permissionKind === "file_write" ? "edit" : (kind ?? "other"),
+    ...(typeof input.command === "string" ? { command: input.command } : {}),
+    cwd,
+    ...(request.toolCall.locations?.length
+      ? { paths: request.toolCall.locations.map((location) => location.path) }
+      : {}),
+    requestID: request.toolCall.toolCallId,
+    externalSessionID: request.sessionId,
+  }
+}
+
+function permissionResponse(request: RequestPermissionRequest, decision: "allow" | "deny"): RequestPermissionResponse {
+  const option =
+    decision === "allow"
+      ? request.options.find((item) => item.kind === "allow_once")
+      : (request.options.find((item) => item.kind === "reject_once") ??
+        request.options.find((item) => item.kind === "reject_always"))
+  return option
+    ? { outcome: { outcome: "selected", optionId: option.optionId } }
+    : { outcome: { outcome: "cancelled" } }
+}
+
+function modelsOf(id: Source, output: string) {
+  const models: ExecutionSource.ModelDescriptor[] = []
+  for (const row of output.split(/\r?\n/)) {
+    const line = row.trim()
+    if (!line) continue
+    if (id === "opencode") {
+      const match = /^([\w.-]+)\/([\w.\-:/+@]+)$/.exec(line)
+      if (!match) return undefined
+      models.push({ id: line, name: match[2], modelProvider: match[1] })
+      continue
+    }
+    if (/^(?:Fetching available models\.\.\.|Available models:|Model ID\s+Name|[- ]+)$/i.test(line)) continue
+    const match = /^(?:[-*•]\s+)?([\w]+[.-][\w.\-:/]+)(?:(?:\s{2,}|\t|\s[-–]\s)([\w .()+-]+))?$/.exec(line)
+    if (!match) return undefined
+    models.push({ id: match[1], name: match[2]?.trim() || match[1] })
+  }
+  return models.length ? models : undefined
+}
+
+export function contribution(
+  id: Source,
+  options?: { command?: string; connectionFactory?: AcpConnectionFactory },
+): ExecutionSourceContribution {
+  const name = id === "agy" ? "Antigravity CLI" : "OpenCode"
+  const command = () => options?.command ?? executable(id)
+  return {
+    id,
+    localID: id,
+    kind: "external",
+    name,
+    description: `${name} · ACP`,
+    defaultEnabled: false,
+    protocolVersion: "ACP 1",
+    capabilities: {
+      streaming: "supported",
+      slashCommands: "unsupported",
+      persistentSession: "unverified",
+      resume: "unsupported",
+      nativeInject: "unsupported",
+      inlineHandoff: "supported",
+      historyRead: "unsupported",
+      historyPagination: "unsupported",
+      attachments: { inlineBytes: "unsupported", serverPath: "unsupported", remoteUpload: "unsupported" },
+      permissions: {
+        command: "omnixa_intercept",
+        fileWrite: "omnixa_intercept",
+        permissionsApproval: "omnixa_intercept",
+        userInput: "unsupported",
+        mcpElicitation: "unsupported",
+        dynamicTool: "unsupported",
+      },
+      cancel: id === "opencode" ? "supported" : "unverified",
+      steer: "unsupported",
+      readResult: "unsupported",
+      nativeFork: "unsupported",
+      nativeDelete: "unsupported",
+      usage: "unverified",
+    },
+    inspect: () =>
+      Effect.sync(() => {
+        const available = Boolean(command())
+        return {
+          availability: available
+            ? { status: "ready" as const }
+            : { status: "missing_dependency" as const, reason: `${name} CLI unavailable` },
+          instances: [
+            {
+              id: "native-default",
+              label: name,
+              connection: { mode: "native_default" as const, instanceID: "native-default" },
+              available,
+            },
+          ],
+          models: [],
+        }
+      }),
+    discover: ({ cwd, instance }) =>
+      Effect.gen(function* () {
+        if (!native(instance.connection)) return yield* Effect.fail("configuration_required" as const)
+        const binary = command()
+        if (!binary) return yield* Effect.fail("not_installed" as const)
+        const cliVersion = (yield* read(binary, ["--version"], cwd)).replace(/^(?:opencode )?v/, "")
+        if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
+        const models = modelsOf(
+          id,
+          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd),
+        )
+        if (!models) return yield* Effect.fail("incompatible" as const)
+        return { cliVersion, models }
+      }),
+    startRun: (input) =>
+      // The Session owns this scope. Its interrupt handler sends session/cancel before release closes stdio.
+      Effect.gen(function* () {
+        const failed = (errorMessage: string): ExecutionRunResult => ({
+          status: "failed",
+          phase: "not_sent",
+          text: "",
+          errorCode: "unsupported",
+          errorMessage,
+        })
+        if (/^\s*\//.test(input.prompt)) return failed(`${name} slash commands are unsupported`)
+        if (input.readOnly || input.allowedTools || input.disallowedTools)
+          return failed(`${name} cannot enforce Omnixa tool restrictions`)
+        if (!native(input.selection.connection) || input.managedCredential || input.configDir)
+          return failed(`${name} requires its native default connection`)
+        const binary = command()
+        if (!binary) return failed(`${name} CLI unavailable`)
+        const version = yield* read(binary, ["--version"], input.cwd).pipe(Effect.orElseSucceed(() => ""))
+        if (version.replace(/^(?:opencode )?v/, "") !== versions[id]) return failed(`${name} requires ${versions[id]}`)
+        const factory =
+          options?.connectionFactory ??
+          AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"] })
+        const run = Effect.runPromiseWith(yield* Effect.context())
+        const chunks: string[] = []
+        let model: string | undefined
+        let availableModels: string[] = []
+        const runtime = () => ({
+          model,
+          provider: id === "opencode" && model?.includes("/") ? model.split("/")[0] : undefined,
+          cliVersion: versions[id],
+        })
+        const conn = yield* Effect.acquireRelease(
+          factory({
+            cwd: input.cwd,
+            requestPermission: async (request) => {
+              const decision = input.onPermission
+                ? await run(
+                    input
+                      .onPermission(permissionInput(request, input.cwd))
+                      .pipe(Effect.orElseSucceed(() => "deny" as const)),
+                  )
+                : "deny"
+              return permissionResponse(request, decision)
+            },
+            onUpdate: async (notification) => {
+              const update = AcpUpdate.updateOf(notification)
+              if (update.sessionUpdate === "config_option_update") {
+                model = AcpUpdate.selectedModel(update.configOptions, availableModels) ?? model
+              }
+              const text = AcpUpdate.textChunk(update)
+              if (!text) return
+              chunks.push(text)
+              if (input.onText) await run(input.onText(text))
+            },
+          }),
+          (connection) => Effect.promise(() => connection.close()).pipe(Effect.ignore),
+        ).pipe(Effect.option)
+        if (conn._tag === "None") return failed(`${name} ACP unavailable`)
+        const connection = conn.value
+        const handshake = yield* Effect.tryPromise(() => connection.initialize()).pipe(Effect.option)
+        if (handshake._tag === "None" || handshake.value.protocolVersion !== 1 || !connection.openSession)
+          return failed(`${name} ACP initialization failed`)
+        const protocolIdentity = { transport: "acp", handshakeVersion: "1", cliVersion: versions[id] }
+        if (input.onHandshake) yield* input.onHandshake(protocolIdentity)
+        const selectedModel = input.selection.model === "default" ? undefined : input.selection.model
+        const opened = yield* Effect.tryPromise(() => connection.openSession!(input.cwd, selectedModel)).pipe(
+          Effect.option,
+        )
+        if (opened._tag === "None") return failed(`${name} session or model unavailable`)
+        const nativeID = opened.value.sessionID
+        availableModels = opened.value.availableModels ?? []
+        model = opened.value.model
+        if (input.onNativeBinding)
+          yield* input.onNativeBinding({ nativeID, protocolIdentity, resolvedRuntime: runtime() })
+        // ACP 1 has no system/developer channel. Keep the context distinct from the current user text.
+        const prompt = [
+          input.instructionsText && `[Omnixa instructions]\n${input.instructionsText}`,
+          input.handoffPrompt,
+          input.prompt,
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+        const interrupt = () =>
+          Effect.tryPromise(() => connection.cancel(nativeID)).pipe(Effect.timeout("1 second"), Effect.ignore)
+        if (input.onActiveHandle) yield* input.onActiveHandle({ interrupt })
+        const result = yield* Effect.tryPromise(() => connection.prompt(nativeID, prompt)).pipe(
+          Effect.timeout(input.timeoutMs ?? 300_000),
+          Effect.option,
+        )
+        const base = { nativeID, protocolIdentity, resolvedRuntime: runtime(), text: chunks.join("") }
+        if (result._tag === "None") {
+          yield* interrupt()
+          return {
+            ...base,
+            status: "unknown" as const,
+            phase: "unknown" as const,
+            errorMessage: `${name} ACP response unavailable`,
+          }
+        }
+        const usage = result.value.usage
+        const status =
+          result.value.stopReason === "cancelled"
+            ? ("interrupted" as const)
+            : result.value.stopReason === "end_turn" && base.text.trim()
+              ? ("completed" as const)
+              : ("failed" as const)
+        return {
+          ...base,
+          status,
+          phase: "settled" as const,
+          ...(status === "failed" ? { errorMessage: `${name} did not complete the prompt` } : {}),
+          tokens: usage && {
+            input: usage.inputTokens,
+            output: usage.outputTokens,
+            reasoning: usage.thoughtTokens ?? 0,
+            cache: { read: usage.cachedReadTokens ?? 0, write: usage.cachedWriteTokens ?? 0 },
+          },
+        }
+      }),
+  }
+}

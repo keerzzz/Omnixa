@@ -6,6 +6,7 @@ import type {
   ExecutionPermissionRequest,
   ExecutionRunAttachment,
   ExecutionRunResult,
+  ExecutionSourceDiscovery,
   ExecutionSourceInspection,
 } from "../effect/execution-source.js"
 import type { Registration } from "./registration.js"
@@ -65,6 +66,12 @@ export interface PromiseExecutionSourceContribution {
   readonly sdkVersion?: string
   readonly protocolVersion?: string
   readonly inspect: () => Promise<ExecutionSourceInspection> | ExecutionSourceInspection
+  /** Reads the source's current model directory only when explicitly requested. */
+  readonly discover?: (input: {
+    readonly cwd: string
+    readonly instance: ExecutionSource.InstanceDescriptor
+    readonly signal: AbortSignal
+  }) => Promise<ExecutionSourceDiscovery>
   readonly startRun?: (input: PromiseExecutionRunInput) => Promise<ExecutionRunResult>
   readonly reconcile?: (input: {
     readonly cwd: string

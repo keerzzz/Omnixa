@@ -7,7 +7,7 @@ import { InvalidRequestError } from "@omnixa/protocol/errors"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
-import { response } from "../location"
+import { requestDirectory, response } from "../location"
 
 export const ExecutionSourceHandler = HttpApiBuilder.group(Api, "server.executionSource", (handlers) =>
   Effect.gen(function* () {
@@ -19,6 +19,20 @@ export const ExecutionSourceHandler = HttpApiBuilder.group(Api, "server.executio
           yield* Plugin.awaitActivation
           const registry = yield* ExecutionSourceRegistry.Service
           return yield* response(registry.list())
+        }),
+      )
+      .handle("executionSource.discover", (ctx) =>
+        Effect.gen(function* () {
+          if (["opencode", "builtin:opencode"].includes(ctx.params.sourceID) && !requestDirectory(ctx.request)?.trim())
+            return yield* new InvalidRequestError({
+              field: "location",
+              message: "Select an OpenCode project directory",
+            })
+          yield* Plugin.awaitActivation
+          const registry = yield* ExecutionSourceRegistry.Service
+          return yield* response(registry.discover(ctx.params.sourceID, ctx.payload.instanceID)).pipe(
+            Effect.mapError((error) => new InvalidRequestError({ message: error.reason, field: "sourceID" })),
+          )
         }),
       )
       .handle("executionSource.getPreferences", () =>
@@ -41,6 +55,12 @@ export const ExecutionSourceHandler = HttpApiBuilder.group(Api, "server.executio
           if (existing.kind === "builtin" && !ctx.payload.enabled) {
             return yield* new InvalidRequestError({
               message: "The built-in Omnixa execution source cannot be disabled",
+              field: "sourceID",
+            })
+          }
+          if (ctx.payload.enabled && existing.capabilities.streaming === "unverified") {
+            return yield* new InvalidRequestError({
+              message: "Streaming for this execution source has not been verified",
               field: "sourceID",
             })
           }

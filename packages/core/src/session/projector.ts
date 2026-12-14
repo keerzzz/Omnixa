@@ -1034,6 +1034,7 @@ const layer = Layer.effectDiscard(
           .pipe(Effect.orDie)
       }),
     )
+    yield* bus.project(SessionEvent.ExternalMessageStarted, (event) => run(db, event))
     yield* bus.project(SessionEvent.ExternalMessageRecorded, (event) =>
       Effect.gen(function* () {
         const exists = yield* db
@@ -1043,42 +1044,17 @@ const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         if (!exists) return
-        const decodedContent = Schema.decodeUnknownSync(Schema.Array(SessionMessage.AssistantContent))(
-          event.data.content,
-        )
-        const assistant: SessionMessage.Assistant = {
-          id: event.data.messageID,
-          type: "assistant",
-          origin: new SessionMessage.ProducedOrigin({
-            kind: "step",
-            sessionID: event.data.sessionID,
-            id: event.id,
-            seq: event.durable.seq,
-          }),
-          agent: event.data.agent,
-          model: event.data.model,
-          executionMeta: event.data.executionMeta,
-          content: decodedContent,
-          finish: event.data.error ? "error" : "stop",
-          needsContinuation: event.data.needsContinuation ?? false,
-          completion: event.data.error ? undefined : { id: event.id, seq: event.durable.seq },
-          cost: event.data.cost,
-          tokens: event.data.tokens,
-          error: event.data.error,
-          time: {
-            created: DateTime.makeUnsafe(event.created),
-            completed: DateTime.makeUnsafe(event.data.completed ?? event.created),
-          },
-        }
-        yield* insertMessage(db, event, assistant)
+        yield* run(db, event)
         yield* SessionInputResult.projectExternalCompletion(db, event)
-        if (event.data.cost !== undefined && event.data.tokens !== undefined) {
+        if (event.data.cost !== undefined || event.data.tokens !== undefined) {
           yield* applyUsage(
             db,
             event.data.sessionID,
             {
-              cost: event.data.cost,
-              tokens: event.data.tokens,
+              cost: event.data.cost ?? 0,
+              tokens: event.data.tokens ?? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              unknownPriceAttempts: event.data.cost === undefined ? 1 : undefined,
+              missingUsageAttempts: event.data.tokens === undefined ? 1 : undefined,
             },
             event.created,
           )

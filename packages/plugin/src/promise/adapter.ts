@@ -1,4 +1,5 @@
 import { Tool } from "@omnixa/schema/tool"
+import type { ExecutionSource } from "@omnixa/schema/execution-source"
 import type { Rpc } from "@omnixa/schema/rpc"
 import type { RpcCallOptions, RpcEventPayload } from "@omnixa/client/promise/api"
 import { Effect, Exit, Schema, SchemaAST, Scope, Stream } from "effect"
@@ -514,6 +515,23 @@ export function fromPromise(plugin: Plugin) {
                       sdkVersion: contribution.sdkVersion,
                       protocolVersion: contribution.protocolVersion,
                       inspect: () => Effect.promise(() => Promise.resolve(contribution.inspect())),
+                      discover: contribution.discover
+                        ? ({ cwd, instance }) =>
+                            Effect.tryPromise({
+                              try: (signal) => contribution.discover!({ cwd, instance, signal }),
+                              catch: (cause): ExecutionSource.DiscoveryError => {
+                                const error = cause instanceof Error ? cause.message : cause
+                                return error === "not_installed" ||
+                                  error === "configuration_required" ||
+                                  error === "incompatible" ||
+                                  error === "read_failed" ||
+                                  error === "timeout" ||
+                                  error === "output_limit"
+                                  ? error
+                                  : "read_failed"
+                              },
+                            })
+                        : undefined,
                       startRun: contribution.startRun
                         ? (input) =>
                             Effect.gen(function* () {

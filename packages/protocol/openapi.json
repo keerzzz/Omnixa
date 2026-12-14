@@ -569,6 +569,116 @@
         "summary": "List execution sources"
       }
     },
+    "/api/execution-source/{sourceID}/discover": {
+      "post": {
+        "tags": ["executionSource"],
+        "operationId": "executionSource.discover",
+        "parameters": [
+          {
+            "name": "sourceID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/ExecutionSource.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ExecutionSource.ModelSnapshot"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read the server CLI model catalog for a connection without enabling it",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecutionSource.DiscoverInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/execution-source/preferences": {
       "get": {
         "tags": ["executionSource"],
@@ -59005,6 +59115,12 @@
       "ExecutionSource.Capabilities": {
         "type": "object",
         "properties": {
+          "streaming": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
+          "slashCommands": {
+            "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
+          },
           "persistentSession": {
             "$ref": "#/components/schemas/ExecutionSource.CapabilityStatus"
           },
@@ -59154,6 +59270,12 @@
               "$ref": "#/components/schemas/ExecutionSource.InstanceDescriptor"
             }
           },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.ModelSnapshot"
+            }
+          },
           "models": {
             "type": "array",
             "items": {
@@ -59197,6 +59319,21 @@
             "$ref": "#/components/schemas/ExecutionSource.ManagedConnection"
           }
         ]
+      },
+      "ExecutionSource.DiscoverInput": {
+        "type": "object",
+        "properties": {
+          "instanceID": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["instanceID"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.DiscoveryError": {
+        "type": "string",
+        "enum": ["not_installed", "configuration_required", "incompatible", "read_failed", "timeout", "output_limit"]
       },
       "ExecutionSource.ExecutionPhase": {
         "type": "string",
@@ -59576,6 +59713,38 @@
           }
         },
         "required": ["id", "name"],
+        "additionalProperties": false
+      },
+      "ExecutionSource.ModelSnapshot": {
+        "type": "object",
+        "properties": {
+          "instanceID": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["not_checked", "ready", "stale", "failed"]
+          },
+          "checkedAt": {
+            "type": "number"
+          },
+          "succeededAt": {
+            "type": "number"
+          },
+          "cliVersion": {
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ExecutionSource.DiscoveryError"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExecutionSource.ModelDescriptor"
+            }
+          }
+        },
+        "required": ["instanceID", "status", "models"],
         "additionalProperties": false
       },
       "ExecutionSource.NativeBinding": {

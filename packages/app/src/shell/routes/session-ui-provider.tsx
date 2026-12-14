@@ -212,6 +212,7 @@ export function SessionUIProvider(
       onOpenTask={content?.openTask}
       onCommunication={(reference) => data.session.communication.get(reference.sessionID, reference.communicationID)}
       onOpenCommunication={content?.openCommunication}
+      onExecutionDetails={(sessionID) => serverSDK.api.session.bindings({ sessionID })}
     >
       <MarkdownProvider
         readImage={readImage()}

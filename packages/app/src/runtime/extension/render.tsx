@@ -152,6 +152,7 @@ export function ExtensionLinks(props: ParentProps<{ session: MountedSession }>) 
       shellRunning={data.shellRunning}
       shellOutput={data.shellOutput}
       onSessionHref={data.sessionHref}
+      onExecutionDetails={data.executionDetails}
       onOpenTask={(reference) => {
         host.links.open({
           href: "",

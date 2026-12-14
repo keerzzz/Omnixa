@@ -951,7 +951,8 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
       requests.push(url)
       if (url.searchParams.has("location[directory]") && url.searchParams.get("location[directory]") !== target)
         return json({ message: "Directory does not exist on the server" }, { status: 500 })
-      if (url.pathname === "/api/fs/list") return json({ location, data: [] })
+      if (url.pathname === "/api/fs/list" || url.pathname === "/api/execution-source")
+        return json({ location, data: [] })
       if (url.pathname === "/api/location") return json(location)
       if (url.pathname === "/api/agent")
         return json({ location, data: [{ id: "build", mode: "primary", hidden: false, permissions: [] }] })
@@ -999,6 +1000,11 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
   ).toMatchObject({ text: "REMOTE_READY" })
   expect(await created.promise).toMatchObject({ location: { directory: target } })
   expect(requests[0]?.pathname).toBe("/api/fs/list")
+  expect(
+    requests.some(
+      (url) => url.pathname === "/api/execution-source" && url.searchParams.get("location[directory]") === target,
+    ),
+  ).toBe(true)
   expect(requests[0]?.searchParams.get("location[directory]")).toBe(process.cwd())
   expect(
     requests.filter((url) => url.pathname === "/api/location" && !url.searchParams.has("location[directory]")),
@@ -1006,9 +1012,11 @@ test.each([false, true])("uses the resolved launch directory for new prompts (fa
   expect(
     requests
       .slice(1)
-      .filter((url) => url.searchParams.has("location[directory]"))
-      .every((url) => url.searchParams.get("location[directory]") === target),
-  ).toBe(true)
+      .filter(
+        (url) => url.searchParams.has("location[directory]") && url.searchParams.get("location[directory]") !== target,
+      )
+      .map((url) => url.pathname + url.search),
+  ).toEqual([])
 })
 
 test("error investigations repeatedly seed editable home drafts without creating sessions", async () => {

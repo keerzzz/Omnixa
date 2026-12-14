@@ -380,14 +380,22 @@ export const projectExternalCompletion = Effect.fn("SessionInputResult.projectEx
   event: typeof SessionEvent.ExternalMessageRecorded.Type,
 ) {
   const anchorInputID = event.data.inputMembership?.anchorInputID
-  if (!anchorInputID || event.data.error !== undefined || event.data.needsContinuation === true) return
+  if (!anchorInputID || event.data.needsContinuation === true) return
   yield* db
     .update(SessionInputResultTable)
     .set({
-      status: "completed",
+      status:
+        event.data.error?.type === "external.unknown"
+          ? "unverified"
+          : event.data.error?.type === "external.interrupted"
+            ? "interrupted"
+            : event.data.error
+              ? "failed"
+              : "completed",
       assistant_message_id: event.data.messageID,
       terminal_event_id: event.id,
       terminal_event_seq: event.durable.seq,
+      error: event.data.error,
     })
     .where(
       and(

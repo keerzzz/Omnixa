@@ -8,6 +8,7 @@ import type {
   SessionCommunicationReadInput,
   SessionCommunicationMessage,
   ModelGroupCurrent,
+  SessionBindingsOutput,
 } from "@omnixa/client/promise"
 import type { SessionReference } from "@omnixa/schema/session-reference"
 import { createSimpleContext } from "@omnixa/ui/context"
@@ -72,6 +73,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
     onOpenCommunication?: (reference: SessionCommunicationRef) => void
     onOpenSessionReference?: (reference: SessionReference.RefEncoded) => void
     onSessionReferenceState?: (reference: SessionReference.RefEncoded) => SessionReferenceState
+    onExecutionDetails?: (sessionID: string) => Promise<SessionBindingsOutput>
   }) => {
     return {
       get store() {
@@ -94,6 +96,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
       openCommunication: props.onOpenCommunication,
       openSessionReference: props.onOpenSessionReference,
       sessionReferenceState: props.onSessionReferenceState,
+      executionDetails: props.onExecutionDetails,
     }
   },
 })

@@ -19,6 +19,29 @@ export function DialogExecutionSource() {
           ? (entry.cliVersion ?? entry.sdkVersion ?? "ready")
           : entry.availability.reason
 
+      if (entry.snapshots) {
+        for (const snapshot of entry.snapshots) {
+          const instance = entry.instances.find((item) => item.id === snapshot.instanceID)
+          if (!instance?.available || !entry.enabled || entry.availability.status !== "ready") continue
+          if (snapshot.status !== "ready" && (snapshot.status !== "stale" || snapshot.succeededAt === undefined))
+            continue
+          const value = { source: entry.id, contributionID: entry.contributionID, connection: instance.connection }
+          const category = `${entry.name} · ${instance.label}`
+          list.push({ value, title: `Follow ${entry.name} default`, description: snapshot.status, category })
+          for (const model of snapshot.models) {
+            if (model.id === "default") continue
+            list.push({
+              value: { ...value, model: model.id, modelProvider: model.modelProvider },
+              title: model.name,
+              description: [model.modelProvider, model.id, snapshot.status === "stale" ? "stale" : undefined]
+                .filter(Boolean)
+                .join(" · "),
+              category,
+            })
+          }
+        }
+        continue
+      }
       if (entry.id === "builtin" || entry.models.length === 0) {
         list.push({
           value: { source: entry.id, contributionID: entry.contributionID },

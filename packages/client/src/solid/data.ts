@@ -1637,25 +1637,54 @@ export function createData(config: CreateDataInput) {
             },
           })
         return
-      case "session.external_message.recorded":
+      case "session.external_message.started":
         result.session.invalidate(event.data.sessionID)
-        if (store.session.message[event.data.sessionID]) {
+        if (store.session.message[event.data.sessionID])
           message.insert(event.data.sessionID, {
             id: event.data.messageID,
             type: "assistant",
+            origin: { kind: "step", sessionID: event.data.sessionID, id: event.id, seq: event.durable.seq },
             agent: event.data.agent,
             model: event.data.model,
             executionMeta: event.data.executionMeta,
-            content: event.data.content as SessionMessageAssistant["content"],
-            finish: event.data.error ? "error" : "stop",
-            needsContinuation: event.data.needsContinuation ?? false,
-            cost: event.data.cost,
-            tokens: event.data.tokens,
-            error: event.data.error,
-            time: {
-              created: event.created,
-              completed: event.data.completed ?? event.created,
-            },
+            metadata: event.metadata,
+            content: [],
+            time: { created: event.created },
+          })
+        return
+      case "session.external_message.recorded":
+        result.session.invalidate(event.data.sessionID)
+        if (store.session.message[event.data.sessionID]) {
+          message.update(event.data.sessionID, (draft, index) => {
+            const position = index.get(event.data.messageID)
+            const existing = position === undefined ? undefined : draft[position]
+            const settled: SessionMessageAssistant = {
+              ...(existing?.type === "assistant" ? existing : {}),
+              id: event.data.messageID,
+              type: "assistant",
+              origin: existing?.origin ?? {
+                kind: "step",
+                sessionID: event.data.sessionID,
+                id: event.id,
+                seq: event.durable.seq,
+              },
+              agent: event.data.agent,
+              model: event.data.model,
+              executionMeta: event.data.executionMeta,
+              content: event.data.content as SessionMessageAssistant["content"],
+              finish: event.data.error ? "error" : "stop",
+              needsContinuation: event.data.needsContinuation ?? false,
+              cost: event.data.cost,
+              tokens: event.data.tokens,
+              error: event.data.error,
+              time: {
+                ...(existing?.type === "assistant" ? existing.time : {}),
+                created: existing?.time.created ?? event.created,
+                completed: event.data.completed ?? event.created,
+              },
+            }
+            if (position === undefined) return message.append(draft, index, settled)
+            draft[position] = settled
           })
         }
         return
@@ -4424,7 +4453,7 @@ export function createData(config: CreateDataInput) {
   })
 
   createEffect(() => {
-    if (config.connection?.status() === "connected") return
+    if (!config.connection || config.connection.status() === "connected") return
     sync.invalidate()
     messageLoads.forEach((_request, sessionID) => result.session.message.invalidate(sessionID))
   })

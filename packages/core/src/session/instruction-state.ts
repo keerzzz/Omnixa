@@ -41,11 +41,11 @@ export const commit = Effect.fn("InstructionState.commit")(function* (
   instructions: Instructions.List,
   observation: Observation,
 ) {
-  if (!observation.initial && Object.keys(observation.delta).length === 0) return
+  if (!observation.initial && Object.keys(observation.delta).length === 0) return undefined
   // The rendered text is frozen into the durable event because re-rendering it
   // later would require the original Location-scoped instruction sources.
   const text = observation.initial ? "" : yield* renderUpdateText(db, instructions, observation)
-  yield* bus.publish(
+  return yield* bus.publish(
     SessionEvent.InstructionsUpdated,
     {
       sessionID: observation.sessionID,
@@ -83,7 +83,7 @@ export const prepare = Effect.fn("InstructionState.prepare")(function* (
   instructions: Instructions.List,
   sessionID: SessionSchema.ID,
 ) {
-  yield* commit(db, bus, instructions, yield* observe(db, instructions, sessionID))
+  return yield* commit(db, bus, instructions, yield* observe(db, instructions, sessionID))
 })
 
 export const apply = Effect.fn("InstructionState.apply")(function* (

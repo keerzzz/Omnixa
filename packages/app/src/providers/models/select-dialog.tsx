@@ -36,6 +36,7 @@ import {
 } from "@/composer/execution-source-control"
 import {
   canAcceptCustomExecutionSourceModel,
+  executionSourceModels,
   isExecutionSourceCandidateReady,
   resolveActiveExecutionSourceConnection,
   validateCustomExecutionSourceModel,
@@ -507,7 +508,17 @@ function ModelSelectorDrawer(props: {
     const entry = viewingExternalEntry()
     if (!entry) return
     const query = store.externalSearch.trim()
-    const exact = entry.models.find(
+    const selected = resolveActiveExecutionSourceConnection(
+      entry,
+      store.selectedConnections[entry.id],
+      activeExternalSelection(),
+    )
+    if (!selected.ok) {
+      setStore("externalError", selected.reason)
+      return
+    }
+    const models = executionSourceModels(entry, selected.connection)
+    const exact = models.find(
       (item) =>
         !query || item.id.toLowerCase() === query.toLowerCase() || item.name.toLowerCase() === query.toLowerCase(),
     )
@@ -515,21 +526,14 @@ function ModelSelectorDrawer(props: {
       commitExternalModel(entry, exact.id, exact.modelProvider)
       return
     }
-    const partial = entry.models.find(
+    const partial = models.find(
       (item) =>
-        item.id.toLowerCase().includes(query.toLowerCase()) || item.name.toLowerCase().includes(query.toLowerCase()),
+        item.id.toLowerCase().includes(query.toLowerCase()) ||
+        item.name.toLowerCase().includes(query.toLowerCase()) ||
+        item.modelProvider?.toLowerCase().includes(query.toLowerCase()),
     )
     if (query) {
-      const resolved = resolveActiveExecutionSourceConnection(
-        entry,
-        store.selectedConnections[entry.id],
-        activeExternalSelection(),
-      )
-      if (!resolved.ok) {
-        setStore("externalError", resolved.reason)
-        return
-      }
-      if (canAcceptCustomExecutionSourceModel(entry, resolved.connection)) {
+      if (canAcceptCustomExecutionSourceModel(entry, selected.connection)) {
         commitExternalCustomModel(entry, query)
         return
       }
@@ -1053,7 +1057,17 @@ export function ModelSelectorPopoverView(props: {
       const entry = viewingExternalEntry()
       if (!entry) return
       const query = store.search.trim()
-      const exact = entry.models.find(
+      const selected = resolveActiveExecutionSourceConnection(
+        entry,
+        store.selectedConnections[entry.id],
+        activeExternalSelection(),
+      )
+      if (!selected.ok) {
+        setStore("externalError", selected.reason)
+        return
+      }
+      const models = executionSourceModels(entry, selected.connection)
+      const exact = models.find(
         (item) =>
           !query || item.id.toLowerCase() === query.toLowerCase() || item.name.toLowerCase() === query.toLowerCase(),
       )
@@ -1061,21 +1075,14 @@ export function ModelSelectorPopoverView(props: {
         commitExternalModel(entry, exact.id, exact.modelProvider)
         return
       }
-      const partial = entry.models.find(
+      const partial = models.find(
         (item) =>
-          item.id.toLowerCase().includes(query.toLowerCase()) || item.name.toLowerCase().includes(query.toLowerCase()),
+          item.id.toLowerCase().includes(query.toLowerCase()) ||
+          item.name.toLowerCase().includes(query.toLowerCase()) ||
+          item.modelProvider?.toLowerCase().includes(query.toLowerCase()),
       )
       if (query) {
-        const resolved = resolveActiveExecutionSourceConnection(
-          entry,
-          store.selectedConnections[entry.id],
-          activeExternalSelection(),
-        )
-        if (!resolved.ok) {
-          setStore("externalError", resolved.reason)
-          return
-        }
-        if (canAcceptCustomExecutionSourceModel(entry, resolved.connection)) {
+        if (canAcceptCustomExecutionSourceModel(entry, selected.connection)) {
           commitExternalCustomModel(entry, query)
           return
         }

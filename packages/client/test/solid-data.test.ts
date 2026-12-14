@@ -4422,6 +4422,87 @@ function taskFixture(
   }))
 }
 
+test.each([true, false])(
+  "external assistant settlement replaces live text once, with placeholder=%s",
+  async (placeholder) => {
+    const setup = taskFixture(() => Response.json({ data: [], cursor: {} }))
+    const source = {
+      sourceID: "codex",
+      contributionID: "builtin:codex",
+      executionID: "execution_stream",
+      requestedModel: "requested-model",
+    }
+    const identity = {
+      sessionID: "ses_refresh",
+      messageID: "msg_external",
+      executionID: source.executionID,
+      agent: "build",
+      model: { providerID: "external:codex", id: "requested-model" },
+      executionMeta: source,
+    }
+    const streamIdentity = { sessionID: identity.sessionID, assistantMessageID: identity.messageID, ordinal: 0 }
+    try {
+      await setup.data.session.message.sync(identity.sessionID)
+      if (placeholder) {
+        setup.emit({
+          id: "evt_external_start",
+          type: "session.external_message.started",
+          created: 10,
+          durable: { aggregateID: identity.sessionID, seq: 1, version: 1 },
+          data: identity,
+        })
+        setup.emit({
+          id: "evt_external_text_start",
+          type: "session.text.started",
+          created: 11,
+          data: streamIdentity,
+        })
+        setup.emit({
+          id: "evt_external_delta",
+          type: "session.text.delta",
+          created: 12,
+          data: { ...streamIdentity, delta: "Visible before completion" },
+        })
+        expect(unwrap(setup.data.session.message.list(identity.sessionID))).toMatchObject([
+          {
+            id: identity.messageID,
+            content: [{ type: "text", text: "Visible before completion" }],
+            time: { created: 10 },
+          },
+        ])
+      }
+      setup.emit({
+        id: "evt_external_settled",
+        type: "session.external_message.recorded",
+        created: 20,
+        durable: { aggregateID: identity.sessionID, seq: 2, version: 1 },
+        data: {
+          ...identity,
+          model: { providerID: "actual-provider", id: "actual-model" },
+          executionMeta: { ...source, resolvedRuntime: { provider: "actual-provider", model: "actual-model" } },
+          content: [{ type: "text", text: "Authoritative complete response" }],
+          tokens: { input: 12, output: 8, reasoning: 0, cache: { read: 2, write: 0 } },
+          completed: 19,
+        },
+      })
+      expect(unwrap(setup.data.session.message.list(identity.sessionID))).toMatchObject([
+        {
+          id: identity.messageID,
+          model: { providerID: "actual-provider", id: "actual-model" },
+          content: [{ type: "text", text: "Authoritative complete response" }],
+          executionMeta: { resolvedRuntime: { provider: "actual-provider", model: "actual-model" } },
+          tokens: { input: 12, output: 8 },
+          finish: "stop",
+          time: { created: placeholder ? 10 : 20, completed: 19 },
+        },
+      ])
+      expect(setup.data.session.message.list(identity.sessionID)).toHaveLength(1)
+    } finally {
+      setup.dispose()
+    }
+  },
+)
+
 test("physical attempt SSE preserves logical selection, exact observations and authoritative accounting on readback", async () => {
   const selection = { type: "group", groupID: "fallback" } as const
   const models = [

@@ -57,15 +57,42 @@ export function findCatalogEntryForSelection(
   return catalog.find((item) => item.id === sourceID)
 }
 
+export function executionSourceSnapshot(
+  entry: ExecutionSourceCatalogEntry | undefined,
+  connection?: ExecutionSourceConnection,
+) {
+  if (!entry?.snapshots) return undefined
+  const instance = connection
+    ? entry.instances.find((item) => sameExecutionSourceConnection(item.connection, connection))
+    : (entry.instances.find((item) => item.id === "native-default") ?? entry.instances[0])
+  return entry.snapshots.find((snapshot) => snapshot.instanceID === instance?.id)
+}
+
+export function executionSourceModels(
+  entry: ExecutionSourceCatalogEntry | undefined,
+  connection?: ExecutionSourceConnection,
+): readonly ExecutionSourceModelDescriptor[] {
+  if (!entry?.snapshots) return entry?.models ?? []
+  const snapshot = executionSourceSnapshot(entry, connection)
+  if (!snapshot || (snapshot.status !== "ready" && (snapshot.status !== "stale" || snapshot.succeededAt === undefined)))
+    return []
+  // Following the CLI default must not pin today's default model or its provider.
+  return [{ id: "default", name: "default" }, ...snapshot.models.filter((model) => model.id !== "default")]
+}
+
 export function findSelectedModelDescriptor(
   selection: ExecutionSourceSelection | undefined,
   entry: ExecutionSourceCatalogEntry | undefined,
 ): ExecutionSourceModelDescriptor | undefined {
   if (!selection || selection.source === "builtin" || !entry) return undefined
-  if (!selection.model) {
-    return entry.models.find((item) => item.isDefault) ?? entry.models[0]
+  const models = entry.snapshots ? (executionSourceSnapshot(entry, selection.connection)?.models ?? []) : entry.models
+  if (!selection.model || selection.model === "default") {
+    return models.find((item) => item.isDefault) ?? (entry.snapshots ? undefined : models[0])
   }
-  return entry.models.find((item) => item.id === selection.model)
+  return models.find(
+    (item) =>
+      item.id === selection.model && (!selection.modelProvider || item.modelProvider === selection.modelProvider),
+  )
 }
 
 export function executionSourceEffortOf(selection: ExecutionSourceSelection | undefined): string | undefined {
@@ -136,6 +163,7 @@ export function describeExecutionSourceUnavailable(
       const matched = entry.instances.find((item) =>
         sameExecutionSourceConnection(item.connection, selection.connection),
       )
+      if (!matched && entry.snapshots) return "Selected connection instance is no longer available"
       if (matched && !matched.available) {
         return matched.unavailableReason ?? `Connection "${matched.label}" is unavailable`
       }
