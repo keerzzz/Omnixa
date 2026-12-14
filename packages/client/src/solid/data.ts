@@ -4453,7 +4453,7 @@ export function createData(config: CreateDataInput) {
   })
 
   createEffect(() => {
-    if (config.connection?.status() === "connected") return
+    if (!config.connection || config.connection.status() === "connected") return
     sync.invalidate()
     messageLoads.forEach((_request, sessionID) => result.session.message.invalidate(sessionID))
   })
