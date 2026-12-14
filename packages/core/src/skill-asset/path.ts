@@ -43,31 +43,14 @@ export function resolveSafeTarget(
   mutation: LocationMutation.Interface,
   fs?: FSUtil.Interface,
 ): Effect.Effect<LocationMutation.Target, PathValidationError | LocationMutation.PathError | FSUtil.Error> {
-  return Effect.gen(function* () {
-    const validated = yield* Effect.try({
-      try: () => validateRelativePath(relativePath),
-      catch: (error) =>
-        error instanceof PathValidationError
-          ? error
-          : new PathValidationError({ reason: String(error), path: relativePath }),
-    })
-    const resource = path.posix.join(SKILLS_DIR, validated)
-    if (fs) {
-      const location = yield* mutation.resolve({ path: ".", kind: "directory" })
-      return yield* AssetPlacement.resolveWithin(location.absolute, resource, { fs, mutation }).pipe(
-        Effect.mapError((error) =>
-          error instanceof AssetPlacement.PathError
-            ? new PathValidationError({ reason: error.reason, path: relativePath })
-            : error,
-        ),
-      )
-    }
-    const target = yield* mutation.resolve({ path: resource })
-    const canonicalResource = target.resource.replaceAll("\\", "/")
-    if (target.externalDirectory || canonicalResource !== resource) {
-      return yield* new PathValidationError({ reason: "Canonical path escapes skill asset root", path: relativePath })
-    }
-    return target
+  return AssetPath.resolveSafeTarget({
+    relativePath,
+    dir: SKILLS_DIR,
+    extension: ".md",
+    escapeReason: "Canonical path escapes skill asset root",
+    mutation,
+    fs,
+    makeError,
   })
 }
 
