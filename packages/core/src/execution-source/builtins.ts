@@ -374,7 +374,6 @@ export const codexContribution = (options?: {
   readonly command?: string
   readonly connectionFactory?: CodexAppServer.CodexAppServerConnectionFactory
   readonly dataDir?: string
-  readonly readCliVersion?: () => Effect.Effect<string, Error>
 }): ExecutionSourceContribution => {
   const command = options?.command ?? "codex"
   const connectionFactory = options?.connectionFactory ?? CodexAppServer.makeCodexAppServerProcessConnection
@@ -385,13 +384,11 @@ export const codexContribution = (options?: {
     description: "Codex app-server 0.162.1 persistent main-session execution",
     kind: "external",
     protocolVersion: "codex-app-server@0.162.1",
-    readCliVersion:
-      options?.readCliVersion ??
-      (() =>
-        Effect.tryPromise({
-          try: () => CodexAppServer.readCliVersion(command),
-          catch: () => new Error("Codex CLI version is unavailable"),
-        })),
+    readCliVersion: () =>
+      Effect.tryPromise({
+        try: () => CodexAppServer.readCliVersion(command),
+        catch: () => new Error("Codex CLI version is unavailable"),
+      }),
     capabilities: {
       streaming: "supported",
       persistentSession: "supported",

@@ -246,10 +246,10 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
 
           yield* registry.register({
             pluginID: "builtin",
-            contribution: ExecutionSourceBuiltins.codexContribution({
-              connectionFactory: fakeCodexFactory,
+            contribution: {
+              ...ExecutionSourceBuiltins.codexContribution({ connectionFactory: fakeCodexFactory }),
               readCliVersion: () => Effect.succeed("0.162.1"),
-            }),
+            },
             producer: new Plugin.Producer(ExecutionSourceBuiltins.BUILTIN_PRODUCERS.codex),
           })
           yield* registry.register({
