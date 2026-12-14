@@ -1,6 +1,6 @@
 export * as PromptAssetService from "./prompt-asset-service"
 
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Predicate, Schema } from "effect"
 import { Candidate, Inspection, Revision } from "@omnixa/schema/prompt-asset"
 import { PromptAsset } from "./prompt-asset"
 import { FileMutation } from "./file-mutation"
@@ -173,7 +173,8 @@ export const locationLayer = Layer.effect(
         fs,
         registry,
         files,
-        isAssetNotFound: (error): error is PromptAsset.NotFoundError => error instanceof PromptAsset.NotFoundError,
+        isAssetNotFound: (error): error is PromptAsset.NotFoundError =>
+          Predicate.isTagged(error, "PromptAsset.NotFound"),
         validateRelativePath: PromptAssetPath.validateRelativePath,
         nameToRelativePath: PromptAssetPath.nameToRelativePath,
         resolveSafeTarget: (relativePath) =>

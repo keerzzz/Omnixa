@@ -1,6 +1,6 @@
 export * as CommandAssetService from "./command-asset-service"
 
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Predicate, Schema } from "effect"
 import { Candidate, Inspection, Revision } from "@omnixa/schema/command-asset"
 import { CommandAsset } from "./command-asset"
 import { FileMutation } from "./file-mutation"
@@ -162,7 +162,8 @@ const locationLayer = Layer.effect(
         fs,
         registry,
         files,
-        isAssetNotFound: (error): error is CommandAsset.NotFoundError => error instanceof CommandAsset.NotFoundError,
+        isAssetNotFound: (error): error is CommandAsset.NotFoundError =>
+          Predicate.isTagged(error, "CommandAsset.NotFound"),
         validateRelativePath: CommandAssetPath.validateRelativePath,
         nameToRelativePath: CommandAssetPath.nameToRelativePath,
         resolveSafeTarget: (relativePath) =>

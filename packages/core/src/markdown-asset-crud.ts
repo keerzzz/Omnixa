@@ -8,13 +8,13 @@ import { AssetPlacement } from "./asset-placement"
 import { FileMutation } from "./file-mutation"
 import { LocationMutation } from "./location-mutation"
 
-export interface CandidateLike {
+interface CandidateLike {
   readonly name: string
   readonly description: string
   readonly relativePath: string
 }
 
-export interface InfoLike {
+interface InfoLike {
   readonly kind: string
   readonly relativePath: string
   readonly revision: string
@@ -23,7 +23,7 @@ export interface InfoLike {
   readonly target?: AssetPlacement.Target | undefined
 }
 
-export interface ProposeFacts<Rev extends string> {
+interface ProposeFacts<Rev extends string> {
   readonly relativePath: string
   readonly exists: boolean
   readonly revision: Rev | null
@@ -31,35 +31,35 @@ export interface ProposeFacts<Rev extends string> {
   readonly pathConflict: boolean
 }
 
-export interface ApplyInput<Candidate> {
+interface ApplyInput<Candidate> {
   readonly candidate: Candidate
   readonly baseRevision: string | null
   readonly overwrite: boolean
   readonly target?: AssetPlacement.Target
 }
 
-export interface DeleteInput {
+interface DeleteInput {
   readonly relativePath: string
   readonly baseRevision: string | null
   readonly target?: AssetPlacement.Target
 }
 
-export interface InspectInput<Candidate> {
+interface InspectInput<Candidate> {
   readonly candidate: Candidate
   readonly scope: AssetPlacement.Scope
 }
 
-export interface OwnerLike<Info extends InfoLike, AssetNotFound> {
+interface OwnerLike<Info extends InfoLike, AssetNotFound> {
   readonly reload: () => Effect.Effect<void, AssetPlacement.Error | FSUtil.Error>
   readonly hasNameConflict: (name: string, excludeRelativePath: string) => Effect.Effect<boolean, AssetPlacement.Error>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, AssetNotFound | AssetPlacement.Error>
 }
 
-export interface SelectedOwnerLike<Info extends InfoLike, AssetNotFound> extends OwnerLike<Info, AssetNotFound> {
+interface SelectedOwnerLike<Info extends InfoLike, AssetNotFound> extends OwnerLike<Info, AssetNotFound> {
   readonly target: AssetPlacement.Target
 }
 
-export interface RegistryLike<Info extends InfoLike, AssetNotFound> extends OwnerLike<Info, AssetNotFound> {
+interface RegistryLike<Info extends InfoLike, AssetNotFound> extends OwnerLike<Info, AssetNotFound> {
   readonly select: (
     scope: AssetPlacement.Scope,
   ) => Effect.Effect<SelectedOwnerLike<Info, AssetNotFound>, AssetPlacement.Error>
