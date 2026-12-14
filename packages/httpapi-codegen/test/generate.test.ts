@@ -1880,6 +1880,115 @@ describe("HttpApiCodegen.generate", () => {
     },
   )
 
+  test("deduplicates structurally identical SSE validators across endpoints while keeping distinct checks isolated", async () => {
+    const first = Schema.Struct({
+      id: Schema.String.check(Schema.isStartingWith("a_")),
+      label: Schema.String,
+      item: Schema.Struct({ name: Schema.String, count: Schema.Int }),
+    })
+    const second = Schema.Struct({
+      id: Schema.String.check(Schema.isStartingWith("b_")),
+      title: Schema.String,
+      item: Schema.Struct({ name: Schema.String, count: Schema.Int }),
+    })
+    const output = emitPromise(
+      compile(
+        HttpApi.make("test").add(
+          HttpApiGroup.make("session")
+            .add(HttpApiEndpoint.get("subscribe", "/event", { success: HttpApiSchema.StreamSse({ data: first }) }))
+            .add(HttpApiEndpoint.get("log", "/log", { success: HttpApiSchema.StreamSse({ data: second }) })),
+        ),
+      ),
+    )
+    const clientSource = output.files.find((file) => file.path === "client.ts")?.content ?? ""
+    const stringCheckMatches = clientSource.match(/return \(typeof value === "string"\)$/gm) ?? []
+    expect(stringCheckMatches).toHaveLength(1)
+    expect(clientSource.match(/Object\.hasOwn\(value, "name"\)/g)).toHaveLength(1)
+
+    await using emitted = await emittedModule(output)
+    const makeClient = (body: unknown) =>
+      emitted.module.Omnixa.make({
+        baseUrl: "https://example.com",
+        fetch: async () =>
+          new Response("data: " + JSON.stringify(body) + "\n\n", {
+            headers: { "content-type": "text/event-stream" },
+          }),
+      })
+
+    const validFirst = { id: "a_1", label: "ok", item: { name: "x", count: 1 } }
+    const validSecond = { id: "b_1", title: "ok", item: { name: "x", count: 1 } }
+    await expect(makeClient(validFirst).session.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({
+      done: false,
+      value: validFirst,
+    })
+    await expect(makeClient(validSecond).session.log()[Symbol.asyncIterator]().next()).resolves.toEqual({
+      done: false,
+      value: validSecond,
+    })
+    await expect(
+      makeClient({ ...validFirst, id: "b_1" })
+        .session.subscribe()
+        [Symbol.asyncIterator]()
+        .next(),
+    ).rejects.toMatchObject({ name: "ClientError", reason: "MalformedResponse" })
+    await expect(
+      makeClient({ ...validSecond, id: "a_1" })
+        .session.log()
+        [Symbol.asyncIterator]()
+        .next(),
+    ).rejects.toMatchObject({ name: "ClientError", reason: "MalformedResponse" })
+  })
+
+  test("deduplicates non-recursive suspend and oneOf SSE validators identically across repeated branches", async () => {
+    const Leaf = Schema.Struct({ ok: Schema.Boolean })
+    const Suspended = Schema.suspend(() => Leaf)
+    const data = Schema.Union(
+      [
+        Schema.Struct({ left: Suspended, tag: Schema.Literal("a") }),
+        Schema.Struct({ right: Suspended, tag: Schema.Literal("b") }),
+      ],
+      { mode: "oneOf" },
+    )
+    const output = emitPromise(
+      compile(
+        api(
+          HttpApiEndpoint.get("subscribe", "/event", {
+            success: HttpApiSchema.StreamSse({ data }),
+          }),
+        ),
+      ),
+    )
+    const clientSource = output.files.find((file) => file.path === "client.ts")?.content ?? ""
+    expect(clientSource.match(/Object\.hasOwn\(value, "ok"\)/g)).toHaveLength(1)
+
+    await using emitted = await emittedModule(output)
+    const makeClient = (body: unknown) =>
+      emitted.module.Omnixa.make({
+        baseUrl: "https://example.com",
+        fetch: async () =>
+          new Response("data: " + JSON.stringify(body) + "\n\n", {
+            headers: { "content-type": "text/event-stream" },
+          }),
+      })
+
+    const validA = { left: { ok: true }, tag: "a" }
+    const validB = { right: { ok: false }, tag: "b" }
+    await expect(makeClient(validA).session.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({
+      done: false,
+      value: validA,
+    })
+    await expect(makeClient(validB).session.subscribe()[Symbol.asyncIterator]().next()).resolves.toEqual({
+      done: false,
+      value: validB,
+    })
+    await expect(
+      makeClient({ left: { ok: "nope" }, tag: "a" })
+        .session.subscribe()
+        [Symbol.asyncIterator]()
+        .next(),
+    ).rejects.toMatchObject({ name: "ClientError", reason: "MalformedResponse" })
+  })
+
   test("validates emitted SSE length checks against native encoded objects, strings, and arrays", async () => {
     for (const check of [Schema.isMinLength(1), Schema.isMaxLength(3), Schema.isBetweenLength(1, 3)]) {
       for (const fixture of [
