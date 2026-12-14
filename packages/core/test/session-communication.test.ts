@@ -29,7 +29,8 @@ import { Hash } from "@omnixa/util/hash"
 import { KVTable } from "@omnixa/core/kv/sql"
 import { like } from "drizzle-orm"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -48,14 +49,14 @@ const graph = LayerNode.group([
 const layer = AppNodeBuilder.build(graph, [
   Global.node.replace(tempGlobalLayer),
   Bus.node.replace(Bus.configured({ persist: true })),
-  offlineModels,
+  ...isolatedLocation,
 ])
 const it = testEffect(layer)
 const volatileIt = testEffect(
   AppNodeBuilder.build(graph, [
     Global.node.replace(tempGlobalLayer),
     Bus.node.replace(Bus.configured({ persist: false })),
-    offlineModels,
+    ...isolatedLocation,
   ]),
 )
 const model = Model.Ref.make({ id: Model.ID.make("communication"), providerID: Provider.ID.make("test") })

@@ -78,7 +78,8 @@ import { asc, eq, sql } from "drizzle-orm"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { tempGlobalLayer } from "./fixture/global"
-import { createLegacySession, offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession, useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { CompositionFixture } from "./lib/composition"
@@ -117,7 +118,7 @@ const it = testEffect(
     [
       Global.node.replace(tempGlobalLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(llmClient),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
@@ -163,7 +164,7 @@ const leafIt = testEffect(
     [
       Global.node.replace(tempGlobalLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(llmClient),
     ],
   ),

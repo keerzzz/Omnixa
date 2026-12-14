@@ -33,7 +33,7 @@ import { emptyConfigLayer, emptyMcpLayer, testLocationLayer } from "../fixture/m
 import { location } from "../fixture/location"
 import { tmpdir } from "../fixture/tmpdir"
 import { tempGlobalLayer } from "../fixture/global"
-import { offlineModels } from "../fixture/models"
+import { isolatedLocation } from "../fixture/isolated-location"
 import { testEffect } from "../lib/effect"
 import { host } from "../plugin/host"
 
@@ -67,7 +67,7 @@ const it = testEffect(
       ShellSelect.node.replace(shellLayer),
       Global.node.replace(tempGlobalLayer),
       SessionExecution.node.replace(SessionExecution.noopLayer),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )
@@ -464,7 +464,7 @@ Review files`,
   )
 })
 
-const describeNative = Watcher.hasNativeBinding() && !process.env.CI ? describe : describe.skip
+const describeNative = !process.env.CI && Watcher.hasNativeBinding() ? describe : describe.skip
 
 // End-to-end proof for #37429: a real file edit reaches the command registry
 // through the native watcher, Config's watch topology, the source filter, and

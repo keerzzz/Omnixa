@@ -4,7 +4,6 @@ import path from "path"
 import { Bus } from "@omnixa/core/bus"
 import { Database } from "@omnixa/core/database/database"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
-import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
@@ -13,7 +12,7 @@ import { SessionProjector } from "@omnixa/core/session/projector"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -25,8 +24,7 @@ const it = testEffect(
     LayerNode.group([Database.node, Bus.node, SessionProjector.node, Session.node, LocationServiceMap.node]),
     [
       Global.node.replace(tempGlobalLayer),
-      offlineModels,
-      Watcher.node.replace(Watcher.configured({ enabled: false })),
+      ...isolatedLocation,
       SessionExecution.node.replace(SessionExecution.noopLayer),
     ],
   ),

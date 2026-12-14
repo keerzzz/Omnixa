@@ -30,7 +30,7 @@ import { toLLMMessages } from "@omnixa/core/session/runner/to-llm-message"
 import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Tool } from "@omnixa/core/tool"
 import { tempLocationLayer } from "./fixture/location"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
@@ -80,7 +80,7 @@ const testLayer = AppNodeBuilder.build(
     Location.node.replace(tempLocationLayer),
     Permission.node.replace(permission),
     Config.node.replace(config),
-    offlineModels,
+    ...isolatedLocation,
     Image.node.replace(imageLayer),
   ],
 )

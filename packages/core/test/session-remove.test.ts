@@ -20,7 +20,8 @@ import { SessionEnvironment } from "@omnixa/core/session/environment"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { testEffect } from "./lib/effect"
 import { globalProjectNode } from "./lib/project"
-import { createLegacySession, offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 
 const closed: Session.ID[] = []
@@ -55,7 +56,7 @@ const it = testEffect(
       Project.node.replace(globalProjectNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
       SessionModelTransport.node.replace(transport),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )
@@ -167,7 +168,7 @@ describe("Session.remove", () => {
                   }),
                 ).pipe(Layer.provide(transport)),
               ),
-              offlineModels,
+              ...isolatedLocation,
             ],
           ),
         )

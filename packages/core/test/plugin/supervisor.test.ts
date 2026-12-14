@@ -16,7 +16,7 @@ import { AbsolutePath } from "@omnixa/core/schema"
 import { Database } from "../../src/database/database"
 import { Bus } from "../../src/bus"
 import { tempGlobalLayer } from "../fixture/global"
-import { offlineModels } from "../fixture/models"
+import { isolatedLocation } from "../fixture/isolated-location"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { advance } from "../lib/clock"
 import { testEffect } from "../lib/effect"
@@ -55,7 +55,7 @@ const instances = Layer.effect(
     )
     const bindings: LayerNode.Replacements = [
       Global.node.replace(tempGlobalLayer),
-      offlineModels,
+      ...isolatedLocation,
       ConfigPluginSource.node.replace(sourceLayer),
       LocationServiceMap.node.replace(Layer.succeed(LocationServiceMap.Service, map)),
       Instance.node.replace(
@@ -71,7 +71,7 @@ const instances = Layer.effect(
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node]), [
     Global.node.replace(tempGlobalLayer),
-    offlineModels,
+    ...isolatedLocation,
     LocationServiceMap.node.replace(instances),
   ]),
 )

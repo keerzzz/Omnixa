@@ -33,7 +33,8 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { transformEnvironmentFiles } from "./environment"
-import { offlineModels, useOfflineCatalog } from "./models"
+import { isolatedLocation } from "./isolated-location"
+import { useOfflineCatalog } from "./models"
 
 const [root, phase] = process.argv.slice(2)
 const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(root, "project")) })
@@ -60,7 +61,7 @@ const graph = AppNodeBuilder.build(
     LayerNodePlatform.llmClient.replace(
       makeGlobalNode({ service: LLMClient.Service, layer: Layer.effect(LLMClient.Service, TestLLM.Test), deps: [llm] }),
     ),
-    offlineModels,
+    ...isolatedLocation,
     Environment.node.replace(
       transformEnvironmentFiles((files) => ({
         write: (file, bytes) =>

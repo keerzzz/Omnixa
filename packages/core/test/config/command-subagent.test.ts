@@ -7,7 +7,6 @@ import { TestLLM } from "@omnixa/ai/testing"
 import { Agent } from "@omnixa/core/agent"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
-import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { Model } from "@omnixa/core/model"
 import { Plugin } from "@omnixa/core/plugin/service"
@@ -18,7 +17,7 @@ import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "../fixture/global"
-import { offlineModels } from "../fixture/models"
+import { isolatedLocation } from "../fixture/isolated-location"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 
@@ -28,8 +27,7 @@ const it = testEffect(
     llmLayer,
     AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node]), [
       Global.node.replace(tempGlobalLayer),
-      offlineModels,
-      Watcher.node.replace(Watcher.configured({ enabled: false })),
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(llmLayer),
       SessionRunnerModel.node.replace(
         Layer.succeed(SessionRunnerModel.Service, {
