@@ -8,6 +8,7 @@ import { Location } from "@omnixa/core/location"
 import { LocationMutation } from "@omnixa/core/location-mutation"
 import { Project } from "@omnixa/core/project"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { WorkPresetRegistry } from "@omnixa/core/session/work-preset"
 import { WorkPresetService } from "@omnixa/core/work-preset-service"
 import { WorkPreset } from "@omnixa/schema/work-preset"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
@@ -726,5 +727,61 @@ describe("WorkPresetService (AC02)", () => {
       expect(err._tag).toBe("WorkPresetService.RollbackFailed")
       expect(faulty.stats()).toEqual({ writesToTarget: 2, postWriteReads: 3 })
     }),
+  )
+
+  it.live(
+    "preserves list order, builtin immutability, content stripping, and location explicit false overrides over global preferences",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* tmpdirScoped()
+        const projectDir = path.join(root.path, "repo")
+        yield* Effect.promise(async () => {
+          await fs.mkdir(projectDir, { recursive: true })
+          await initRepo(projectDir)
+        })
+
+        const builtinPrd = WorkPresetRegistry.list().find((item) => item.id === "write-prd")
+        expect(builtinPrd?.pinned).toBe(false)
+        expect(builtinPrd?.enabled).toBe(true)
+        expect(builtinPrd?.content).toBeUndefined()
+
+        const service = yield* openScope(projectDir)
+        const baselineOrder = (yield* service.list()).presets.map((item) => item.id)
+
+        yield* service.setPreferences({ id: "write-prd", scope: "global", pinned: true, enabled: true })
+        yield* service.setPreferences({ id: "arch-adr", scope: "global", pinned: true, enabled: false })
+        yield* service.setPreferences({ id: "write-prd", scope: "location", pinned: false, enabled: false })
+        yield* service.setPreferences({ id: "arch-adr", scope: "location", pinned: false })
+
+        const listed = yield* service.list()
+        expect(listed.presets.map((item) => item.id)).toEqual(baselineOrder)
+
+        const prd = listed.presets.find((item) => item.id === "write-prd")
+        expect(prd?.pinned).toBe(false)
+        expect(prd?.enabled).toBe(false)
+        expect(prd?.content).toBeUndefined()
+
+        const adr = listed.presets.find((item) => item.id === "arch-adr")
+        expect(adr?.pinned).toBe(false)
+        expect(adr?.enabled).toBe(false)
+        expect(adr?.content).toBeUndefined()
+
+        const fetched = yield* service.get("write-prd")
+        expect(fetched.pinned).toBe(false)
+        expect(fetched.enabled).toBe(false)
+        expect(fetched.content).toBeUndefined()
+
+        const full = yield* service.content({ id: "write-prd" })
+        expect(full.pinned).toBe(false)
+        expect(full.enabled).toBe(false)
+        expect(full.content).toBe(full.guidance)
+
+        const adoptErr = yield* service.resolveForAdoption("write-prd").pipe(Effect.flip)
+        expect(adoptErr._tag).toBe("WorkPresetService.Disabled")
+
+        expect(builtinPrd?.pinned).toBe(false)
+        expect(builtinPrd?.enabled).toBe(true)
+        expect(builtinPrd?.content).toBeUndefined()
+      }),
   )
 })
