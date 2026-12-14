@@ -1069,8 +1069,6 @@ function identifierPart(value: string) {
 }
 
 const promiseSseRuntime = [
-  "type SseJsonValue = null | boolean | number | string | Array<SseJsonValue> | { [key: string]: SseJsonValue }",
-  "",
   "function isSseRecord(value: unknown): value is Record<string, unknown> {",
   '  return typeof value === "object" && value !== null && !Array.isArray(value)',
   "}",
@@ -1101,13 +1099,6 @@ const promiseSseRuntime = [
 ].join("\n")
 
 function renderPromiseSseDecoder(schema: Schema.Top, prefix: string) {
-  // The guard type comes from the encoded schema, independently of the public output override.
-  const wire = structuralType(schema).replace(promiseTypeTokens(["JsonValue"], true), (token) => {
-    if (token === "ReadonlyArray") return "Array"
-    if (token === "JsonValue") return "SseJsonValue"
-    if (/^readonly\s+$/.test(token)) return ""
-    return token
-  })
   const nodes = new Map<SchemaAST.AST, string>()
   const sources: string[] = []
   const node = (ast: SchemaAST.AST): string => {
@@ -1129,7 +1120,7 @@ function renderPromiseSseDecoder(schema: Schema.Top, prefix: string) {
   const root = node(promiseTypeAst(schema))
   return [
     ...sources,
-    "function is" + prefix + "Sse(value: unknown): value is " + wire + " {\n  return " + root + "(value)\n}",
+    "function is" + prefix + "Sse(value: unknown): value is " + prefix + "Output {\n  return " + root + "(value)\n}",
     "function decode" +
       prefix +
       "Sse(value: unknown): " +
