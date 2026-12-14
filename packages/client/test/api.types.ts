@@ -20,6 +20,7 @@ import type {
   CommandAssetRevision,
   CommandAssetSource,
   CommandAssetSummary,
+  ConfigInstanceConfigInstanceUpdateInput,
   PromptAssetApplyInput,
   PromptAssetApplyOutput,
   PromptAssetContentInput,
@@ -35,6 +36,9 @@ import type {
   PromptAssetRevision,
   PromptAssetSummary,
   PromptAssetTemplate,
+  ProviderDiscoveryPreviewInput,
+  SessionCreateInput,
+  SessionListInput,
   SkillAssetApplyOutput,
   SkillAssetInfo,
   SkillAssetInspectOutput,
@@ -480,6 +484,50 @@ const promptNullDeleteRevision: PromptAssetDeleteInput = {
   baseRevision: null,
 }
 
+const readonlyPermissions: ReadonlyArray<{
+  readonly action: string
+  readonly resource: string
+  readonly effect: "allow" | "deny" | "ask"
+}> = [{ action: "read", resource: "*", effect: "allow" }]
+const promiseSessionCreateInput: SessionCreateInput = {
+  title: undefined,
+  mode: "coding",
+  permissions: readonlyPermissions,
+}
+const promiseSessionCreateInvalid: SessionCreateInput = {
+  // @ts-expect-error SessionCreateInput keeps literal union constraints on mode.
+  mode: "invalid-mode",
+}
+const readonlyCors: ReadonlyArray<string> = ["https://example.com"]
+const promiseConfigUpdateInput: ConfigInstanceConfigInstanceUpdateInput = {
+  directory: undefined,
+  logLevel: "INFO",
+  server: { cors: readonlyCors },
+}
+const promiseSessionListInput: SessionListInput = {
+  limit: 20,
+  cursor: undefined,
+}
+const promiseSessionListInvalid: SessionListInput = {
+  // @ts-expect-error Query inputs stay projected to decoded types (limit is number, not string).
+  limit: "20",
+}
+const promiseProviderDiscoveryInput: ProviderDiscoveryPreviewInput = {
+  providerID: "openai",
+  definition: {
+    type: "new",
+    definition: {
+      env: readonlyCors,
+    },
+  },
+  credential: { type: "none" },
+}
+// @ts-expect-error providerID remains required on ProviderDiscoveryPreviewInput.
+const promiseProviderDiscoveryMissingId: ProviderDiscoveryPreviewInput = {
+  definition: promiseProviderDiscoveryInput.definition,
+  credential: promiseProviderDiscoveryInput.credential,
+}
+
 void [
   effectSession,
   effectList,
@@ -551,6 +599,13 @@ void [
   promiseLegacyPromptDelete,
   promptNullApplyRevision,
   promptNullDeleteRevision,
+  promiseSessionCreateInput,
+  promiseSessionCreateInvalid,
+  promiseConfigUpdateInput,
+  promiseSessionListInput,
+  promiseSessionListInvalid,
+  promiseProviderDiscoveryInput,
+  promiseProviderDiscoveryMissingId,
   exactVersion,
   compatibleVersion,
 ]
