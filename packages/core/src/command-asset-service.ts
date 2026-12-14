@@ -1,6 +1,5 @@
 export * as CommandAssetService from "./command-asset-service"
 
-import path from "path"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Candidate, Inspection, Revision } from "@omnixa/schema/command-asset"
 import { CommandAsset } from "./command-asset"
@@ -9,9 +8,9 @@ import { CommandAssetPath } from "./command-asset/path"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { LocationMutation } from "./location-mutation"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
-import { Hash } from "@omnixa/util/hash"
 import { yamlEscape } from "./util/yaml-escape"
 import { AssetPlacement } from "./asset-placement"
+import { MarkdownAssetCrud } from "./markdown-asset-crud"
 
 export function render(candidate: Candidate) {
   const argsLine = candidate.args !== undefined ? `args: ${yamlEscape(candidate.args)}\n` : ""
@@ -19,10 +18,6 @@ export function render(candidate: Candidate) {
     `---\nkind: command\nname: ${yamlEscape(candidate.name)}\ndescription: ${yamlEscape(candidate.description)}\ninvocation: ${yamlEscape(candidate.invocation)}\n${argsLine}---\n` +
     candidate.source
   )
-}
-
-function failureMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
 }
 
 export class InvalidCandidateError extends Schema.TaggedError<InvalidCandidateError>()(
@@ -159,262 +154,44 @@ const locationLayer = Layer.effect(
     const mutation = yield* LocationMutation.Service
     const registry = yield* CommandAsset.Service
     const files = yield* FileMutation.Service
-    const readBytes = (absolute: string) =>
-      fs.readFile(absolute).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)))
-
-    const resolveTarget = Effect.fnUntraced(function* (relativePath: string, reviewed?: AssetPlacement.Target) {
-      if (!reviewed) {
-        const target = yield* CommandAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
-          Effect.mapError((error) =>
-            error instanceof CommandAssetPath.PathValidationError || error instanceof LocationMutation.PathError
-              ? new InvalidCandidateError({ reason: error.reason })
-              : error,
+    return Service.of(
+      MarkdownAssetCrud.make({
+        kind: "command",
+        kindTitle: "Command",
+        serviceName: "CommandAssetService",
+        fs,
+        registry,
+        files,
+        isAssetNotFound: (error): error is CommandAsset.NotFoundError => error instanceof CommandAsset.NotFoundError,
+        validateRelativePath: CommandAssetPath.validateRelativePath,
+        nameToRelativePath: CommandAssetPath.nameToRelativePath,
+        resolveSafeTarget: (relativePath) =>
+          CommandAssetPath.resolveSafeTarget(relativePath, mutation, fs).pipe(
+            Effect.mapError((error) =>
+              error instanceof CommandAssetPath.PathValidationError || error instanceof LocationMutation.PathError
+                ? new InvalidCandidateError({ reason: error.reason })
+                : error,
+            ),
           ),
-        )
-        return { owner: registry, target }
-      }
-      const owner = yield* registry.select(reviewed.scope)
-      const mismatch = AssetPlacement.targetMismatch(owner.target, reviewed)
-      if (mismatch) return yield* mismatch
-      const target = yield* CommandAssetPath.resolveSelectedTarget(relativePath, owner.target, mutation, fs)
-      return { owner, target }
-    })
-
-    const inspectOwner = Effect.fnUntraced(function* (
-      input: Candidate,
-      relativePath: string,
-      inPlaceOnly: boolean,
-      prepared: {
-        readonly owner: CommandAsset.Interface | CommandAsset.Selected
-        readonly target: LocationMutation.Target
-      },
-    ) {
-      yield* prepared.owner.reload()
-      const bytes = yield* readBytes(prepared.target.absolute)
-      if (inPlaceOnly && bytes === null)
-        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed command name" })
-      const nameConflict = yield* prepared.owner.hasNameConflict(input.name, relativePath)
-      const existingPath = yield* prepared.owner
-        .getByPath(relativePath)
-        .pipe(Effect.catchTag("CommandAsset.NotFound", () => Effect.succeed(undefined)))
-      return {
-        relativePath,
-        exists: bytes !== null,
-        revision: bytes === null ? null : Revision.make(Hash.sha256(Buffer.from(bytes))),
-        nameConflict,
-        pathConflict: existingPath !== undefined && existingPath.name !== input.name,
-      }
-    })
-
-    const rollback = Effect.fnUntraced(function* (
-      relativePath: string,
-      reviewed: AssetPlacement.Target | undefined,
-      previous: Uint8Array | null,
-      expected: Uint8Array | null,
-    ) {
-      const prepared = yield* resolveTarget(relativePath, reviewed).pipe(
-        Effect.mapError((error) => new RollbackFailedError({ relativePath, reason: failureMessage(error) })),
-      )
-      const current = yield* readBytes(prepared.target.absolute).pipe(
-        Effect.mapError(() => new RollbackFailedError({ relativePath, reason: "Cannot read the rollback target" })),
-      )
-      if (!FileMutation.sameBytes(current, expected)) return yield* new ConcurrentModificationError({ relativePath })
-
-      if (previous === null) {
-        yield* files
-          .remove({ target: prepared.target })
-          .pipe(Effect.mapError((error) => new RollbackFailedError({ relativePath, reason: failureMessage(error) })))
-      }
-      if (previous !== null) {
-        yield* files
-          .writeAtomic({ target: prepared.target, content: previous })
-          .pipe(Effect.mapError((error) => new RollbackFailedError({ relativePath, reason: failureMessage(error) })))
-      }
-      const restored = yield* readBytes(prepared.target.absolute).pipe(
-        Effect.mapError(
-          () => new RollbackFailedError({ relativePath, reason: "Cannot verify the restored command file" }),
-        ),
-      )
-      if (!FileMutation.sameBytes(restored, previous))
-        return yield* new RollbackFailedError({
-          relativePath,
-          reason: "Restored content differs from the original command file",
-        })
-      yield* prepared.owner
-        .reload()
-        .pipe(Effect.mapError((error) => new RollbackFailedError({ relativePath, reason: failureMessage(error) })))
-    })
-
-    const propose = Effect.fn("CommandAssetService.propose")(
-      function* (input: Candidate) {
-        const resolved = yield* Effect.try({
-          try: () => candidatePath(input, false),
-          catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
-        })
-        const initial = yield* resolveTarget(resolved.relativePath)
-        return yield* files.withLock([initial.target.absolute])(
-          Effect.gen(function* () {
-            const prepared = yield* resolveTarget(resolved.relativePath)
-            return yield* inspectOwner(input, resolved.relativePath, resolved.inPlaceOnly, prepared)
-          }),
-        )
-      },
-      Effect.mapError((error) =>
-        error instanceof AssetPlacement.PathError ||
-        error instanceof AssetPlacement.TargetMismatchError ||
-        error instanceof LocationMutation.PathError
-          ? new InvalidCandidateError({ reason: failureMessage(error) })
-          : error,
-      ),
+        resolveSelectedTarget: (relativePath, target) =>
+          CommandAssetPath.resolveSelectedTarget(relativePath, target, mutation, fs),
+        makeRevision: (hash) => Revision.make(hash),
+        makeInspection: (facts, target) => new Inspection({ ...facts, target }),
+        render,
+        isReviewedForApply: (input) => input.target !== undefined || input.baseRevision !== null,
+        matchesCandidate: (info, candidate) =>
+          info.invocation === candidate.invocation && info.args === candidate.args && info.source === candidate.source,
+        errors: {
+          invalidCandidate: (args) => new InvalidCandidateError(args),
+          staleRevision: (args) => new StaleRevisionError(args),
+          overwriteRequired: (args) => new OverwriteRequiredError(args),
+          writeFailed: (args) => new WriteFailedError(args),
+          readbackMismatch: (args) => new ReadbackMismatchError(args),
+          rollbackFailed: (args) => new RollbackFailedError(args),
+          concurrentModification: (args) => new ConcurrentModificationError(args),
+        },
+      }),
     )
-
-    const inspect = Effect.fn("CommandAssetService.inspect")(function* (input: InspectInput) {
-      const resolved = yield* Effect.try({
-        try: () => candidatePath(input.candidate, true),
-        catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
-      })
-      const owner = yield* registry.select(input.scope)
-      const initial = yield* resolveTarget(resolved.relativePath, owner.target)
-      return yield* files.withLock([initial.target.absolute])(
-        Effect.gen(function* () {
-          const prepared = yield* resolveTarget(resolved.relativePath, owner.target)
-          return new Inspection({
-            ...(yield* inspectOwner(input.candidate, resolved.relativePath, resolved.inPlaceOnly, prepared)),
-            target: owner.target,
-          })
-        }),
-      )
-    })
-
-    const apply = Effect.fn("CommandAssetService.apply")(function* (input: ApplyInput) {
-      const resolved = yield* Effect.try({
-        try: () => candidatePath(input.candidate, input.target !== undefined || input.baseRevision !== null),
-        catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
-      })
-      if (resolved.inPlaceOnly && input.baseRevision === null)
-        return yield* new InvalidCandidateError({ reason: "Candidate path does not match the reviewed command name" })
-      const relativePath = resolved.relativePath
-      const initial = yield* resolveTarget(relativePath, input.target)
-      return yield* files.withLock([initial.target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            // The owner may have changed while this graph waited for another graph's transaction.
-            const prepared = yield* resolveTarget(relativePath, input.target)
-            yield* prepared.owner.reload()
-            const previous = yield* readBytes(prepared.target.absolute)
-            const revision = previous === null ? null : Hash.sha256(Buffer.from(previous))
-            if (input.baseRevision !== revision) return yield* new StaleRevisionError({ relativePath })
-            if (previous !== null && !input.overwrite) return yield* new OverwriteRequiredError({ relativePath })
-
-            const expected = new TextEncoder().encode(render(input.candidate))
-            const writtenRevision = Hash.sha256(Buffer.from(expected))
-            yield* files
-              .writeAtomic({ target: prepared.target, content: expected })
-              .pipe(Effect.mapError((error) => new WriteFailedError({ relativePath, reason: failureMessage(error) })))
-
-            return yield* Effect.gen(function* () {
-              const bytes = yield* readBytes(prepared.target.absolute).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new WriteFailedError({ relativePath, reason: `Readback failed: ${failureMessage(error)}` }),
-                ),
-              )
-              if (!FileMutation.sameBytes(bytes, expected)) return yield* new ReadbackMismatchError({ relativePath })
-              yield* prepared.owner
-                .reload()
-                .pipe(Effect.mapError((error) => new WriteFailedError({ relativePath, reason: failureMessage(error) })))
-              const info = yield* prepared.owner
-                .getByPath(relativePath)
-                .pipe(Effect.mapError(() => new ReadbackMismatchError({ relativePath })))
-              if (
-                info.kind !== "command" ||
-                info.relativePath !== relativePath ||
-                info.revision !== writtenRevision ||
-                info.name !== input.candidate.name ||
-                info.description !== input.candidate.description ||
-                info.invocation !== input.candidate.invocation ||
-                info.args !== input.candidate.args ||
-                info.source !== input.candidate.source ||
-                (input.target
-                  ? info.target === undefined || AssetPlacement.targetMismatch(input.target, info.target) !== undefined
-                  : info.target !== undefined)
-              )
-                return yield* new ReadbackMismatchError({ relativePath })
-              return info
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(relativePath, input.target, previous, expected)
-                  return yield* error
-                }),
-              ),
-            )
-          }),
-        ),
-      )
-    })
-
-    const deleteAsset = Effect.fn("CommandAssetService.delete")(function* (input: DeleteInput) {
-      const relativePath = yield* Effect.try({
-        try: () => CommandAssetPath.validateRelativePath(input.relativePath),
-        catch: (error) => new InvalidCandidateError({ reason: failureMessage(error) }),
-      })
-      const initial = yield* resolveTarget(relativePath, input.target)
-      return yield* files.withLock([initial.target.absolute])(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const prepared = yield* resolveTarget(relativePath, input.target)
-            yield* prepared.owner.reload()
-            const previous = yield* readBytes(prepared.target.absolute).pipe(
-              Effect.mapError(
-                (error) =>
-                  new WriteFailedError({ relativePath, reason: `Read before delete failed: ${failureMessage(error)}` }),
-              ),
-            )
-            const revision = previous === null ? null : Hash.sha256(Buffer.from(previous))
-            // Old callers retain unconditional null revisions and idempotent deletion of a missing file.
-            if (
-              input.baseRevision !== revision &&
-              (input.target !== undefined || (previous !== null && input.baseRevision !== null))
-            )
-              return yield* new StaleRevisionError({ relativePath })
-            if (previous === null) return
-
-            yield* files
-              .remove({ target: prepared.target })
-              .pipe(Effect.mapError((error) => new WriteFailedError({ relativePath, reason: failureMessage(error) })))
-            yield* Effect.gen(function* () {
-              const bytes = yield* readBytes(prepared.target.absolute).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new WriteFailedError({
-                      relativePath,
-                      reason: `Read after delete failed: ${failureMessage(error)}`,
-                    }),
-                ),
-              )
-              if (bytes !== null) return yield* new ConcurrentModificationError({ relativePath })
-              yield* prepared.owner
-                .reload()
-                .pipe(Effect.mapError((error) => new WriteFailedError({ relativePath, reason: failureMessage(error) })))
-              const present = yield* prepared.owner
-                .getByPath(relativePath)
-                .pipe(Effect.catchTag("CommandAsset.NotFound", () => Effect.succeed(undefined)))
-              if (present) return yield* new ConcurrentModificationError({ relativePath })
-            }).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  yield* rollback(relativePath, input.target, previous, null)
-                  return yield* error
-                }),
-              ),
-            )
-          }),
-        ),
-      )
-    })
-
-    return Service.of({ propose, inspect, apply, delete: deleteAsset })
   }),
 )
 
@@ -425,24 +202,3 @@ export const node = makeLocationNode({
   layer: locationLayer,
   deps: [FSUtil.node, LocationMutation.node, CommandAsset.node, FileMutation.node],
 })
-
-function derivedCandidatePath(name: string) {
-  try {
-    return CommandAssetPath.validateRelativePath(path.basename(CommandAssetPath.nameToRelativePath(name)))
-  } catch {
-    return undefined
-  }
-}
-
-function candidatePath(input: Candidate, reviewed: boolean) {
-  const derivedPath = derivedCandidatePath(input.name)
-  if (!reviewed) {
-    if (!derivedPath)
-      throw new InvalidCandidateError({
-        reason: "Command name is not a valid file segment",
-      })
-    return { relativePath: derivedPath, inPlaceOnly: false }
-  }
-  const relativePath = CommandAssetPath.validateRelativePath(input.relativePath)
-  return { relativePath, inPlaceOnly: relativePath !== derivedPath }
-}
