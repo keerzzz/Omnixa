@@ -46,7 +46,9 @@ import type {
   ScheduleRule,
   ScheduleOccurrence,
   ExecutionSourceCatalogEntry,
+  ExecutionSourceModelSnapshot,
   ExecutionSourcePreferences,
+  SessionBindingsOutput,
 } from "@omnixa/client/promise"
 import { Composition } from "@omnixa/schema/composition"
 import { CustomProfile } from "@omnixa/schema/custom-profile"
@@ -163,6 +165,12 @@ export interface MockServerConfig {
   provider: Resolvable<MockProviderCatalog>
   agents?: Resolvable<AgentInfo[]>
   executionSources?: Resolvable<readonly ExecutionSourceCatalogEntry[]>
+  discoverExecutionSource?: (input: {
+    sourceID: string
+    instanceID: string
+    directory: string
+  }) => ExecutionSourceModelSnapshot
+  sessionBindings?: (sessionID: string) => SessionBindingsOutput | Promise<SessionBindingsOutput>
   executionSourcePreferences?: Resolvable<ExecutionSourcePreferences>
   onExecutionSourcePreferencesUpdate?: (preferences: ExecutionSourcePreferences) => void
   onExecutionSourceEnabledUpdate?: (input: { sourceID: string; enabled: boolean }) => void
@@ -3066,6 +3074,28 @@ function mockHandlers(
             location: location(config),
             data: currentExecutionSources(),
           }),
+        executionSourceDiscover: (ctx) => {
+          const input = {
+            sourceID: ctx.params.sourceID,
+            instanceID: ctx.payload.instanceID,
+            directory: requestDirectory(config, ctx.request),
+          }
+          const data = config.discoverExecutionSource?.(input) ?? {
+            instanceID: input.instanceID,
+            status: "failed" as const,
+            error: "read_failed" as const,
+            models: [],
+          }
+          executionSourceState.entries = currentExecutionSources().map((entry) =>
+            entry.id !== input.sourceID
+              ? entry
+              : {
+                  ...entry,
+                  snapshots: entry.snapshots?.map((item) => (item.instanceID === input.instanceID ? data : item)),
+                },
+          )
+          return Effect.succeed({ location: location(config), data })
+        },
         executionSourceGetPreferences: () =>
           Effect.succeed({
             data: currentExecutionSourcePreferences(),
@@ -3111,14 +3141,16 @@ function mockHandlers(
           })
         },
         sessionBindings: (ctx) =>
-          Effect.succeed({
-            data: {
-              sessionID: ctx.params.sessionID,
-              bindings: [],
-              receipts: [],
-              executions: [],
-            },
-          }),
+          Effect.promise(async () => ({
+            data: config.sessionBindings
+              ? await config.sessionBindings(ctx.params.sessionID)
+              : {
+                  sessionID: ctx.params.sessionID,
+                  bindings: [],
+                  receipts: [],
+                  executions: [],
+                },
+          })),
         sessionPreviewExecutionSource: (ctx) =>
           Effect.succeed({
             data: {

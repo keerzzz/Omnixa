@@ -145,6 +145,19 @@ export type ServerExecutionSourceListOperation<E = never> = (
   input?: ServerExecutionSourceListInput,
 ) => Effect.Effect<ServerExecutionSourceListOutput, E>
 
+export type ServerExecutionSourceDiscoverInput = {
+  readonly sourceID: ExecutionSource.ID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly instanceID: string
+}
+export type ServerExecutionSourceDiscoverOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ExecutionSource.ModelSnapshot
+}
+export type ServerExecutionSourceDiscoverOperation<E = never> = (
+  input: ServerExecutionSourceDiscoverInput,
+) => Effect.Effect<ServerExecutionSourceDiscoverOutput, E>
+
 export type ServerExecutionSourceGetPreferencesOutput = ExecutionSource.Preferences
 export type ServerExecutionSourceGetPreferencesOperation<E = never> = () => Effect.Effect<
   ServerExecutionSourceGetPreferencesOutput,
@@ -201,6 +214,7 @@ export type ServerExecutionSourceRemoveInstanceOperation<E = never> = (
 
 export interface ServerExecutionSourceApi<E = never> {
   readonly list: ServerExecutionSourceListOperation<E>
+  readonly discover: ServerExecutionSourceDiscoverOperation<E>
   readonly getPreferences: ServerExecutionSourceGetPreferencesOperation<E>
   readonly setPreferences: ServerExecutionSourceSetPreferencesOperation<E>
   readonly setEnabled: ServerExecutionSourceSetEnabledOperation<E>

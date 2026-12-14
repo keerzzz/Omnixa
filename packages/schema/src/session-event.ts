@@ -173,6 +173,21 @@ export const ExternalExecutionUpdated = Event.durable({
 })
 export type ExternalExecutionUpdated = typeof ExternalExecutionUpdated.Type
 
+/** Creates the durable owner for live external text before dispatching the CLI request. */
+export const ExternalMessageStarted = Event.durable({
+  type: "session.external_message.started",
+  ...options,
+  schema: {
+    ...Base,
+    messageID: SessionMessage.ID,
+    executionID: Schema.String,
+    agent: Agent.ID,
+    model: Model.Ref,
+    executionMeta: ExecutionSource.AssistantExecutionMeta,
+  },
+})
+export type ExternalMessageStarted = typeof ExternalMessageStarted.Type
+
 /**
  * Records an observable Assistant message produced by an external execution source.
  * Keeps external agent runs distinct from built-in single-call `session.step.*` records
@@ -887,6 +902,7 @@ export const Definitions = Event.inventory(
   NativeBindingRecorded,
   HandoffReceiptRecorded,
   ExternalExecutionUpdated,
+  ExternalMessageStarted,
   ExternalMessageRecorded,
   Moved,
   Renamed,

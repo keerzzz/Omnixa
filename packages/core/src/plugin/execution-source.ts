@@ -1,6 +1,7 @@
 export * as ExecutionSourcePlugin from "./execution-source.js"
 
 import { Effect } from "effect"
+import { AcpExecutionSource } from "../execution-source/acp.js"
 import { ExecutionSourceBuiltins } from "../execution-source/builtins.js"
 import { ExecutionSourceRegistry } from "../execution-source/registry.js"
 import { Producer } from "./service.js"
@@ -34,5 +35,15 @@ export const Plugin = {
           activationRevision: "builtin-v2",
         })
         .pipe(Effect.ignore)
+      for (const id of ["agy", "opencode"] as const) {
+        yield* registry
+          .register({
+            pluginID: "builtin",
+            contribution: AcpExecutionSource.contribution(id),
+            producer: new Producer({ id: `builtin:${id}`, revision: `acp-1-${AcpExecutionSource.versions[id]}` }),
+            activationRevision: "builtin-v2",
+          })
+          .pipe(Effect.ignore)
+      }
     }),
 } as const

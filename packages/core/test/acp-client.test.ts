@@ -12,7 +12,7 @@
  * @see packages/core/src/acp-client/connection.ts
  */
 import { describe, expect, test } from "bun:test"
-import { AgentSideConnection } from "@agentclientprotocol/sdk"
+import { AgentSideConnection, ndJsonStream } from "@agentclientprotocol/sdk"
 import type {
   Agent,
   AnyMessage,
@@ -28,11 +28,16 @@ import type {
   Stream,
 } from "@agentclientprotocol/sdk"
 import { makeClientConnection } from "../src/acp-client/connection"
-import { Deferred, Effect, Layer } from "effect"
+import { makeBridgeConnectionFactory } from "../src/acp-client/process"
+import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Deferred, Effect, Exit, Layer } from "effect"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
 // Two connected `Stream`s: messages written to [0].writable appear on [1].readable
 // and vice versa — a full-duplex in-memory pipe between client and agent.
+const processFx = testEffect(LayerNode.compile(CrossSpawnSpawner.node))
+
 const duplexStreamPair = (): [Stream, Stream] => {
   const a2b = new TransformStream<AnyMessage, AnyMessage>()
   const b2a = new TransformStream<AnyMessage, AnyMessage>()
@@ -192,6 +197,146 @@ testEffect(Layer.empty).live(
 )
 
 describe("ACP client connection lifecycle", () => {
+  test("keeps the exact ACP model ID when the agent splits its model and thought level", async () => {
+    const [clientStream, agentStream] = duplexStreamPair()
+    const options = (level: string) =>
+      [
+        { category: "model", value: "gemini-4-hydrogen" },
+        { category: "thought_level", value: level },
+      ].map((item) => ({
+        type: "select" as const,
+        id: item.category,
+        name: item.category,
+        category: item.category,
+        currentValue: item.value,
+        options: [{ value: item.value, name: item.value }],
+      }))
+    const changes: string[] = []
+    const server = new AgentSideConnection(
+      () => ({
+        initialize: async () => ({ protocolVersion: 1 }),
+        newSession: async () => ({
+          sessionId: "ses_model",
+          models: {
+            currentModelId: "gemini-4-hydrogen-high",
+            availableModels: ["high", "low", "medium"].map((level) => ({
+              modelId: `gemini-4-hydrogen-${level}`,
+              name: level,
+            })),
+          },
+          configOptions: options("high"),
+        }),
+        setSessionConfigOption: async ({ value }) => {
+          changes.push(String(value))
+          return { configOptions: options("low") }
+        },
+        authenticate: async () => {},
+        cancel: async () => {},
+        prompt: async () => ({ stopReason: "end_turn" }),
+      }),
+      agentStream,
+    )
+    const client = makeClientConnection(clientStream, {
+      onUpdate: () => {},
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    try {
+      await client.initialize()
+      expect((await client.openSession!("/project")).model).toBe("gemini-4-hydrogen-high")
+      expect((await client.openSession!("/project", "gemini-4-hydrogen-low")).model).toBe("gemini-4-hydrogen-low")
+      await expect(client.openSession!("/project", "gemini-4-hydrogen-medium")).rejects.toThrow(
+        "ACP model was not applied",
+      )
+      expect(changes).toEqual(["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"])
+    } finally {
+      await client.close()
+      await server.closed
+    }
+  })
+
+  test("drains asynchronous session updates in wire order before settling the prompt", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const firstEntered = yield* Deferred.make<void>()
+          const releaseFirst = yield* Deferred.make<void>()
+          const terminalSeen = yield* Deferred.make<void>()
+          const run = Effect.runPromiseWith(yield* Effect.context())
+          const text: string[] = []
+          const c2a = new TransformStream<AnyMessage, AnyMessage>()
+          const a2c = new TransformStream<AnyMessage, AnyMessage>({
+            transform: (frame, controller) => {
+              controller.enqueue(frame)
+              if (
+                !("method" in frame) &&
+                "result" in frame &&
+                typeof frame.result === "object" &&
+                frame.result !== null &&
+                "stopReason" in frame.result &&
+                frame.result.stopReason === "end_turn"
+              )
+                void run(Deferred.succeed(terminalSeen, undefined))
+            },
+          })
+          const server = new AgentSideConnection(
+            (conn) => ({
+              initialize: async () => ({ protocolVersion: 1 }),
+              newSession: async () => ({ sessionId: "ses_drain" }),
+              authenticate: async () => {},
+              cancel: async () => {},
+              prompt: async (params) => {
+                for (const chunk of ["first", "tail"])
+                  await conn.sessionUpdate({
+                    sessionId: params.sessionId,
+                    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: chunk } },
+                  })
+                return { stopReason: "end_turn" }
+              },
+            }),
+            { writable: a2c.writable, readable: c2a.readable },
+          )
+          const client = makeClientConnection(
+            { writable: c2a.writable, readable: a2c.readable },
+            {
+              onUpdate: async (notification) => {
+                const update = notification.update
+                if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") return
+                if (update.content.text === "first") {
+                  await run(Deferred.succeed(firstEntered, undefined))
+                  await run(Deferred.await(releaseFirst))
+                }
+                text.push(update.content.text)
+              },
+              requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+            },
+          )
+          yield* Effect.addFinalizer(() =>
+            Deferred.succeed(releaseFirst, undefined).pipe(Effect.andThen(Effect.promise(() => client.close()))),
+          )
+          yield* Effect.promise(() => client.initialize())
+          const sid = yield* Effect.promise(() => client.newSession("/project"))
+          let settled = false
+          const prompt = client.prompt(sid, "ordinary prompt").then((response) => {
+            settled = true
+            return response
+          })
+          yield* awaitWithTimeout(Deferred.await(firstEntered), "First notification was not delivered")
+          yield* awaitWithTimeout(Deferred.await(terminalSeen), "Terminal response did not arrive")
+          expect(settled).toBe(false)
+          expect(text).toEqual([])
+          yield* Deferred.succeed(releaseFirst, undefined)
+          expect((yield* Effect.promise(() => prompt)).stopReason).toBe("end_turn")
+          expect(text).toEqual(["first", "tail"])
+          yield* Effect.promise(() => client.close())
+          yield* awaitWithTimeout(
+            Effect.promise(() => server.closed),
+            "ACP drain peer did not close",
+          )
+        }),
+      ),
+    )
+  })
+
   test("initialize → newSession → prompt (updates + permission) → cancel over the wire", async () => {
     const [clientStream, agentStream] = duplexStreamPair()
     const received: {
@@ -311,6 +456,25 @@ describe("ACP client connection lifecycle", () => {
     expect(loaded?.cwd).toBe("/tmp/ws")
     await client.close()
   })
+})
+
+test("closing an ACP client lets the process-owned NDJSON decoder finish a late cancellation reply", async () => {
+  const fromAgent = new TransformStream<Uint8Array, Uint8Array>()
+  const stream = ndJsonStream(new WritableStream<Uint8Array>(), fromAgent.readable)
+  const client = makeClientConnection(stream, {
+    onUpdate: () => {},
+    requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+  })
+  await client.cancel("ses_late")
+  await client.close()
+  // A CLI can flush its terminal frame between releasing the SDK connection and exiting.
+  const writer = fromAgent.writable.getWriter()
+  const response = { jsonrpc: "2.0" as const, id: 1, result: { stopReason: "cancelled" } }
+  await writer.write(new TextEncoder().encode(`${JSON.stringify(response)}\n`))
+  await writer.close()
+  const reader = stream.readable.getReader()
+  expect(await reader.read()).toEqual({ done: false, value: response })
+  expect((await reader.read()).done).toBe(true)
 })
 
 testEffect(Layer.empty).live(
@@ -455,4 +619,90 @@ testEffect(Layer.empty).live(
       expect(clientStream.readable.locked).toBe(false)
       expect(clientStream.writable.locked).toBe(false)
     }),
+)
+
+processFx.live("ACP process bridge forwards cancellation after a pending prompt", () =>
+  Effect.gen(function* () {
+    const childCode = String.raw`
+        let buffer = ""
+        let promptID
+        const send = (value) => process.stdout.write(JSON.stringify(value) + "\n")
+        process.stdin.setEncoding("utf8")
+        process.stdin.on("data", (chunk) => {
+          buffer += chunk
+          for (;;) {
+            const index = buffer.indexOf("\n")
+            if (index < 0) break
+            const line = buffer.slice(0, index)
+            buffer = buffer.slice(index + 1)
+            if (!line.trim()) continue
+            const message = JSON.parse(line)
+            if (message.method === "initialize")
+              send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } })
+            else if (message.method === "session/new")
+              send({ jsonrpc: "2.0", id: message.id, result: { sessionId: "ses_process" } })
+            else if (message.method === "session/prompt") {
+              promptID = message.id
+              send({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: {
+                  sessionId: message.params.sessionId,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "started" },
+                  },
+                },
+              })
+            } else if (message.method === "session/cancel")
+              send({ jsonrpc: "2.0", id: promptID, result: { stopReason: "cancelled" } })
+          }
+        })
+      `
+    const started = Promise.withResolvers<void>()
+    const connection = yield* makeBridgeConnectionFactory({
+      command: process.execPath,
+      args: ["-e", childCode],
+    })({
+      cwd: process.cwd(),
+      onUpdate: async () => {
+        started.resolve()
+      },
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    yield* Effect.addFinalizer(() => Effect.promise(() => connection.close()))
+    yield* Effect.promise(() => connection.initialize())
+    const sessionID = yield* Effect.promise(() => connection.newSession(process.cwd()))
+    const prompt = connection.prompt(sessionID, "wait")
+    yield* awaitWithTimeout(
+      Effect.promise(() => started.promise),
+      "The ACP process fixture did not start the prompt",
+    )
+    yield* Effect.promise(() => connection.cancel(sessionID))
+    const result = yield* awaitWithTimeout(
+      Effect.promise(() => prompt),
+      "The ACP process fixture did not receive cancellation",
+    )
+    expect(result.stopReason).toBe("cancelled")
+    yield* Effect.promise(() => connection.close())
+  }),
+)
+
+processFx.live("ACP process bridge rejects a pending write when the child exits", () =>
+  Effect.gen(function* () {
+    const connection = yield* makeBridgeConnectionFactory({
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+    })({
+      cwd: process.cwd(),
+      onUpdate: () => {},
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    yield* Effect.addFinalizer(() => Effect.promise(() => connection.close()))
+    const result = yield* awaitWithTimeout(
+      Effect.promise(() => connection.initialize()).pipe(Effect.exit),
+      "An ACP bridge exit left a pending stdin write unresolved",
+    )
+    expect(Exit.isFailure(result)).toBe(true)
+  }),
 )

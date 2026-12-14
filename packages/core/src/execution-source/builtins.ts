@@ -7,6 +7,8 @@ import { Effect } from "effect"
 import type { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Global } from "@omnixa/util/global"
 import { ClaudeCodeSdkAdapter } from "../tool/claude-code-sdk.js"
+import { CliAdapter } from "../tool/cli-adapter.js"
+import { ExecutionSourceStore } from "./store.js"
 import { CodexAppServer } from "../tool/codex-app-server.js"
 import { which } from "../util/which.js"
 import type { ExecutionRunInput, ExecutionSourceContribution } from "./types.js"
@@ -85,6 +87,33 @@ function isolatedProfileDir(baseDataDir: string, sourceID: string, connectionKey
   return path.join(baseDataDir, "execution-sources", sourceID, hash)
 }
 
+function nativeProfile(source: string, instance: ExecutionSource.InstanceDescriptor, dataDir?: string) {
+  return Effect.gen(function* () {
+    const connection = instance.connection
+    if (connection.mode !== "native_default") return yield* Effect.fail("configuration_required" as const)
+    if ((!connection.instanceID || connection.instanceID === "native-default") && !connection.configProfile)
+      return undefined
+    const global = yield* Effect.serviceOption(Global.Service)
+    const dir = dataDir ?? (global._tag === "Some" ? global.value.data : undefined)
+    if (!dir) return yield* Effect.fail("configuration_required" as const)
+    const profile = isolatedProfileDir(dir, source, ExecutionSourceStore.connectionKeyOf({ source, connection }))
+    yield* Effect.tryPromise({ try: () => mkdir(profile, { recursive: true }), catch: () => "read_failed" as const })
+    return profile
+  })
+}
+
+// A Claude model alias identifies neither the upstream provider nor a gateway's destination.
+function nativeClaudeProvider() {
+  if (process.env.CLAUDE_CODE_USE_BEDROCK || process.env.CLAUDE_CODE_USE_VERTEX || process.env.CLAUDE_CODE_USE_FOUNDRY)
+    return undefined
+  const baseURL = process.env.ANTHROPIC_BASE_URL
+  if (!baseURL) return "anthropic"
+  const origin = URL.parse(baseURL)?.origin
+  if (origin === "https://api.anthropic.com") return "anthropic"
+  if (origin === "https://api.deepseek.com") return "deepseek"
+  return undefined
+}
+
 export const claudeCodeContribution = (options?: {
   readonly command?: string
   readonly sdk?: ClaudeCodeSdkAdapter.ClaudeSdk | ((command: string) => Promise<ClaudeCodeSdkAdapter.ClaudeSdk>)
@@ -100,7 +129,13 @@ export const claudeCodeContribution = (options?: {
     kind: "external",
     sdkVersion: ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION,
     protocolVersion: `claude-agent-sdk@${ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION}`,
+    readCliVersion: () =>
+      Effect.tryPromise({
+        try: () => ClaudeCodeSdkAdapter.readCliVersion(command),
+        catch: () => new Error("Claude Code CLI version is unavailable"),
+      }),
     capabilities: {
+      streaming: "supported",
       persistentSession: "supported",
       resume: "supported",
       nativeInject: "unsupported",
@@ -143,23 +178,15 @@ export const claudeCodeContribution = (options?: {
               ...(installed ? {} : { unavailableReason: "Claude Code CLI not installed" }),
             },
           ],
-          models: [
-            {
-              id: "default",
-              name: "Follow Claude Code Default",
-              isDefault: true,
-              supportedEfforts: ["low", "medium", "high"],
-            },
-            { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", supportedEfforts: ["low", "medium", "high"] },
-            {
-              id: "claude-opus-4-6",
-              name: "Claude Opus 4.6",
-              supportedEfforts: ["low", "medium", "high", "xhigh", "max"],
-            },
-            { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", supportedEfforts: ["low", "medium"] },
-          ],
+          models: [],
           protocolVersion: `claude-agent-sdk@${ClaudeCodeSdkAdapter.CLAUDE_SDK_PINNED_VERSION}`,
         }
+      }),
+    discover: ({ cwd, instance }) =>
+      Effect.gen(function* () {
+        if (!options?.sdk && !which(command)) return yield* Effect.fail("not_installed" as const)
+        const configDir = yield* nativeProfile("claude-code", instance, options?.dataDir)
+        return yield* ClaudeCodeSdkAdapter.listModels(sdk, { command, cwd, configDir })
       }),
     startRun: (input: ExecutionRunInput) =>
       Effect.gen(function* () {
@@ -169,8 +196,11 @@ export const claudeCodeContribution = (options?: {
           input.configDir !== undefined ||
           input.managedCredential !== undefined ||
           (input.selection.connection?.mode === "native_default" &&
-            input.selection.connection.instanceID !== undefined &&
-            input.selection.connection.instanceID !== "native-default")
+            (input.selection.connection.configProfile !== undefined ||
+              (input.selection.connection.instanceID !== undefined &&
+                input.selection.connection.instanceID !== "native-default")))
+        if (needsIsolatedDir && !input.configDir && !baseDir)
+          return yield* Effect.fail(new Error("Claude profile unavailable"))
         const configDir =
           input.configDir ??
           (needsIsolatedDir && baseDir ? isolatedProfileDir(baseDir, "claude-code", input.connectionKey) : undefined)
@@ -206,6 +236,7 @@ export const claudeCodeContribution = (options?: {
         }
 
         const runEffect = Effect.runPromiseWith(yield* Effect.context())
+        const provider = input.managedCredential?.providerID ?? nativeClaudeProvider()
         const effortOption = parseClaudeEffort(input.selection.options?.effort)
         const requestedModel =
           input.selection.model && input.selection.model !== "default" ? input.selection.model : undefined
@@ -265,7 +296,7 @@ export const claudeCodeContribution = (options?: {
                   nativeID: init.sessionID,
                   protocolIdentity,
                   resolvedRuntime: {
-                    provider: input.managedCredential?.providerID ?? "anthropic",
+                    provider,
                     model: init.model,
                     cliVersion: init.cliVersion,
                     accountRef: input.selection.connection?.instanceID ?? "native-default",
@@ -304,7 +335,7 @@ export const claudeCodeContribution = (options?: {
             cliVersion: result.cliVersion,
           },
           resolvedRuntime: {
-            provider: input.managedCredential?.providerID ?? "anthropic",
+            provider,
             model: result.resolvedModel,
             cliVersion: result.cliVersion,
             accountRef: input.selection.connection?.instanceID ?? "native-default",
@@ -353,7 +384,13 @@ export const codexContribution = (options?: {
     description: "Codex app-server 0.162.1 persistent main-session execution",
     kind: "external",
     protocolVersion: "codex-app-server@0.162.1",
+    readCliVersion: () =>
+      Effect.tryPromise({
+        try: () => CodexAppServer.readCliVersion(command),
+        catch: () => new Error("Codex CLI version is unavailable"),
+      }),
     capabilities: {
+      streaming: "supported",
       persistentSession: "supported",
       resume: "supported",
       nativeInject: "supported",
@@ -396,17 +433,36 @@ export const codexContribution = (options?: {
               ...(installed ? {} : { unavailableReason: "Codex CLI not installed" }),
             },
           ],
-          models: [
-            {
-              id: "default",
-              name: "Follow Codex Default",
-              isDefault: true,
-              supportedEfforts: ["low", "medium", "high"],
-            },
-            { id: "gpt-5.3-codex", name: "GPT-5.3 Codex", supportedEfforts: ["low", "medium", "high"] },
-            { id: "gpt-5.2-codex", name: "GPT-5.2 Codex", supportedEfforts: ["low", "medium", "high"] },
-          ],
+          models: [],
           protocolVersion: "codex-app-server@0.162.1",
+        }
+      }),
+    discover: ({ cwd, instance }) =>
+      Effect.gen(function* () {
+        if (!options?.connectionFactory && !which(command)) return yield* Effect.fail("not_installed" as const)
+        const configDir = yield* nativeProfile("codex", instance, options?.dataDir)
+        const page = yield* CodexAppServer.listModels(connectionFactory, {
+          cwd,
+          command,
+          env: configDir ? { CODEX_HOME: configDir } : undefined,
+        }).pipe(
+          Effect.mapError((error) =>
+            error instanceof CliAdapter.UnavailableError || error instanceof CodexAppServer.ProtocolError
+              ? ("incompatible" as const)
+              : error.message === "output_limit"
+                ? ("output_limit" as const)
+                : ("read_failed" as const),
+          ),
+        )
+        return {
+          cliVersion: page.cliVersion,
+          models: page.models.map((model) => ({
+            id: model.id,
+            name: model.displayName ?? model.id,
+            isDefault: model.isDefault,
+            supportedEfforts: model.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort),
+            defaultEffort: model.defaultReasoningEffort,
+          })),
         }
       }),
     startRun: (input: ExecutionRunInput) =>
@@ -416,8 +472,13 @@ export const codexContribution = (options?: {
         const needsIsolatedHome =
           input.configDir !== undefined ||
           (input.selection.connection?.mode === "native_default" &&
-            input.selection.connection.instanceID !== undefined &&
-            input.selection.connection.instanceID !== "native-default")
+            (input.selection.connection.configProfile !== undefined ||
+              (input.selection.connection.instanceID !== undefined &&
+                input.selection.connection.instanceID !== "native-default")))
+        if (input.managedCredential || input.selection.connection?.mode === "managed")
+          return yield* Effect.fail(new Error("Codex requires a native connection"))
+        if (needsIsolatedHome && !input.configDir && !baseDir)
+          return yield* Effect.fail(new Error("Codex profile unavailable"))
         const codexHome =
           input.configDir ??
           (needsIsolatedHome && baseDir ? isolatedProfileDir(baseDir, "codex", input.connectionKey) : undefined)
@@ -556,18 +617,20 @@ export const codexContribution = (options?: {
             }),
         })
 
-        const usageObj = isRecord(result.tokenUsage) ? result.tokenUsage : undefined
-        const tokens = usageObj
-          ? {
-              input: Number(usageObj.inputTokens ?? usageObj.input_tokens ?? 0),
-              output: Number(usageObj.outputTokens ?? usageObj.output_tokens ?? 0),
-              reasoning: Number(usageObj.reasoningTokens ?? usageObj.reasoning_tokens ?? 0),
-              cache: {
-                read: Number(usageObj.cachedInputTokens ?? 0),
-                write: 0,
-              },
-            }
-          : undefined
+        // Thread totals include prior executions. Cache and reasoning are subsets of the wire counts.
+        const usage = isRecord(result.tokenUsage) ? result.tokenUsage : undefined
+        const last = isRecord(usage?.last) ? usage.last : usage
+        const read = Number(last?.cachedInputTokens ?? 0)
+        const reasoning = Number(last?.reasoningOutputTokens ?? last?.reasoningTokens ?? 0)
+        const tokens =
+          last && last.inputTokens !== undefined && last.outputTokens !== undefined
+            ? {
+                input: Math.max(0, Number(last.inputTokens) - read),
+                output: Math.max(0, Number(last.outputTokens) - reasoning),
+                reasoning,
+                cache: { read, write: 0 },
+              }
+            : undefined
 
         return {
           status: result.status,

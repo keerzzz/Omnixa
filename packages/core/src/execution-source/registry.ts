@@ -1,6 +1,7 @@
 export * as ExecutionSourceRegistry from "./registry.js"
 
-import { Context, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { createHash } from "node:crypto"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Semaphore } from "effect"
 import { ExecutionSource, ExecutionSourceEvent } from "@omnixa/schema/execution-source"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { Bus } from "../bus.js"
@@ -64,6 +65,7 @@ export interface AcquiredExecutionRun {
   readonly verifiedProducer: boolean
   readonly activationRevision: string
   readonly capabilities: ExecutionSource.Capabilities
+  readonly readCliVersion?: () => Effect.Effect<string, Error>
   readonly runScope: Scope.Closeable
   readonly execute: (input: ExecutionRunInput) => Effect.Effect<ExecutionRunResult, Error>
   readonly release: () => Effect.Effect<void>
@@ -91,6 +93,10 @@ export interface Interface {
   }) => Effect.Effect<string, ConflictError, Scope.Scope>
   /** Lists the safe metadata catalog for this Location without starting native processes. */
   readonly list: () => Effect.Effect<readonly ExecutionSource.CatalogEntry[]>
+  readonly discover: (
+    sourceID: string,
+    instanceID: string,
+  ) => Effect.Effect<ExecutionSource.ModelSnapshot, UnavailableError>
   /** Reads one catalog entry by logical ID or contributionID. */
   readonly get: (idOrContributionID: string) => Effect.Effect<ExecutionSource.CatalogEntry | undefined>
   /** Resolves a registered entry for read-only inspection or reconciliation. */
@@ -128,6 +134,7 @@ export const layer = Layer.effect(
     const byLogicalID = new Map<string, RegisteredContribution>()
     const retiredDisposals = new Map<string, number>()
     let catalogRevision = 0
+    const registryLock = Semaphore.makeUnsafe(1)
     let runSeq = 0
 
     const locationRef = Location.Ref.make({
@@ -172,102 +179,132 @@ export const layer = Layer.effect(
       return byLogicalID.get(sourceID) ?? byContributionID.get(sourceID)
     }
 
+    const disposeIfDrained = (entry: RegisteredContribution) => {
+      if (!entry.revoked || entry.activeRuns.size || entry.disposeCount) return
+      entry.disposeCount += 1
+      retiredDisposals.set(entry.contributionID, entry.disposeCount)
+      Deferred.doneUnsafe(entry.drained, Exit.void)
+    }
+
+    const revoke = (entry: RegisteredContribution) => {
+      entry.revoked = true
+      byContributionID.delete(entry.contributionID)
+      byLogicalID.delete(entry.contribution.id)
+      disposeIfDrained(entry)
+    }
+
     const register: Interface["register"] = ({ pluginID, contribution, producer, activationRevision }) =>
       Effect.gen(function* () {
-        const contributionID = `${pluginID}:${contribution.localID}`
-        const existingExact = byContributionID.get(contributionID)
-        if (existingExact && !existingExact.revoked && contribution.replaces !== contributionID) {
-          return yield* new ConflictError({
-            contributionID,
-            sourceID: contribution.id,
-            reason: `Contribution "${contributionID}" is already registered`,
-          })
-        }
-        const existingLogical = byLogicalID.get(contribution.id)
-        if (
-          existingLogical &&
-          !existingLogical.revoked &&
-          existingLogical.contributionID !== contributionID &&
-          contribution.replaces !== existingLogical.contributionID &&
-          contribution.replaces !== contribution.id
-        ) {
-          return yield* new ConflictError({
-            contributionID,
-            sourceID: contribution.id,
-            reason: `Logical source "${contribution.id}" is already owned by "${existingLogical.contributionID}"; specify replaces explicitly`,
-          })
-        }
-
-        // Only host-verified producers (from builtin or PluginModule digest) grant verifiedProducer status.
-        const verifiedProducer =
-          producer !== undefined && producer.id.trim().length > 0 && producer.revision.trim().length > 0
-        const normalizedProducer: ExecutionSource.Producer | undefined = verifiedProducer
-          ? { id: producer.id, revision: producer.revision }
-          : undefined
-
-        const entry: RegisteredContribution = {
-          contributionID,
-          pluginID,
-          localID: contribution.localID,
-          activationRevision: activationRevision ?? `rev-${Date.now()}-${catalogRevision + 1}`,
-          contribution,
-          producer: normalizedProducer,
-          verifiedProducer,
-          revoked: false,
-          activeRuns: new Set(),
-          drained: yield* Deferred.make<void>(),
-          disposeCount: 0,
-        }
-
-        const replaced =
-          existingLogical && existingLogical.contributionID !== contributionID ? existingLogical : undefined
-        if (replaced) {
-          replaced.revoked = true
-          byContributionID.delete(replaced.contributionID)
-          if (replaced.activeRuns.size === 0) {
-            replaced.disposeCount += 1
-            retiredDisposals.set(replaced.contributionID, replaced.disposeCount)
-            Deferred.doneUnsafe(replaced.drained, Exit.void)
-          }
-        }
-
-        byContributionID.set(contributionID, entry)
-        byLogicalID.set(contribution.id, entry)
-        yield* emitCatalogChanged()
-
-        yield* Effect.addFinalizer(() =>
+        const entry = yield* registryLock.withPermit(
           Effect.gen(function* () {
-            // Atomic revocation point: no new run can be acquired after this flag flips.
-            entry.revoked = true
-            if (byContributionID.get(contributionID) === entry) {
-              byContributionID.delete(contributionID)
+            const contributionID = `${pluginID}:${contribution.localID}`
+            const existingExact = byContributionID.get(contributionID)
+            if (existingExact && !existingExact.revoked && contribution.replaces !== contributionID) {
+              return yield* new ConflictError({
+                contributionID,
+                sourceID: contribution.id,
+                reason: `Contribution "${contributionID}" is already registered`,
+              })
             }
-            if (byLogicalID.get(contribution.id) === entry) {
-              if (replaced && !replaced.revoked) byLogicalID.set(contribution.id, replaced)
-              if (!replaced || replaced.revoked) byLogicalID.delete(contribution.id)
+            const existingLogical = byLogicalID.get(contribution.id)
+            if (
+              existingLogical &&
+              !existingLogical.revoked &&
+              existingLogical.contributionID !== contributionID &&
+              contribution.replaces !== existingLogical.contributionID &&
+              contribution.replaces !== contribution.id
+            ) {
+              return yield* new ConflictError({
+                contributionID,
+                sourceID: contribution.id,
+                reason: `Logical source "${contribution.id}" is already owned by "${existingLogical.contributionID}"; specify replaces explicitly`,
+              })
             }
-            if (entry.activeRuns.size === 0 && entry.disposeCount === 0) {
-              entry.disposeCount += 1
-              retiredDisposals.set(contributionID, entry.disposeCount)
-              Deferred.doneUnsafe(entry.drained, Exit.void)
+
+            // Only host-verified producers (from builtin or PluginModule digest) grant verifiedProducer status.
+            const verifiedProducer =
+              producer !== undefined && producer.id.trim().length > 0 && producer.revision.trim().length > 0
+            const normalizedProducer: ExecutionSource.Producer | undefined = verifiedProducer
+              ? { id: producer.id, revision: producer.revision }
+              : undefined
+
+            const entry: RegisteredContribution = {
+              contributionID,
+              pluginID,
+              localID: contribution.localID,
+              activationRevision: activationRevision ?? `rev-${Date.now()}-${catalogRevision + 1}`,
+              contribution,
+              producer: normalizedProducer,
+              verifiedProducer,
+              revoked: false,
+              activeRuns: new Set(),
+              drained: yield* Deferred.make<void>(),
+              disposeCount: 0,
             }
-            yield* emitCatalogChanged()
+
+            const replaced = existingExact ?? existingLogical
+            if (replaced) revoke(replaced)
+
+            byContributionID.set(contributionID, entry)
+            byLogicalID.set(contribution.id, entry)
+            return entry
           }),
         )
 
-        return contributionID
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function* () {
+            const changed = yield* registryLock.withPermit(
+              Effect.sync(() => {
+                // A replaced activation can close after its successor has reused both IDs.
+                if (entry.revoked) return false
+                revoke(entry)
+                return true
+              }),
+            )
+            if (changed) yield* emitCatalogChanged()
+          }),
+        )
+        yield* emitCatalogChanged()
+        return entry.contributionID
       })
+
+    const enabledFor = (entry: RegisteredContribution, settings: StoredSourceSettings) => {
+      if (entry.contribution.capabilities.streaming === "unverified") return false
+      const disabled = settings.disabled[entry.contribution.id] ?? entry.contribution.defaultEnabled === false
+      return !settings.disabled[entry.contributionID] && !disabled
+    }
+
+    // Identity excludes presentation labels, transient activation IDs and credentials themselves.
+    const snapshotKey = (entry: RegisteredContribution, instance: ExecutionSource.InstanceDescriptor) => {
+      const identity = JSON.stringify([
+        entry.contributionID,
+        entry.contribution.id,
+        entry.producer,
+        locationRef.directory,
+        locationRef.workspaceID,
+        instance.id,
+        instance.connection,
+      ])
+      return `execution_source:models:v1:${createHash("sha256").update(identity).digest("hex")}`
+    }
+    const readSnapshot = (entry: RegisteredContribution, instance: ExecutionSource.InstanceDescriptor) =>
+      kv.get(snapshotKey(entry, instance)).pipe(
+        Effect.map((value): ExecutionSource.ModelSnapshot => {
+          const saved = Schema.decodeUnknownOption(ExecutionSource.ModelSnapshot)(value)
+          return saved._tag === "Some" ? saved.value : { instanceID: instance.id, status: "not_checked", models: [] }
+        }),
+      )
 
     const toCatalogEntry = (
       entry: RegisteredContribution,
       settings: StoredSourceSettings,
     ): Effect.Effect<ExecutionSource.CatalogEntry> =>
       Effect.gen(function* () {
-        const enabled = !(settings.disabled[entry.contribution.id] || settings.disabled[entry.contributionID])
+        const enabled = enabledFor(entry, settings)
         const inspected: ExecutionSourceInspection = yield* entry.contribution.inspect().pipe(
-          Effect.catch((error) =>
+          Effect.catch(() =>
             Effect.succeed<ExecutionSourceInspection>({
-              availability: { status: "unavailable", reason: String(error) },
+              availability: { status: "unavailable", reason: "Execution source inspection failed" },
               instances: [],
               models: [],
             }),
@@ -301,7 +338,12 @@ export const layer = Layer.effect(
           availability,
           capabilities: entry.contribution.capabilities,
           instances: mergedInstances,
-          models: [...inspected.models],
+          ...(entry.contribution.discover && entry.verifiedProducer
+            ? {
+                snapshots: yield* Effect.forEach(mergedInstances, (instance) => readSnapshot(entry, instance)),
+              }
+            : {}),
+          models: entry.contribution.discover ? [] : [...inspected.models],
           sdkVersion: entry.contribution.sdkVersion,
           cliVersion: inspected.cliVersion,
           protocolVersion: inspected.protocolVersion ?? entry.contribution.protocolVersion,
@@ -329,6 +371,60 @@ export const layer = Layer.effect(
         return yield* toCatalogEntry(entry, settings)
       })
 
+    const discover: Interface["discover"] = (sourceID, instanceID) =>
+      Effect.gen(function* () {
+        const entry = findActiveEntry(sourceID)
+        const discoverModels = entry?.contribution.discover
+        if (!entry?.verifiedProducer || entry.revoked || !discoverModels)
+          return yield* new UnavailableError({
+            sourceID,
+            code: "not_found",
+            reason: "Source does not support discovery",
+          })
+        const catalog = yield* toCatalogEntry(entry, yield* readSettings())
+        const discovery = yield* registryLock.withPermit(
+          Effect.gen(function* () {
+            if (entry.revoked)
+              return yield* new UnavailableError({ sourceID, code: "revoked", reason: "Source was unloaded" })
+            const instance = catalog.instances.find((item) => item.id === instanceID)
+            if (!instance)
+              return yield* new UnavailableError({ sourceID, code: "not_found", reason: "Unknown connection instance" })
+            const fiber = yield* discoverModels({ cwd: location.directory, instance }).pipe(
+              Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.fail("timeout" as const) }),
+              Effect.result,
+              Effect.forkChild({ startImmediately: true }),
+            )
+            return { fiber, instance }
+          }),
+        )
+        const result = yield* Fiber.join(discovery.fiber)
+        const instance = discovery.instance
+        const snapshot = yield* registryLock.withPermit(
+          Effect.gen(function* () {
+            if (entry.revoked)
+              return yield* new UnavailableError({ sourceID, code: "revoked", reason: "Source was unloaded" })
+            const previous = yield* readSnapshot(entry, instance)
+            const checkedAt = Date.now()
+            const snapshot: ExecutionSource.ModelSnapshot =
+              result._tag === "Success"
+                ? { instanceID, checkedAt, succeededAt: checkedAt, status: "ready", ...result.success }
+                : {
+                    ...previous,
+                    checkedAt,
+                    status: previous.succeededAt === undefined ? "failed" : "stale",
+                    error: result.failure,
+                  }
+            yield* kv.set(
+              snapshotKey(entry, instance),
+              Schema.encodeSync(Schema.toCodecJson(ExecutionSource.ModelSnapshot))(snapshot),
+            )
+            return snapshot
+          }),
+        )
+        yield* emitCatalogChanged()
+        return snapshot
+      })
+
     const resolveRegistered: Interface["resolveRegistered"] = (idOrContributionID) =>
       Effect.sync(() => {
         const entry = findActiveEntry(idOrContributionID)
@@ -353,7 +449,7 @@ export const layer = Layer.effect(
           })
         }
         const settings = yield* readSettings()
-        if (settings.disabled[entry.contribution.id] || settings.disabled[entry.contributionID]) {
+        if (!enabledFor(entry, settings)) {
           return yield* new UnavailableError({
             sourceID,
             code: "disabled",
@@ -403,11 +499,7 @@ export const layer = Layer.effect(
             released = true
             yield* Scope.close(runScope, Exit.void)
             entry.activeRuns.delete(runID)
-            if (entry.revoked && entry.activeRuns.size === 0 && entry.disposeCount === 0) {
-              entry.disposeCount += 1
-              retiredDisposals.set(entry.contributionID, entry.disposeCount)
-              Deferred.doneUnsafe(entry.drained, Exit.void)
-            }
+            disposeIfDrained(entry)
           })
 
         return {
@@ -418,6 +510,7 @@ export const layer = Layer.effect(
           verifiedProducer: entry.verifiedProducer,
           activationRevision: entry.activationRevision,
           capabilities: entry.contribution.capabilities,
+          ...(entry.contribution.readCliVersion ? { readCliVersion: entry.contribution.readCliVersion } : {}),
           runScope,
           execute: (runInput) => startRun(runInput).pipe(Effect.provideService(Scope.Scope, runScope)),
           release,
@@ -427,8 +520,7 @@ export const layer = Layer.effect(
     const setEnabled: Interface["setEnabled"] = (sourceID, enabled) =>
       Effect.gen(function* () {
         const settings = yield* readSettings()
-        if (enabled) delete settings.disabled[sourceID]
-        if (!enabled) settings.disabled[sourceID] = true
+        settings.disabled[sourceID] = !enabled
         yield* writeSettings(settings)
       })
 
@@ -458,6 +550,7 @@ export const layer = Layer.effect(
 
     return Service.of({
       register,
+      discover,
       list,
       get,
       resolveRegistered,

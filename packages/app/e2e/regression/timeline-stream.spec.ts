@@ -13,6 +13,7 @@ import {
   completedAssistantInfo,
   directory,
   messageUpdated,
+  makeEvent,
   partUpdated,
   reasoningPart,
   renderedPartID,
@@ -42,6 +43,81 @@ const completed = {
 } satisfies SessionMessageAssistant
 
 test.describe("static projection", () => {
+  test("loads actual external handoff omissions only when details open", async ({ page }) => {
+    const reads: string[] = []
+    const message = {
+      ...completed,
+      executionMeta: {
+        sourceID: "codex",
+        contributionID: "builtin:codex",
+        executionID: "execution_handoff",
+        handoffReceiptID: "receipt_handoff",
+        requestedModel: "requested-model",
+        resolvedRuntime: { model: "actual-model", provider: "actual-provider" },
+      },
+    } satisfies SessionMessageAssistant
+    await setupTimeline(page, {
+      sessionMessages: [user, message],
+      sessionBindings: (requestedSessionID) => {
+        reads.push(requestedSessionID)
+        return {
+          sessionID: requestedSessionID,
+          bindings: [],
+          executions: [],
+          receipts: [
+            {
+              receiptID: "receipt_handoff",
+              sessionID: requestedSessionID,
+              bindingID: "binding_handoff",
+              generation: 1,
+              executionID: "execution_handoff",
+              strategy: "inline_handoff",
+              status: "accepted",
+              fromMessageSeq: 1,
+              throughMessageSeq: 4,
+              instructionEpoch: 0,
+              includedMessageIDs: ["msg_included_user", "msg_included_assistant"],
+              omissions: [
+                {
+                  kind: "private_reasoning",
+                  reason: "Private reasoning is excluded",
+                  count: 2,
+                  ids: ["msg_reasoning"],
+                },
+                { kind: "history_budget_truncated", reason: "Character budget exceeded", count: 1, ids: ["msg_old"] },
+              ],
+              attachments: [
+                { name: "diagram.png", mode: "omitted", delivered: false, reason: "Images are unsupported" },
+                { name: "notes.txt", mode: "server_path", delivered: true },
+              ],
+              createdAt: 1700000002000,
+            },
+          ],
+        }
+      },
+    })
+    await expect(page.getByText("Working", { exact: true })).toBeVisible()
+    expect(reads).toEqual([])
+    await page.locator(`[data-timeline-part-id="${message.id}:text:0"]`).hover()
+    const details = page.getByRole("button", { name: "Execution details", exact: true })
+    await details.click()
+    await expect(details).toHaveAttribute("aria-expanded", "true")
+    await expect.poll(() => reads).toEqual([sessionID])
+    const receipt = page.locator('[data-slot="execution-handoff-receipt"]')
+    await expect(receipt).toContainText("msg_included_user, msg_included_assistant")
+    await expect(receipt).toContainText("Private reasoning is excluded")
+    await expect(receipt).toContainText("2 items")
+    await expect(receipt).toContainText("msg_reasoning")
+    await expect(receipt).toContainText("Character budget exceeded")
+    await expect(receipt).toContainText("diagram.png · Omitted")
+    await expect(receipt).toContainText("Images are unsupported")
+    await expect(receipt).toContainText("notes.txt · Delivered")
+    expect(reads).toEqual([sessionID])
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(receipt).toBeVisible()
+    await expect.poll(() => receipt.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  })
+
   test("renders current protocol notices in CLI order", async ({ page }) => {
     const ownerWarnings: string[] = []
     page.on("console", (message) => {
@@ -797,6 +873,76 @@ test.describe("Working", () => {
     )
     await expect(working).toHaveCount(0)
   })
+
+  for (const outcome of ["completed", "failed", "interrupted", "unknown"] as const) {
+    test(`settles one external assistant after streamed text: ${outcome}`, async ({ page }) => {
+      const snapshot: SessionMessageInfo[] = [user]
+      const timeline = await setupTimeline(page, {
+        sessionMessages: snapshot,
+        pageMessages: () => ({ items: snapshot }),
+      })
+      const identity = {
+        sessionID,
+        messageID: "msg_external_stream",
+        executionID: "execution_stream",
+        agent: "build",
+        model: { providerID: "external:codex", id: "requested-model" },
+        executionMeta: {
+          sourceID: "codex",
+          contributionID: "builtin:codex",
+          executionID: "execution_stream",
+          requestedModel: "requested-model",
+        },
+      }
+      const textIdentity = { sessionID, assistantMessageID: identity.messageID, ordinal: 0 }
+      await timeline.send(status("busy"))
+      await timeline.send(makeEvent("session.external_message.started", identity))
+      await timeline.send(makeEvent("session.text.started", textIdentity))
+      await timeline.send(makeEvent("session.text.delta", { ...textIdentity, delta: "Visible before completion" }))
+      const text = page.locator(`[data-timeline-part-id="${identity.messageID}:text:0"]`)
+      await expect(text).toContainText("Visible before completion")
+      await expect(page.locator('[data-component="session-working"]')).toHaveCount(0)
+      const error =
+        outcome === "completed"
+          ? undefined
+          : {
+              type: `external.${outcome === "failed" ? "execution_error" : outcome}`,
+              message: `External run ${outcome}`,
+            }
+      const settled = {
+        ...identity,
+        model: { providerID: "actual-provider", id: "actual-model" },
+        executionMeta: {
+          ...identity.executionMeta,
+          resolvedRuntime: { model: "actual-model", provider: "actual-provider" },
+        },
+        content: [{ type: "text" as const, text: "Authoritative complete response" }],
+        tokens: { input: 12, output: 8, reasoning: 0, cache: { read: 2, write: 0 } },
+        ...(error ? { error } : {}),
+        completed: 1700000003000,
+      }
+      snapshot.push({
+        ...settled,
+        id: identity.messageID,
+        type: "assistant",
+        finish: error ? "error" : "stop",
+        time: { created: 1700000002002, completed: settled.completed },
+      })
+      await timeline.send(makeEvent("session.external_message.recorded", settled))
+      await timeline.send(status("idle"))
+      await expect(text).toHaveCount(1)
+      await expect(text).toContainText("Authoritative complete response")
+      await expect(text).not.toContainText("Visible before completion")
+      if (outcome === "interrupted") await expect(page.getByTitle("Interrupted", { exact: true })).toBeVisible()
+      else if (error) await expect(page.getByText(error.message, { exact: false })).toBeVisible()
+      await page.reload()
+      await expect(text).toHaveCount(1)
+      await expect(text).toContainText("Authoritative complete response")
+      await expect(text).not.toContainText("Visible before completion")
+      if (outcome === "interrupted") await expect(page.getByTitle("Interrupted", { exact: true })).toBeVisible()
+      else if (error) await expect(page.getByText(error.message, { exact: false })).toBeVisible()
+    })
+  }
 })
 
 test.describe("background shortcut", () => {

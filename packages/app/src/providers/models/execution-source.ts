@@ -20,6 +20,7 @@ import {
   executionSourceSupportedEfforts,
   executionSourceUnsupportedEffort,
   findCatalogEntryForSelection,
+  findSelectedModelDescriptor,
   formatExecutionSourceTriggerLabel,
   isExecutionSourceCandidateReady,
   normalizeExecutionSourceOptions,
@@ -347,14 +348,18 @@ export function createExecutionSourceSelection(options?: { draftID?: string }): 
     if (!canSwitch()) return
     const previous = selection()
     const matched = findCatalogEntryForSelection(catalog(), next)
-    const defaultModel = next.model ?? matched?.models.find((item) => item.isDefault)?.id ?? matched?.models[0]?.id
-    const defaultProvider =
-      next.modelProvider ?? matched?.models.find((item) => item.id === defaultModel)?.modelProvider
     const resolvedConnection = matched
       ? resolveActiveExecutionSourceConnection(matched, next.connection, next.connection ? undefined : previous)
       : { ok: true as const, connection: next.connection }
     if (!resolvedConnection.ok) return
     const defaultConnection = resolvedConnection.connection
+    const targetModel = findSelectedModelDescriptor({ ...next, connection: defaultConnection }, matched)
+    const defaultModel = matched?.snapshots
+      ? next.model === "default"
+        ? undefined
+        : next.model
+      : (next.model ?? targetModel?.id)
+    const defaultProvider = defaultModel ? (next.modelProvider ?? targetModel?.modelProvider) : undefined
 
     const sameSourceAndConnection =
       previous !== undefined &&
@@ -368,7 +373,6 @@ export function createExecutionSourceSelection(options?: { draftID?: string }): 
         ? (() => {
             const prevEffort = executionSourceEffortOf(previous)
             if (!prevEffort) return previous.options
-            const targetModel = matched?.models.find((item) => item.id === defaultModel)
             if (targetModel?.supportedEfforts?.includes(prevEffort)) return previous.options
             const rest = { ...previous.options }
             delete rest.effort
@@ -394,7 +398,7 @@ export function createExecutionSourceSelection(options?: { draftID?: string }): 
     if (!current || current.source === "builtin") return
     const matched = entry()
     const prevEffort = executionSourceEffortOf(current)
-    const targetModel = matched?.models.find((item) => item.id === model)
+    const targetModel = findSelectedModelDescriptor({ ...current, model, modelProvider }, matched)
     const nextOptions: Record<string, ExecutionSourceOptionValue> | undefined = (() => {
       if (!current.options) return undefined
       if (!prevEffort || targetModel?.supportedEfforts?.includes(prevEffort)) return current.options
@@ -423,6 +427,7 @@ export function createExecutionSourceSelection(options?: { draftID?: string }): 
       {
         ...current,
         connection,
+        ...(entry()?.snapshots ? { model: undefined, modelProvider: undefined } : {}),
         options: normalizeExecutionSourceOptions(rest),
       },
       { inheritEffort: false },

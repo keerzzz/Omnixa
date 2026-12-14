@@ -1,10 +1,16 @@
-import type { ModelSelection, SessionAttemptInfo, SessionMessageAssistant } from "@omnixa/client/promise"
+import type {
+  ExecutionSourceHandoffReceipt,
+  ModelSelection,
+  SessionAttemptInfo,
+  SessionMessageAssistant,
+} from "@omnixa/client/promise"
+import { Button } from "@omnixa/ui/button"
 import { useI18n } from "@omnixa/ui/context/i18n"
 import { Icon } from "@omnixa/ui/icon"
 import { IconButton } from "@omnixa/ui/icon-button"
 import { Popover } from "@omnixa/ui/popover"
 import { Tooltip } from "@omnixa/ui/tooltip"
-import { For, Show, createMemo } from "solid-js"
+import { For, Show, createMemo, createResource } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useData } from "../context"
 
@@ -18,7 +24,7 @@ export function AssistantAttemptsPopover(props: { messages: readonly SessionMess
   const title = () => {
     const attemptCount = messages().reduce((count, message) => count + (message.attempts?.length ?? 0), 0)
     if (attemptCount > 0) return i18n.plural("ui.modelAttempts.title", attemptCount)
-    return "Execution details"
+    return i18n.t("ui.executionDetails.title")
   }
 
   return (
@@ -40,9 +46,7 @@ export function AssistantAttemptsPopover(props: { messages: readonly SessionMess
           }}
         >
           <Show when={state.open}>
-            <div class="flex min-w-0 flex-col gap-4">
-              <For each={messages()}>{(message) => <AssistantAttemptDetails message={message} />}</For>
-            </div>
+            <AssistantAttemptsBody messages={messages()} />
           </Show>
         </Popover>
       </Tooltip>
@@ -50,7 +54,58 @@ export function AssistantAttemptsPopover(props: { messages: readonly SessionMess
   )
 }
 
-function AssistantAttemptDetails(props: { message: SessionMessageAssistant }) {
+function AssistantAttemptsBody(props: { messages: readonly SessionMessageAssistant[] }) {
+  const data = useData()
+  const i18n = useI18n()
+  const [bindings, { refetch }] = createResource(
+    () => {
+      if (!data.executionDetails || !data.sessionID) return undefined
+      const external = props.messages.filter((message) => message.executionMeta)
+      if (!external.length) return undefined
+      return JSON.stringify([
+        data.sessionID,
+        ...external.map((message) => [message.executionMeta?.executionID, message.time.completed]),
+      ])
+    },
+    () => data.executionDetails!(data.sessionID!),
+  )
+
+  return (
+    <div class="flex min-w-0 flex-col gap-4">
+      <Show when={bindings.loading}>
+        <p class="text-12-regular text-text-weak" role="status">
+          {i18n.t("ui.executionDetails.loading")}
+        </p>
+      </Show>
+      <Show when={bindings.error}>
+        <div class="flex flex-wrap items-center justify-between gap-2" role="alert">
+          <p class="text-12-regular text-text-weak">{i18n.t("ui.executionDetails.loadFailed")}</p>
+          <Button size="small" variant="ghost" onClick={() => void refetch()}>
+            {i18n.t("ui.executionDetails.retry")}
+          </Button>
+        </div>
+      </Show>
+      <For each={props.messages}>
+        {(message) => (
+          <AssistantAttemptDetails
+            message={message}
+            receipt={
+              !bindings.loading && !bindings.error
+                ? bindings()?.receipts.find((receipt) =>
+                    message.executionMeta?.handoffReceiptID
+                      ? receipt.receiptID === message.executionMeta.handoffReceiptID
+                      : receipt.executionID === message.executionMeta?.executionID,
+                  )
+                : undefined
+            }
+          />
+        )}
+      </For>
+    </div>
+  )
+}
+
+function AssistantAttemptDetails(props: { message: SessionMessageAssistant; receipt?: ExecutionSourceHandoffReceipt }) {
   const i18n = useI18n()
   const data = useData()
   const number = createMemo(() => new Intl.NumberFormat(i18n.locale()))
@@ -110,16 +165,16 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant }) {
             <Show when={props.message.executionMeta}>
               {(meta) => (
                 <>
-                  <dt class="text-text-weak">Execution source</dt>
+                  <dt class="text-text-weak">{i18n.t("ui.executionDetails.source")}</dt>
                   <dd class="truncate font-mono text-text-strong" title={meta().contributionID}>
                     {meta().sourceID}
                   </dd>
                   <Show when={meta().requestedModel}>
-                    <dt class="text-text-weak">Requested model</dt>
+                    <dt class="text-text-weak">{i18n.t("ui.executionDetails.requestedModel")}</dt>
                     <dd class="truncate font-mono text-text-base">{meta().requestedModel}</dd>
                   </Show>
                   <Show when={meta().resolvedRuntime?.model}>
-                    <dt class="text-text-weak">Resolved model</dt>
+                    <dt class="text-text-weak">{i18n.t("ui.executionDetails.resolvedModel")}</dt>
                     <dd class="truncate font-mono text-text-strong">
                       {meta().resolvedRuntime?.model}
                       <Show when={meta().resolvedRuntime?.provider}>
@@ -128,15 +183,15 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant }) {
                     </dd>
                   </Show>
                   <Show when={meta().resolvedRuntime?.reroutedFromModel}>
-                    <dt class="text-text-weak">Rerouted from</dt>
+                    <dt class="text-text-weak">{i18n.t("ui.executionDetails.reroutedFrom")}</dt>
                     <dd class="truncate font-mono text-text-weak">{meta().resolvedRuntime?.reroutedFromModel}</dd>
                   </Show>
                   <Show when={meta().handoffStrategy}>
-                    <dt class="text-text-weak">Handoff</dt>
+                    <dt class="text-text-weak">{i18n.t("ui.executionDetails.handoff")}</dt>
                     <dd class="truncate font-mono text-text-base">{meta().handoffStrategy}</dd>
                   </Show>
                   <Show when={meta().nativeID}>
-                    <dt class="text-text-weak">Native session</dt>
+                    <dt class="text-text-weak">{i18n.t("ui.executionDetails.nativeSession")}</dt>
                     <dd class="truncate font-mono text-text-base" title={meta().nativeID}>
                       {meta().nativeID}
                     </dd>
@@ -145,6 +200,78 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant }) {
               )}
             </Show>
           </dl>
+          <Show when={props.receipt}>
+            {(receipt) => (
+              <div
+                class="flex min-w-0 flex-col gap-3 border-t border-v2-border-border-base pt-3"
+                data-slot="execution-handoff-receipt"
+              >
+                <dl class="grid min-w-0 grid-cols-[136px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5 text-12-regular">
+                  <dt class="text-text-weak">{i18n.t("ui.executionDetails.handoffStatus")}</dt>
+                  <dd class="text-text-base">
+                    {i18n.tDynamic(`ui.executionDetails.status.${receipt().status}`, receipt().status)}
+                  </dd>
+                  <dt class="text-text-weak">{i18n.t("ui.executionDetails.includedMessages")}</dt>
+                  <dd class="break-words font-mono text-text-base">
+                    {receipt().includedMessageIDs.join(", ") || i18n.t("ui.executionDetails.none")}
+                  </dd>
+                </dl>
+                <div class="flex min-w-0 flex-col gap-1.5">
+                  <h4 class="text-12-medium text-text-strong">{i18n.t("ui.executionDetails.omissions")}</h4>
+                  <Show
+                    when={receipt().omissions.length}
+                    fallback={<p class="text-12-regular text-text-weak">{i18n.t("ui.executionDetails.none")}</p>}
+                  >
+                    <ul class="flex min-w-0 flex-col gap-2 text-12-regular">
+                      <For each={receipt().omissions}>
+                        {(omission) => (
+                          <li class="min-w-0 break-words">
+                            <p class="text-text-base">
+                              <span class="font-mono">
+                                {omission.kind} · {omission.reason}
+                              </span>
+                              <Show when={omission.count !== undefined}>
+                                <span class="text-text-weak">
+                                  {" "}
+                                  · {i18n.plural("ui.executionDetails.omittedCount", omission.count ?? 0)}
+                                </span>
+                              </Show>
+                            </p>
+                            <Show when={omission.ids?.length}>
+                              <p class="font-mono text-text-weak">{omission.ids?.join(", ")}</p>
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                </div>
+                <Show when={receipt().attachments.length}>
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <h4 class="text-12-medium text-text-strong">{i18n.t("ui.executionDetails.attachments")}</h4>
+                    <ul class="flex min-w-0 flex-col gap-2 text-12-regular">
+                      <For each={receipt().attachments}>
+                        {(attachment) => (
+                          <li class="min-w-0 break-words text-text-base">
+                            <p>
+                              {attachment.name || i18n.t("ui.executionDetails.unnamedAttachment")} ·{" "}
+                              {i18n.t(
+                                attachment.delivered ? "ui.executionDetails.delivered" : "ui.executionDetails.omitted",
+                              )}
+                            </p>
+                            <p class="font-mono text-text-weak">
+                              {attachment.mode}
+                              {attachment.reason ? ` · ${attachment.reason}` : ""}
+                            </p>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Show>
         </div>
         <For each={props.message.attempts}>
           {(attempt) => {

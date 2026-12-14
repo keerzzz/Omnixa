@@ -675,7 +675,61 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
       "session.native_binding.recorded": () => Effect.void,
       "session.handoff_receipt.recorded": () => Effect.void,
       "session.external_execution.updated": () => Effect.void,
-      "session.external_message.recorded": () => Effect.void,
+      "session.external_message.started": (event) =>
+        Effect.gen(function* () {
+          if (yield* adapter.getAssistant(event.data.messageID)) return
+          yield* adapter.appendMessage({
+            id: event.data.messageID,
+            type: "assistant",
+            origin: new SessionMessage.ProducedOrigin({
+              kind: "step",
+              sessionID: event.data.sessionID,
+              id: event.id,
+              seq: event.durable.seq,
+            }),
+            agent: event.data.agent,
+            model: event.data.model,
+            executionMeta: event.data.executionMeta,
+            content: [],
+            time: { created },
+          })
+        }),
+      "session.external_message.recorded": (event) =>
+        Effect.gen(function* () {
+          const existing = yield* adapter.getAssistant(event.data.messageID)
+          const assistant: SessionMessage.Assistant = {
+            id: event.data.messageID,
+            type: "assistant",
+            origin:
+              existing?.origin ??
+              new SessionMessage.ProducedOrigin({
+                kind: "step",
+                sessionID: event.data.sessionID,
+                id: event.id,
+                seq: event.durable.seq,
+              }),
+            agent: event.data.agent,
+            model: event.data.model,
+            executionMeta: event.data.executionMeta,
+            content: Schema.decodeUnknownSync(Schema.Array(SessionMessage.AssistantContent))(event.data.content),
+            finish: event.data.error ? "error" : "stop",
+            needsContinuation: event.data.needsContinuation ?? false,
+            completion: event.data.error ? undefined : { id: event.id, seq: event.durable.seq },
+            cost: event.data.cost,
+            tokens: event.data.tokens,
+            error: event.data.error,
+            time: {
+              created: existing?.time.created ?? created,
+              completed: DateTime.makeUnsafe(event.data.completed ?? event.created),
+            },
+          }
+          if (existing) {
+            yield* adapter.updateAssistant(assistant)
+            return
+          }
+          // Retained recordings predate the explicit placeholder event.
+          yield* adapter.appendMessage(assistant)
+        }),
     }),
   )
   return project(event)

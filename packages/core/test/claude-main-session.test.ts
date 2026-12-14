@@ -1,22 +1,246 @@
 import { describe, expect, test } from "bun:test"
+import { chmod } from "node:fs/promises"
+import path from "node:path"
 import { Deferred, Effect, Fiber, Redacted } from "effect"
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import {
   CLAUDE_SDK_PINNED_VERSION,
   executeMainSession,
+  readCliVersion,
   readMainSessionHistory,
   type ClaudeSdk,
 } from "@omnixa/core/tool/claude-code-sdk"
 import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
 import { Location } from "@omnixa/schema/location"
 import { SessionID } from "@omnixa/schema/session-id"
-import { ID as SessionMessageID } from "@omnixa/schema/session-message-id"
+import { SessionMessageID } from "@omnixa/schema/session-message-id"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { withEnv } from "./fixture/env"
+import { tmpdir } from "./fixture/tmpdir"
 import { awaitWithTimeout } from "./lib/effect"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
+const posixTest = process.platform === "win32" ? test.skip : test
 
 describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
+  posixTest("reads the installed CLI version before native-session compatibility checks", async () => {
+    await using directory = await tmpdir("omnixa-claude-version-")
+    const command = path.join(directory.path, "claude")
+    await Bun.write(
+      command,
+      `#!/bin/sh
+[ "$1" = "--version" ] || exit 64
+printf '%s\n' 'Claude Code 2.1.301'
+`,
+    )
+    await chmod(command, 0o755)
+    expect(await readCliVersion(command)).toBe("2.1.301")
+  })
+
+  posixTest("checks the installed CLI before SDK startup and accepts older initialization responses", async () => {
+    await using directory = await tmpdir("omnixa-claude-legacy-")
+    const command = path.join(directory.path, "claude")
+    const version = path.join(directory.path, "version")
+    await Bun.write(
+      command,
+      `#!/bin/sh
+[ "$1" = "--version" ] || exit 64
+cat "$(dirname "$0")/version"
+`,
+    )
+    await chmod(command, 0o755)
+    const calls: string[] = []
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      command,
+      sdk: {
+        query: () => {
+          calls.push("query")
+          return Object.assign((async function* () {})(), {
+            initializationResult: async () => ({}),
+            supportedModels: async () => {
+              calls.push("models")
+              return [{ value: "sonnet", displayName: "Sonnet", description: "" }]
+            },
+            close: () => calls.push("close"),
+          })
+        },
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    const discover = () => run(contribution.discover!({ cwd: directory.path, instance }).pipe(Effect.result))
+    await Bun.write(version, "invalid version")
+    expect(await discover()).toMatchObject({ failure: "incompatible" })
+    expect(calls).toEqual([])
+    await Bun.write(version, "2.1.220 (Claude Code)")
+    expect(await discover()).toMatchObject({ success: { cliVersion: "2.1.220", models: [{ id: "sonnet" }] } })
+    expect(calls).toEqual(["query", "models", "close"])
+  })
+
+  test("reads supportedModels with an empty prompt and closes each isolated discovery query", async () => {
+    await using directory = await tmpdir("omnixa-claude-discovery-")
+    const calls: Parameters<ClaudeSdk["query"]>[0][] = []
+    const discoveryOrder: string[] = []
+    let closed = 0
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      // Bun provides a real cross-platform --version executable for the injected SDK.
+      command: process.execPath,
+      dataDir: directory.path,
+      sdk: {
+        query: (input) => {
+          calls.push(input)
+          return Object.assign((async function* () {})(), {
+            supportedModels: async () => {
+              discoveryOrder.push("models")
+              return [
+                { value: "default", displayName: "CLI default", description: "" },
+                { value: "model-a", displayName: "A", description: "", supportedEffortLevels: ["high" as const] },
+              ]
+            },
+            initializationResult: async () => {
+              discoveryOrder.push("version")
+              return { claude_code_version: Bun.version }
+            },
+            close: () => {
+              closed++
+            },
+          })
+        },
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    expect(calls).toHaveLength(0)
+    for (const configProfile of ["team-a", "team-b"]) {
+      const result = await run(
+        contribution.discover!({
+          cwd: directory.path,
+          instance: {
+            ...instance,
+            connection: { mode: "native_default", configProfile },
+          },
+        }),
+      )
+      expect(result).toMatchObject({
+        cliVersion: Bun.version,
+        models: [
+          { id: "default", isDefault: true },
+          { id: "model-a", name: "A", isDefault: false, supportedEfforts: ["high"] },
+        ],
+      })
+    }
+    expect(closed).toBe(2)
+    expect(discoveryOrder).toEqual(["version", "models", "version", "models"])
+    for (const call of calls) {
+      expect(call.options).toMatchObject({
+        cwd: directory.path,
+        persistSession: false,
+        tools: [],
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+      })
+      expect(call.options?.env?.CLAUDE_CONFIG_DIR).toContain(directory.path)
+      if (typeof call.prompt === "string") throw new Error("Discovery must not send a prompt")
+      expect(await Array.fromAsync(call.prompt)).toEqual([])
+    }
+    expect(calls[0]?.options?.env?.CLAUDE_CONFIG_DIR).not.toBe(calls[1]?.options?.env?.CLAUDE_CONFIG_DIR)
+  })
+
+  test("rejects a changed Claude handshake before publishing a mismatched catalog", async () => {
+    const calls: string[] = []
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      command: process.execPath,
+      sdk: {
+        query: () =>
+          Object.assign((async function* () {})(), {
+            initializationResult: async () => ({ claude_code_version: "9.9.9" }),
+            supportedModels: async () => {
+              calls.push("models")
+              return []
+            },
+            close: () => calls.push("close"),
+          }),
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    expect(await run(contribution.discover!({ cwd: process.cwd(), instance }).pipe(Effect.result))).toMatchObject({
+      failure: "incompatible",
+    })
+    expect(calls).toEqual(["close"])
+  })
+
+  test("streams partial text before the final response and deduplicates complete assistant frames", async () => {
+    const output = await run(
+      Effect.gen(function* () {
+        const firstDelta = yield* Deferred.make<void>()
+        const releaseFinal = yield* Deferred.make<void>()
+        const awaitFinal = Effect.runPromise(Deferred.await(releaseFinal))
+        const chunks: string[] = []
+        let partialMessages: boolean | undefined
+        const sdk: ClaudeSdk = {
+          query: (input) => {
+            partialMessages = input.options?.includePartialMessages
+            return (async function* () {
+              yield { type: "system", subtype: "init", session_id: "stream-1" }
+              yield { type: "stream_event", event: { type: "message_start", message: { id: "native-message-1" } } }
+              yield {
+                type: "stream_event",
+                event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
+              }
+              await awaitFinal
+              yield {
+                type: "stream_event",
+                event: {
+                  type: "content_block_delta",
+                  index: 0,
+                  delta: { type: "thinking_delta", thinking: "private" },
+                },
+              }
+              yield {
+                type: "stream_event",
+                parent_tool_use_id: "child-tool",
+                event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "child private" } },
+              }
+              yield {
+                type: "assistant",
+                message: { id: "native-message-1", content: [{ type: "text", text: "Hello world" }] },
+              }
+              yield {
+                type: "assistant",
+                message: { id: "native-message-1", content: [{ type: "text", text: "Hello world" }] },
+              }
+              yield {
+                type: "result",
+                session_id: "stream-1",
+                uuid: "result-1",
+                result: "Hello world",
+                usage: { input_tokens: 11, output_tokens: 2 },
+              }
+            })()
+          },
+        }
+        const fiber = yield* executeMainSession(sdk, {
+          prompt: "Hello",
+          cwd: "/project",
+          readOnly: true,
+          onText: (delta) =>
+            Effect.sync(() => void chunks.push(delta)).pipe(
+              Effect.andThen(Deferred.succeed(firstDelta, undefined)),
+              Effect.asVoid,
+            ),
+        }).pipe(Effect.forkChild)
+        yield* awaitWithTimeout(Deferred.await(firstDelta), "Partial output was not delivered")
+        expect(chunks).toEqual(["Hello"])
+        yield* Deferred.succeed(releaseFinal, undefined)
+        return { result: yield* Fiber.join(fiber), chunks, partialMessages }
+      }),
+    )
+    expect(output.partialMessages).toBe(true)
+    expect(output.chunks).toEqual(["Hello", " world"])
+    expect(output.result.status).toBe("completed")
+    expect(output.result.text).toBe("Hello world")
+    expect(output.result.usage).toEqual({ input_tokens: 11, output_tokens: 2 })
+  })
+
   test("persists session with isolated configDir, separates requested vs resolved model, and delivers multimodal attachments", async () => {
     let capturedOptions: Parameters<ClaudeSdk["query"]>[0]["options"] | undefined
     const capturedMessages: SDKUserMessage[] = []
@@ -108,6 +332,26 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     expect(content.map((b) => b.type)).toEqual(["text", "image", "text"])
   })
 
+  test("preserves observed partial text when the transport fails after acknowledgement", async () => {
+    const sdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          yield { type: "system", subtype: "init", session_id: "partial-failure" }
+          yield { type: "stream_event", event: { type: "message_start", message: { id: "native-partial" } } }
+          yield {
+            type: "stream_event",
+            event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Saved progress" } },
+          }
+          throw new Error("Transport disconnected")
+        })(),
+    }
+    const result = await run(executeMainSession(sdk, { prompt: "Continue", cwd: "/project", readOnly: true }))
+    expect(result.status).toBe("unknown")
+    expect(result.text).toBe("Saved progress")
+    expect(result.errorCode).toBe("transport_unknown")
+    expect(result.sessionID).toBe("partial-failure")
+  })
+
   test("enforces readOnly policy via PreToolUse hook even when SDK skips canUseTool", async () => {
     let preToolDecision: string | undefined
     let permissionCalls = 0
@@ -168,6 +412,8 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
       query: (input) => {
         capturedEnv = input.options?.env
         return (async function* () {
+          yield { type: "system", subtype: "init", session_id: "claude-managed-1", model: "claude-sonnet-4-6" }
+          yield { type: "assistant", message: { model: "<synthetic>", content: [] } }
           yield {
             type: "result",
             is_error: true,
@@ -194,6 +440,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     )
 
     expect(result.status).toBe("failed")
+    expect(result.resolvedModel).toBe("claude-sonnet-4-6")
     expect(result.errorMessage).not.toContain(secret)
     expect(result.errorMessage).toContain("[redacted]")
     expect(capturedEnv?.ANTHROPIC_BASE_URL).toBe("https://proxy.example.test")
@@ -286,6 +533,48 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
     expect(typeof realPkg.listSessions).toBe("function")
   })
 
+  test("attributes native Claude runs to the configured endpoint without storing a gateway URL", async () => {
+    const sdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          yield { type: "system", subtype: "init", session_id: "claude-native", model: "sonnet" }
+          yield { type: "assistant", message: { model: "deepseek-v4-flash", content: [] } }
+          yield { type: "result", is_error: false, result: "Done" }
+        })(),
+    }
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ sdk })
+    for (const [endpoint, expected] of [
+      ["https://api.deepseek.com/anthropic", "deepseek"],
+      ["https://api.deepseek.com.example.org/private", undefined],
+      ["https://api.anthropic.com", "anthropic"],
+    ] as const) {
+      const providers: Array<string | undefined> = []
+      const result = await run(
+        withEnv({ ANTHROPIC_BASE_URL: endpoint }, () =>
+          Effect.scoped(
+            contribution.startRun!({
+              sessionID: SessionID.make("ses_provider"),
+              executionID: "exec-provider",
+              bindingID: "bind-provider",
+              generation: 1,
+              inputID: SessionMessageID.ID.make("msg_provider"),
+              cwd: "/project",
+              location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+              selection: { source: "claude-code", model: "sonnet" },
+              connectionKey: "native:default:default",
+              prompt: "Reply once",
+              readOnly: true,
+              onNativeBinding: (binding) => Effect.sync(() => void providers.push(binding.resolvedRuntime?.provider)),
+            }),
+          ),
+        ),
+      )
+      expect(providers).toEqual([expected])
+      expect(result.resolvedRuntime?.provider).toBe(expected)
+      expect(result.resolvedRuntime?.model).toBe("deepseek-v4-flash")
+    }
+  })
+
   test("forwards verified effort 'max' to Claude SDK 0.3.220 and drops unverified 'ultra'", async () => {
     const capturedEfforts: Array<string | undefined> = []
     const sdk: ClaudeSdk = {
@@ -306,9 +595,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
 
     const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ sdk })
     const inspected = await run(contribution.inspect())
-    const opus = inspected.models.find((m) => m.id === "claude-opus-4-6")
-    expect(opus?.supportedEfforts).toContain("max")
-    expect(opus?.supportedEfforts).not.toContain("ultra")
+    expect(inspected.models).toEqual([])
 
     await run(
       Effect.scoped(
@@ -317,7 +604,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
           executionID: "ex-1",
           bindingID: "b-1",
           generation: 1,
-          inputID: SessionMessageID.make("msg_1"),
+          inputID: SessionMessageID.ID.make("msg_1"),
           cwd: "/project",
           location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
           selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "max" } },
@@ -335,7 +622,7 @@ describe("Claude Agent SDK 0.3.220 main-session contract (fixture)", () => {
           executionID: "ex-2",
           bindingID: "b-2",
           generation: 1,
-          inputID: SessionMessageID.make("msg_2"),
+          inputID: SessionMessageID.ID.make("msg_2"),
           cwd: "/project",
           location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
           selection: { source: "claude-code", model: "claude-opus-4-6", options: { effort: "ultra" } },

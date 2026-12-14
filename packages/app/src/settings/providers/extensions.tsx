@@ -25,12 +25,16 @@ interface PluginRowItem {
 }
 
 export const SettingsExtensions: Component<{
+  directory?: string
   subtab?: SettingsView["subtab"]
   onSubtab: (value: SettingsView["subtab"]) => void
 }> = (props) => {
   const language = useLanguage()
   const serverSdk = useServerSDK()
   const data = useData()
+  const location = createMemo(() => (props.directory ? { directory: props.directory } : undefined))
+  const serverHost = () =>
+    URL.canParse(serverSdk.url) ? new URL(serverSdk.url).host : language.t("settings.executionSources.server")
 
   const [mcpList, { refetch: refetchMcp }] = createResource(
     () => serverSdk.connection.status() === "connected",
@@ -72,11 +76,11 @@ export const SettingsExtensions: Component<{
   createEffect(() => {
     if (serverSdk.connection.status() !== "connected") return
     void data.location.skill.sync().catch(() => undefined)
-    void data.location.executionSource.sync().catch(() => undefined)
+    void data.location.executionSource.sync(location()).catch(() => undefined)
     void data.executionSource.preferences.sync().catch(() => undefined)
   })
   const skills = () => data.location.skill.list() ?? []
-  const executionSources = () => data.location.executionSource.list() ?? []
+  const executionSources = () => data.location.executionSource.list(location()) ?? []
   const showInComposer = () => data.executionSource.preferences.get()?.showInComposer ?? true
 
   const handleShowInComposerToggle = async (checked: boolean) => {
@@ -96,16 +100,33 @@ export const SettingsExtensions: Component<{
   const handleRefreshExecutionSources = async () => {
     if (refreshingSources()) return
     const owner = serverSdk.api
+    const target = location()
     setRefreshingSources(true)
     setSourceError(undefined)
     try {
-      data.location.executionSource.invalidate()
-      data.executionSource.preferences.invalidate()
-      await Promise.all([data.location.executionSource.sync(), data.executionSource.preferences.sync()])
+      const requests = executionSources().flatMap((entry) =>
+        entry.id === "opencode" && !target
+          ? []
+          : (entry.snapshots ?? []).map(({ instanceID }) =>
+              owner["server.executionSource"].discover({ sourceID: entry.id, instanceID, location: target }),
+            ),
+      )
+      const results = await Promise.allSettled(requests)
+      if (disposed || serverSdk.api !== owner) return
+      data.location.executionSource.invalidate(target)
+      await data.location.executionSource.sync(target)
+      if (
+        results.some((result) => result.status === "rejected") &&
+        !disposed &&
+        serverSdk.api === owner &&
+        location() === target
+      )
+        setSourceError(language.t("composer.executionSource.refreshFailed"))
     } catch {
-      if (!disposed && serverSdk.api === owner) setSourceError(language.t("composer.executionSource.refreshFailed"))
+      if (!disposed && serverSdk.api === owner && location() === target)
+        setSourceError(language.t("composer.executionSource.refreshFailed"))
     } finally {
-      if (!disposed && serverSdk.api === owner) setRefreshingSources(false)
+      if (!disposed) setRefreshingSources(false)
     }
   }
 
@@ -115,7 +136,7 @@ export const SettingsExtensions: Component<{
     setTogglingSource(entry.id)
     setSourceError(undefined)
     try {
-      await data.location.executionSource.setEnabled(entry.id, checked)
+      await data.location.executionSource.setEnabled(entry.id, checked, location())
     } catch {
       if (!disposed && serverSdk.api === owner) setSourceError(language.t("common.requestFailed"))
     } finally {
@@ -241,17 +262,27 @@ export const SettingsExtensions: Component<{
                     {language.t("settings.executionSources.title")}
                   </span>
                   <span class="text-12-regular text-v2-text-text-muted">
-                    {language.t("settings.executionSources.description")}
+                    {[serverHost(), props.directory].filter(Boolean).join(" · ")}
+                  </span>
+                  <span class="text-11-regular text-v2-text-text-muted">
+                    {language.t("settings.executionSources.notice")}
                   </span>
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="small"
-                  disabled={refreshingSources()}
+                  disabled={
+                    refreshingSources() ||
+                    !executionSources().some(
+                      (entry) => entry.snapshots?.length && (entry.id !== "opencode" || props.directory),
+                    )
+                  }
                   onClick={() => void handleRefreshExecutionSources()}
                 >
-                  {language.t("settings.executionSources.refresh")}
+                  {language.t(
+                    refreshingSources() ? "settings.executionSources.checking" : "settings.executionSources.refresh",
+                  )}
                 </Button>
               </div>
               <Show when={sourceError()}>
@@ -304,7 +335,65 @@ export const SettingsExtensions: Component<{
                           <ExecutionSourceIcon sourceID={entry.id} size={18} class="text-v2-icon-icon-base" />
                           <div class="flex min-w-0 flex-col">
                             <span class="settings-extension-name truncate">{entry.name}</span>
-                            <span class="truncate text-11-regular text-v2-text-text-muted">{statusLabel()}</span>
+                            <span class="text-11-regular text-v2-text-text-muted">
+                              {[statusLabel(), entry.protocolVersion].filter(Boolean).join(" · ")}
+                            </span>
+                            <Show
+                              when={entry.id === "opencode" && !props.directory}
+                              fallback={
+                                <For each={entry.snapshots}>
+                                  {(snapshot) => {
+                                    const instance = entry.instances.find((item) => item.id === snapshot.instanceID)
+                                    const details = () =>
+                                      [
+                                        entry.instances.length > 1 ? instance?.label : undefined,
+                                        !instance?.available
+                                          ? language.t("settings.executionSources.status.missingDependency")
+                                          : undefined,
+                                        language.t(`settings.executionSources.${snapshot.status}`),
+                                        snapshot.error
+                                          ? language.t(`settings.executionSources.${snapshot.error}`)
+                                          : undefined,
+                                        snapshot.cliVersion ? `CLI ${snapshot.cliVersion}` : undefined,
+                                        language.t("settings.executionSources.count", {
+                                          count: snapshot.models.length,
+                                        }),
+                                        snapshot.succeededAt
+                                          ? language.t("settings.executionSources.lastSuccess", {
+                                              time: new Date(snapshot.succeededAt).toLocaleString(),
+                                            })
+                                          : undefined,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")
+                                    return (
+                                      <span
+                                        data-execution-source-snapshot={snapshot.instanceID}
+                                        class="text-11-regular text-v2-text-text-muted"
+                                      >
+                                        {refreshingSources()
+                                          ? language.t("settings.executionSources.checking")
+                                          : details()}
+                                      </span>
+                                    )
+                                  }}
+                                </For>
+                              }
+                            >
+                              <span class="text-11-regular text-v2-text-text-muted">
+                                {language.t("settings.executionSources.chooseProject", { source: entry.name })}
+                              </span>
+                            </Show>
+                            <Show when={entry.capabilities.streaming === "unverified"}>
+                              <span class="text-11-regular text-v2-text-text-muted">
+                                {language.t("settings.executionSources.discoveryOnly")}
+                              </span>
+                            </Show>
+                            <Show when={entry.capabilities.slashCommands === "unsupported"}>
+                              <span class="text-11-regular text-v2-text-text-muted">
+                                {language.t("settings.executionSources.acpLimits")}
+                              </span>
+                            </Show>
                           </div>
                         </div>
                         <Show
@@ -317,7 +406,10 @@ export const SettingsExtensions: Component<{
                         >
                           <Switch
                             checked={entry.enabled}
-                            disabled={togglingSource() === entry.id}
+                            disabled={
+                              togglingSource() === entry.id ||
+                              (!entry.enabled && entry.capabilities.streaming === "unverified")
+                            }
                             onChange={(checked) => void handleExecutionSourceToggle(entry, checked)}
                             hideLabel
                           >

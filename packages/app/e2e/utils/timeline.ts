@@ -135,6 +135,7 @@ type TimelineServerInput = Partial<
     | "onPermissionReply"
     | "shellCommands"
     | "shellOutput"
+    | "sessionBindings"
   >
 >
 

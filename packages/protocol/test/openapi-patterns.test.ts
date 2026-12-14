@@ -62,3 +62,10 @@ test("the OpenAPI document keeps string pattern constraints from protocol schema
     ]),
   )
 })
+
+test("execution source discovery is an explicit Location-scoped write", () => {
+  const path = OpenApi.fromApi(ClientApi).paths["/api/execution-source/{sourceID}/discover"]
+  expect(path?.get).toBeUndefined()
+  expect(path?.post?.operationId).toBe("executionSource.discover")
+  expect(path?.post?.parameters).toContainEqual(expect.objectContaining({ name: "location", style: "deepObject" }))
+})
