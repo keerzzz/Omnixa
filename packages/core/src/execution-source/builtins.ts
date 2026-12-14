@@ -102,6 +102,18 @@ function nativeProfile(source: string, instance: ExecutionSource.InstanceDescrip
   })
 }
 
+// A Claude model alias identifies neither the upstream provider nor a gateway's destination.
+function nativeClaudeProvider() {
+  if (process.env.CLAUDE_CODE_USE_BEDROCK || process.env.CLAUDE_CODE_USE_VERTEX || process.env.CLAUDE_CODE_USE_FOUNDRY)
+    return undefined
+  const baseURL = process.env.ANTHROPIC_BASE_URL
+  if (!baseURL) return "anthropic"
+  const origin = URL.parse(baseURL)?.origin
+  if (origin === "https://api.anthropic.com") return "anthropic"
+  if (origin === "https://api.deepseek.com") return "deepseek"
+  return undefined
+}
+
 export const claudeCodeContribution = (options?: {
   readonly command?: string
   readonly sdk?: ClaudeCodeSdkAdapter.ClaudeSdk | ((command: string) => Promise<ClaudeCodeSdkAdapter.ClaudeSdk>)
@@ -224,6 +236,7 @@ export const claudeCodeContribution = (options?: {
         }
 
         const runEffect = Effect.runPromiseWith(yield* Effect.context())
+        const provider = input.managedCredential?.providerID ?? nativeClaudeProvider()
         const effortOption = parseClaudeEffort(input.selection.options?.effort)
         const requestedModel =
           input.selection.model && input.selection.model !== "default" ? input.selection.model : undefined
@@ -283,7 +296,7 @@ export const claudeCodeContribution = (options?: {
                   nativeID: init.sessionID,
                   protocolIdentity,
                   resolvedRuntime: {
-                    provider: input.managedCredential?.providerID ?? "anthropic",
+                    provider,
                     model: init.model,
                     cliVersion: init.cliVersion,
                     accountRef: input.selection.connection?.instanceID ?? "native-default",
@@ -322,7 +335,7 @@ export const claudeCodeContribution = (options?: {
             cliVersion: result.cliVersion,
           },
           resolvedRuntime: {
-            provider: input.managedCredential?.providerID ?? "anthropic",
+            provider,
             model: result.resolvedModel,
             cliVersion: result.cliVersion,
             accountRef: input.selection.connection?.instanceID ?? "native-default",

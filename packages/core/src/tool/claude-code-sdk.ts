@@ -848,7 +848,8 @@ export const executeMainSession = (
                 continue
               }
               if (frame.type === "assistant" && typeof frame.message === "object" && frame.message !== null) {
-                if (frame.message.model) resolvedModel = frame.message.model
+                // The CLI reports local errors (e.g. login required) as synthetic assistant messages.
+                if (frame.message.model && frame.message.model !== "<synthetic>") resolvedModel = frame.message.model
                 if (frame.message.usage) usage = frame.message.usage
                 if (Array.isArray(frame.message.content)) {
                   for (const [index, block] of frame.message.content.entries()) {

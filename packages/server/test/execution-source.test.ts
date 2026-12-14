@@ -119,7 +119,7 @@ esac
           description: "Test",
           kind: "external",
           defaultEnabled: false,
-          capabilities: builtin!.capabilities,
+          capabilities: { ...builtin!.capabilities, streaming: "unverified" },
           inspect: () =>
             Effect.succeed({ availability: { status: "ready" }, instances: builtin!.instances, models: [] }),
           discover: ({ cwd }) => {
@@ -140,6 +140,9 @@ esac
             Effect.map(Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))),
           )
       expect((yield* list()).find((entry) => entry.id === "demo")?.snapshots?.[0].status).toBe("not_checked")
+      expect((yield* fixture.request("/api/execution-source/demo/enabled", { body: { enabled: true } })).status).toBe(
+        400,
+      )
       expect((yield* fixture.request(route, { body: { ...body, command: "invalid" } })).status).toBe(400)
       expect((yield* fixture.request(route, { body: { instanceID: "missing" } })).status).toBe(400)
       expect((yield* fixture.request("/api/execution-source/missing/discover", { body })).status).toBe(400)
@@ -188,10 +191,15 @@ esac
         expect(catalog.map((c) => c.id)).toContain("codex")
         expect(catalog.find((entry) => entry.id === "agy")).toMatchObject({
           enabled: false,
-          capabilities: { streaming: "unverified" },
+          capabilities: { streaming: "supported" },
         })
-        const unverified = yield* fixture.request("/api/execution-source/agy/enabled", { body: { enabled: true } })
-        expect(unverified.status).toBe(400)
+        const enableAgy = yield* fixture.request("/api/execution-source/agy/enabled", { body: { enabled: true } })
+        expect(enableAgy.status).toBe(200)
+        expect(
+          Schema.decodeUnknownSync(Schema.Array(ExecutionSource.CatalogEntry))(yield* jsonData(enableAgy)).find(
+            (entry) => entry.id === "agy",
+          )?.enabled,
+        ).toBe(true)
         expect(catalog.every((c) => c.verifiedProducer)).toBe(true)
 
         // 2) Production disable/enable on codex works via shared API; disabling builtin is rejected

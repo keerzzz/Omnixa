@@ -2551,7 +2551,7 @@ const dict = {
   "settings.executionSources.server": "Connected server",
   "settings.executionSources.notice":
     "Catalogs come from the server’s CLI configuration. Discovery does not enable sources or verify model access.",
-  "settings.executionSources.chooseProject": "Open a workspace on this server to discover OpenCode models.",
+  "settings.executionSources.chooseProject": "Open a workspace on this server to discover {{source}} models.",
   "settings.executionSources.not_checked": "Not checked",
   "settings.executionSources.ready": "Catalog available",
   "settings.executionSources.stale": "Using an outdated catalog",

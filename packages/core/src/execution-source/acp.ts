@@ -13,7 +13,7 @@ import type { AcpConnectionFactory } from "../tool/acp.js"
 import { which } from "../util/which.js"
 import type { ExecutionPermissionRequest, ExecutionRunResult, ExecutionSourceContribution } from "./types.js"
 
-export const versions = { agy: "1.5.29", opencode: "2.5.1" } as const
+export const versions = { agy: "1.5.30", opencode: "2.5.1" } as const
 
 type Source = keyof typeof versions
 
@@ -138,7 +138,7 @@ export function contribution(
     defaultEnabled: false,
     protocolVersion: "ACP 1",
     capabilities: {
-      streaming: id === "opencode" ? "supported" : "unverified",
+      streaming: "supported",
       slashCommands: "unsupported",
       persistentSession: "unverified",
       resume: "unsupported",
@@ -219,6 +219,7 @@ export function contribution(
         const run = Effect.runPromiseWith(yield* Effect.context())
         const chunks: string[] = []
         let model: string | undefined
+        let availableModels: string[] = []
         const runtime = () => ({
           model,
           provider: id === "opencode" && model?.includes("/") ? model.split("/")[0] : undefined,
@@ -240,8 +241,7 @@ export function contribution(
             onUpdate: async (notification) => {
               const update = AcpUpdate.updateOf(notification)
               if (update.sessionUpdate === "config_option_update") {
-                const option = update.configOptions.find((item) => item.category === "model")
-                if (option?.type === "select") model = option.currentValue
+                model = AcpUpdate.selectedModel(update.configOptions, availableModels) ?? model
               }
               const text = AcpUpdate.textChunk(update)
               if (!text) return
@@ -264,6 +264,7 @@ export function contribution(
         )
         if (opened._tag === "None") return failed(`${name} session or model unavailable`)
         const nativeID = opened.value.sessionID
+        availableModels = opened.value.availableModels ?? []
         model = opened.value.model
         if (input.onNativeBinding)
           yield* input.onNativeBinding({ nativeID, protocolIdentity, resolvedRuntime: runtime() })

@@ -197,6 +197,63 @@ testEffect(Layer.empty).live(
 )
 
 describe("ACP client connection lifecycle", () => {
+  test("keeps the exact ACP model ID when the agent splits its model and thought level", async () => {
+    const [clientStream, agentStream] = duplexStreamPair()
+    const options = (level: string) =>
+      [
+        { category: "model", value: "gemini-4-hydrogen" },
+        { category: "thought_level", value: level },
+      ].map((item) => ({
+        type: "select" as const,
+        id: item.category,
+        name: item.category,
+        category: item.category,
+        currentValue: item.value,
+        options: [{ value: item.value, name: item.value }],
+      }))
+    const changes: string[] = []
+    const server = new AgentSideConnection(
+      () => ({
+        initialize: async () => ({ protocolVersion: 1 }),
+        newSession: async () => ({
+          sessionId: "ses_model",
+          models: {
+            currentModelId: "gemini-4-hydrogen-high",
+            availableModels: ["high", "low", "medium"].map((level) => ({
+              modelId: `gemini-4-hydrogen-${level}`,
+              name: level,
+            })),
+          },
+          configOptions: options("high"),
+        }),
+        setSessionConfigOption: async ({ value }) => {
+          changes.push(String(value))
+          return { configOptions: options("low") }
+        },
+        authenticate: async () => {},
+        cancel: async () => {},
+        prompt: async () => ({ stopReason: "end_turn" }),
+      }),
+      agentStream,
+    )
+    const client = makeClientConnection(clientStream, {
+      onUpdate: () => {},
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    try {
+      await client.initialize()
+      expect((await client.openSession!("/project")).model).toBe("gemini-4-hydrogen-high")
+      expect((await client.openSession!("/project", "gemini-4-hydrogen-low")).model).toBe("gemini-4-hydrogen-low")
+      await expect(client.openSession!("/project", "gemini-4-hydrogen-medium")).rejects.toThrow(
+        "ACP model was not applied",
+      )
+      expect(changes).toEqual(["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium"])
+    } finally {
+      await client.close()
+      await server.closed
+    }
+  })
+
   test("drains asynchronous session updates in wire order before settling the prompt", async () => {
     await Effect.runPromise(
       Effect.scoped(

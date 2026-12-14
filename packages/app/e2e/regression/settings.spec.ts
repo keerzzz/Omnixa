@@ -4368,6 +4368,7 @@ test("CLI discovery on another server leaves disabled sources off and skips Open
   page,
 }) => {
   const calls: string[] = []
+  const enabledWrites: Array<{ sourceID: string; enabled: boolean }> = []
   const entries = sampleExecutionSources()
   const sources = ["agy", "opencode"].map((id) => ({
     ...entries[1],
@@ -4375,7 +4376,7 @@ test("CLI discovery on another server leaves disabled sources off and skips Open
     name: id === "agy" ? "Antigravity CLI" : "OpenCode",
     capabilities: {
       ...entries[1].capabilities,
-      streaming: id === "agy" ? ("unverified" as const) : ("supported" as const),
+      streaming: "supported" as const,
     },
     contributionID: `builtin:${id}`,
     localID: id,
@@ -4385,7 +4386,20 @@ test("CLI discovery on another server leaves disabled sources off and skips Open
     snapshots: [{ instanceID: "native-default", status: "not_checked" as const, models: [] }],
   }))
   await mockRemoteServer(page, {
-    executionSources: sources,
+    executionSources: [
+      ...sources,
+      {
+        ...entries[1],
+        id: "preview",
+        contributionID: "fixture:preview",
+        localID: "preview",
+        pluginID: "fixture",
+        name: "Preview CLI",
+        enabled: false,
+        capabilities: { ...entries[1].capabilities, streaming: "unverified" },
+      },
+    ],
+    onExecutionSourceEnabledUpdate: (update) => void enabledWrites.push(update),
     discoverExecutionSource(input) {
       calls.push(input.sourceID)
       return { instanceID: input.instanceID, status: "failed", error: "configuration_required", models: [] }
@@ -4401,7 +4415,13 @@ test("CLI discovery on another server leaves disabled sources off and skips Open
   await expect(settings.getByText(/Sign in or configure the CLI on this server/)).toBeVisible()
   const antigravity = settings.getByRole("switch", { name: "Antigravity CLI" })
   await expect(antigravity).not.toBeChecked()
-  await expect(antigravity).toBeDisabled()
+  await expect(antigravity).toBeEnabled()
+  await expect(settings.getByRole("switch", { name: "Preview CLI" })).toBeDisabled()
   await expect(settings.getByText("Catalog only. Streaming has not been verified for this CLI.")).toBeVisible()
   expect(calls).toEqual(["agy"])
+  expect(enabledWrites).toEqual([])
+  await antigravity.focus()
+  await page.keyboard.press("Space")
+  await expect(antigravity).toBeChecked()
+  expect(enabledWrites).toEqual([{ sourceID: "agy", enabled: true }])
 })

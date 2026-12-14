@@ -15,6 +15,7 @@ import { Location } from "@omnixa/schema/location"
 import { SessionID } from "@omnixa/schema/session-id"
 import { SessionMessageID } from "@omnixa/schema/session-message-id"
 import { AbsolutePath } from "@omnixa/core/schema"
+import { withEnv } from "./fixture/env"
 import { tmpdir } from "./fixture/tmpdir"
 import { awaitWithTimeout } from "./lib/effect"
 
@@ -411,6 +412,8 @@ cat "$(dirname "$0")/version"
       query: (input) => {
         capturedEnv = input.options?.env
         return (async function* () {
+          yield { type: "system", subtype: "init", session_id: "claude-managed-1", model: "claude-sonnet-4-6" }
+          yield { type: "assistant", message: { model: "<synthetic>", content: [] } }
           yield {
             type: "result",
             is_error: true,
@@ -437,6 +440,7 @@ cat "$(dirname "$0")/version"
     )
 
     expect(result.status).toBe("failed")
+    expect(result.resolvedModel).toBe("claude-sonnet-4-6")
     expect(result.errorMessage).not.toContain(secret)
     expect(result.errorMessage).toContain("[redacted]")
     expect(capturedEnv?.ANTHROPIC_BASE_URL).toBe("https://proxy.example.test")
@@ -527,6 +531,48 @@ cat "$(dirname "$0")/version"
     expect(typeof realPkg.getSessionInfo).toBe("function")
     expect(typeof realPkg.getSessionMessages).toBe("function")
     expect(typeof realPkg.listSessions).toBe("function")
+  })
+
+  test("attributes native Claude runs to the configured endpoint without storing a gateway URL", async () => {
+    const sdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          yield { type: "system", subtype: "init", session_id: "claude-native", model: "sonnet" }
+          yield { type: "assistant", message: { model: "deepseek-v4-flash", content: [] } }
+          yield { type: "result", is_error: false, result: "Done" }
+        })(),
+    }
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ sdk })
+    for (const [endpoint, expected] of [
+      ["https://api.deepseek.com/anthropic", "deepseek"],
+      ["https://api.deepseek.com.example.org/private", undefined],
+      ["https://api.anthropic.com", "anthropic"],
+    ] as const) {
+      const providers: Array<string | undefined> = []
+      const result = await run(
+        withEnv({ ANTHROPIC_BASE_URL: endpoint }, () =>
+          Effect.scoped(
+            contribution.startRun!({
+              sessionID: SessionID.make("ses_provider"),
+              executionID: "exec-provider",
+              bindingID: "bind-provider",
+              generation: 1,
+              inputID: SessionMessageID.ID.make("msg_provider"),
+              cwd: "/project",
+              location: Location.Ref.make({ directory: AbsolutePath.make("/project") }),
+              selection: { source: "claude-code", model: "sonnet" },
+              connectionKey: "native:default:default",
+              prompt: "Reply once",
+              readOnly: true,
+              onNativeBinding: (binding) => Effect.sync(() => void providers.push(binding.resolvedRuntime?.provider)),
+            }),
+          ),
+        ),
+      )
+      expect(providers).toEqual([expected])
+      expect(result.resolvedRuntime?.provider).toBe(expected)
+      expect(result.resolvedRuntime?.model).toBe("deepseek-v4-flash")
+    }
   })
 
   test("forwards verified effort 'max' to Claude SDK 0.3.220 and drops unverified 'ultra'", async () => {

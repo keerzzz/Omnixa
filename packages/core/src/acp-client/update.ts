@@ -1,6 +1,6 @@
 export * as AcpUpdate from "./update"
 
-import type { SessionNotification, SessionUpdate, ToolCallStatus } from "@agentclientprotocol/sdk"
+import type { SessionConfigOption, SessionNotification, SessionUpdate, ToolCallStatus } from "@agentclientprotocol/sdk"
 
 /**
  * A tool-call progress entry extracted from a `session/update` notification.
@@ -61,6 +61,19 @@ export function textChunk(update: SessionUpdate): string | undefined {
   const content = update.content
   if (content.type !== "text") return undefined
   return content.text
+}
+
+// Some agents advertise exact model IDs but return a separate thought-level selector.
+// Only accept a compound ID when the agent also listed it in its model catalog.
+export function selectedModel(options: SessionConfigOption[] | null | undefined, models?: readonly string[]) {
+  const model = options?.find((option) => option.category === "model" && option.type === "select")
+  if (model?.type !== "select") return undefined
+  const level = options?.find((option) => option.category === "thought_level" && option.type === "select")
+  if (level?.type === "select") {
+    const id = `${model.currentValue}-${level.currentValue}`
+    if (models?.includes(id)) return id
+  }
+  return model.currentValue
 }
 
 /** Narrow a raw notification to its `SessionUpdate` payload. */

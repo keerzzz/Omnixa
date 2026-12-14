@@ -1,8 +1,8 @@
 # CLI 执行来源检索与模型目录方案
 
-**状态：技术审查有条件通过。** 资料和当前代码于 2026-12-13 核对。本文批准的是分阶段实施方案；代码改动、真实 CLI/模型调用、服务替换、提交和远程操作仍按各自授权与仓库门禁执行。
+**状态：技术审查有条件通过。** 下文方案以 2026-12-13 的实现为基线，交付情况见文末的[实施状态](#实施状态2026-12-14)。本文批准的是分阶段实施方案；代码改动、真实 CLI/模型调用、服务替换、提交和远程操作仍按各自授权与仓库门禁执行。
 
-## 结论
+## 设计结论（实施前）
 
 输入框中的第三方 CLI 模型目录来自适配器的 `inspect()`，不是本机 CLI 实时目录。Claude Code 和 Codex 适配器目前只检查命令是否在 PATH 中，却返回写在源码里的模型数组；其余已安装 Agent 不会自动成为卡片，因为 Core 只注册 Omnixa、Claude Code 和 Codex 三个来源。
 
@@ -14,7 +14,7 @@
 
 审查意见为**有条件通过**。方案的根因判断与分阶段方向符合当前 V2 所有权：Schema/Protocol 定义公开合同，Core 持有发现与执行状态，Server 负责受 Location 约束的调用，App 只呈现结果。具体审批条件列在文末。
 
-## 当前问题与证据
+## 实施前的问题与证据
 
 | 观察到的问题                             | 当前实现                                                                                                                                                                                                                                                                                    | 结论                                                                                                 |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -197,13 +197,29 @@ slash command 需要单独看待。上述固定提交的 command 分支会在提
 
 插件扩展路径已补齐：Effect 与 Promise 来源贡献都可选实现 `discover`；Promise 桥接会转发 `AbortSignal`，并将未知异常归一为 `read_failed`，已知目录错误保留其合同值。Registry 将来源替换/卸载与目录快照提交串行化；已撤销来源的迟到结果不会覆盖目录快照。Claude 目录检索先探测当前可执行文件的版本，再将同一可执行文件交给 Agent SDK；旧版初始化响应缺少 CLI 版本字段时采用该探测值，有版本不匹配时拒绝发布目录。
 
-本次验证（2026-12-14，隔离 worktree `/home/keer/.codex/worktrees/cli-model-discovery/omnixa`）：
+### 四个 CLI 的真实验证
 
-- `./script/bun run --cwd=packages/core test test/execution-source-lifecycle.test.ts test/claude-main-session.test.ts test/plugin/execution-source.test.ts`：23 pass，0 fail。
-- `./script/bun run --cwd=packages/server test test/execution-source.test.ts`：4 pass，0 fail，覆盖真实 Server HTTP 路由、显式检索和 Location 隔离。
-- `./script/bun run --cwd=packages/plugin test`：9 pass，0 fail。
-- `./script/bun run --cwd=packages/core typecheck`、`./script/bun run --cwd=packages/plugin typecheck`：均通过。
+在隔离项目、Server 数据库和 Chromium 会话中，从设置页检索目录，在 Composer 选择模型并发送一条普通文本提示。四条链路都收到了预期回复，每次只生成一条用户消息和一条助手消息，执行状态为 `completed`。重启隔离 Server 后，消息、原生绑定和运行身份保持一致。下表的目录规模只代表测试时的 CLI 配置。
 
-OpenCode slash command 仍标记 unsupported；2026-12-14 对 v2.5.1 的独立 ACP wire 复验确认注册命令与项目 Markdown/template 命令各连续两次均在约 830ms 先以无文本 end_turn 结束，而延迟约 800ms 的本地模型请求约 870ms 才抵达；普通 prompt 两轮文本流及普通 prompt 首段后的取消通过，不能据此提升 slash command 能力。2026-12-14 本机用 agy 1.5.30 复验时，当前 shell 未导出代理环境变量，直接执行 `agy models` 在资格检查请求处返回 EOF；把 `HTTP_PROXY`/`HTTPS_PROXY` 指向系统手动代理后，`agy models` 与生产 `AcpExecutionSource.discover()` 均成功返回 20 个模型。目录刷新读取检测到的 CLI 版本；Server 子进程继承 Server 进程环境，Linux GNOME 手动代理设置不会自动成为环境变量，因此运行 Server 的环境需要显式配置 `HTTP_PROXY`/`HTTPS_PROXY`。没有发送真实模型推理请求，也未验证 agy 生成权限。agy、OpenCode 与 Codex 的运行时仍限制在已验证版本，Codex 新版目录可读取但执行需等适配器完成版本验证。Claude CLI 版本变化时不恢复旧原生会话，而是新建原生会话并重新交接可见历史；Codex 版本不符时不恢复旧线程，且在发送 prompt 前拒绝执行。实现不会自行读取或改写系统代理设置。跨物理机器 Server 部署未验证。
+| CLI                    | 目录和选择                                                          | 运行回报                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.300    | SDK 列出 5 个选项，选择 `sonnet`                                    | 通过 DeepSeek 的 Anthropic 兼容接口解析为 `deepseek-v4-flash`。SDK 隔离设置下的默认登录曾失败，验证使用显式配置，未放宽配置隔离。 |
+| Codex 0.162.1          | 隔离配置的 `model/list` 返回 `deepseek-v4-flash`                    | 通过 DeepSeek Responses 接口运行，回报 `deepseek` 和 `deepseek-v4-flash`。                                                        |
+| Antigravity CLI 1.5.30 | `agy models` 列出 20 个模型，手动启用并选择 `gemini-4-hydrogen-low` | Google 服务完成请求。ACP 分别通知模型和思考级别时，仅当组合 ID 出现在本次原生会话公布的目录中才还原完整 ID。                      |
+| OpenCode 2.5.1         | 项目目录列出 `deepseek-1/deepseek-v4-flash`                         | 直连 DeepSeek，保留 CLI 报告的配置名 `deepseek-1` 和完整模型 ID。                                                                 |
 
-本地验证覆盖 Core 执行来源与 Session 场景测试、Server 执行来源测试、Core 包类型检查、App 生产构建、相对 `main` 的增量 lint，以及隔离的真实浏览器 → Server → OpenCode ACP → 本地 SSE fixture 端到端链路。端到端覆盖显式检索与项目 cwd、不同 Server/Location 的快照隔离、正常完成、用户取消、Server 关闭、崩溃恢复及不重放；四种运行终态均验证只保留一个助手消息和一次主模型请求。Playwright 相关设置页及时间线测试 8 项通过。取消链路在最近的传输修复后再次通过。单项命令和范围以本次交付记录为准，以上不替代 CI 的全量检查。
+Claude 受管连接使用指定供应商。原生连接按已知官方地址识别 Anthropic 或 DeepSeek，未知网关保留未确定状态，不保存地址。登录失败时，CLI 的 `<synthetic>` 错误帧不能覆盖已知模型。
+
+### 升级与能力边界
+
+- 每次显式检索读取 Server 上安装的 CLI 版本，再读取该 CLI 的目录。刷新失败时保留上一次成功的目录和版本并标记过期。检索不会安装、升级或启用 CLI，也不会发起推理。目录可见不保证模型调用权限。
+- Claude 的 CLI 版本变化会触发新原生会话和可见历史交接。Codex 版本不符时禁止恢复旧线程，并在发送提示前拒绝不兼容版本。ACP 的目录读取和执行兼容性分别判断，普通提示只在已验证的 `agy` 1.5.30 与 OpenCode 2.5.1 上开放。
+- Claude、Codex 和 OpenCode 另用真实 CLI 和可控流式响应验证了项目指令与首段文本。浏览器显示首段后才释放尾段。OpenCode 还覆盖用户取消、Server 关闭和进程崩溃恢复，未决请求不会自动重放。受控响应与真实推理分开验证。
+- OpenCode 2.5.1 的注册命令和项目 Markdown/template 命令各连续两次在模型请求到达前返回无文本的 `end_turn`。两种 ACP 来源都不支持斜杠命令、原生恢复、附件和只读模式。agy 的取消和用量仍未验证。Server 重启后能读回记录，仅证明 Omnixa 持久化成功。
+- 测试覆盖本机 Server、隔离 Server 以及远程目标选择的浏览器夹具，未在两台物理机器之间部署。CLI 继承 Server 的网络环境。本机 `agy models` 在未设置代理环境变量时返回 EOF，配置出口后恢复。Omnixa 不读取或改写桌面代理设置。
+
+### 复验入口
+
+按 [本机智能体验证](testing.md#本机智能体验证) 执行 Core 的 `execution-source`、`session-execution-source`、`acp-client`、Claude/Codex 主会话和 `session-runner` 测试，配合 Server 的 `test/execution-source.test.ts`、Schema 事件清单、Protocol 和 Client 的生成一致性检查。插件测试覆盖注册、替换、卸载和迟到结果，Server 测试覆盖目录跨重启读取、按项目隔离和诊断脱敏。
+
+App 使用 `test:e2e:built regression/settings.spec.ts regression/timeline-stream.spec.ts --grep 'CLI discovery|Execution Sources|external handoff|settles one external assistant' --workers=1 --retries=0` 复验设置、模型选择、交接详情和四种流式终态。设置页示例使用测试数据，见[改动前](images/cli-discovery-before.webp)和[改动后](images/cli-discovery-after.webp)。

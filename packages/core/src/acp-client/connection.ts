@@ -1,6 +1,7 @@
 export * as AcpClientConnection from "./connection.js"
 
 import { ClientSideConnection } from "@agentclientprotocol/sdk"
+import { AcpUpdate } from "./update.js"
 import type {
   AnyMessage,
   Client,
@@ -11,7 +12,6 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionNotification,
-  SessionConfigOption,
   Usage,
   Stream,
 } from "@agentclientprotocol/sdk"
@@ -60,7 +60,7 @@ export interface AcpClientConnectionValue {
   /** Create a session and return its id. */
   newSession(cwd: string): Promise<string>
   /** Open a fresh session, selecting the requested model only over an advertised protocol. */
-  openSession?(cwd: string, model?: string): Promise<{ sessionID: string; model?: string }>
+  openSession?(cwd: string, model?: string): Promise<{ sessionID: string; model?: string; availableModels?: string[] }>
   /** Load an existing session; the original request owns the resumed SID. */
   loadSession(cwd: string, sessionId: string): Promise<void>
   /** Send one prompt and retain its actual connection-local request identity. */
@@ -185,18 +185,18 @@ export function makeClientConnection(
     openSession: async (cwd, model) => {
       const session = await conn.newSession({ cwd, mcpServers: [] })
       const sessionId = session.sessionId
-      const modelOption = (options?: SessionConfigOption[] | null) =>
-        options?.find((option) => option.category === "model" && option.type === "select")
-      const option = modelOption(session.configOptions)
-      const current = option?.type === "select" ? option.currentValue : session.models?.currentModelId
-      if (!model || model === current) return { sessionID: sessionId, model: current }
+      const models = session.models?.availableModels.map((item) => item.modelId)
+      const option = session.configOptions?.find((item) => item.category === "model" && item.type === "select")
+      const current = AcpUpdate.selectedModel(session.configOptions, models) ?? session.models?.currentModelId
+      if (!model || model === current) return { sessionID: sessionId, model: current, availableModels: models }
       if (option) {
         const result = await conn.setSessionConfigOption({ sessionId, configId: option.id, value: model })
-        if (modelOption(result.configOptions)?.currentValue !== model) throw new Error("ACP model was not applied")
-      } else if (session.models?.availableModels.some((item) => item.modelId === model)) {
+        if (AcpUpdate.selectedModel(result.configOptions, models) !== model)
+          throw new Error("ACP model was not applied")
+      } else if (models?.includes(model)) {
         await conn.unstable_setSessionModel({ sessionId, modelId: model })
       } else throw new Error("ACP model selection unavailable")
-      return { sessionID: sessionId, model }
+      return { sessionID: sessionId, model, availableModels: models }
     },
     loadSession: async (cwd, sessionId) => {
       await conn.loadSession({ sessionId, cwd, mcpServers: [] })

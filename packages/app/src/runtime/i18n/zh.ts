@@ -2543,7 +2543,7 @@ export const dict = {
   "settings.executionSources.checking": "检索中…",
   "settings.executionSources.server": "当前服务器",
   "settings.executionSources.notice": "目录由服务器上的 CLI 配置提供。检索不会启用来源，也不验证逐模型调用权限。",
-  "settings.executionSources.chooseProject": "请先在此服务器打开工作区，再检索 OpenCode 模型。",
+  "settings.executionSources.chooseProject": "请先在此服务器打开工作区，再检索 {{source}} 模型。",
   "settings.executionSources.not_checked": "未检索",
   "settings.executionSources.ready": "已发现目录",
   "settings.executionSources.stale": "正在使用过期目录",

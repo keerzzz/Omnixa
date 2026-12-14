@@ -36,6 +36,69 @@ function runInput(cwd: string): ExecutionRunInput {
 
 describe("ACP execution sources", () => {
   posixTest(
+    "preserves the exact ACP runtime model when the CLI separates thought level from its model update",
+    async () => {
+      await using directory = await tmpdir("omnixa-agy-runtime-")
+      const command = path.join(directory.path, "agy")
+      await Bun.write(command, '#!/bin/sh\n[ "$1" = "--version" ] && echo 1.5.30\n')
+      await chmod(command, 0o755)
+      const options = () =>
+        [
+          { id: "model", name: "Model", category: "model", currentValue: "gemini-4-hydrogen" },
+          { id: "thought_level", name: "Thought level", category: "thought_level", currentValue: "low" },
+        ].map((option) => ({
+          ...option,
+          type: "select" as const,
+          options: [{ value: option.currentValue, name: option.currentValue }],
+        }))
+      const contribution = AcpExecutionSource.contribution("agy", {
+        command,
+        connectionFactory: ({ onUpdate }) =>
+          Effect.succeed({
+            initialize: async () => ({ protocolVersion: 1 }),
+            newSession: async () => "ses_agy",
+            openSession: async () => ({
+              sessionID: "ses_agy",
+              model: "gemini-4-hydrogen-low",
+              availableModels: ["gemini-4-hydrogen-high", "gemini-4-hydrogen-low"],
+            }),
+            loadSession: async () => {},
+            prompt: async (sessionID) => {
+              await onUpdate({
+                sessionId: sessionID,
+                update: { sessionUpdate: "config_option_update", configOptions: options() },
+              })
+              await onUpdate({
+                sessionId: sessionID,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done" } },
+              })
+              return { stopReason: "end_turn", sessionID, requestID: 1 }
+            },
+            cancel: async () => {},
+            close: async () => {},
+          }),
+      })
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          contribution.startRun!({
+            ...runInput(directory.path),
+            selection: {
+              ...runInput(directory.path).selection,
+              source: ExecutionSource.ID.make("agy"),
+              model: "gemini-4-hydrogen-low",
+            },
+          }),
+        ),
+      )
+      expect(result).toMatchObject({
+        status: "completed",
+        text: "Done",
+        resolvedRuntime: { model: "gemini-4-hydrogen-low", cliVersion: "1.5.30" },
+      })
+    },
+  )
+
+  posixTest(
     "uses only fixed agy reads and reports incompatible or unauthenticated output without leaking it",
     async () => {
       await using directory = await tmpdir("omnixa-agy-source-")

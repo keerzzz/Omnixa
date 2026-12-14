@@ -381,7 +381,7 @@ export const SettingsExtensions: Component<{
                               }
                             >
                               <span class="text-11-regular text-v2-text-text-muted">
-                                {language.t("settings.executionSources.chooseProject")}
+                                {language.t("settings.executionSources.chooseProject", { source: entry.name })}
                               </span>
                             </Show>
                             <Show when={entry.capabilities.streaming === "unverified"}>
