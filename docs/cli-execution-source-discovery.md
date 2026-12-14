@@ -195,6 +195,15 @@ slash command 需要单独看待。上述固定提交的 command 分支会在提
 
 首期实现已落地：Claude Code、Codex、Antigravity CLI 与 OpenCode 的目录检索由显式 Server 操作触发；按 Location 和连接身份保存快照，刷新失败保留最后成功目录并标记 stale；Composer、设置页与 TUI 使用目录快照选择模型。外部执行复用 Session 指令准备，持久化单一 assistant 消息的增量与终态，并在 Server 重启后将未决执行恢复为 unknown，避免自动重放。Protocol 与 Client 生成结果已更新。
 
+插件扩展路径已补齐：Effect 与 Promise 来源贡献都可选实现 `discover`；Promise 桥接会转发 `AbortSignal`，并将未知异常归一为 `read_failed`，已知目录错误保留其合同值。Registry 将来源替换/卸载与目录快照提交串行化；已撤销来源的迟到结果不会覆盖目录快照。Claude 目录检索先探测当前可执行文件的版本，再将同一可执行文件交给 Agent SDK；旧版初始化响应缺少 CLI 版本字段时采用该探测值，有版本不匹配时拒绝发布目录。
+
+本次验证（2026-12-14，隔离 worktree `/home/keer/.codex/worktrees/cli-model-discovery/omnixa`）：
+
+- `./script/bun run --cwd=packages/core test test/execution-source-lifecycle.test.ts test/claude-main-session.test.ts test/plugin/execution-source.test.ts`：23 pass，0 fail。
+- `./script/bun run --cwd=packages/server test test/execution-source.test.ts`：4 pass，0 fail，覆盖真实 Server HTTP 路由、显式检索和 Location 隔离。
+- `./script/bun run --cwd=packages/plugin test`：9 pass，0 fail。
+- `./script/bun run --cwd=packages/core typecheck`、`./script/bun run --cwd=packages/plugin typecheck`：均通过。
+
 OpenCode slash command 仍标记 unsupported；2026-12-14 对 v2.5.1 的独立 ACP wire 复验确认注册命令与项目 Markdown/template 命令各连续两次均在约 830ms 先以无文本 end_turn 结束，而延迟约 800ms 的本地模型请求约 870ms 才抵达；普通 prompt 两轮文本流及普通 prompt 首段后的取消通过，不能据此提升 slash command 能力。2026-12-14 本机用 agy 1.5.30 复验时，当前 shell 未导出代理环境变量，直接执行 `agy models` 在资格检查请求处返回 EOF；把 `HTTP_PROXY`/`HTTPS_PROXY` 指向系统手动代理后，`agy models` 与生产 `AcpExecutionSource.discover()` 均成功返回 20 个模型。目录刷新读取检测到的 CLI 版本；Server 子进程继承 Server 进程环境，Linux GNOME 手动代理设置不会自动成为环境变量，因此运行 Server 的环境需要显式配置 `HTTP_PROXY`/`HTTPS_PROXY`。没有发送真实模型推理请求，也未验证 agy 生成权限。agy、OpenCode 与 Codex 的运行时仍限制在已验证版本，Codex 新版目录可读取但执行需等适配器完成版本验证。Claude CLI 版本变化时不恢复旧原生会话，而是新建原生会话并重新交接可见历史；Codex 版本不符时不恢复旧线程，且在发送 prompt 前拒绝执行。实现不会自行读取或改写系统代理设置。跨物理机器 Server 部署未验证。
 
 本地验证覆盖 Core 执行来源与 Session 场景测试、Server 执行来源测试、Core 包类型检查、App 生产构建、相对 `main` 的增量 lint，以及隔离的真实浏览器 → Server → OpenCode ACP → 本地 SSE fixture 端到端链路。端到端覆盖显式检索与项目 cwd、不同 Server/Location 的快照隔离、正常完成、用户取消、Server 关闭、崩溃恢复及不重放；四种运行终态均验证只保留一个助手消息和一次主模型请求。Playwright 相关设置页及时间线测试 8 项通过。取消链路在最近的传输修复后再次通过。单项命令和范围以本次交付记录为准，以上不替代 CI 的全量检查。

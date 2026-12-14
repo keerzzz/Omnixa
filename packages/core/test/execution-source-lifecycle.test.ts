@@ -167,6 +167,66 @@ describe("ExecutionSourceRegistry pluggable lifecycle (A21-A24, A28, A02)", () =
     }).pipe(Effect.scoped),
   )
 
+  it.effect("same-ID plugin replacement discards late discovery without overwriting the new catalog", () =>
+    Effect.gen(function* () {
+      const registry = yield* ExecutionSourceRegistry.Service
+      const started = yield* Deferred.make<void>()
+      const finish = yield* Deferred.make<void>()
+      const plugin = { pluginID: "plugin.a", producer: new Plugin.Producer({ id: "plugin.a", revision: "r1" }) }
+      const original = yield* registry.register({
+        ...plugin,
+        contribution: makeFakeContribution({
+          discover: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as({ cliVersion: "1.0.0", models: [{ id: "old", name: "Old" }] }),
+            ),
+        }),
+      })
+      const pending = yield* registry.discover("fake-agent", "default").pipe(Effect.result, Effect.forkChild)
+      yield* awaitWithTimeout(Deferred.await(started), "Discovery did not start")
+      yield* registry.register({
+        ...plugin,
+        contribution: makeFakeContribution({
+          replaces: original,
+          discover: () => Effect.succeed({ cliVersion: "2.0.0", models: [{ id: "new", name: "New" }] }),
+        }),
+      })
+      const current = yield* registry.discover("fake-agent", "default")
+      yield* Deferred.succeed(finish, undefined)
+      expect(yield* Fiber.join(pending)).toMatchObject({ failure: { code: "revoked" } })
+      expect((yield* registry.get(original))?.snapshots).toEqual([current])
+    }).pipe(Effect.provide(makeIsolatedRegistryLayer("/workspace/loc-a"))),
+  )
+
+  it.effect("unloading a contribution during inspection prevents starting its CLI", () =>
+    Effect.gen(function* () {
+      const registry = yield* ExecutionSourceRegistry.Service
+      const activation = yield* Scope.make()
+      const contribution = makeFakeContribution()
+      let started = false
+      yield* registry
+        .register({
+          pluginID: "plugin.a",
+          producer: new Plugin.Producer({ id: "plugin.a", revision: "r1" }),
+          contribution: {
+            ...contribution,
+            inspect: () => Scope.close(activation, Exit.void).pipe(Effect.andThen(contribution.inspect())),
+            discover: () => {
+              started = true
+              return Effect.succeed({ cliVersion: "1.0.0", models: [] })
+            },
+          },
+        })
+        .pipe(Effect.provideService(Scope.Scope, activation))
+      expect(yield* registry.discover("fake-agent", "default").pipe(Effect.result)).toMatchObject({
+        failure: { code: "revoked" },
+      })
+      expect(started).toBe(false)
+      expect(yield* registry.list()).toEqual([])
+    }).pipe(Effect.provide(makeIsolatedRegistryLayer("/workspace/loc-a"))),
+  )
+
   it.effect("A21 isolates two Locations and rejects duplicate contribution/source IDs without last-write-wins", () =>
     Effect.gen(function* () {
       const locA = makeIsolatedRegistryLayer("/workspace/loc-a")

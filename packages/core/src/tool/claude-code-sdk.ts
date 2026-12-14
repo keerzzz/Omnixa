@@ -1,6 +1,6 @@
 export * as ClaudeCodeSdkAdapter from "./claude-code-sdk.js"
 
-import { execFile, spawn } from "node:child_process"
+import { execFile, spawn, type ExecFileOptions } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -377,20 +377,22 @@ function errorMessage(error: unknown, route?: DelegatedRoute) {
   return route ? detail.replaceAll(Redacted.value(route.apiKey), "[redacted]") : detail
 }
 
-export const readCliVersion = (command = "claude") =>
+export const readCliVersion = async (command = "claude") =>
+  probeVersion(CliExecutable.resolve("claude", which(command)))
+
+const probeVersion = (executable: string, options?: Pick<ExecFileOptions, "cwd" | "env" | "signal">) =>
   new Promise<string>((resolve, reject) => {
-    const executable = CliExecutable.resolve("claude", which(command))
     const useNode = process.platform === "win32" && path.extname(executable).toLowerCase() === ".js"
     const binary = useNode ? which("node") : executable
     if (!binary) return reject(new Error("Claude Code CLI version is unavailable"))
     execFile(
       binary,
       useNode ? [executable, "--version"] : ["--version"],
-      { encoding: "utf8", maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
+      { ...options, encoding: "utf8", maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
       (error, stdout) => {
         if (error) return reject(new Error("Claude Code CLI version is unavailable"))
         const version = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/.exec(stdout)?.[1]
-        if (!version) return reject(new Error("Claude Code CLI reported an invalid version"))
+        if (!version) return reject(new Error("incompatible"))
         resolve(version)
       },
     )
@@ -398,7 +400,10 @@ export const readCliVersion = (command = "claude") =>
 
 // Explicitly use the user's installation instead of the CLI shipped with the SDK.
 export const loadProductionClaudeSdk = async (command = "claude"): Promise<ClaudeSdk> => {
-  const pathToClaudeCodeExecutable = CliExecutable.resolve("claude", which(command))
+  const pathToClaudeCodeExecutable = CliExecutable.resolve(
+    "claude",
+    path.isAbsolute(command) ? command : which(command),
+  )
   const mod = await import("@anthropic-ai/claude-agent-sdk")
   return {
     query: (input) => mod.query({ ...input, options: { ...input.options, pathToClaudeCodeExecutable } }),
@@ -419,7 +424,11 @@ export const listModels = (
 ) =>
   Effect.tryPromise({
     try: async (signal) => {
-      const client = typeof sdk === "function" ? await sdk(input.command) : sdk
+      // Older CLIs include models but omit claude_code_version in the SDK initialize response.
+      const executable = CliExecutable.resolve("claude", which(input.command))
+      const env = buildMainSessionEnv(input)
+      const cliVersion = await probeVersion(executable, { cwd: input.cwd, env, signal })
+      const client = typeof sdk === "function" ? await sdk(executable) : sdk
       signal.throwIfAborted()
       const end = Promise.withResolvers<void>()
       async function* empty() {
@@ -430,7 +439,7 @@ export const listModels = (
         prompt: empty(),
         options: {
           cwd: input.cwd,
-          env: buildMainSessionEnv(input),
+          env,
           persistSession: false,
           tools: [],
           settingSources: [],
@@ -462,15 +471,11 @@ export const listModels = (
       try {
         if (!query.supportedModels || !query.initializationResult) throw new Error("incompatible")
         const init = await query.initializationResult()
-        if (
-          !isRecord(init) ||
-          typeof init.claude_code_version !== "string" ||
-          !/^\d+\.\d+\.\d+$/.test(init.claude_code_version)
-        )
+        if (!isRecord(init) || (init.claude_code_version !== undefined && init.claude_code_version !== cliVersion))
           throw new Error("incompatible")
         const rows = await query.supportedModels()
         return {
-          cliVersion: init.claude_code_version,
+          cliVersion,
           models: rows.map((model) => ({
             id: model.value,
             name: model.displayName,

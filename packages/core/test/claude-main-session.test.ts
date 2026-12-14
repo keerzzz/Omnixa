@@ -36,12 +36,53 @@ printf '%s\n' 'Claude Code 2.1.301'
     expect(await readCliVersion(command)).toBe("2.1.301")
   })
 
+  posixTest("checks the installed CLI before SDK startup and accepts older initialization responses", async () => {
+    await using directory = await tmpdir("omnixa-claude-legacy-")
+    const command = path.join(directory.path, "claude")
+    const version = path.join(directory.path, "version")
+    await Bun.write(
+      command,
+      `#!/bin/sh
+[ "$1" = "--version" ] || exit 64
+cat "$(dirname "$0")/version"
+`,
+    )
+    await chmod(command, 0o755)
+    const calls: string[] = []
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      command,
+      sdk: {
+        query: () => {
+          calls.push("query")
+          return Object.assign((async function* () {})(), {
+            initializationResult: async () => ({}),
+            supportedModels: async () => {
+              calls.push("models")
+              return [{ value: "sonnet", displayName: "Sonnet", description: "" }]
+            },
+            close: () => calls.push("close"),
+          })
+        },
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    const discover = () => run(contribution.discover!({ cwd: directory.path, instance }).pipe(Effect.result))
+    await Bun.write(version, "invalid version")
+    expect(await discover()).toMatchObject({ failure: "incompatible" })
+    expect(calls).toEqual([])
+    await Bun.write(version, "2.1.220 (Claude Code)")
+    expect(await discover()).toMatchObject({ success: { cliVersion: "2.1.220", models: [{ id: "sonnet" }] } })
+    expect(calls).toEqual(["query", "models", "close"])
+  })
+
   test("reads supportedModels with an empty prompt and closes each isolated discovery query", async () => {
     await using directory = await tmpdir("omnixa-claude-discovery-")
     const calls: Parameters<ClaudeSdk["query"]>[0][] = []
     const discoveryOrder: string[] = []
     let closed = 0
     const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      // Bun provides a real cross-platform --version executable for the injected SDK.
+      command: process.execPath,
       dataDir: directory.path,
       sdk: {
         query: (input) => {
@@ -56,7 +97,7 @@ printf '%s\n' 'Claude Code 2.1.301'
             },
             initializationResult: async () => {
               discoveryOrder.push("version")
-              return { claude_code_version: "2.1.300" }
+              return { claude_code_version: Bun.version }
             },
             close: () => {
               closed++
@@ -78,7 +119,7 @@ printf '%s\n' 'Claude Code 2.1.301'
         }),
       )
       expect(result).toMatchObject({
-        cliVersion: "2.1.300",
+        cliVersion: Bun.version,
         models: [
           { id: "default", isDefault: true },
           { id: "model-a", name: "A", isDefault: false, supportedEfforts: ["high"] },
@@ -101,6 +142,29 @@ printf '%s\n' 'Claude Code 2.1.301'
       expect(await Array.fromAsync(call.prompt)).toEqual([])
     }
     expect(calls[0]?.options?.env?.CLAUDE_CONFIG_DIR).not.toBe(calls[1]?.options?.env?.CLAUDE_CONFIG_DIR)
+  })
+
+  test("rejects a changed Claude handshake before publishing a mismatched catalog", async () => {
+    const calls: string[] = []
+    const contribution = ExecutionSourceBuiltins.claudeCodeContribution({
+      command: process.execPath,
+      sdk: {
+        query: () =>
+          Object.assign((async function* () {})(), {
+            initializationResult: async () => ({ claude_code_version: "9.9.9" }),
+            supportedModels: async () => {
+              calls.push("models")
+              return []
+            },
+            close: () => calls.push("close"),
+          }),
+      },
+    })
+    const instance = (await run(contribution.inspect())).instances[0]
+    expect(await run(contribution.discover!({ cwd: process.cwd(), instance }).pipe(Effect.result))).toMatchObject({
+      failure: "incompatible",
+    })
+    expect(calls).toEqual(["close"])
   })
 
   test("streams partial text before the final response and deduplicates complete assistant frames", async () => {

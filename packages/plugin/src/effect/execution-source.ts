@@ -102,6 +102,11 @@ export interface ExecutionSourceInspection {
   readonly protocolVersion?: string
 }
 
+export interface ExecutionSourceDiscovery {
+  readonly models: readonly ExecutionSource.ModelDescriptor[]
+  readonly cliVersion: string
+}
+
 export interface ExecutionSourceContribution {
   readonly localID: string
   readonly id: ExecutionSource.ID
@@ -113,6 +118,11 @@ export interface ExecutionSourceContribution {
   readonly sdkVersion?: string
   readonly protocolVersion?: string
   readonly inspect: () => Effect.Effect<ExecutionSourceInspection>
+  /** Reads the source's current model directory only when explicitly requested. */
+  readonly discover?: (input: {
+    readonly cwd: string
+    readonly instance: ExecutionSource.InstanceDescriptor
+  }) => Effect.Effect<ExecutionSourceDiscovery, ExecutionSource.DiscoveryError>
   readonly startRun?: (input: ExecutionRunInput) => Effect.Effect<ExecutionRunResult, Error, Scope.Scope>
   readonly reconcile?: (input: {
     readonly cwd: string
