@@ -1304,6 +1304,77 @@ describe("HttpApiCodegen.generate", () => {
     expect(types).toContain("export type SessionGetOutput = boolean")
   })
 
+  test("projects Promise struct input fields directly without repeating enclosing source structs", () => {
+    const output = emitPromise(
+      compile(
+        api(
+          HttpApiEndpoint.post("create", "/session/:sessionID", {
+            params: { sessionID: Schema.String.pipe(Schema.brand("SessionID")) },
+            query: {
+              limit: Schema.optional(Schema.FiniteFromString),
+              cursor: Schema.optionalKey(Schema.String),
+            },
+            headers: {
+              "x-trace": Schema.optionalKey(Schema.String),
+            },
+            payload: Schema.Struct({
+              alpha: Schema.Struct({ token: Schema.String }),
+              beta: Schema.optionalKey(Schema.Array(Schema.String)),
+              gamma: Schema.NumberFromString,
+              defaulted: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("fallback"))),
+              json: Schema.optionalKey(Schema.Json),
+            }),
+            success: Schema.Struct({ ok: Schema.Boolean }),
+          }),
+        ),
+      ),
+      { mutableOutputs: true },
+    )
+    const types = output.files.find((file) => file.path === "types.ts")?.content ?? ""
+    const input = types.split("\n\n").find((type) => type.startsWith("export type SessionCreateInput =")) ?? ""
+
+    expect(input).toContain('readonly "sessionID": string')
+    expect(input).toContain('readonly "limit"?: number | undefined')
+    expect(input).toContain('readonly "cursor"?: string | undefined')
+    expect(input).toContain('readonly "x-trace"?: string | undefined')
+    expect(input).toContain('readonly "alpha": { readonly "token": string }')
+    expect(input).toContain('readonly "beta"?: ReadonlyArray<string> | undefined')
+    expect(input).toContain('readonly "gamma": string')
+    expect(input).toContain('readonly "defaulted": string | undefined')
+    expect(input).toContain('readonly "json"?: JsonValue | undefined')
+    expect(input.match(/"token"/g)).toHaveLength(1)
+    expect(input).not.toContain(')["alpha"]')
+    expect(input).not.toContain(')["limit"]')
+    expect(input).not.toContain("| undefined | undefined")
+    expect(types).toContain("export type JsonValue =")
+  })
+
+  test("preserves opaque payloads and wildcard inputs when projecting Promise inputs", () => {
+    const output = emitPromise(
+      compile(
+        api(
+          HttpApiEndpoint.post("upload", "/files/*", {
+            query: { version: Schema.optionalKey(Schema.FiniteFromString) },
+            payload: Schema.Union([
+              Schema.Struct({ kind: Schema.Literal("text"), body: Schema.String }),
+              Schema.Struct({ kind: Schema.Literal("size"), bytes: Schema.Number }),
+            ]),
+            success: Schema.Boolean,
+          }),
+        ),
+      ),
+    )
+    const types = output.files.find((file) => file.path === "types.ts")?.content ?? ""
+    const input = types.split("\n\n").find((type) => type.startsWith("export type SessionUploadInput =")) ?? ""
+
+    expect(input).toContain('readonly "version"?: number | undefined')
+    expect(input).toContain(
+      'readonly "payload": { readonly "kind": "text", readonly "body": string } | { readonly "kind": "size", readonly "bytes": number }',
+    )
+    expect(input).toContain('readonly "path": string')
+    expect(input).not.toContain(')["version"]')
+  })
+
   test("preserves distinct Promise identifiers with authored numeric suffixes", () => {
     const First = Schema.String.annotate({ identifier: "Shared" })
     const Second = Schema.String.annotate({ identifier: "Shared_1" })
