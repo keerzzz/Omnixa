@@ -1964,3 +1964,213 @@ it.live(
       ])
     }),
 )
+
+class AlternatePromptNotFoundError extends Schema.TaggedError<AlternatePromptNotFoundError>()("PromptAsset.NotFound", {
+  relativePath: Schema.String,
+}) {
+  override get message() {
+    return `Prompt asset not found: ${this.relativePath}`
+  }
+}
+
+class OtherPromptRegistryError extends Schema.TaggedError<OtherPromptRegistryError>()("PromptAsset.OtherError", {
+  relativePath: Schema.String,
+}) {}
+
+function makeAlternatePromptNotFound(relativePath: string): PromptAsset.NotFoundError {
+  const error = new PromptAsset.NotFoundError({ relativePath })
+  Object.setPrototypeOf(error, AlternatePromptNotFoundError.prototype)
+  return error
+}
+
+function makeOtherPromptRegistryError(relativePath: string): PromptAsset.NotFoundError {
+  const error = new PromptAsset.NotFoundError({ relativePath })
+  Object.setPrototypeOf(error, OtherPromptRegistryError.prototype)
+  Object.defineProperty(error, "_tag", { value: "PromptAsset.OtherError", enumerable: true })
+  return error
+}
+
+describe("PromptAssetService tag-based NotFound matching", () => {
+  it.live(
+    "matches same-tag different-constructor NotFound across legacy and selected paths while propagating other errors",
+    () =>
+      Effect.gen(function* () {
+        const tmp = yield* tmpdirScoped()
+        const fs = yield* FSUtil.Service
+        const global = yield* Global.Service
+        const graph = yield* openLocation(tmp.path)
+        const state: { mode: "alternate-not-found" | "other-error" } = { mode: "alternate-not-found" }
+        const injectedLegacyError = makeOtherPromptRegistryError("missing-prompt.md")
+        const injectedSelectedError = new AssetPlacement.PathError({
+          path: "missing-prompt.md",
+          reason: "Injected selected prompt registry failure",
+        })
+
+        const wrapLegacyGetByPath = (relativePath: string) =>
+          state.mode === "other-error"
+            ? Effect.fail(injectedLegacyError)
+            : graph.registry
+                .getByPath(relativePath)
+                .pipe(
+                  Effect.catchTag("PromptAsset.NotFound", (error) =>
+                    Effect.fail(makeAlternatePromptNotFound(error.relativePath)),
+                  ),
+                )
+
+        const wrapSelected = (selected: PromptAsset.Selected): PromptAsset.Selected => ({
+          ...selected,
+          getByPath: (relativePath) =>
+            state.mode === "other-error"
+              ? Effect.fail(injectedSelectedError)
+              : selected
+                  .getByPath(relativePath)
+                  .pipe(
+                    Effect.catchTag("PromptAsset.NotFound", (error) =>
+                      Effect.fail(makeAlternatePromptNotFound(error.relativePath)),
+                    ),
+                  ),
+        })
+
+        const wrappedRegistry: PromptAsset.Interface = {
+          ...graph.registry,
+          getByPath: wrapLegacyGetByPath,
+          select: (scope) => graph.registry.select(scope).pipe(Effect.map(wrapSelected)),
+        }
+
+        const services = yield* Layer.build(
+          AppNodeBuilder.build(LayerNode.group([PromptAssetService.node]), [
+            Location.node.replace(Layer.succeed(Location.Service, graph.location)),
+            LocationMutation.node.replace(Layer.succeed(LocationMutation.Service, graph.mutation)),
+            FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
+            Global.node.replace(Layer.succeed(Global.Service, global)),
+            FileMutation.node.replace(Layer.succeed(FileMutation.Service, graph.files)),
+            PromptAsset.node.replace(Layer.succeed(PromptAsset.Service, wrappedRegistry)),
+          ]),
+        )
+        const service = Context.get(services, PromptAssetService.Service)
+        const locationView = yield* graph.registry.select("location")
+
+        const sample = makeAlternatePromptNotFound("missing.md")
+        expect(sample._tag).toBe("PromptAsset.NotFound")
+        expect(sample instanceof PromptAsset.NotFoundError).toBe(false)
+        expect(sample instanceof AlternatePromptNotFoundError).toBe(true)
+        expect(Object.is(injectedLegacyError._tag, "PromptAsset.OtherError")).toBe(true)
+
+        const missingCandidate = Schema.decodeUnknownSync(Candidate)({
+          name: "missing-prompt",
+          description: "Absent prompt",
+          template: "Hello {{NAME}}",
+          relativePath: "missing-prompt.md",
+        })
+
+        const proposed = yield* service.propose(missingCandidate)
+        expect(proposed).toEqual({
+          relativePath: "missing-prompt.md",
+          exists: false,
+          revision: null,
+          nameConflict: false,
+          pathConflict: false,
+        })
+
+        const inspected = yield* service.inspect({ candidate: missingCandidate, scope: "location" })
+        expect(inspected).toMatchObject({
+          relativePath: "missing-prompt.md",
+          exists: false,
+          revision: null,
+          nameConflict: false,
+          pathConflict: false,
+          target: locationView.target,
+        })
+
+        const legacyCreated = yield* service.apply({
+          candidate: Schema.decodeUnknownSync(Candidate)({
+            name: "legacy-del",
+            description: "Legacy delete test",
+            template: "Legacy delete body",
+            relativePath: "",
+          }),
+          baseRevision: null,
+          overwrite: false,
+        })
+        const legacyPath = path.join(tmp.path, ".omnixa/prompts/legacy-del.md")
+        expect(yield* fs.exists(legacyPath)).toBe(true)
+        yield* service.delete({ relativePath: "legacy-del.md", baseRevision: legacyCreated.revision })
+        expect(yield* fs.exists(legacyPath)).toBe(false)
+
+        const selectedCreated = yield* service.apply({
+          candidate: Schema.decodeUnknownSync(Candidate)({
+            name: "selected-del",
+            description: "Selected delete test",
+            template: "Selected delete body",
+            relativePath: "selected-del.md",
+          }),
+          target: locationView.target,
+          baseRevision: null,
+          overwrite: false,
+        })
+        const selectedPath = path.join(locationView.target.root, "selected-del.md")
+        expect(yield* fs.exists(selectedPath)).toBe(true)
+        yield* service.delete({
+          relativePath: "selected-del.md",
+          target: locationView.target,
+          baseRevision: selectedCreated.revision,
+        })
+        expect(yield* fs.exists(selectedPath)).toBe(false)
+
+        const keepLegacy = yield* service.apply({
+          candidate: Schema.decodeUnknownSync(Candidate)({
+            name: "keep-legacy",
+            description: "Keep on other error",
+            template: "Keep legacy body",
+            relativePath: "",
+          }),
+          baseRevision: null,
+          overwrite: false,
+        })
+        const keepLegacyPath = path.join(tmp.path, ".omnixa/prompts/keep-legacy.md")
+        const keepLegacyBytes = yield* fs.readFileString(keepLegacyPath)
+
+        const keepSelected = yield* service.apply({
+          candidate: Schema.decodeUnknownSync(Candidate)({
+            name: "keep-selected",
+            description: "Keep selected on other error",
+            template: "Keep selected body",
+            relativePath: "keep-selected.md",
+          }),
+          target: locationView.target,
+          baseRevision: null,
+          overwrite: false,
+        })
+        const keepSelectedPath = path.join(locationView.target.root, "keep-selected.md")
+        const keepSelectedBytes = yield* fs.readFileString(keepSelectedPath)
+
+        state.mode = "other-error"
+
+        const legacyProposeError = yield* service.propose(missingCandidate).pipe(Effect.flip)
+        expect(Object.is(legacyProposeError, injectedLegacyError)).toBe(true)
+
+        const selectedInspectError = yield* service
+          .inspect({ candidate: missingCandidate, scope: "location" })
+          .pipe(Effect.flip)
+        expect(selectedInspectError).toBe(injectedSelectedError)
+
+        const legacyDeleteError = yield* service
+          .delete({ relativePath: "keep-legacy.md", baseRevision: keepLegacy.revision })
+          .pipe(Effect.flip)
+        expect(Object.is(legacyDeleteError, injectedLegacyError)).toBe(true)
+        expect(yield* fs.exists(keepLegacyPath)).toBe(true)
+        expect(yield* fs.readFileString(keepLegacyPath)).toBe(keepLegacyBytes)
+
+        const selectedDeleteError = yield* service
+          .delete({
+            relativePath: "keep-selected.md",
+            target: locationView.target,
+            baseRevision: keepSelected.revision,
+          })
+          .pipe(Effect.flip)
+        expect(selectedDeleteError).toBe(injectedSelectedError)
+        expect(yield* fs.exists(keepSelectedPath)).toBe(true)
+        expect(yield* fs.readFileString(keepSelectedPath)).toBe(keepSelectedBytes)
+      }),
+  )
+})
