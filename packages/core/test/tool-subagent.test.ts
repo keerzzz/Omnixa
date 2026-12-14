@@ -51,7 +51,8 @@ import { Tool } from "@omnixa/core/tool"
 import { and, eq } from "drizzle-orm"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
-import { createLegacySession, offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession, useOfflineCatalog } from "./fixture/models"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { CompositionFixture } from "./lib/composition"
 import { withCustomModeEnabled } from "./lib/product-mode"
@@ -171,7 +172,7 @@ const nodes = LayerNode.group([
 const replacements = [
   SessionExecution.node.replace(executionNode),
   Global.node.replace(tempGlobalLayer),
-  offlineModels,
+  ...isolatedLocation,
 ] satisfies LayerNode.Replacements
 const productionIt = testEffect(AppNodeBuilder.build(nodes, replacements))
 const it = testEffect(
@@ -187,7 +188,7 @@ const ownershipIt = testEffect(
 const completionIt = testEffect(
   AppNodeBuilder.build(LayerNode.group([nodes, SessionRestart.node, SessionTask.node, KV.node]), [
     Global.node.replace(tempGlobalLayer),
-    offlineModels,
+    ...isolatedLocation,
     PluginSupervisor.node.replace(subagentPluginSupervisor),
     LayerNodePlatform.llmClient.replace(TestLLM.testLayer({ fallback: TestLLM.text(childText, "completion") })),
     SessionRunnerModel.node.replace(

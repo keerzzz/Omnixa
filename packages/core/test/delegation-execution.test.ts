@@ -56,7 +56,8 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, S
 import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { tempGlobalLayer } from "./fixture/global"
-import { createLegacySession, offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession, useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
 import { CompositionFixture } from "./lib/composition"
@@ -93,7 +94,7 @@ const nodes = LayerNode.group([
 const replacements = [
   Global.node.replace(tempGlobalLayer),
   Bus.node.replace(Bus.configured({ persist: true })),
-  offlineModels,
+  ...isolatedLocation,
   LayerNodePlatform.llmClient.replace(llmClient),
   SessionRunnerModel.node.replace(
     Layer.succeed(SessionRunnerModel.Service, {

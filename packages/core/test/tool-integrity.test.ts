@@ -41,7 +41,8 @@ import { Bus } from "../src/bus"
 import { tempLocationLayer } from "./fixture/location"
 import { tempGlobalLayer } from "./fixture/global"
 import { emptyMcpLayer } from "./fixture/mcp"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
@@ -49,7 +50,7 @@ import { executeTool, toolIdentity } from "./lib/tool"
 const checks = (meta: ConfigMeta.Info = ConfigMeta.Info.make({})) =>
   testEffect(
     AppNodeBuilder.build(LayerNode.group([Plugin.node, PluginInternal.requirements, Database.node, PluginHooks.node]), [
-      offlineModels,
+      ...isolatedLocation,
       Location.node.replace(tempLocationLayer),
       Global.node.replace(tempGlobalLayer),
       Config.node.replace(Config.testLayer([new Document({ type: "document", info: Info.make({ meta }) })])),
@@ -436,7 +437,7 @@ const sessionTest = testEffect(
     [
       Global.node.replace(tempGlobalLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(llmClient),
     ],
   ),
