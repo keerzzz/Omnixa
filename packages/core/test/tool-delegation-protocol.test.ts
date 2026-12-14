@@ -19,7 +19,8 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "./fixture/global"
 import { tempLocationLayer } from "./fixture/location"
-import { createLegacySession, offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession } from "./fixture/models"
 import { CompositionFixture } from "./lib/composition"
 import { testEffect } from "./lib/effect"
 import { withCustomModeEnabled } from "./lib/product-mode"
@@ -45,7 +46,7 @@ const it = testEffect(
       Global.node.replace(tempGlobalLayer),
       Location.node.replace(tempLocationLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )

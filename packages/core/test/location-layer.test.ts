@@ -42,7 +42,7 @@ import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { testEffect } from "./lib/effect"
 import { toolDefinitions } from "./lib/tool"
 import { Database } from "../src/database/database"
@@ -53,7 +53,7 @@ import { Tool } from "../src/tool"
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [
     Global.node.replace(tempGlobalLayer),
-    offlineModels,
+    ...isolatedLocation,
   ]),
 )
 const activityLocations = Layer.effect(
@@ -190,7 +190,7 @@ describe("LocationServiceMap", () => {
           const finalized: number[] = []
           const layer = AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [
             Global.node.replace(tempGlobalLayer),
-            offlineModels,
+            ...isolatedLocation,
             LocationWatcher.node.replace(
               LocationWatcher.node.mapLayer((layer) =>
                 layer.pipe(

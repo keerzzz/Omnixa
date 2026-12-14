@@ -58,7 +58,7 @@ import { Global } from "@omnixa/util/global"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
@@ -94,7 +94,7 @@ const locationMapNode = makeGlobalNode({
       const database = yield* Database.Service
       const bus = yield* Bus.Service
       return buildLocationServiceMap([
-        offlineModels,
+        ...isolatedLocation,
         Global.node.replace(Layer.succeed(Global.Service, global)),
         Database.node.replace(Layer.succeed(Database.Service, database)),
         Bus.node.replace(Layer.succeed(Bus.Service, bus)),

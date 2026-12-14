@@ -24,14 +24,18 @@ import { Money } from "@omnixa/schema/money"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, SessionProjector.node, Session.node, LocationServiceMap.node]),
-    [Global.node.replace(tempGlobalLayer), SessionExecution.node.replace(SessionExecution.noopLayer), offlineModels],
+    [
+      Global.node.replace(tempGlobalLayer),
+      SessionExecution.node.replace(SessionExecution.noopLayer),
+      ...isolatedLocation,
+    ],
   ),
 )
 

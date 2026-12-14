@@ -33,7 +33,8 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { MetaAgent } from "@omnixa/schema/meta-agent"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { withEnv } from "./fixture/env"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
@@ -56,7 +57,7 @@ const metaIt = testEffect(
       LocationServiceMap.node,
       DelegationService.node,
     ]),
-    [Global.node.replace(tempGlobalLayer), Bus.node.replace(Bus.configured({ persist: true })), offlineModels],
+    [Global.node.replace(tempGlobalLayer), Bus.node.replace(Bus.configured({ persist: true })), ...isolatedLocation],
   ),
 )
 const metaForkFixture = Effect.gen(function* () {

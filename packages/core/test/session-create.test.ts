@@ -54,7 +54,8 @@ import { Workspace } from "@omnixa/core/workspace"
 import { Expected } from "./lib/session-message"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { promptLocationNode } from "./fixture/prompt-location"
 import { globalProjectNode } from "./lib/project"
 import { tmpdirScoped } from "./fixture/tmpdir"
@@ -94,7 +95,7 @@ const liveIt = testEffect(
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       SessionExecution.node.replace(SessionExecution.noopLayer),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )
@@ -126,7 +127,7 @@ const admissionIt = testEffect(
     [
       Global.node.replace(tempGlobalLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(
         makeGlobalNode({
           service: LLMClient.Service,

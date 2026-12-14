@@ -22,7 +22,7 @@ import { SessionExecution } from "@omnixa/core/session/execution"
 import { SessionStore } from "@omnixa/core/session/store"
 import { Tool } from "@omnixa/core/tool"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { toolIdentity } from "./lib/tool"
@@ -39,7 +39,7 @@ const it = testEffect(
     ]),
     [
       Global.node.replace(tempGlobalLayer),
-      offlineModels,
+      ...isolatedLocation,
       LocationActivity.node.replace(
         makeGlobalNode({
           service: LocationActivity.Service,
@@ -101,7 +101,7 @@ it.live(
 const browserPluginIt = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, Session.node, LocationServiceMap.node, ApprovalPresence.node]),
-    [Global.node.replace(tempGlobalLayer), offlineModels],
+    [Global.node.replace(tempGlobalLayer), ...isolatedLocation],
   ),
 )
 

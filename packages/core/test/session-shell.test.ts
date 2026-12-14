@@ -15,7 +15,7 @@ import { Shell } from "@omnixa/core/shell"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Hash } from "@omnixa/util/hash"
 import { location } from "./fixture/location"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -61,7 +61,7 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Bus.node, Session.node, SessionExecution.node, LocationServiceMap.node]), [
     Bus.node.replace(Bus.configured({ persist: true })),
     SessionExecution.node.replace(executionLayer.pipe(Layer.provide(controlLayer))),
-    offlineModels,
+    ...isolatedLocation,
   ]).pipe(Layer.provideMerge(controlLayer)),
 )
 

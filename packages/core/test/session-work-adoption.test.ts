@@ -31,7 +31,8 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
@@ -53,7 +54,7 @@ const it = testEffect(
     [
       Global.node.replace(tempGlobalLayer),
       Bus.node.replace(Bus.configured({ persist: true })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(
         makeGlobalNode({
           service: LLMClient.Service,

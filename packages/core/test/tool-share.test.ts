@@ -41,7 +41,8 @@ import { Global } from "@omnixa/util/global"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { registerToolPlugin, toolIdentity } from "./lib/tool"
@@ -115,7 +116,7 @@ const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([nodes, executionCalls]), [
     Global.node.replace(tempGlobalLayer),
     Bus.node.replace(Bus.configured({ persist: true })),
-    offlineModels,
+    ...isolatedLocation,
     SessionExecution.node.replace(execution),
     PluginSupervisor.node.replace(sharePlugins),
   ]),
@@ -124,7 +125,7 @@ const productionIt = testEffect(
   AppNodeBuilder.build(nodes, [
     Global.node.replace(tempGlobalLayer),
     Bus.node.replace(Bus.configured({ persist: true })),
-    offlineModels,
+    ...isolatedLocation,
     LayerNodePlatform.llmClient.replace(TestLLM.testLayer({ fallback: TestLLM.text("received", "share-reply") })),
     SessionRunnerModel.node.replace(
       Layer.succeed(SessionRunnerModel.Service, {
@@ -147,7 +148,7 @@ const volatileIt = testEffect(
   AppNodeBuilder.build(LayerNode.group([nodes, executionCalls]), [
     Global.node.replace(tempGlobalLayer),
     Bus.node.replace(Bus.configured({ persist: false })),
-    offlineModels,
+    ...isolatedLocation,
     SessionExecution.node.replace(execution),
     PluginSupervisor.node.replace(sharePlugins),
   ]),

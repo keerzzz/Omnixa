@@ -36,7 +36,8 @@ import { CustomProfile } from "@omnixa/schema/custom-profile"
 import { Workspace } from "@omnixa/schema/workspace"
 import { Hash } from "@omnixa/util/hash"
 import { AssetYaml } from "@omnixa/core/util/asset-yaml"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { CompositionFixture } from "./lib/composition"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
@@ -149,7 +150,7 @@ const it = testEffect(
       SessionExecution.node.replace(
         makeGlobalNode({ service: SessionExecution.Service, layer: executionLayer, deps: [fixtureNode] }),
       ),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )
