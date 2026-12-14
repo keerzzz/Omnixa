@@ -1,12 +1,22 @@
 import { describe, expect, test } from "bun:test"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Effect, Layer } from "effect"
+import fs from "fs/promises"
+import path from "path"
+import { FSUtil } from "@omnixa/util/fs-util"
 import { AgentAssetPath } from "@omnixa/core/agent-asset/path"
 import { CommandAssetPath } from "@omnixa/core/command-asset/path"
 import { CustomProfilePath } from "@omnixa/core/custom-profile/path"
+import { Location } from "@omnixa/core/location"
+import { LocationMutation } from "@omnixa/core/location-mutation"
 import { MCPAssetPath } from "@omnixa/core/mcp-asset/path"
 import { PluginAssetPath } from "@omnixa/core/plugin-asset/path"
 import { PromptAssetPath } from "@omnixa/core/prompt-asset/path"
+import { AbsolutePath } from "@omnixa/core/schema"
 import { SkillAssetPath } from "@omnixa/core/skill-asset/path"
 import { WorkflowAssetPath } from "@omnixa/core/workflow-asset/path"
+import { location } from "./fixture/location"
+import { tmpdir } from "./fixture/tmpdir"
 
 interface PathModuleSpec {
   readonly label: string
@@ -263,3 +273,221 @@ describe("CustomProfilePath.normalizeRelativePath Windows/POSIX prefix stripping
     expect(err.message).toBe("Invalid path segment: ..")
   })
 })
+
+const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
+const nonWindowsTest = process.platform === "win32" ? test.skip : test
+
+function locationRuntimeLayer(directory: string) {
+  const mutation = LocationMutation.locationLayer.pipe(
+    Layer.provide(
+      Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(directory) }))),
+    ),
+    Layer.provide(fsLayer),
+  )
+  return Layer.merge(mutation, fsLayer)
+}
+
+interface SafeTargetModuleSpec {
+  readonly label: string
+  readonly dir: string
+  readonly ext: ".md" | ".yaml" | ".plugin.yaml"
+  readonly errorTag: string
+  readonly escapeReason: string
+  readonly errorClass: new (args: { readonly reason: string; readonly path: string }) => Error & {
+    readonly _tag: string
+    readonly reason: string
+    readonly path: string
+  }
+  readonly resolveSafeTarget: (
+    relativePath: string,
+    mutation: LocationMutation.Interface,
+    fs?: FSUtil.Interface,
+  ) => Effect.Effect<
+    LocationMutation.Target,
+    | (Error & { readonly _tag: string; readonly reason: string; readonly path: string })
+    | LocationMutation.PathError
+    | FSUtil.Error
+  >
+}
+
+const SAFE_TARGET_MODULES: ReadonlyArray<SafeTargetModuleSpec> = [
+  {
+    label: "PromptAssetPath",
+    dir: PromptAssetPath.PROMPTS_DIR,
+    ext: ".md",
+    errorTag: "PromptAsset.PathValidation",
+    escapeReason: "Canonical path escapes prompt asset root",
+    errorClass: PromptAssetPath.PathValidationError,
+    resolveSafeTarget: PromptAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "CommandAssetPath",
+    dir: CommandAssetPath.COMMANDS_DIR,
+    ext: ".md",
+    errorTag: "CommandAsset.PathValidation",
+    escapeReason: "Canonical path escapes command asset root",
+    errorClass: CommandAssetPath.PathValidationError,
+    resolveSafeTarget: CommandAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "SkillAssetPath",
+    dir: SkillAssetPath.SKILLS_DIR,
+    ext: ".md",
+    errorTag: "SkillAsset.PathValidation",
+    escapeReason: "Canonical path escapes skill asset root",
+    errorClass: SkillAssetPath.PathValidationError,
+    resolveSafeTarget: SkillAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "AgentAssetPath",
+    dir: AgentAssetPath.AGENTS_DIR,
+    ext: ".md",
+    errorTag: "AgentAsset.PathValidation",
+    escapeReason: "Canonical path escapes agent asset root",
+    errorClass: AgentAssetPath.PathValidationError,
+    resolveSafeTarget: AgentAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "MCPAssetPath",
+    dir: MCPAssetPath.MCPS_DIR,
+    ext: ".md",
+    errorTag: "MCPAsset.PathValidation",
+    escapeReason: "Canonical path escapes mcp asset root",
+    errorClass: MCPAssetPath.PathValidationError,
+    resolveSafeTarget: MCPAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "PluginAssetPath",
+    dir: PluginAssetPath.PLUGINS_DIR,
+    ext: ".plugin.yaml",
+    errorTag: "PluginAsset.PathValidation",
+    escapeReason: "Canonical path escapes plugin asset root",
+    errorClass: PluginAssetPath.PathValidationError,
+    resolveSafeTarget: PluginAssetPath.resolveSafeTarget,
+  },
+  {
+    label: "WorkflowAssetPath",
+    dir: WorkflowAssetPath.WORKFLOWS_DIR,
+    ext: ".yaml",
+    errorTag: "WorkflowAsset.PathValidation",
+    escapeReason: "Canonical path escapes workflow asset root",
+    errorClass: WorkflowAssetPath.PathValidationError,
+    resolveSafeTarget: WorkflowAssetPath.resolveSafeTarget,
+  },
+]
+
+for (const spec of SAFE_TARGET_MODULES) {
+  describe(`${spec.label}.resolveSafeTarget security semantics`, () => {
+    test("resolves canonical targets inside the asset root with and without fs", async () => {
+      await using tmp = await tmpdir()
+      const file = `nested/item${spec.ext}`
+      const backslashFile = `nested\\item${spec.ext}`
+      const expectedResource = path.posix.join(spec.dir, file)
+
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const mutation = yield* LocationMutation.Service
+          const fsUtil = yield* FSUtil.Service
+          const withoutFs = yield* spec.resolveSafeTarget(backslashFile, mutation)
+          const withFs = yield* spec.resolveSafeTarget(backslashFile, mutation, fsUtil)
+          return { withoutFs, withFs }
+        }).pipe(Effect.provide(locationRuntimeLayer(tmp.path))),
+      )
+
+      expect(result.withoutFs.externalDirectory).toBeUndefined()
+      expect(result.withoutFs.resource.replaceAll("\\", "/")).toBe(expectedResource)
+      expect(result.withFs.externalDirectory).toBeUndefined()
+      expect(result.withFs.resource.replaceAll("\\", "/")).toBe(expectedResource)
+      expect(result.withFs.absolute).toBe(result.withoutFs.absolute)
+    })
+
+    test("rejects traversal paths with domain PathValidationError with and without fs", async () => {
+      await using tmp = await tmpdir()
+      const invalid = `../escape${spec.ext}`
+
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const mutation = yield* LocationMutation.Service
+          const fsUtil = yield* FSUtil.Service
+          const withoutFs = yield* spec.resolveSafeTarget(invalid, mutation).pipe(Effect.flip)
+          const withFs = yield* spec.resolveSafeTarget(invalid, mutation, fsUtil).pipe(Effect.flip)
+          return { withoutFs, withFs }
+        }).pipe(Effect.provide(locationRuntimeLayer(tmp.path))),
+      )
+
+      for (const error of [result.withoutFs, result.withFs]) {
+        expect(error).toBeInstanceOf(spec.errorClass)
+        if (!(error instanceof spec.errorClass)) throw new Error("Expected domain PathValidationError")
+        expect(error._tag).toBe(spec.errorTag)
+        expect(error.path).toBe(invalid)
+        expect(error.reason).toBe("Invalid path segment: ..")
+        expect(error.message).toBe("Invalid path segment: ..")
+      }
+    })
+
+    nonWindowsTest("rejects asset root symlink redirected inside the Location with and without fs", async () => {
+      await using tmp = await tmpdir()
+      const assetDir = path.join(tmp.path, ...spec.dir.split("/"))
+      await fs.mkdir(path.dirname(assetDir), { recursive: true })
+      await fs.mkdir(path.join(tmp.path, "elsewhere"), { recursive: true })
+      await fs.symlink(path.join(tmp.path, "elsewhere"), assetDir)
+      const rel = `item${spec.ext}`
+
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const mutation = yield* LocationMutation.Service
+          const fsUtil = yield* FSUtil.Service
+          const withoutFs = yield* spec.resolveSafeTarget(rel, mutation).pipe(Effect.flip)
+          const withFs = yield* spec.resolveSafeTarget(rel, mutation, fsUtil).pipe(Effect.flip)
+          return { withoutFs, withFs }
+        }).pipe(Effect.provide(locationRuntimeLayer(tmp.path))),
+      )
+
+      expect(result.withoutFs).toBeInstanceOf(spec.errorClass)
+      if (!(result.withoutFs instanceof spec.errorClass)) throw new Error("Expected domain PathValidationError")
+      expect(result.withoutFs._tag).toBe(spec.errorTag)
+      expect(result.withoutFs.path).toBe(rel)
+      expect(result.withoutFs.reason).toBe(spec.escapeReason)
+      expect(result.withoutFs.message).toBe(spec.escapeReason)
+
+      expect(result.withFs).toBeInstanceOf(spec.errorClass)
+      if (!(result.withFs instanceof spec.errorClass)) throw new Error("Expected domain PathValidationError")
+      expect(result.withFs._tag).toBe(spec.errorTag)
+      expect(result.withFs.path).toBe(rel)
+      expect(result.withFs.reason).toBe("Asset path must not redirect through a symlink")
+      expect(result.withFs.message).toBe("Asset path must not redirect through a symlink")
+    })
+
+    nonWindowsTest("rejects external symlink escape outside the Location with and without fs", async () => {
+      await using tmp = await tmpdir()
+      await using outside = await tmpdir()
+      const assetDir = path.join(tmp.path, ...spec.dir.split("/"))
+      await fs.mkdir(path.dirname(assetDir), { recursive: true })
+      await fs.symlink(outside.path, assetDir)
+      const rel = `item${spec.ext}`
+
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const mutation = yield* LocationMutation.Service
+          const fsUtil = yield* FSUtil.Service
+          const withoutFs = yield* spec.resolveSafeTarget(rel, mutation).pipe(Effect.flip)
+          const withFs = yield* spec.resolveSafeTarget(rel, mutation, fsUtil).pipe(Effect.flip)
+          return { withoutFs, withFs }
+        }).pipe(Effect.provide(locationRuntimeLayer(tmp.path))),
+      )
+
+      expect(result.withoutFs).toBeInstanceOf(LocationMutation.PathError)
+      if (!(result.withoutFs instanceof LocationMutation.PathError))
+        throw new Error("Expected LocationMutation.PathError")
+      expect(result.withoutFs._tag).toBe("LocationMutation.PathError")
+      expect(result.withoutFs.reason).toBe("location_escape")
+
+      expect(result.withFs).toBeInstanceOf(spec.errorClass)
+      if (!(result.withFs instanceof spec.errorClass)) throw new Error("Expected domain PathValidationError")
+      expect(result.withFs._tag).toBe(spec.errorTag)
+      expect(result.withFs.path).toBe(rel)
+      expect(result.withFs.reason).toBe("Asset path must not redirect through a symlink")
+      expect(result.withFs.message).toBe("Asset path must not redirect through a symlink")
+    })
+  })
+}

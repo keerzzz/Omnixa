@@ -1,12 +1,10 @@
 export * as AgentAssetPath from "./path"
 
 import { Effect, Schema } from "effect"
-import path from "path"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { LocationMutation } from "../location-mutation"
 import { AGENTS_DIR } from "../constants"
 import { AssetPath } from "../asset-path"
-import { AssetPlacement } from "../asset-placement"
 
 export { AGENTS_DIR }
 export { PATH_MAX_BYTES, SEGMENT_MAX_BYTES, SEGMENT_MIN_BYTES } from "../asset-path"
@@ -39,30 +37,13 @@ export function resolveSafeTarget(
   mutation: LocationMutation.Interface,
   fs?: FSUtil.Interface,
 ): Effect.Effect<LocationMutation.Target, PathValidationError | LocationMutation.PathError | FSUtil.Error> {
-  return Effect.gen(function* () {
-    const validated = yield* Effect.try({
-      try: () => validateRelativePath(relativePath),
-      catch: (error) =>
-        error instanceof PathValidationError
-          ? error
-          : new PathValidationError({ reason: String(error), path: relativePath }),
-    })
-    const resource = path.posix.join(AGENTS_DIR, validated)
-    if (fs) {
-      const location = yield* mutation.resolve({ path: ".", kind: "directory" })
-      return yield* AssetPlacement.resolveWithin(location.absolute, resource, { fs, mutation }).pipe(
-        Effect.mapError((error) =>
-          error instanceof AssetPlacement.PathError
-            ? new PathValidationError({ reason: error.reason, path: relativePath })
-            : error,
-        ),
-      )
-    }
-    const target = yield* mutation.resolve({ path: resource })
-    const canonicalResource = target.resource.replaceAll("\\", "/")
-    if (target.externalDirectory || canonicalResource !== resource) {
-      return yield* new PathValidationError({ reason: "Canonical path escapes agent asset root", path: relativePath })
-    }
-    return target
+  return AssetPath.resolveSafeTarget({
+    relativePath,
+    dir: AGENTS_DIR,
+    extension: ".md",
+    escapeReason: "Canonical path escapes agent asset root",
+    mutation,
+    fs,
+    makeError,
   })
 }

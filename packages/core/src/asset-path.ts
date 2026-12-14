@@ -1,6 +1,10 @@
 export * as AssetPath from "./asset-path"
 
+import { Effect } from "effect"
 import path from "path"
+import { FSUtil } from "@omnixa/util/fs-util"
+import { AssetPlacement } from "./asset-placement"
+import { LocationMutation } from "./location-mutation"
 
 const DISALLOWED_CHARS = /[<>:"/\\|?*]/
 const CONTROL_CHARS = /[\x00-\x1F\x7F]/
@@ -31,29 +35,25 @@ export function isValidSegment(segment: string): boolean {
   return true
 }
 
+function relativePathIssue(normalized: string, trimmed: string, extension: string): string | undefined {
+  if (trimmed === "") return "Path must not be empty"
+  if (path.isAbsolute(trimmed)) return "Path must not be absolute"
+  const invalid = normalized.split("/").find((segment) => !isValidSegment(segment))
+  if (invalid !== undefined) return `Invalid path segment: ${invalid}`
+  if (!normalized.endsWith(extension)) return `Path must end with ${extension}`
+  if (utf8Bytes(normalized) > PATH_MAX_BYTES) return `Path exceeds ${PATH_MAX_BYTES} UTF-8 bytes`
+  return undefined
+}
+
 export function validateRelativePath(
   relativePath: string,
   extension: string,
   makeError: (fields: PathErrorFields) => Error,
 ): string {
   const trimmed = relativePath.trim()
-  if (trimmed === "") throw makeError({ reason: "Path must not be empty", path: relativePath })
-  if (path.isAbsolute(trimmed)) throw makeError({ reason: "Path must not be absolute", path: relativePath })
-
   const normalized = trimmed.replace(/\\/g, "/")
-  const segments = normalized.split("/")
-  for (const segment of segments) {
-    if (!isValidSegment(segment)) {
-      throw makeError({ reason: `Invalid path segment: ${segment}`, path: relativePath })
-    }
-  }
-  if (!normalized.endsWith(extension)) {
-    throw makeError({ reason: `Path must end with ${extension}`, path: relativePath })
-  }
-  const bytes = utf8Bytes(normalized)
-  if (bytes > PATH_MAX_BYTES) {
-    throw makeError({ reason: `Path exceeds ${PATH_MAX_BYTES} UTF-8 bytes`, path: relativePath })
-  }
+  const reason = relativePathIssue(normalized, trimmed, extension)
+  if (reason !== undefined) throw makeError({ reason, path: relativePath })
   return normalized
 }
 
@@ -69,4 +69,41 @@ export function nameToRelativePath(
     throw makeError({ reason: `Name is not a valid file segment: ${normalized}`, path: name })
   }
   return path.posix.join(dir, `${normalized}${extension}`)
+}
+
+export function resolveSafeTarget<E>(input: {
+  readonly relativePath: string
+  readonly dir: string
+  readonly extension: string
+  readonly escapeReason: string
+  readonly mutation: LocationMutation.Interface
+  readonly fs?: FSUtil.Interface
+  readonly makeError: (fields: PathErrorFields) => E
+}): Effect.Effect<LocationMutation.Target, E | LocationMutation.PathError | FSUtil.Error> {
+  return Effect.gen(function* () {
+    const trimmed = input.relativePath.trim()
+    const validated = trimmed.replace(/\\/g, "/")
+    const reason = relativePathIssue(validated, trimmed, input.extension)
+    if (reason !== undefined) return yield* Effect.fail(input.makeError({ reason, path: input.relativePath }))
+    const resource = path.posix.join(input.dir, validated)
+    if (input.fs) {
+      const location = yield* input.mutation.resolve({ path: ".", kind: "directory" })
+      return yield* AssetPlacement.resolveWithin(location.absolute, resource, {
+        fs: input.fs,
+        mutation: input.mutation,
+      }).pipe(
+        Effect.mapError((error) =>
+          error instanceof AssetPlacement.PathError
+            ? input.makeError({ reason: error.reason, path: input.relativePath })
+            : error,
+        ),
+      )
+    }
+    const target = yield* input.mutation.resolve({ path: resource })
+    const canonicalResource = target.resource.replaceAll("\\", "/")
+    if (target.externalDirectory || canonicalResource !== resource) {
+      return yield* Effect.fail(input.makeError({ reason: input.escapeReason, path: input.relativePath }))
+    }
+    return target
+  })
 }

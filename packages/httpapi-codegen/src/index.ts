@@ -835,12 +835,23 @@ function renderPromiseTypes(
   mutableOutputs = false,
 ) {
   const types = new Map<SchemaAST.AST, string>()
-  const typeOf = (schema: Schema.Top, decoded = false) => {
-    const projected = decoded ? Schema.toType(schema) : Schema.toEncoded(schema)
-    const cached = types.get(projected.ast)
+  const renderAst = (ast: SchemaAST.AST) => {
+    const cached = types.get(ast)
     if (cached !== undefined) return cached
-    const type = structuralType(projected)
-    types.set(projected.ast, type)
+    const type = structuralType(Schema.make<Schema.Top>(ast))
+    types.set(ast, type)
+    return type
+  }
+  const typeOf = (schema: Schema.Top, decoded = false) =>
+    renderAst((decoded ? Schema.toType(schema) : Schema.toEncoded(schema)).ast)
+  const fieldTypeOf = (schema: Schema.Top, name: string, decoded = false) => {
+    const projected = decoded ? Schema.toType(schema) : Schema.toEncoded(schema)
+    const property = SchemaAST.isObjects(projected.ast)
+      ? projected.ast.propertySignatures.find((item) => item.name === name)
+      : undefined
+    if (property === undefined) return `(${renderAst(projected.ast)})[${JSON.stringify(name)}]`
+    const type = renderAst(property.type)
+    if (SchemaAST.isOptional(property.type) && !acceptsUndefined(property.type)) return `${type} | undefined`
     return type
   }
   const outputMarkers = new Map<SchemaAST.AST, string>()
@@ -885,7 +896,7 @@ function renderPromiseTypes(
             const schema = schemas[field.source]
             if (schema === undefined)
               throw new GenerationError({ reason: `Missing input schema: ${prefix}.${field.name}` })
-            return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: ${isOpaquePayload(endpoint) && field.source === "payload" ? typeOf(schema) : `(${typeOf(schema, field.source === "query")})[${JSON.stringify(field.name)}]`}`
+            return `readonly ${JSON.stringify(field.name)}${field.optional ? "?" : ""}: ${isOpaquePayload(endpoint) && field.source === "payload" ? typeOf(schema) : fieldTypeOf(schema, field.name, field.source === "query")}`
           })
           .join("; ")
         const successSchema = endpoint.successes[0]
@@ -930,6 +941,12 @@ function renderPromiseTypes(
     : ""
   const imports = [...new Set(Object.values(outputTypes ?? {}).map((override) => override.import))]
   return [...imports, json, ...rendered.definitions, ...resolvedErrors, resolvedOperations].filter(Boolean).join("\n\n")
+}
+
+function acceptsUndefined(ast: SchemaAST.AST): boolean {
+  if (SchemaAST.isUndefined(ast) || SchemaAST.isAny(ast) || SchemaAST.isUnknown(ast)) return true
+  if (SchemaAST.isUnion(ast)) return ast.types.some(acceptsUndefined)
+  return false
 }
 
 function renderPromiseClient(groups: ReadonlyArray<Group>) {
@@ -1069,8 +1086,6 @@ function identifierPart(value: string) {
 }
 
 const promiseSseRuntime = [
-  "type SseJsonValue = null | boolean | number | string | Array<SseJsonValue> | { [key: string]: SseJsonValue }",
-  "",
   "function isSseRecord(value: unknown): value is Record<string, unknown> {",
   '  return typeof value === "object" && value !== null && !Array.isArray(value)',
   "}",
@@ -1101,13 +1116,6 @@ const promiseSseRuntime = [
 ].join("\n")
 
 function renderPromiseSseDecoder(schema: Schema.Top, prefix: string) {
-  // The guard type comes from the encoded schema, independently of the public output override.
-  const wire = structuralType(schema).replace(promiseTypeTokens(["JsonValue"], true), (token) => {
-    if (token === "ReadonlyArray") return "Array"
-    if (token === "JsonValue") return "SseJsonValue"
-    if (/^readonly\s+$/.test(token)) return ""
-    return token
-  })
   const nodes = new Map<SchemaAST.AST, string>()
   const sources: string[] = []
   const node = (ast: SchemaAST.AST): string => {
@@ -1129,7 +1137,7 @@ function renderPromiseSseDecoder(schema: Schema.Top, prefix: string) {
   const root = node(promiseTypeAst(schema))
   return [
     ...sources,
-    "function is" + prefix + "Sse(value: unknown): value is " + wire + " {\n  return " + root + "(value)\n}",
+    "function is" + prefix + "Sse(value: unknown): value is " + prefix + "Output {\n  return " + root + "(value)\n}",
     "function decode" +
       prefix +
       "Sse(value: unknown): " +
