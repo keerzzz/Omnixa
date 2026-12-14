@@ -50,7 +50,7 @@ import { ToolOutput } from "@omnixa/core/tool-output"
 import { Tool } from "@omnixa/core/tool"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { Expected } from "./lib/session-message"
@@ -168,7 +168,7 @@ const replacements = [
   SessionExecution.node.replace(executionNode),
   Permission.node.replace(permission),
   Global.node.replace(tempGlobalLayer),
-  offlineModels,
+  ...isolatedLocation,
 ] satisfies LayerNode.Replacements
 const productionIt = testEffect(AppNodeBuilder.build(nodes, replacements))
 const it = testEffect(
@@ -179,7 +179,7 @@ const permissionIt = testEffect(
     SessionExecution.node.replace(executionNode),
     Global.node.replace(tempGlobalLayer),
     PluginSupervisor.node.replace(shellPluginSupervisor),
-    offlineModels,
+    ...isolatedLocation,
   ]),
 )
 

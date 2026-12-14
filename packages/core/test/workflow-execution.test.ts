@@ -49,7 +49,8 @@ import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { Socket } from "effect/socket"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
 import { withCustomMode } from "./lib/product-mode"
@@ -281,7 +282,7 @@ const setup = Effect.fnUntraced(function* (
           ]
         : []),
       Config.node.replace(Config.configured({ project: false, global: false })),
-      offlineModels,
+      ...isolatedLocation,
       LayerNodePlatform.llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
     ],
   )

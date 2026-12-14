@@ -16,7 +16,7 @@ import { Tool } from "@omnixa/core/tool"
 import { Composition } from "@omnixa/schema/composition"
 import { McpServerBinding } from "@omnixa/schema/mcp-scope"
 import { withCustomModeEnabled } from "./lib/product-mode"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { pollWithTimeout, testEffect } from "./lib/effect"
 import { codeModeListings } from "./lib/tool"
 
@@ -43,7 +43,7 @@ withCustomModeEnabled()
 const FIXTURE = path.join(import.meta.dir, "fixture", "mcp", "fake-mcp-server.mjs")
 const REVISION = Schema.decodeUnknownSync(Composition.Revision)("a".repeat(64))
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [offlineModels]),
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), isolatedLocation),
 )
 
 const bindingFor = (serverName: string) =>

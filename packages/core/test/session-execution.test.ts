@@ -55,7 +55,7 @@ import { Hash } from "@omnixa/util/hash"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, LayerMap, Scope, Stream } from "effect"
 import { asc, eq, inArray, sql } from "drizzle-orm"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
 import { withCustomMode } from "./lib/product-mode"
@@ -1972,7 +1972,7 @@ describe("SessionRestart Meta ownership boot", () => {
           Global.node.replace(tempGlobalLayer),
           Database.node.replace(Database.configured({ path: `${directory.path}/operation-restart.db` })),
           Bus.node.replace(Bus.configured({ persist: true })),
-          offlineModels,
+          ...isolatedLocation,
         ])
         const before = yield* Effect.gen(function* () {
           const database = yield* Database.Service
@@ -2212,7 +2212,7 @@ describe("SessionRestart Meta ownership boot", () => {
           Global.node.replace(tempGlobalLayer),
           Database.node.replace(Database.configured({ path: `${directory.path}/physical-restart.db` })),
           Bus.node.replace(Bus.configured({ persist: true })),
-          offlineModels,
+          ...isolatedLocation,
         ])
         const before = yield* Effect.gen(function* () {
           const database = yield* Database.Service
@@ -2442,7 +2442,7 @@ describe("SessionRestart Meta ownership boot", () => {
           Global.node.replace(tempGlobalLayer),
           Database.node.replace(Database.configured({ path: `${directory.path}/goal-restart.db` })),
           Bus.node.replace(Bus.configured({ persist: true })),
-          offlineModels,
+          ...isolatedLocation,
         ])
         const before = yield* Effect.gen(function* () {
           const database = yield* Database.Service
@@ -2581,7 +2581,7 @@ describe("SessionRestart Meta ownership boot", () => {
           Global.node.replace(tempGlobalLayer),
           Database.node.replace(Database.configured({ path: `${directory.path}/occurrence-restart.db` })),
           Bus.node.replace(Bus.configured({ persist: true })),
-          offlineModels,
+          ...isolatedLocation,
         ])
         const before = yield* Effect.gen(function* () {
           const database = yield* Database.Service

@@ -112,6 +112,7 @@ import {
 } from "effect"
 import { git, initRepo } from "./fixture/git"
 import { tempGlobalLayer } from "./fixture/global"
+import { isolatedLocation } from "./fixture/isolated-location"
 import { offlineModels, useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
@@ -169,7 +170,7 @@ const llmClient = makeGlobalNode({
   layer: Layer.effect(LLMClient.Service, TestLLM.Test),
   deps: [llmTest],
 })
-const metaLayer = (persist: boolean, databasePath?: string) =>
+const metaLayer = (persist: boolean, databasePath?: string, location: LayerNode.Replacements = isolatedLocation) =>
   AppNodeBuilder.build(
     LayerNode.group([
       WorkflowExecution.node,
@@ -197,15 +198,15 @@ const metaLayer = (persist: boolean, databasePath?: string) =>
       Global.node.replace(tempGlobalLayer),
       ...(databasePath ? [Database.node.replace(Database.configured({ path: databasePath }))] : []),
       ...(persist ? [Bus.node.replace(Bus.configured({ persist: true }))] : []),
-      offlineModels,
+      ...location,
       LayerNodePlatform.llmClient.replace(llmClient),
     ],
   )
-const metaTest = (persist: boolean) => testEffect(metaLayer(persist))
 
-const effectTest = metaTest(true)
+const effectTest = testEffect(metaLayer(true))
+const fileChangeTest = testEffect(metaLayer(true, undefined, [offlineModels]))
 // Omit the Bus override to exercise the production default, including its projectors.
-const memoryOriginTest = metaTest(false)
+const memoryOriginTest = testEffect(metaLayer(false))
 
 const metaSetup = (
   worker = Agent.ID.make("keeper-worker"),
@@ -490,7 +491,7 @@ effectTest.live(
     }),
 )
 
-effectTest.live("Meta and its child receive global and project protocols through real model requests", () =>
+fileChangeTest.live("Meta and its child receive global and project protocols through real model requests", () =>
   Effect.gen(function* () {
     const global = yield* Global.Service
     const globalFile = path.join(global.config, "AGENTS.md")
@@ -8561,7 +8562,7 @@ effectTest.live("MC06-R2 keeps attended approval after the background ACK and de
 )
 
 for (const linked of [false, true])
-  effectTest.live(
+  (linked ? effectTest : fileChangeTest).live(
     `MC06 R3a steers the original background Job with ${linked ? "a linked" : "a new"} parent Task${linked ? "" : " after its Location CLI configuration is removed"}`,
     () =>
       Effect.gen(function* () {

@@ -36,7 +36,8 @@ import { FSUtil } from "@omnixa/util/fs-util"
 import { inArray, sql } from "drizzle-orm"
 import { Context, Effect, Exit, Layer } from "effect"
 import { tempGlobalLayer } from "./fixture/global"
-import { createLegacySession, offlineModels } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { createLegacySession } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -71,7 +72,7 @@ const layer = AppNodeBuilder.build(
   [
     Global.node.replace(tempGlobalLayer),
     Bus.node.replace(Bus.configured({ persist: true })),
-    offlineModels,
+    ...isolatedLocation,
     LayerNodePlatform.llmClient.replace(llmClient),
   ],
 )

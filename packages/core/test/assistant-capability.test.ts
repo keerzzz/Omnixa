@@ -48,7 +48,8 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { Hash } from "@omnixa/util/hash"
 import { tempGlobalLayer } from "./fixture/global"
-import { offlineModels, useOfflineCatalog } from "./fixture/models"
+import { isolatedLocation } from "./fixture/isolated-location"
+import { useOfflineCatalog } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { globalProjectNode } from "./lib/project"
@@ -152,7 +153,7 @@ const it = testEffect(
       Project.node.replace(globalProjectNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
       ApprovalPresence.node.replace(alwaysResponder),
-      offlineModels,
+      ...isolatedLocation,
     ],
   ),
 )
