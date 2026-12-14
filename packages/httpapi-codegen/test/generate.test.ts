@@ -1851,6 +1851,35 @@ describe("HttpApiCodegen.generate", () => {
     expect(source).not.toMatch(/from ["'](?:effect|@omnixa\/(?:protocol|schema))/)
   })
 
+  test.each([false, true])(
+    "reuses the generated Promise output type in SSE guard signatures with mutableOutputs=%s",
+    (mutableOutputs) => {
+      const EventPayload = Schema.Struct({
+        type: Schema.Literal("delta"),
+        payload: Schema.Json,
+        tags: Schema.Array(Schema.String),
+      }).annotate({ identifier: "EventPayload" })
+      const output = emitPromise(
+        compile(
+          api(
+            HttpApiEndpoint.get("subscribe", "/event", {
+              success: HttpApiSchema.StreamSse({ data: EventPayload }),
+            }),
+          ),
+        ),
+        { mutableOutputs },
+      )
+      const client = output.files.find((file) => file.path === "client.ts")?.content ?? ""
+      const types = output.files.find((file) => file.path === "types.ts")?.content ?? ""
+
+      expect(types).toContain("export type SessionSubscribeOutput = EventPayload")
+      expect(client).toContain("function isSessionSubscribeSse(value: unknown): value is SessionSubscribeOutput {")
+      expect(client).toContain("function decodeSessionSubscribeSse(value: unknown): SessionSubscribeOutput {")
+      expect(client).not.toContain("SseJsonValue")
+      expect(client).not.toContain("as SessionSubscribeOutput")
+    },
+  )
+
   test("validates emitted SSE length checks against native encoded objects, strings, and arrays", async () => {
     for (const check of [Schema.isMinLength(1), Schema.isMaxLength(3), Schema.isBetweenLength(1, 3)]) {
       for (const fixture of [
