@@ -734,4 +734,152 @@ printf '%s\\n' "$*" >> ${JSON.stringify(callsFile)}
       expect(result).toMatchObject({ status: "unknown", phase: "unknown", nativeID: "ses_deny" })
     },
   )
+
+  posixTest(
+    "negotiates unstable ACP systemPrompt.append, agy _meta dialect, and inline fallback while keeping handoffPrompt and prompt separate",
+    async () => {
+      await using directory = await tmpdir("omnixa-acp-sysprompt-")
+      const makeVersionBin = async (name: "opencode" | "agy", version: string) => {
+        const command = path.join(directory.path, name)
+        await Bun.write(command, `#!/bin/sh\n[ "$1" = "--version" ] && echo ${version}\n`)
+        await chmod(command, 0o755)
+        return command
+      }
+      const opencodeCmd = await makeVersionBin("opencode", "2.5.1")
+      const agyCmd = await makeVersionBin("agy", "1.5.30")
+
+      const runCase = async (params: {
+        source: "opencode" | "agy"
+        agentCapabilities?: Record<string, unknown>
+        instructionsText?: string
+        handoffPrompt?: string
+        prompt: string
+      }) => {
+        let openedOptions: unknown
+        let sentPrompt: string | undefined
+        const contribution = AcpExecutionSource.contribution(params.source, {
+          command: params.source === "opencode" ? opencodeCmd : agyCmd,
+          connectionFactory: ({ onUpdate }) =>
+            Effect.succeed({
+              initialize: async () => ({
+                protocolVersion: 1,
+                ...(params.agentCapabilities ? { agentCapabilities: params.agentCapabilities } : {}),
+              }),
+              newSession: async () => "ses_sys",
+              openSession: async (_cwd, _model, options) => {
+                openedOptions = options
+                return { sessionID: "ses_sys" }
+              },
+              loadSession: async () => {},
+              prompt: async (sessionID, promptText) => {
+                sentPrompt = promptText
+                await onUpdate({
+                  sessionId: sessionID,
+                  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } },
+                })
+                return { stopReason: "end_turn", sessionID, requestID: 1 }
+              },
+              cancel: async () => {},
+              close: async () => {},
+            }),
+        })
+        const result = await Effect.runPromise(
+          Effect.scoped(
+            contribution.startRun!({
+              ...runInput(directory.path),
+              selection: {
+                ...runInput(directory.path).selection,
+                source: ExecutionSource.ID.make(params.source),
+              },
+              instructionsText: params.instructionsText,
+              handoffPrompt: params.handoffPrompt,
+              prompt: params.prompt,
+            }),
+          ),
+        )
+        expect(result.status).toBe("completed")
+        return { openedOptions, sentPrompt }
+      }
+
+      // 1. Advertised unstable ACP systemPrompt takes precedence when negotiated (even if agy _meta is also present).
+      const unstableAgy = await runCase({
+        source: "agy",
+        agentCapabilities: {
+          sessionCapabilities: { systemPrompt: {} },
+          _meta: { antigravity: { systemPrompt: { append: true } } },
+        },
+        instructionsText: "  Project instructions\n",
+        handoffPrompt: "Prior summary",
+        prompt: "User ask",
+      })
+      expect(unstableAgy).toEqual({
+        openedOptions: {
+          systemPrompt: { mode: "append", content: [{ type: "text", text: "  Project instructions\n" }] },
+        },
+        sentPrompt: "Prior summary\n\nUser ask",
+      })
+
+      // 2. Advertised unstable ACP systemPrompt works for opencode when negotiated.
+      const unstableOpenCode = await runCase({
+        source: "opencode",
+        agentCapabilities: { sessionCapabilities: { systemPrompt: {} } },
+        instructionsText: "Project instructions",
+        handoffPrompt: "Prior summary",
+        prompt: "User ask",
+      })
+      expect(unstableOpenCode).toEqual({
+        openedOptions: {
+          systemPrompt: { mode: "append", content: [{ type: "text", text: "Project instructions" }] },
+        },
+        sentPrompt: "Prior summary\n\nUser ask",
+      })
+
+      // 3. agy falls back to advertised _meta.antigravity.systemPrompt.append when unstable systemPrompt is absent.
+      const dialectAgy = await runCase({
+        source: "agy",
+        agentCapabilities: {
+          sessionCapabilities: { resume: {} },
+          _meta: { antigravity: { systemPrompt: { append: true } } },
+        },
+        instructionsText: "Project instructions",
+        handoffPrompt: "Prior summary",
+        prompt: "User ask",
+      })
+      expect(dialectAgy).toEqual({
+        openedOptions: {
+          meta: { antigravity: { systemPrompt: { append: "Project instructions" } } },
+        },
+        sentPrompt: "Prior summary\n\nUser ask",
+      })
+
+      // 4. opencode never uses agy private _meta; unadvertised agents fall back to inline prefix.
+      const fallbackOpenCode = await runCase({
+        source: "opencode",
+        agentCapabilities: {
+          sessionCapabilities: { resume: {} },
+          _meta: { antigravity: { systemPrompt: { append: true } } },
+        },
+        instructionsText: "Project instructions",
+        handoffPrompt: "Prior summary",
+        prompt: "User ask",
+      })
+      expect(fallbackOpenCode).toEqual({
+        openedOptions: undefined,
+        sentPrompt: "[Omnixa instructions]\nProject instructions\n\nPrior summary\n\nUser ask",
+      })
+
+      // 5. Whitespace-only instructionsText never sends an empty systemPrompt payload.
+      const blankInstructions = await runCase({
+        source: "agy",
+        agentCapabilities: { sessionCapabilities: { systemPrompt: {} } },
+        instructionsText: "   \n  ",
+        handoffPrompt: "Prior summary",
+        prompt: "User ask",
+      })
+      expect(blankInstructions).toEqual({
+        openedOptions: undefined,
+        sentPrompt: "Prior summary\n\nUser ask",
+      })
+    },
+  )
 })

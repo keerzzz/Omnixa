@@ -256,6 +256,121 @@ describe("ACP client connection lifecycle", () => {
     }
   })
 
+  test("forwards unstable systemPrompt or _meta on openSession only when provided", async () => {
+    const [clientStream, agentStream] = duplexStreamPair()
+    const received: Array<{ systemPrompt: unknown; _meta: unknown }> = []
+    const server = new AgentSideConnection(
+      () => ({
+        initialize: async () => ({
+          protocolVersion: 1,
+          agentCapabilities: { sessionCapabilities: { systemPrompt: {} } },
+        }),
+        newSession: async (params) => {
+          received.push({ systemPrompt: params.systemPrompt, _meta: params._meta })
+          return { sessionId: `ses_${received.length}` }
+        },
+        authenticate: async () => {},
+        cancel: async () => {},
+        prompt: async () => ({ stopReason: "end_turn" }),
+      }),
+      agentStream,
+    )
+    const client = makeClientConnection(clientStream, {
+      onUpdate: () => {},
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    try {
+      await client.initialize()
+      await client.openSession!("/project")
+      await client.openSession!("/project", undefined, {
+        systemPrompt: { mode: "append", content: [{ type: "text", text: "Follow Omnixa rules." }] },
+      })
+      await client.openSession!("/project", undefined, {
+        meta: { antigravity: { systemPrompt: { append: "Follow agy dialect rules." } } },
+      })
+      expect(received).toEqual([
+        { systemPrompt: undefined, _meta: undefined },
+        {
+          systemPrompt: { mode: "append", content: [{ type: "text", text: "Follow Omnixa rules." }] },
+          _meta: undefined,
+        },
+        {
+          systemPrompt: undefined,
+          _meta: { antigravity: { systemPrompt: { append: "Follow agy dialect rules." } } },
+        },
+      ])
+    } finally {
+      await client.close()
+      await server.closed
+    }
+  })
+
+  test("falls back to legacy session/set_model over JSON-RPC when configOptions is absent", async () => {
+    const [clientStream, agentStream] = duplexStreamPair()
+    const observedMethods: Array<{ method: string; params: unknown }> = []
+    const reader = agentStream.readable.getReader()
+    const writer = agentStream.writable.getWriter()
+    const pump = (async () => {
+      try {
+        for (;;) {
+          const next = await reader.read()
+          if (next.done) break
+          const msg = next.value
+          if (!("method" in msg) || !("id" in msg) || msg.id === undefined) continue
+          observedMethods.push({ method: msg.method, params: msg.params })
+          if (msg.method === "initialize") {
+            await writer.write({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } })
+            continue
+          }
+          if (msg.method === "session/new") {
+            await writer.write({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                sessionId: "ses_legacy",
+                models: {
+                  currentModelId: "model-a",
+                  availableModels: [
+                    { modelId: "model-a", name: "Model A" },
+                    { modelId: "model-b", name: "Model B" },
+                  ],
+                },
+              },
+            })
+            continue
+          }
+          if (msg.method === "session/set_model") {
+            await writer.write({ jsonrpc: "2.0", id: msg.id, result: {} })
+          }
+        }
+      } catch {
+        // Expected when client.close() aborts the duplex stream.
+      }
+    })()
+
+    const client = makeClientConnection(clientStream, {
+      onUpdate: () => {},
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+    })
+    try {
+      await client.initialize()
+      const switched = await client.openSession!("/project", "model-b")
+      expect(switched).toEqual({
+        sessionID: "ses_legacy",
+        model: "model-b",
+        availableModels: ["model-a", "model-b"],
+      })
+      await expect(client.openSession!("/project", "model-unknown")).rejects.toThrow("ACP model selection unavailable")
+      expect(observedMethods.filter((m) => m.method === "session/set_model")).toEqual([
+        { method: "session/set_model", params: { sessionId: "ses_legacy", modelId: "model-b" } },
+      ])
+    } finally {
+      await client.close()
+      await writer.close().catch(() => {})
+      await pump
+    }
+  })
+
   test("drains asynchronous session updates in wire order before settling the prompt", async () => {
     await Effect.runPromise(
       Effect.scoped(
