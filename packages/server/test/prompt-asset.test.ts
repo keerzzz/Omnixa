@@ -5,7 +5,6 @@ import { TestLLM } from "@omnixa/ai/testing"
 import { Agent } from "@omnixa/core/agent"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
-import { Session } from "@omnixa/core/session"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { Service } from "@omnixa/core/prompt-asset"
@@ -28,10 +27,17 @@ import {
 import { Hash } from "@omnixa/util/hash"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
-import { initRepo } from "../../core/test/fixture/git"
-import { awaitWithTimeout, pollWithTimeout, testEffect } from "../../core/test/lib/effect"
+import { awaitWithTimeout, testEffect } from "../../core/test/lib/effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
-import { AssetHttpFixture } from "./fixture/asset-http"
+import {
+  AssetHttpFixture,
+  awaitInputCompletion,
+  completedProposalTool,
+  contextResponse,
+  prepareProject,
+  promptResponse,
+  readBody,
+} from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 const model = Model.Ref.make({ id: Model.ID.make("prompt-asset"), providerID: Provider.ID.make("test") })
@@ -42,8 +48,6 @@ const facts = Schema.Struct({
   nameConflict: Schema.Boolean,
   pathConflict: Schema.Boolean,
 })
-const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
-const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
 const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Schema.Array(InvalidEntry) })
 const selectedListResponse = Schema.Struct({
   assets: Schema.Array(Summary),
@@ -1331,30 +1335,10 @@ it.live(
     ),
   30_000,
 )
-async function prepareProject(directory: string) {
-  await initRepo(directory)
-  await Promise.all(
-    ["first", "second"].map((name) => mkdir(path.join(directory, "packages", name), { recursive: true })),
-  )
-}
-
 function proposal(messages: readonly SessionMessage.Info[], id: string) {
-  const tool = messages
-    .flatMap((message) => (message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : []))
-    .find((part) => part.id === id && part.name === "propose_prompt_asset")
-  if (!tool || tool.state.status !== "completed") throw new Error("Completed proposer Tool result missing")
-  return {
-    input: tool.state.input,
-    metadata: tool.state.metadata,
-    facts: Schema.decodeUnknownSync(facts)(tool.state.metadata),
-  }
+  const tool = completedProposalTool(messages, id, "propose_prompt_asset")
+  return { ...tool, facts: Schema.decodeUnknownSync(facts)(tool.metadata) }
 }
-
-const readBody = (response: Response) =>
-  Effect.gen(function* () {
-    expect(response.status).toBe(200)
-    return yield* Effect.promise<unknown>(() => response.json())
-  })
 
 const readInspection = (response: Response) =>
   Effect.gen(function* () {
@@ -1369,21 +1353,3 @@ const expectMissing = (response: Response, relativePath: string) =>
       Schema.decodeUnknownSync(ApiNotFoundError)(yield* Effect.promise<unknown>(() => response.json())),
     ).toMatchObject({ name: "NotFoundError", data: { message: "Prompt asset not found: " + relativePath } })
   })
-
-const awaitInputCompletion = (
-  fixture: Effect.Success<ReturnType<typeof setup>>,
-  sessionID: Session.ID,
-  inputID: SessionMessage.ID,
-  message: string,
-) =>
-  pollWithTimeout(
-    SessionInputResult.read(fixture.database.db, { sessionID, inputID }).pipe(
-      Effect.flatMap((result) => {
-        if (result.status === "failed" || result.status === "interrupted")
-          return Effect.fail(new Error(message + ": " + result.status))
-        return Effect.succeed(result.status === "completed" ? result : undefined)
-      }),
-    ),
-    message,
-    "10 seconds",
-  )

@@ -9,7 +9,6 @@ import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Session } from "@omnixa/core/session"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
-import { SessionMessage } from "@omnixa/core/session/message"
 import { ProposeMCPAssetTool } from "@omnixa/core/tool/propose-mcp-asset"
 import { InvalidRequestError } from "@omnixa/protocol/errors"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
@@ -19,7 +18,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../../core/test/lib/effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
-import { AssetHttpFixture } from "./fixture/asset-http"
+import { AssetHttpFixture, contextResponse, promptResponse, readBody } from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 const model = Model.Ref.make({ id: Model.ID.make("mcp-asset"), providerID: Provider.ID.make("test") })
@@ -30,8 +29,6 @@ const facts = Schema.Struct({
   nameConflict: Schema.Boolean,
   pathConflict: Schema.Boolean,
 })
-const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
-const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
 const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Schema.Array(InvalidEntry) })
 const decodeInput = Schema.decodeUnknownSync(ProposeMCPAssetTool.Input)
 
@@ -299,9 +296,3 @@ it.live("keeps MCP creation disabled while allowing an explicit existing asset d
     }),
   ),
 )
-
-const readBody = (response: Response) =>
-  Effect.gen(function* () {
-    expect(response.status).toBe(200)
-    return yield* Effect.promise<unknown>(() => response.json())
-  })
