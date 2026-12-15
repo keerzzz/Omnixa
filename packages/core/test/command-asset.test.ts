@@ -1,5 +1,4 @@
 import { describe, expect } from "bun:test"
-import { $ } from "bun"
 import { Context, Deferred, Effect, Fiber, Layer, Schema, Scope } from "effect"
 import { systemError } from "effect/PlatformError"
 import os from "os"
@@ -25,7 +24,6 @@ import { Location } from "../src/location"
 import { LocationMutation } from "../src/location-mutation"
 import { McpConnection } from "../src/mcp/connection"
 import { AgentPlugin } from "../src/plugin/agent"
-import { Project } from "../src/project"
 import { PromptAsset } from "../src/prompt-asset"
 import { SkillAsset } from "../src/skill-asset"
 import { MCPAsset } from "../src/mcp-asset"
@@ -38,15 +36,12 @@ import { tempGlobalLayer } from "./fixture/global"
 import { transformEnvironmentFiles } from "./fixture/environment"
 import { initRepo } from "./fixture/git"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { awaitWithTimeout, testEffect } from "./lib/effect"
+import { awaitWithTimeout } from "./lib/effect"
+import { assetTest, createAssetCheckouts, createFaultAssetService, openAssetLocation } from "./fixture/asset-service"
 import { agentHost, host } from "./plugin/host"
 
 const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
-const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([FSUtil.node, Project.node, Global.node]), [
-    Global.node.replace(tempGlobalLayer),
-  ]),
-)
+const it = assetTest
 
 describe("CommandAsset", () => {
   it.live("loads command assets and isolates from mcp, skill, prompt with same filename", () =>
@@ -143,43 +138,21 @@ describe("CommandAsset", () => {
   )
 })
 
-const openLocation = Effect.fnUntraced(function* (
+const assetTarget = { registry: CommandAsset, service: CommandAssetService }
+
+const openLocation = (
   directory: string,
   options: { readonly global?: Global.Interface; readonly config?: Config.Interface } = {},
-) {
-  const fs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = options.global ?? (yield* Global.Service)
+) => {
   const config = options.config ? Layer.succeed(Config.Service, options.config) : Layer.empty
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([
-        Location.node,
-        LocationMutation.node,
-        CommandAsset.node,
-        CommandAssetService.node,
-        FileMutation.node,
-      ]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
-        Environment.node.replace(transformEnvironmentFiles()),
-        // Preserve the production node's dependencies while providing its optional Config boundary.
-        CommandAsset.node.replace(CommandAsset.node.mapLayer((layer) => layer.pipe(Layer.provide(config)))),
-      ],
-    ),
-  )
-  return {
-    fs,
-    location: Context.get(services, Location.Service),
-    mutation: Context.get(services, LocationMutation.Service),
-    registry: Context.get(services, CommandAsset.Service),
-    service: Context.get(services, CommandAssetService.Service),
-    files: Context.get(services, FileMutation.Service),
-  }
-})
+  return openAssetLocation(directory, assetTarget, {
+    global: options.global,
+    replacements: [
+      // Preserve the production node's dependencies while providing its optional Config boundary.
+      CommandAsset.node.replace(CommandAsset.node.mapLayer((layer) => layer.pipe(Layer.provide(config)))),
+    ],
+  })
+}
 
 type LocationGraph = Effect.Success<ReturnType<typeof openLocation>>
 
@@ -193,39 +166,16 @@ const candidate = (source = '  Review "$ARGUMENTS"\r\n\nKeep this body exactly.\
     relativePath,
   })
 
-const checkouts = Effect.fnUntraced(function* () {
-  const tmp = yield* tmpdirScoped()
-  const fs = yield* FSUtil.Service
-  const main = path.join(tmp.path, "main")
-  const clone = path.join(tmp.path, "clone")
-  const linked = path.join(tmp.path, "linked")
-  yield* fs.makeDirectory(main)
-  yield* Effect.promise(async () => {
-    await initRepo(main)
-    await $`git remote add origin https://github.com/command-placement/fixture.git`.cwd(main).quiet()
-    await $`git clone --no-hardlinks ${main} ${clone}`.quiet()
-    await $`git remote set-url origin https://github.com/command-placement/fixture.git`.cwd(clone).quiet()
-    await $`git worktree add ${linked} -b linked`.cwd(main).quiet()
-  })
-  return { main, clone, linked }
-})
+const checkouts = () => createAssetCheckouts("https://github.com/command-placement/fixture.git")
 
-const faultService = Effect.fnUntraced(function* (
+const faultService = (
   graph: LocationGraph,
   input: {
     readonly files?: Partial<FileMutation.Interface>
     readonly fs?: Partial<FSUtil.Interface>
     readonly registry?: Partial<CommandAsset.Interface>
   },
-) {
-  return yield* CommandAssetService.Service.pipe(
-    Effect.provide(Layer.fresh(CommandAssetService.layer)),
-    Effect.provideService(FSUtil.Service, { ...graph.fs, ...input.fs }),
-    Effect.provideService(LocationMutation.Service, graph.mutation),
-    Effect.provideService(CommandAsset.Service, { ...graph.registry, ...input.registry }),
-    Effect.provideService(FileMutation.Service, { ...graph.files, ...input.files }),
-  )
-})
+) => createFaultAssetService(assetTarget, graph, input)
 
 describe("Command selected owner", () => {
   it.live("uses the current Project from a Git child and keeps omitted-target writes at the Location", () =>
