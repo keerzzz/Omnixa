@@ -31,7 +31,9 @@ import { makeClientConnection } from "../src/acp-client/connection"
 import { makeBridgeConnectionFactory } from "../src/acp-client/process"
 import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
-import { Deferred, Effect, Exit, Layer } from "effect"
+import { Deferred, Effect, Exit, Layer, Schema } from "effect"
+import { ExecutionSourceProcessEnv } from "../src/execution-source/process-env"
+import { withEnv } from "./fixture/env"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
 // Two connected `Stream`s: messages written to [0].writable appear on [1].readable
@@ -705,4 +707,101 @@ processFx.live("ACP process bridge rejects a pending write when the child exits"
     )
     expect(Exit.isFailure(result)).toBe(true)
   }),
+)
+
+processFx.live(
+  "ACP process bridge keeps inherited env for legacy callers without explicit env and disables extendEnv when full env is passed",
+  () =>
+    withEnv(
+      {
+        CLAUDECODE: "1",
+        OMNIXA_BRIDGE_ENV_MARKER: "legacy-present",
+      },
+      () =>
+        Effect.gen(function* () {
+          const childCode = `
+            const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
+            let buffer = ""
+            process.stdin.setEncoding("utf8")
+            process.stdin.on("data", (chunk) => {
+              buffer += chunk
+              for (;;) {
+                const index = buffer.indexOf("\\n")
+                if (index < 0) break
+                const line = buffer.slice(0, index)
+                buffer = buffer.slice(index + 1)
+                if (!line.trim()) continue
+                const message = JSON.parse(line)
+                if (message.method === "initialize")
+                  send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } })
+                else if (message.method === "session/new")
+                  send({ jsonrpc: "2.0", id: message.id, result: { sessionId: "ses_env" } })
+                else if (message.method === "session/prompt") {
+                  send({
+                    jsonrpc: "2.0",
+                    method: "session/update",
+                    params: {
+                      sessionId: message.params.sessionId,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: {
+                          type: "text",
+                          text: JSON.stringify({
+                            hasClaudeCode: "CLAUDECODE" in process.env,
+                            marker: process.env.OMNIXA_BRIDGE_ENV_MARKER ?? null,
+                          }),
+                        },
+                      },
+                    },
+                  })
+                  send({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } })
+                }
+              }
+            })
+          `
+          const probe = (env?: Readonly<Record<string, string | undefined>>) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const chunks: string[] = []
+                const connection = yield* makeBridgeConnectionFactory({
+                  command: process.execPath,
+                  args: ["-e", childCode],
+                  ...(env ? { env } : {}),
+                })({
+                  cwd: process.cwd(),
+                  onUpdate: (notification) => {
+                    if (
+                      notification.update.sessionUpdate === "agent_message_chunk" &&
+                      notification.update.content.type === "text"
+                    ) {
+                      chunks.push(notification.update.content.text)
+                    }
+                  },
+                  requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+                })
+                yield* Effect.addFinalizer(() => Effect.promise(() => connection.close()))
+                yield* Effect.promise(() => connection.initialize())
+                const sessionID = yield* Effect.promise(() => connection.newSession(process.cwd()))
+                yield* Effect.promise(() => connection.prompt(sessionID, "inspect"))
+                const parseProbe = Schema.decodeUnknownSync(
+                  Schema.fromJsonString(
+                    Schema.Struct({
+                      hasClaudeCode: Schema.Boolean,
+                      marker: Schema.NullOr(Schema.String),
+                    }),
+                  ),
+                )
+                return parseProbe(chunks.join(""))
+              }),
+            )
+
+          // Legacy bridge callers (claude-code-acp, codex-acp) omit env and retain extendEnv: true.
+          const legacy = yield* probe()
+          expect(legacy).toEqual({ hasClaudeCode: true, marker: "legacy-present" })
+
+          // Execution-source callers pass a full filtered env and rely on extendEnv: false so stripped keys stay removed.
+          const isolated = yield* probe(ExecutionSourceProcessEnv.buildExecutionSourceEnv())
+          expect(isolated).toEqual({ hasClaudeCode: false, marker: "legacy-present" })
+        }),
+    ),
 )

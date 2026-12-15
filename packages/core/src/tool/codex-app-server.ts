@@ -5,6 +5,7 @@ import { Cause, Duration, Effect, Scope, Deferred, Exit, Option, Queue, Schema, 
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { CliExecutable } from "./cli-executable.js"
+import { ExecutionSourceProcessEnv } from "../execution-source/process-env.js"
 import { which } from "../util/which"
 import { CliAdapter } from "./cli-adapter.js"
 import type { CliAdapterValue } from "./cli-adapter.js"
@@ -495,6 +496,7 @@ export type CodexAppServerConnectionFactory = (input: {
   resumeId?: string
   command?: string
   env?: Readonly<Record<string, string | undefined>>
+  extendEnv?: boolean
   maxOutputBytes?: number
 }) => Effect.Effect<CodexAppServerConnection, Error, Scope.Scope>
 
@@ -1151,11 +1153,13 @@ export const makeCodexAppServerProcessConnection: CodexAppServerConnectionFactor
       return yield* Effect.fail(new Error("Codex app-server unavailable: no ChildProcessSpawner"))
     }
     const spawner = spawnerOpt.value
+    const extendEnv = input.extendEnv ?? true
+    const command = input.command ?? resolveCodexAppServerCommand(undefined, extendEnv ? process.env : input.env)
     const handle = yield* spawner.spawn(
-      ChildProcess.make(input.command ?? resolveCodexAppServerCommand(), ["app-server", "--stdio"], {
+      ChildProcess.make(command, ["app-server", "--stdio"], {
         cwd: input.cwd,
         env: input.env,
-        extendEnv: true,
+        extendEnv,
         // JSON-RPC is multi-request; closing stdin after initialize makes the
         // capability probe fail and incorrectly selects the SDK fallback.
         stdin: { stream: "pipe", endOnDone: false },
@@ -1456,10 +1460,11 @@ const PINNED_CODEX_VERSION = "0.162.1"
 
 export const readCliVersion = (command = "codex") =>
   new Promise<string>((resolve, reject) => {
+    const env = ExecutionSourceProcessEnv.buildExecutionSourceEnv()
     execFile(
-      CliExecutable.resolve("codex", resolveCodexAppServerCommand(command)),
+      CliExecutable.resolve("codex", resolveCodexAppServerCommand(command, env)),
       ["--version"],
-      { encoding: "utf8", maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
+      { encoding: "utf8", env, maxBuffer: 64 * 1024, timeout: 10_000, windowsHide: true },
       (error, stdout) => {
         if (error) return reject(new Error("Codex CLI version is unavailable"))
         const version = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/.exec(stdout)?.[1]

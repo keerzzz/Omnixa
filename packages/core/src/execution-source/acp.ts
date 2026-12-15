@@ -11,6 +11,7 @@ import { AcpProcessConnection } from "../acp-client/process.js"
 import { AcpUpdate } from "../acp-client/update.js"
 import type { AcpConnectionFactory } from "../tool/acp.js"
 import { which } from "../util/which.js"
+import { ExecutionSourceProcessEnv } from "./process-env.js"
 import type { ExecutionPermissionRequest, ExecutionRunResult, ExecutionSourceContribution } from "./types.js"
 
 export const versions = { agy: "1.5.30", opencode: "2.5.1" } as const
@@ -27,7 +28,14 @@ function executable(id: Source) {
     : command
 }
 
-function read(command: string, args: readonly string[], cwd: string) {
+function probeEnv(id: Source, baseEnv?: Readonly<Record<string, string | undefined>>) {
+  return ExecutionSourceProcessEnv.buildExecutionSourceEnv({
+    baseEnv,
+    overrides: id === "opencode" ? { NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" } : { NO_COLOR: "1" },
+  })
+}
+
+function read(command: string, args: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
   return Effect.tryPromise({
     try: (signal) =>
       new Promise<string>((resolve, reject) => {
@@ -41,7 +49,7 @@ function read(command: string, args: readonly string[], cwd: string) {
             maxBuffer: 1024 * 1024,
             killSignal: "SIGKILL",
             windowsHide: true,
-            env: { ...process.env, NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" },
+            env,
           },
           (error, stdout, stderr) => {
             if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return reject("output_limit")
@@ -185,11 +193,12 @@ export function contribution(
         if (!native(instance.connection)) return yield* Effect.fail("configuration_required" as const)
         const binary = command()
         if (!binary) return yield* Effect.fail("not_installed" as const)
-        const cliVersion = (yield* read(binary, ["--version"], cwd)).replace(/^(?:opencode )?v/, "")
+        const env = probeEnv(id)
+        const cliVersion = (yield* read(binary, ["--version"], cwd, env)).replace(/^(?:opencode )?v/, "")
         if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
         const models = modelsOf(
           id,
-          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd),
+          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd, env),
         )
         if (!models) return yield* Effect.fail("incompatible" as const)
         return { cliVersion, models }
@@ -211,11 +220,14 @@ export function contribution(
           return failed(`${name} requires its native default connection`)
         const binary = command()
         if (!binary) return failed(`${name} CLI unavailable`)
-        const version = yield* read(binary, ["--version"], input.cwd).pipe(Effect.orElseSucceed(() => ""))
+        const baseEnv = ExecutionSourceProcessEnv.buildExecutionSourceEnv()
+        const versionEnv = probeEnv(id, baseEnv)
+        const bridgeEnv = id === "opencode" ? versionEnv : baseEnv
+        const version = yield* read(binary, ["--version"], input.cwd, versionEnv).pipe(Effect.orElseSucceed(() => ""))
         if (version.replace(/^(?:opencode )?v/, "") !== versions[id]) return failed(`${name} requires ${versions[id]}`)
         const factory =
           options?.connectionFactory ??
-          AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"] })
+          AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"], env: bridgeEnv })
         const run = Effect.runPromiseWith(yield* Effect.context())
         const chunks: string[] = []
         let model: string | undefined

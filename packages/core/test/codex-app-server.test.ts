@@ -3,6 +3,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Layer, Queue, Schema, Sink, Strea
 import { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock } from "effect/testing"
+import { ExecutionSourceProcessEnv } from "../src/execution-source/process-env"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -743,5 +744,64 @@ it.effect("MC06 total timeout includes initialize and releases the process", () 
     expect(Exit.isFailure(exit)).toBe(true)
     expect(f.state.requests).toEqual(["initialize"])
     expect(f.state.killed).toBe(1)
+  }),
+)
+
+it.effect("makeCodexAppServerProcessConnection keeps extendEnv=true for Task callers and honors extendEnv=false", () =>
+  Effect.gen(function* () {
+    const spawned: Array<{
+      extendEnv: boolean | undefined
+      env: Readonly<Record<string, string | undefined>> | undefined
+    }> = []
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== "StandardCommand") return yield* Effect.die(new Error("Expected StandardCommand"))
+        spawned.push({ extendEnv: command.options.extendEnv, env: command.options.env })
+        const stdout = yield* Queue.unbounded<string>()
+        const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>()
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(43),
+          exitCode: Deferred.await(exit),
+          isRunning: Effect.succeed(false),
+          kill: () => Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid),
+          stdin: Sink.drain,
+          stdout: Stream.fromQueue(stdout).pipe(Stream.map((line) => new TextEncoder().encode(line))),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        })
+      }),
+    )
+    const layer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)
+
+    // Non-target Task/delegation callers omit extendEnv and preserve default inheritance.
+    yield* Effect.scoped(
+      CodexAppServer.makeCodexAppServerProcessConnection({
+        cwd: "/project",
+        command: "controlled-codex",
+        env: { CODEX_HOME: "/tmp/task-home" },
+      }),
+    ).pipe(Effect.provide(layer))
+
+    // Execution-source production wiring supplies a full filtered env with extendEnv: false.
+    const filtered = ExecutionSourceProcessEnv.buildExecutionSourceEnv({
+      baseEnv: { PATH: "/usr/bin", CODEX_THREAD_ID: "parent-thread" },
+      overrides: { CODEX_HOME: "/tmp/source-home" },
+    })
+    yield* Effect.scoped(
+      CodexAppServer.makeCodexAppServerProcessConnection({
+        cwd: "/project",
+        command: "controlled-codex",
+        env: filtered,
+        extendEnv: false,
+      }),
+    ).pipe(Effect.provide(layer))
+
+    expect(spawned).toEqual([
+      { extendEnv: true, env: { CODEX_HOME: "/tmp/task-home" } },
+      { extendEnv: false, env: { PATH: "/usr/bin", CODEX_HOME: "/tmp/source-home" } },
+    ])
   }),
 )

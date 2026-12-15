@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { chmod } from "node:fs/promises"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Redacted } from "effect"
+import { Deferred, Effect, Fiber, Redacted, Schema } from "effect"
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import {
   CLAUDE_SDK_PINNED_VERSION,
@@ -634,5 +634,231 @@ cat "$(dirname "$0")/version"
     )
 
     expect(capturedEfforts).toEqual(["max", undefined])
+  })
+
+  posixTest(
+    "strips inherited parent-session env in readCliVersion, default listModels, and default executeMainSession",
+    async () => {
+      await using directory = await tmpdir("omnixa-claude-env-")
+      const recordPath = path.join(directory.path, "claude-probe.jsonl")
+      const command = path.join(directory.path, "claude")
+      await Bun.write(
+        command,
+        `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs"
+appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify({
+  args: process.argv.slice(2),
+  hasClaudeCode: "CLAUDECODE" in process.env,
+  hasClaudeSession: "CLAUDE_CODE_SESSION_ID" in process.env,
+  hasClaudeSocket: "CLAUDE_CODE_MESSAGING_SOCKET" in process.env,
+  hasClaudeToken: "CLAUDE_CODE_MESSAGING_TOKEN" in process.env,
+  hasCodexThread: "CODEX_THREAD_ID" in process.env,
+  hasUserMarker: process.env.OMNIXA_USER_ENV_MARKER === "keep-claude",
+}) + "\\n")
+if (process.argv[2] === "--version") {
+  process.stdout.write("Claude Code 2.1.301\\n")
+  process.exit(0)
+}
+process.exit(64)
+`,
+      )
+      await chmod(command, 0o755)
+
+      let listModelsEnv: Record<string, string | undefined> | undefined
+      let listModelsInheritedEnv: Record<string, string | undefined> | undefined
+      let listModelsProfileEnv: Record<string, string | undefined> | undefined
+      let executeEnv: Record<string, string | undefined> | undefined
+      let executeInheritedEnv: Record<string, string | undefined> | undefined
+      const sdk: ClaudeSdk = {
+        query: (input) => {
+          if (input.options?.persistSession === false) {
+            if (!listModelsEnv) listModelsEnv = input.options.env
+            else if (!listModelsInheritedEnv) listModelsInheritedEnv = input.options.env
+            else listModelsProfileEnv = input.options.env
+            return Object.assign((async function* () {})(), {
+              initializationResult: async () => ({ claude_code_version: "2.1.301" }),
+              supportedModels: async () => [{ value: "sonnet", displayName: "Sonnet", description: "" }],
+              close: () => {},
+            })
+          }
+          if (!executeEnv) executeEnv = input.options?.env
+          else executeInheritedEnv = input.options?.env
+          return (async function* () {
+            yield { type: "result", is_error: false, session_id: "claude-env-1", result: "ok" }
+          })()
+        },
+      }
+      const contribution = ExecutionSourceBuiltins.claudeCodeContribution({ command, sdk, dataDir: directory.path })
+
+      await run(
+        withEnv(
+          {
+            CLAUDECODE: "1",
+            CLAUDE_CODE_SESSION_ID: "parent-claude-ses",
+            CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/parent-claude.sock",
+            CLAUDE_CODE_MESSAGING_TOKEN: "parent-claude-tok",
+            CODEX_THREAD_ID: "parent-codex-thread",
+            OMNIXA_USER_ENV_MARKER: "keep-claude",
+            CLAUDE_CONFIG_DIR: undefined,
+          },
+          () =>
+            Effect.gen(function* () {
+              const version = yield* Effect.promise(() => readCliVersion(command))
+              expect(version).toBe("2.1.301")
+
+              const instance = (yield* contribution.inspect()).instances[0]
+              const discovered = yield* contribution.discover!({ cwd: directory.path, instance })
+              expect(discovered.cliVersion).toBe("2.1.301")
+
+              const executed = yield* executeMainSession(sdk, {
+                prompt: "Default connection env check (CLAUDE_CONFIG_DIR unset)",
+                cwd: directory.path,
+                readOnly: true,
+              })
+              expect(executed.status).toBe("completed")
+            }),
+        ),
+      )
+
+      // When host CLAUDE_CONFIG_DIR is set, default discovery/execution inherits it while explicit profile overrides it.
+      await run(
+        withEnv(
+          {
+            CLAUDECODE: "1",
+            OMNIXA_USER_ENV_MARKER: "keep-claude",
+            CLAUDE_CONFIG_DIR: "/tmp/omnixa-review-fixture-claude",
+          },
+          () =>
+            Effect.gen(function* () {
+              const instance = (yield* contribution.inspect()).instances[0]
+              yield* contribution.discover!({ cwd: directory.path, instance })
+              yield* contribution.discover!({
+                cwd: directory.path,
+                instance: {
+                  ...instance,
+                  id: "profile-a",
+                  connection: { mode: "native_default", instanceID: "profile-a", configProfile: "profile-a" },
+                },
+              })
+              yield* executeMainSession(sdk, {
+                prompt: "Default connection env check (CLAUDE_CONFIG_DIR inherited)",
+                cwd: directory.path,
+                readOnly: true,
+              })
+            }),
+        ),
+      )
+
+      const parseRecord = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+      const probes = (await Bun.file(recordPath).text())
+        .trim()
+        .split("\n")
+        .map((line) => parseRecord(line))
+      expect(probes).toHaveLength(4)
+      for (const probe of probes) {
+        expect(probe.hasClaudeCode).toBe(false)
+        expect(probe.hasClaudeSession).toBe(false)
+        expect(probe.hasClaudeSocket).toBe(false)
+        expect(probe.hasClaudeToken).toBe(false)
+        expect(probe.hasCodexThread).toBe(false)
+        expect(probe.hasUserMarker).toBe(true)
+      }
+
+      for (const env of [listModelsEnv, executeEnv]) {
+        expect(env).toBeDefined()
+        expect(env?.CLAUDECODE).toBeUndefined()
+        expect(env?.CLAUDE_CODE_SESSION_ID).toBeUndefined()
+        expect(env?.CLAUDE_CODE_MESSAGING_SOCKET).toBeUndefined()
+        expect(env?.CLAUDE_CODE_MESSAGING_TOKEN).toBeUndefined()
+        expect(env?.CODEX_THREAD_ID).toBeUndefined()
+        expect(env?.OMNIXA_USER_ENV_MARKER).toBe("keep-claude")
+        expect(env?.CLAUDE_CONFIG_DIR).toBeUndefined()
+      }
+
+      expect(listModelsInheritedEnv?.CLAUDECODE).toBeUndefined()
+      expect(listModelsInheritedEnv?.CLAUDE_CONFIG_DIR).toBe("/tmp/omnixa-review-fixture-claude")
+      expect(executeInheritedEnv?.CLAUDECODE).toBeUndefined()
+      expect(executeInheritedEnv?.CLAUDE_CONFIG_DIR).toBe("/tmp/omnixa-review-fixture-claude")
+
+      expect(listModelsProfileEnv?.CLAUDECODE).toBeUndefined()
+      expect(listModelsProfileEnv?.CLAUDE_CONFIG_DIR).toBeDefined()
+      expect(listModelsProfileEnv?.CLAUDE_CONFIG_DIR).not.toBe("/tmp/omnixa-review-fixture-claude")
+      expect(listModelsProfileEnv?.CLAUDE_CONFIG_DIR?.startsWith(path.join(directory.path, "execution-sources"))).toBe(
+        true,
+      )
+      expect(listModelsProfileEnv?.XDG_CONFIG_HOME).toBe(path.join(listModelsProfileEnv!.CLAUDE_CONFIG_DIR!, "config"))
+    },
+  )
+
+  test("strips parent-session markers in managedRoute + configDir SDK input without caching across runs", async () => {
+    const capturedEnvs: Array<Record<string, string | undefined> | undefined> = []
+    const sdk: ClaudeSdk = {
+      query: (input) => {
+        capturedEnvs.push(input.options?.env)
+        return (async function* () {
+          yield { type: "result", is_error: false, session_id: "claude-managed-env", result: "ok" }
+        })()
+      },
+    }
+
+    await run(
+      withEnv(
+        {
+          CLAUDECODE: "1",
+          CLAUDE_CODE_SESSION_ID: "parent-ses",
+          CODEX_THREAD_ID: "parent-codex",
+          CLAUDE_CONFIG_DIR: undefined,
+          XDG_CONFIG_HOME: undefined,
+          XDG_CACHE_HOME: undefined,
+          XDG_DATA_HOME: undefined,
+          ANTHROPIC_BASE_URL: undefined,
+          ANTHROPIC_API_KEY: undefined,
+          ANTHROPIC_AUTH_TOKEN: "inherited-conflict-token",
+          CLAUDE_CODE_USE_BEDROCK: "1",
+          CLAUDE_CODE_USE_VERTEX: "1",
+          OMNIXA_DYNAMIC_CLAUDE: "run-1",
+        },
+        () =>
+          Effect.gen(function* () {
+            yield* executeMainSession(sdk, {
+              prompt: "Managed run 1",
+              cwd: "/project",
+              readOnly: true,
+              configDir: "/tmp/claude-isolated-1",
+              managedRoute: {
+                baseURL: "https://managed.example.test",
+                apiKey: Redacted.make("sk-managed-test-key"),
+                apiModelID: "claude-sonnet-4-6",
+              },
+            })
+            process.env.OMNIXA_DYNAMIC_CLAUDE = "run-2"
+            yield* executeMainSession(sdk, {
+              prompt: "Default run 2",
+              cwd: "/project",
+              readOnly: true,
+            })
+          }),
+      ),
+    )
+
+    expect(capturedEnvs).toHaveLength(2)
+    const [managedEnv, defaultEnv] = capturedEnvs
+    expect(managedEnv?.CLAUDECODE).toBeUndefined()
+    expect(managedEnv?.CLAUDE_CODE_SESSION_ID).toBeUndefined()
+    expect(managedEnv?.CODEX_THREAD_ID).toBeUndefined()
+    expect(managedEnv?.CLAUDE_CONFIG_DIR).toBe("/tmp/claude-isolated-1")
+    expect(managedEnv?.XDG_CONFIG_HOME).toBe(path.join("/tmp/claude-isolated-1", "config"))
+    expect(managedEnv?.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+    expect(managedEnv?.CLAUDE_CODE_USE_BEDROCK).toBeUndefined()
+    expect(managedEnv?.CLAUDE_CODE_USE_VERTEX).toBeUndefined()
+    expect(managedEnv?.ANTHROPIC_BASE_URL).toBe("https://managed.example.test")
+    expect(managedEnv?.ANTHROPIC_API_KEY).toBe("sk-managed-test-key")
+    expect(managedEnv?.OMNIXA_DYNAMIC_CLAUDE).toBe("run-1")
+
+    expect(defaultEnv?.CLAUDECODE).toBeUndefined()
+    expect(defaultEnv?.CLAUDE_CONFIG_DIR).toBeUndefined()
+    expect(defaultEnv?.ANTHROPIC_BASE_URL).toBeUndefined()
+    expect(defaultEnv?.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(defaultEnv?.OMNIXA_DYNAMIC_CLAUDE).toBe("run-2")
   })
 })
