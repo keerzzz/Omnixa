@@ -352,6 +352,20 @@ cat "$(dirname "$0")/version"
     expect(result.sessionID).toBe("partial-failure")
   })
 
+  test("classifies pre-ack transport failure as sent_no_ack/unknown instead of settled failed", async () => {
+    const sdk: ClaudeSdk = {
+      query: () =>
+        (async function* () {
+          throw new Error("Socket closed before init frame")
+        })(),
+    }
+    const result = await run(executeMainSession(sdk, { prompt: "Start work", cwd: "/project", readOnly: false }))
+    expect(result.status).toBe("unknown")
+    expect(result.phase).toBe("sent_no_ack")
+    expect(result.errorCode).toBe("sent_no_ack")
+    expect(result.errorMessage).toContain("Socket closed before init frame")
+  })
+
   test("enforces readOnly policy via PreToolUse hook even when SDK skips canUseTool", async () => {
     let preToolDecision: string | undefined
     let permissionCalls = 0

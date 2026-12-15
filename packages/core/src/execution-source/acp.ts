@@ -266,6 +266,7 @@ export function contribution(
           AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"], env: bridgeEnv })
         const run = Effect.runPromiseWith(yield* Effect.context())
         const chunks: string[] = []
+        let sawResponse = false
         let model: string | undefined
         let availableModels: string[] = []
         const runtime = () => ({
@@ -277,6 +278,7 @@ export function contribution(
           factory({
             cwd: input.cwd,
             requestPermission: async (request) => {
+              sawResponse = true
               const decision = input.onPermission
                 ? await run(
                     input
@@ -287,6 +289,7 @@ export function contribution(
               return permissionResponse(request, decision)
             },
             onUpdate: async (notification) => {
+              sawResponse = true
               const update = AcpUpdate.updateOf(notification)
               if (update.sessionUpdate === "config_option_update") {
                 model = AcpUpdate.selectedModel(update.configOptions, availableModels) ?? model
@@ -329,31 +332,60 @@ export function contribution(
         const interrupt = () =>
           Effect.tryPromise(() => connection.cancel(nativeID)).pipe(Effect.timeout("1 second"), Effect.ignore)
         if (input.onActiveHandle) yield* input.onActiveHandle({ interrupt })
-        const result = yield* Effect.tryPromise(() => connection.prompt(nativeID, prompt)).pipe(
-          Effect.timeout(input.timeoutMs ?? 300_000),
-          Effect.option,
+        sawResponse = false
+        const promptOutcome = yield* Effect.tryPromise({
+          try: () => connection.prompt(nativeID, prompt),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        }).pipe(
+          Effect.map((value) => ({ kind: "ok" as const, value })),
+          Effect.timeoutOrElse({
+            duration: input.timeoutMs ?? 300_000,
+            orElse: () => Effect.succeed({ kind: "timeout" as const }),
+          }),
+          Effect.orElseSucceed(() => ({ kind: "transport" as const })),
         )
         const base = { nativeID, protocolIdentity, resolvedRuntime: runtime(), text: chunks.join("") }
-        if (result._tag === "None") {
+        if (promptOutcome.kind === "timeout") {
           yield* interrupt()
           return {
             ...base,
             status: "unknown" as const,
             phase: "unknown" as const,
+            errorCode: "timeout",
+            errorMessage: `${name} ACP prompt timed out`,
+          }
+        }
+        if (promptOutcome.kind === "transport") {
+          yield* interrupt()
+          const sawActivity = sawResponse || chunks.length > 0
+          return {
+            ...base,
+            status: "unknown" as const,
+            phase: sawActivity ? ("unknown" as const) : ("sent_no_ack" as const),
+            errorCode: sawActivity ? "transport_unknown" : "prompt_no_ack",
             errorMessage: `${name} ACP response unavailable`,
           }
         }
-        const usage = result.value.usage
+        const usage = promptOutcome.value.usage
         const status =
-          result.value.stopReason === "cancelled"
+          promptOutcome.value.stopReason === "cancelled"
             ? ("interrupted" as const)
-            : result.value.stopReason === "end_turn" && base.text.trim()
+            : promptOutcome.value.stopReason === "end_turn" && base.text.trim()
               ? ("completed" as const)
               : ("failed" as const)
+        const errorCode =
+          status === "interrupted"
+            ? "interrupted"
+            : status === "failed"
+              ? promptOutcome.value.stopReason === "end_turn"
+                ? "empty_response"
+                : "acp_incomplete"
+              : undefined
         return {
           ...base,
           status,
           phase: "settled" as const,
+          ...(errorCode ? { errorCode } : {}),
           ...(status === "failed" ? { errorMessage: `${name} did not complete the prompt` } : {}),
           tokens: usage && {
             input: usage.inputTokens,
