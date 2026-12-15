@@ -5,8 +5,9 @@ import { realpathSync } from "node:fs"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { Effect, Schema } from "effect"
-import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
+import type { InitializeResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
 import type { ExecutionSource } from "@omnixa/schema/execution-source"
+import type { OpenSessionOptions } from "../acp-client/connection.js"
 import { AcpProcessConnection } from "../acp-client/process.js"
 import { AcpUpdate } from "../acp-client/update.js"
 import type { AcpConnectionFactory } from "../tool/acp.js"
@@ -110,6 +111,41 @@ function permissionResponse(request: RequestPermissionRequest, decision: "allow"
   return option
     ? { outcome: { outcome: "selected", optionId: option.optionId } }
     : { outcome: { outcome: "cancelled" } }
+}
+
+const AntigravitySystemPromptMeta = Schema.Struct({
+  antigravity: Schema.Struct({
+    systemPrompt: Schema.Struct({
+      append: Schema.Literal(true),
+    }),
+  }),
+})
+
+function resolveSystemPromptOption(
+  id: Source,
+  handshake: InitializeResponse,
+  instructionsText?: string,
+): OpenSessionOptions | undefined {
+  if (!instructionsText?.trim()) return undefined
+  const capabilities = handshake.agentCapabilities
+  if (capabilities?.sessionCapabilities?.systemPrompt) {
+    return {
+      systemPrompt: {
+        mode: "append",
+        content: [{ type: "text", text: instructionsText }],
+      },
+    }
+  }
+  if (id === "agy" && Schema.decodeUnknownOption(AntigravitySystemPromptMeta)(capabilities?._meta)._tag === "Some") {
+    return {
+      meta: {
+        antigravity: {
+          systemPrompt: { append: instructionsText },
+        },
+      },
+    }
+  }
+  return undefined
 }
 
 function modelsOf(id: Source, output: string) {
@@ -271,18 +307,20 @@ export function contribution(
         const protocolIdentity = { transport: "acp", handshakeVersion: "1", cliVersion: versions[id] }
         if (input.onHandshake) yield* input.onHandshake(protocolIdentity)
         const selectedModel = input.selection.model === "default" ? undefined : input.selection.model
-        const opened = yield* Effect.tryPromise(() => connection.openSession!(input.cwd, selectedModel)).pipe(
-          Effect.option,
-        )
+        const instructionsText = input.instructionsText?.trim() ? input.instructionsText : undefined
+        const systemPromptOption = resolveSystemPromptOption(id, handshake.value, instructionsText)
+        const opened = yield* Effect.tryPromise(() =>
+          connection.openSession!(input.cwd, selectedModel, systemPromptOption),
+        ).pipe(Effect.option)
         if (opened._tag === "None") return failed(`${name} session or model unavailable`)
         const nativeID = opened.value.sessionID
         availableModels = opened.value.availableModels ?? []
         model = opened.value.model
         if (input.onNativeBinding)
           yield* input.onNativeBinding({ nativeID, protocolIdentity, resolvedRuntime: runtime() })
-        // ACP 1 has no system/developer channel. Keep the context distinct from the current user text.
+        // Prefer negotiated native system prompt channel; fall back to inline prefix when unadvertised.
         const prompt = [
-          input.instructionsText && `[Omnixa instructions]\n${input.instructionsText}`,
+          !systemPromptOption && instructionsText && `[Omnixa instructions]\n${instructionsText}`,
           input.handoffPrompt,
           input.prompt,
         ]
