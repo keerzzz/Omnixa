@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import path from "path"
 import { Effect } from "effect"
 import { FileAccess } from "@omnixa/core/file-access"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Location } from "@omnixa/core/location"
 import { Permission } from "@omnixa/core/permission"
 import { Session } from "@omnixa/core/session"
@@ -27,6 +28,7 @@ function provide(requests: Permission.AssertInput[], denied?: string) {
   return Effect.provide(
     AppNodeBuilder.build(LayerNode.group([FileAccess.node, Location.node]), [
       Location.node.replace(tempLocationLayer),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Permission.node.replace(
         permissionLayer({
           assert: (input) =>

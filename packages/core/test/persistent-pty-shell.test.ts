@@ -14,6 +14,7 @@ import { SandboxPolicy } from "@omnixa/core/sandbox/policy"
 import { ShellTool } from "@omnixa/core/tool/plugin/shell"
 import { Tool } from "@omnixa/core/tool"
 import { Config } from "@omnixa/core/config"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Environment } from "@omnixa/core/environment/index"
 import { FileAccess } from "@omnixa/core/file-access"
 import { Job } from "@omnixa/core/job"
@@ -425,6 +426,7 @@ describe("Phase 4a PersistentPty sandbox integration & deterministic runner", ()
         })
 
         const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, Workspace.node, shellToolNode]), [
+          Watcher.node.replace(Watcher.configured({ enabled: false })),
           PersistentPty.node.replace(stubPty),
           Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
           WorkspaceDriver.node.replace(WorkspaceDriver.registryNode({ fake: fakeWorkspaceDriver })),

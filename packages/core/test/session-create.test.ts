@@ -53,6 +53,7 @@ import { Event } from "@omnixa/schema/event"
 import { Workspace } from "@omnixa/core/workspace"
 import { Expected } from "./lib/session-message"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { isolatedLocation } from "./fixture/isolated-location"
 import { useOfflineCatalog } from "./fixture/models"
@@ -83,6 +84,7 @@ const it = testEffect(
     ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Project.node.replace(globalProjectNode),
       LocationServiceMap.node.replace(promptLocationNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
@@ -104,6 +106,7 @@ const projectIt = testEffect(
     LayerNode.group([Database.node, Bus.node, Project.node, SessionProjector.node, SessionStore.node, Session.node]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       // Project adoption needs plain-prompt admission, not live plugin/provider startup.
       LocationServiceMap.node.replace(promptLocationNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
@@ -1155,6 +1158,7 @@ describe("SC04 Session.createConsultation", () => {
           [
             Database.node.replace(Database.configured({ path: path.join(tmp.path, "consultation.sqlite") })),
             Bus.node.replace(Bus.configured({ persist: true })),
+            Watcher.node.replace(Watcher.configured({ enabled: false })),
             Project.node.replace(globalProjectNode),
             LocationServiceMap.node.replace(promptLocationNode),
             SessionExecution.node.replace(

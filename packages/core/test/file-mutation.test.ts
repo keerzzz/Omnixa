@@ -8,6 +8,7 @@ import { FileMutation } from "@omnixa/core/file-mutation"
 import { Environment } from "@omnixa/core/environment/index"
 import { Location } from "@omnixa/core/location"
 import { FileAccess } from "@omnixa/core/file-access"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Permission } from "@omnixa/core/permission"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { type EnvironmentFilesTransform, transformEnvironmentFiles } from "./fixture/environment"
@@ -24,6 +25,7 @@ function provide(directory: string, transformFiles: EnvironmentFilesTransform = 
   return Effect.provide(
     AppNodeBuilder.build(LayerNode.group([FileAccess.node, FileMutation.node]), [
       Location.node.replace(activeLocation),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Permission.node.replace(permissionLayer()),
       Environment.node.replace(transformEnvironmentFiles(transformFiles)),
     ]),
