@@ -718,15 +718,25 @@ export async function automatic(
   if (tip !== input.sha)
     return new Plan({ ...input, mode: "skip", reason: "superseded main CI; wait for the current tip" })
   version(pkg.version)
-  // A version ahead of the newest release normally means an earlier candidate is
-  // still building. Left silent, a permanently stale root version disables every
-  // future release, so the skip names the mismatch that has to be reconciled.
-  if (semver.gt(pkg.version, latest.tag_name.slice(1)))
+  const published = latest.tag_name.slice(1)
+  if (semver.gt(pkg.version, published)) {
+    if (await recoverVersion(root, github, published, input.sha, pkg.version, bot)) {
+      return new Plan({
+        ...input,
+        mode: automation === "publish" ? "desktop-release" : "desktop-draft",
+        version: pkg.version,
+        reason: "verified unpublished version PR",
+      })
+    }
+    // A version ahead of the newest release normally means an earlier candidate is
+    // still building. Left silent, a permanently stale root version disables every
+    // future release, so the skip names the mismatch that has to be reconciled.
     return new Plan({
       ...input,
       mode: "skip",
-      reason: `root version ${pkg.version} is ahead of the latest release ${latest.tag_name.slice(1)}; finish the existing candidate or run publish in desktop-draft mode on a verified main with explicit version ${pkg.version}`,
+      reason: `root version ${pkg.version} is ahead of the latest release ${published}; finish the existing candidate or run publish in desktop-draft mode on a verified main with explicit version ${pkg.version}`,
     })
+  }
   if (pkg.version !== latest.tag_name.slice(1))
     throw new Failure({ reason: "Root version is behind the latest release" })
   const base = await github.tagCommit(pkg.version)
@@ -738,6 +748,46 @@ export async function automatic(
     version: next(pkg.version, changes.kind),
     reason: "desktop changes require a version PR",
   })
+}
+
+// A merged version PR that was never published leaves main ahead of the latest
+// release. Recover only from the version-only merge commit prepared by the
+// configured App, so a manual version bump still requires explicit recovery.
+async function recoverVersion(root: string, github: GitHub, latest: string, head: string, target: string, bot: string) {
+  const base = await github.tagCommit(latest)
+  if (!base) throw new Failure({ reason: "Latest release tag is missing" })
+  if ((await $`git -C ${root} merge-base --is-ancestor ${base} ${head}`.quiet().nothrow()).exitCode !== 0)
+    throw new Failure({ reason: "Latest release tag is not an ancestor of main" })
+  const commits = (await $`git -C ${root} rev-list --first-parent --reverse ${`${base}..${head}`}`.quiet().text())
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+  const versionAt = async (commit: string) =>
+    json(Root, await $`git -C ${root} show ${`${commit}:package.json`}`.quiet().text(), "source manifest").version
+  const transitions: Array<{ commit: string; parent: string }> = []
+  for (const commit of commits) {
+    if ((await versionAt(commit)) !== target) continue
+    const parent = (await $`git -C ${root} rev-parse ${`${commit}^1`}`.quiet().text()).trim()
+    if ((await versionAt(parent)) !== target) transitions.push({ commit, parent })
+  }
+  if (transitions.length === 0) return false
+  if (transitions.length > 1)
+    throw new Failure({ reason: "Root version has more than one source transition; reconcile it manually" })
+  const { commit, parent } = transitions[0]
+  const pulls = await github.pullsFor(commit)
+  if (pulls.length !== 1 || pulls[0].head.ref !== branch) return false
+  const pull = pulls[0]
+  if (pull.user.login !== bot || pull.head.repo?.full_name !== github.repo)
+    throw new Failure({ reason: "Root version does not come from the configured release App" })
+  const metadata = candidate(pull.body)
+  if (metadata.version !== target || metadata.base !== parent)
+    throw new Failure({ reason: "Root version does not match its verified release candidate" })
+  if (metadata.previous !== latest) throw new Failure({ reason: "Candidate publication order conflicts with latest" })
+  if ((await versionAt(parent)) !== metadata.previous)
+    throw new Failure({ reason: "Release candidate previous version does not match its source" })
+  await verifyVersionCommit(root, metadata.base, commit, metadata.version)
+  await github.checkPull(pull)
+  return true
 }
 
 export * as Release from "./release"

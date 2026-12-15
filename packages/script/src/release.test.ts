@@ -426,6 +426,7 @@ describe("automatic planning", () => {
     await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${head}`.quiet()
     const client = github((url) => {
       if (url.pathname.endsWith("/latest")) return Response.json(release({ draft: false, tag_name: "v0.0.8" }))
+      if (url.pathname.includes("/git/ref/tags/")) return Response.json({ object: { type: "commit", sha: repo.base } })
       return Response.json([pull({ merge_commit_sha: head })])
     })
     const plan = await Release.automatic(
@@ -438,6 +439,134 @@ describe("automatic planning", () => {
     expect(plan.mode).toBe("skip")
     expect(plan.reason).toContain("2.0.26")
     expect(plan.reason).toContain("0.0.8")
+  })
+
+  test("a verified merged version PR recovers a version that was never published", async () => {
+    const repo = await repository()
+    const candidate = await Release.commitCandidate(repo.root, repo.base, "0.0.3")
+    await $`git -C ${repo.root} reset --hard ${repo.base}`.quiet()
+    const tree = (await $`git -C ${repo.root} rev-parse ${`${candidate}^{tree}`}`.quiet().text()).trim()
+    const merged = (
+      await $`git -C ${repo.root} commit-tree ${tree} -p ${repo.base} -p ${candidate} -m "Merge pull request #258 from release-candidate"`
+        .quiet()
+        .text()
+    ).trim()
+    await $`git -C ${repo.root} reset --hard ${merged}`.quiet()
+    await $`git -C ${repo.root} commit --allow-empty -m "fix(core): follow-up"`.quiet()
+    const tip = (await $`git -C ${repo.root} rev-parse HEAD`.quiet().text()).trim()
+    await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${tip}`.quiet()
+    const body = Release.marker(
+      new Release.Candidate({ version: "0.0.3", base: repo.base, previous: "0.0.2", issue: 1 }),
+    )
+    const checks = Release.requiredChecks.map((name, index) => ({
+      id: index + 1,
+      name,
+      status: "completed",
+      conclusion: "success",
+      head_sha: candidate,
+      app: { slug: "github-actions" },
+    }))
+    const client = github((url) => {
+      if (url.pathname.endsWith("/latest"))
+        return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: repo.base }))
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.2"))
+        return Response.json({ object: { type: "commit", sha: repo.base } })
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.3")) return new Response(null, { status: 404 })
+      if (url.pathname.endsWith(`/commits/${tip}/pulls`))
+        return Response.json([pull({ number: 262, merge_commit_sha: tip })])
+      if (url.pathname.endsWith(`/commits/${merged}/pulls`))
+        return Response.json([
+          pull({
+            number: 258,
+            body,
+            merge_commit_sha: merged,
+            user: { login: "release-app[bot]" },
+            head: { ref: Release.branch, sha: candidate, repo: { full_name: "owner/repo" } },
+          }),
+        ])
+      if (url.pathname.endsWith(`/commits/${candidate}/check-runs`)) return Response.json({ check_runs: checks })
+      return new Response(null, { status: 404 })
+    })
+    const plan = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+      "publish",
+      "release-app[bot]",
+    )
+    expect(plan).toEqual(
+      new Release.Plan({
+        mode: "desktop-release",
+        sha: tip,
+        version: "0.0.3",
+        reason: "verified unpublished version PR",
+      }),
+    )
+    const draft = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+      "draft",
+      "release-app[bot]",
+    )
+    expect(draft.mode).toBe("desktop-draft")
+  })
+
+  test("a verified version PR whose required checks failed is not recovered", async () => {
+    const repo = await repository()
+    const candidate = await Release.commitCandidate(repo.root, repo.base, "0.0.3")
+    await $`git -C ${repo.root} reset --hard ${repo.base}`.quiet()
+    const tree = (await $`git -C ${repo.root} rev-parse ${`${candidate}^{tree}`}`.quiet().text()).trim()
+    const merged = (
+      await $`git -C ${repo.root} commit-tree ${tree} -p ${repo.base} -p ${candidate} -m "Merge pull request #258 from release-candidate"`
+        .quiet()
+        .text()
+    ).trim()
+    await $`git -C ${repo.root} reset --hard ${merged}`.quiet()
+    await $`git -C ${repo.root} commit --allow-empty -m "fix(core): follow-up"`.quiet()
+    const tip = (await $`git -C ${repo.root} rev-parse HEAD`.quiet().text()).trim()
+    await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${tip}`.quiet()
+    const body = Release.marker(
+      new Release.Candidate({ version: "0.0.3", base: repo.base, previous: "0.0.2", issue: 1 }),
+    )
+    const checks = Release.requiredChecks.map((name, index) => ({
+      id: index + 1,
+      name,
+      status: "completed",
+      conclusion: name === "unit (windows)" ? "failure" : "success",
+      head_sha: candidate,
+      app: { slug: "github-actions" },
+    }))
+    const client = github((url) => {
+      if (url.pathname.endsWith("/latest"))
+        return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: repo.base }))
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.2"))
+        return Response.json({ object: { type: "commit", sha: repo.base } })
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.3")) return new Response(null, { status: 404 })
+      if (url.pathname.endsWith(`/commits/${tip}/pulls`))
+        return Response.json([pull({ number: 262, merge_commit_sha: tip })])
+      if (url.pathname.endsWith(`/commits/${merged}/pulls`))
+        return Response.json([
+          pull({
+            number: 258,
+            body,
+            merge_commit_sha: merged,
+            user: { login: "release-app[bot]" },
+            head: { ref: Release.branch, sha: candidate, repo: { full_name: "owner/repo" } },
+          }),
+        ])
+      if (url.pathname.endsWith(`/commits/${candidate}/check-runs`)) return Response.json({ check_runs: checks })
+      return new Response(null, { status: 404 })
+    })
+    await expect(
+      Release.automatic(
+        repo.root,
+        client,
+        new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+        "publish",
+        "release-app[bot]",
+      ),
+    ).rejects.toThrow("unit (windows)")
   })
 
   test("manual prepare resolves major, minor, or explicit version bumps from aligned main", async () => {
