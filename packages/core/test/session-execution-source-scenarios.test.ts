@@ -1033,6 +1033,231 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
   )
 
   it.effect(
+    "E05: SessionExternalRunner promotes sent_no_ack to unknown with recoveryReason while keeping not_sent as failed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const bus = yield* Bus.Service
+          const store = yield* SessionStore.Service
+          const inbox = yield* SessionInbox.Service
+          const registry = yield* ExecutionSourceRegistry.Service
+          const credentials = yield* Credential.Service
+          const compositions = yield* SessionComposition.Service
+          const location = yield* LocationService.Service
+          const permission = yield* Permission.Service
+
+          let mode: "sent_no_ack" | "running_failed" | "sent_no_ack_interrupted" | "not_sent" = "sent_no_ack"
+          let runCalls = 0
+          const phaseAgent: ExecutionSourceContribution = {
+            id: "phase-agent",
+            localID: "phase-agent",
+            name: "Phase Agent",
+            description: "Tests sent_no_ack promotion vs not_sent failure",
+            kind: "external",
+            capabilities: fullCapabilities,
+            inspect: () =>
+              Effect.succeed({
+                availability: { status: "ready" },
+                instances: [{ id: "native", label: "Native", connection: { mode: "native_default" }, available: true }],
+                models: [{ id: "m1", name: "M1", isDefault: true }],
+              }),
+            startRun: (input: ExecutionRunInput) =>
+              Effect.gen(function* () {
+                runCalls += 1
+                if (mode === "sent_no_ack") {
+                  // Even if a contribution misreports status="failed" with phase="sent_no_ack", runner must settle as unknown.
+                  return {
+                    status: "failed" as const,
+                    phase: "sent_no_ack" as const,
+                    text: "",
+                    nativeID: `native_${input.sessionID}`,
+                    errorMessage: "Transport dropped before acknowledgement",
+                  }
+                }
+                if (mode === "running_failed") {
+                  return {
+                    status: "failed" as const,
+                    phase: "running" as const,
+                    text: "",
+                    nativeID: `native_${input.sessionID}`,
+                    errorMessage: "Stream aborted while running",
+                  }
+                }
+                if (mode === "sent_no_ack_interrupted") {
+                  return {
+                    status: "interrupted" as const,
+                    phase: "sent_no_ack" as const,
+                    text: "",
+                    errorCode: "interrupted",
+                    errorMessage: "Cancelled by user",
+                  }
+                }
+                return {
+                  status: "failed" as const,
+                  phase: "not_sent" as const,
+                  text: "",
+                  errorCode: "turn_start_rejected",
+                  errorMessage: "Explicitly rejected before execution",
+                }
+              }),
+          }
+
+          yield* registry.register({
+            pluginID: "test-e05",
+            contribution: phaseAgent,
+            producer: new Plugin.Producer({ id: "test-e05", revision: "r1" }),
+          })
+
+          // 1) sent_no_ack must settle as unknown (binding=unknown, receipt=unknown, recoveryReason populated, single dispatch).
+          const s1 = yield* createProjectAndSession("ses_e05_no_ack", "/repo/e05")
+          const m1 = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1,
+            sessionID: s1.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send unacknowledged request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1 = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1.id))!,
+            pending: (yield* SessionInbox.list(db, s1.id))[0],
+            promotable: "input",
+          })
+          expect(out1.handled).toBe(true)
+          expect(out1.outcome).toBe("unknown")
+          expect(runCalls).toBe(1)
+          const exec1 = (yield* ExecutionSourceStore.listExecutions(db, s1.id))[0]
+          expect(exec1?.phase).toBe("unknown")
+          expect(exec1?.errorCode).toBe("sent_no_ack")
+          expect(exec1?.recoveryReason).toContain("reconcile before retrying")
+          const binding1 = (yield* ExecutionSourceStore.listBindings(db, s1.id))[0]
+          expect(binding1?.status).toBe("unknown")
+          const receipt1 = (yield* ExecutionSourceStore.listReceipts(db, s1.id))[0]
+          expect(receipt1?.status).toBe("unknown")
+          const result1 = yield* SessionInputResult.read(db, { sessionID: s1.id, inputID: m1 })
+          expect(result1?.status).toBe("unverified")
+
+          // 1b) running + status="failed" also promotes to unknown; interrupted is preserved.
+          mode = "running_failed"
+          const s1b = yield* createProjectAndSession("ses_e05_running_failed", "/repo/e05")
+          const m1b = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1b,
+            sessionID: s1b.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send running failed request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1b = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1b.id))!,
+            pending: (yield* SessionInbox.list(db, s1b.id))[0],
+            promotable: "input",
+          })
+          expect(out1b.outcome).toBe("unknown")
+          expect((yield* SessionInputResult.read(db, { sessionID: s1b.id, inputID: m1b }))?.status).toBe("unverified")
+
+          mode = "sent_no_ack_interrupted"
+          const s1c = yield* createProjectAndSession("ses_e05_interrupted", "/repo/e05")
+          const m1c = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1c,
+            sessionID: s1c.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Cancel before ack",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1c = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1c.id))!,
+            pending: (yield* SessionInbox.list(db, s1c.id))[0],
+            promotable: "input",
+          })
+          expect(out1c.outcome).toBe("interrupted")
+          expect((yield* SessionInputResult.read(db, { sessionID: s1c.id, inputID: m1c }))?.status).toBe("interrupted")
+
+          // 2) not_sent keeps deterministic failed settlement without forcing unknown.
+          mode = "not_sent"
+          const s2 = yield* createProjectAndSession("ses_e05_not_sent", "/repo/e05")
+          const m2 = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m2,
+            sessionID: s2.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send rejected request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out2 = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s2.id))!,
+            pending: (yield* SessionInbox.list(db, s2.id))[0],
+            promotable: "input",
+          })
+          expect(out2.handled).toBe(true)
+          expect(out2.outcome).toBe("failed")
+          expect(runCalls).toBe(4)
+          const exec2 = (yield* ExecutionSourceStore.listExecutions(db, s2.id))[0]
+          expect(exec2?.phase).toBe("failed")
+          expect(exec2?.errorCode).toBe("turn_start_rejected")
+          expect(exec2?.recoveryReason).toBeUndefined()
+          const receipt2 = (yield* ExecutionSourceStore.listReceipts(db, s2.id))[0]
+          expect(receipt2?.status).toBe("failed")
+          expect((yield* SessionInputResult.read(db, { sessionID: s2.id, inputID: m2 }))?.status).toBe("failed")
+        }),
+      ).pipe(Effect.provide(makeRuntime("/repo/e05"))),
+  )
+
+  it.effect(
     "A12, A13, A14 & A15a: Crash phases (unknown never blind-resends), late generation isolation, location move incompatibility, and fork binding isolation",
     () =>
       Effect.scoped(

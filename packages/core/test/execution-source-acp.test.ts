@@ -882,4 +882,107 @@ printf '%s\\n' "$*" >> ${JSON.stringify(callsFile)}
       })
     },
   )
+
+  posixTest(
+    "classifies ACP prompt timeout, pre-chunk transport drop, post-chunk transport drop, and empty end_turn distinctly",
+    async () => {
+      await using directory = await tmpdir("omnixa-acp-e05-")
+      const command = path.join(directory.path, "opencode")
+      await Bun.write(command, '#!/bin/sh\n[ "$1" = "--version" ] && echo 2.5.1\n')
+      await chmod(command, 0o755)
+
+      const runFault = async (
+        mode: "timeout" | "pre_chunk_drop" | "permission_then_drop" | "post_chunk_drop" | "empty_end_turn",
+      ) => {
+        let promptCalls = 0
+        let cancelCalls = 0
+        const contribution = AcpExecutionSource.contribution("opencode", {
+          command,
+          connectionFactory: ({ onUpdate, requestPermission }) =>
+            Effect.succeed({
+              initialize: async () => ({ protocolVersion: 1 }),
+              newSession: async () => "ses_fault",
+              openSession: async () => ({ sessionID: "ses_fault" }),
+              loadSession: async () => {},
+              prompt: async (sessionID) => {
+                promptCalls += 1
+                if (mode === "timeout") return await new Promise<never>(() => {})
+                if (mode === "pre_chunk_drop") throw new Error("ACP bridge EOF before output")
+                if (mode === "permission_then_drop") {
+                  await requestPermission({
+                    sessionId: sessionID,
+                    toolCall: {
+                      toolCallId: "call-e05",
+                      title: "Run tool",
+                      kind: "execute",
+                      status: "pending",
+                      rawInput: { command: "echo hi" },
+                      locations: [],
+                    },
+                    options: [{ optionId: "reject-once", kind: "reject_once", name: "Reject" }],
+                  })
+                  throw new Error("ACP bridge dropped after permission request")
+                }
+                if (mode === "post_chunk_drop") {
+                  await onUpdate({
+                    sessionId: sessionID,
+                    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Partial" } },
+                  })
+                  throw new Error("ACP bridge crashed mid-stream")
+                }
+                return { stopReason: "end_turn", sessionID, requestID: 1 }
+              },
+              cancel: async () => {
+                cancelCalls += 1
+              },
+              close: async () => {},
+            }),
+        })
+        const result = await Effect.runPromise(
+          Effect.scoped(
+            contribution.startRun!({
+              ...runInput(directory.path),
+              timeoutMs: 30,
+            }),
+          ),
+        )
+        return { result, promptCalls, cancelCalls }
+      }
+
+      const timedOut = await runFault("timeout")
+      expect(timedOut.promptCalls).toBe(1)
+      expect(timedOut.cancelCalls).toBe(1)
+      expect(timedOut.result).toMatchObject({ status: "unknown", phase: "unknown", errorCode: "timeout" })
+
+      const preChunk = await runFault("pre_chunk_drop")
+      expect(preChunk.promptCalls).toBe(1)
+      expect(preChunk.cancelCalls).toBe(1)
+      expect(preChunk.result).toMatchObject({ status: "unknown", phase: "sent_no_ack", errorCode: "prompt_no_ack" })
+
+      const permThenDrop = await runFault("permission_then_drop")
+      expect(permThenDrop.promptCalls).toBe(1)
+      expect(permThenDrop.cancelCalls).toBe(1)
+      expect(permThenDrop.result).toMatchObject({
+        status: "unknown",
+        phase: "unknown",
+        errorCode: "transport_unknown",
+        text: "",
+      })
+
+      const postChunk = await runFault("post_chunk_drop")
+      expect(postChunk.promptCalls).toBe(1)
+      expect(postChunk.cancelCalls).toBe(1)
+      expect(postChunk.result).toMatchObject({
+        status: "unknown",
+        phase: "unknown",
+        errorCode: "transport_unknown",
+        text: "Partial",
+      })
+
+      const emptyEnd = await runFault("empty_end_turn")
+      expect(emptyEnd.promptCalls).toBe(1)
+      expect(emptyEnd.cancelCalls).toBe(0)
+      expect(emptyEnd.result).toMatchObject({ status: "failed", phase: "settled", errorCode: "empty_response" })
+    },
+  )
 })

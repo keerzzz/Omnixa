@@ -998,7 +998,7 @@ export const executeMainSession = (
       }
       if (collected.transportError) {
         return {
-          status: collected.sawAnyFrame ? ("unknown" as const) : ("failed" as const),
+          status: "unknown" as const,
           text: collected.text,
           sessionID: collected.sessionID,
           messageID: collected.messageID,
@@ -1007,7 +1007,7 @@ export const executeMainSession = (
           resolvedModel,
           usage: collected.usage,
           costUSD: collected.costUSD,
-          errorCode: collected.sawAnyFrame ? "transport_unknown" : "provider_error",
+          errorCode: collected.sawAnyFrame ? "transport_unknown" : "sent_no_ack",
           errorMessage: collected.transportError,
           phase: collected.sawAnyFrame ? ("unknown" as const) : ("sent_no_ack" as const),
         }
