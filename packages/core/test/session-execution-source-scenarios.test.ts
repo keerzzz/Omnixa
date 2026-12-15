@@ -3,9 +3,13 @@ import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Agent } from "@omnixa/schema/agent"
+import { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Location } from "@omnixa/schema/location"
+import { ProductMode } from "@omnixa/schema/product-mode"
 import { Project } from "@omnixa/schema/project"
+import { SessionAssistantSnapshot } from "@omnixa/core/session/assistant-snapshot"
+import { AcpExecutionSource } from "@omnixa/core/execution-source/acp"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionMessage } from "@omnixa/core/session/message"
@@ -889,6 +893,143 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
           expect(permissionResults[2]).toEqual({ readOnly: true, decision: "deny" })
         }),
       ).pipe(Effect.provide(makeRuntime("/repo/a08"))),
+  )
+
+  it.effect(
+    "E04: OpenCode ACP rejects Plan mode and Assistant frozen workspaceWrite=deny before version probe or bridge creation",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const bus = yield* Bus.Service
+          const store = yield* SessionStore.Service
+          const inbox = yield* SessionInbox.Service
+          const registry = yield* ExecutionSourceRegistry.Service
+          const credentials = yield* Credential.Service
+          const compositions = yield* SessionComposition.Service
+          const location = yield* LocationService.Service
+
+          let askCalls = 0
+          const mockPermission = makePermissionStub(() => {
+            askCalls += 1
+            return "allow"
+          })
+          let bridgeCalls = 0
+          const opencodeContribution = AcpExecutionSource.contribution("opencode", {
+            // Nonexistent command path proves startRun fails before any subprocess version probe.
+            command: "/nonexistent/opencode-e04-must-not-spawn",
+            connectionFactory: () => {
+              bridgeCalls += 1
+              return Effect.fail(new Error("E04 bridge must not be created for read-only sessions"))
+            },
+          })
+
+          yield* registry.register({
+            pluginID: "builtin-opencode-e04",
+            contribution: opencodeContribution,
+            producer: new Plugin.Producer({ id: "builtin-opencode-e04", revision: "r1" }),
+          })
+          yield* registry.setEnabled("opencode", true)
+
+          // 1) Plan session -> SessionExternalRunner sets readOnly=true and OpenCode rejects at entry.
+          const planSession = yield* createProjectAndSession("ses_e04_plan", "/repo/e04", "plan")
+          const planMsg = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: planMsg,
+            sessionID: planSession.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Summarize the repository in plan mode",
+                executionSource: { source: "opencode", contributionID: "builtin-opencode-e04:opencode" },
+              },
+            },
+          })
+          const planOut = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission: mockPermission,
+            credentials,
+            compositions,
+            session: (yield* store.get(planSession.id))!,
+            pending: (yield* SessionInbox.list(db, planSession.id))[0],
+            promotable: "input",
+          })
+          expect(planOut.handled).toBe(true)
+          expect(planOut.outcome).toBe("failed")
+          const planExecutions = yield* ExecutionSourceStore.listExecutions(db, planSession.id)
+          expect(planExecutions[0]?.errorCode).toBe("unsupported")
+          expect(planExecutions[0]?.errorMessage).toContain("cannot enforce Omnixa tool restrictions")
+
+          // 2) Assistant session with frozen capabilities.workspaceWrite="deny" -> also rejected before spawn.
+          const assistantID = Session.ID.make("ses_e04_assistant")
+          const capabilities = { ...AssistantPreset.defaultCapabilities, workspaceWrite: "deny" as const }
+          const snapshotDigest = SessionAssistantSnapshot.computeSnapshotDigest({
+            source: "ad-hoc",
+            capabilities,
+            prompts: [],
+            skills: [],
+            mcps: [],
+          })
+          yield* bus.publish(SessionEvent.Created, {
+            sessionID: assistantID,
+            slug: "ses_e04_assistant",
+            version: "2.0.0",
+            projectID: Project.ID.make("proj_scenarios"),
+            location: Location.Ref.make({ directory: AbsolutePath.make("/repo/e04") }),
+            title: "Assistant read-only session",
+            mode: ProductMode.ID.make("assistant"),
+          })
+          yield* SessionAssistantSnapshot.insert(db, assistantID, {
+            contract: {
+              contractVersion: 1,
+              source: "ad-hoc",
+              snapshotDigest,
+            },
+            capabilities,
+            prompts: [],
+            skills: [],
+            mcps: [],
+          })
+          const assistantMsg = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: assistantMsg,
+            sessionID: assistantID,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Inspect files with frozen workspaceWrite=deny",
+                executionSource: { source: "opencode", contributionID: "builtin-opencode-e04:opencode" },
+              },
+            },
+          })
+          const assistantOut = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission: mockPermission,
+            credentials,
+            compositions,
+            session: (yield* store.get(assistantID))!,
+            pending: (yield* SessionInbox.list(db, assistantID))[0],
+            promotable: "input",
+          })
+          expect(assistantOut.handled).toBe(true)
+          expect(assistantOut.outcome).toBe("failed")
+          const assistantExecutions = yield* ExecutionSourceStore.listExecutions(db, assistantID)
+          expect(assistantExecutions[0]?.errorCode).toBe("unsupported")
+          expect(assistantExecutions[0]?.errorMessage).toContain("cannot enforce Omnixa tool restrictions")
+          expect(bridgeCalls).toBe(0)
+          expect(askCalls).toBe(0)
+        }),
+      ).pipe(Effect.provide(makeRuntime("/repo/e04"))),
   )
 
   it.effect(
