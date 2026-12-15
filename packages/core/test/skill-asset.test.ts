@@ -1,6 +1,5 @@
 import { describe, expect } from "bun:test"
-import { $ } from "bun"
-import { Context, Deferred, Effect, Fiber, Layer, Scope } from "effect"
+import { Deferred, Effect, Fiber, Layer, Scope } from "effect"
 import { systemError } from "effect/PlatformError"
 import os from "os"
 import path from "path"
@@ -17,25 +16,18 @@ import { Candidate, Revision } from "@omnixa/schema/skill-asset"
 import { FileMutation } from "../src/file-mutation"
 import { Environment } from "../src/environment/index"
 import { Project } from "../src/project"
-import { AppNodeBuilder } from "../src/effect/app-node-builder"
-import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { AssetKind } from "../src/asset-kind"
 import { AbsolutePath } from "../src/schema"
 import { NodeFileSystem } from "@effect/platform-node"
 import { location } from "./fixture/location"
-import { tempGlobalLayer } from "./fixture/global"
 import { tmpdirScoped } from "./fixture/tmpdir"
-import { transformEnvironmentFiles } from "./fixture/environment"
 import { initRepo } from "./fixture/git"
-import { awaitWithTimeout, testEffect } from "./lib/effect"
+import { assetTest, createAssetCheckouts, createFaultAssetService, openAssetLocation } from "./fixture/asset-service"
+import { awaitWithTimeout } from "./lib/effect"
 
 const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
-const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([FSUtil.node, Project.node, Global.node]), [
-    Global.node.replace(tempGlobalLayer),
-  ]),
-)
+const it = assetTest
 
 describe("SkillAsset", () => {
   it.live("loads skills and isolates from prompts with same filename", () =>
@@ -111,40 +103,10 @@ describe("SkillAsset", () => {
   )
 })
 
-const openLocation = Effect.fnUntraced(function* (
-  directory: string,
-  options: { readonly global?: Global.Interface } = {},
-) {
-  const fs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = options.global ?? (yield* Global.Service)
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([
-        Location.node,
-        LocationMutation.node,
-        SkillAsset.node,
-        SkillAssetService.node,
-        FileMutation.node,
-      ]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
-        Environment.node.replace(transformEnvironmentFiles()),
-      ],
-    ),
-  )
-  return {
-    fs,
-    location: Context.get(services, Location.Service),
-    mutation: Context.get(services, LocationMutation.Service),
-    registry: Context.get(services, SkillAsset.Service),
-    service: Context.get(services, SkillAssetService.Service),
-    files: Context.get(services, FileMutation.Service),
-  }
-})
+const assetTarget = { registry: SkillAsset, service: SkillAssetService }
+
+const openLocation = (directory: string, options: { readonly global?: Global.Interface } = {}) =>
+  openAssetLocation(directory, assetTarget, options)
 
 type LocationGraph = Effect.Success<ReturnType<typeof openLocation>>
 
@@ -159,39 +121,16 @@ const candidate = (content = "# Review\n\nKeep this body exactly.\r\n", relative
     tags: ["quality"],
   })
 
-const checkouts = Effect.fnUntraced(function* () {
-  const tmp = yield* tmpdirScoped()
-  const fs = yield* FSUtil.Service
-  const main = path.join(tmp.path, "main")
-  const clone = path.join(tmp.path, "clone")
-  const linked = path.join(tmp.path, "linked")
-  yield* fs.makeDirectory(main)
-  yield* Effect.promise(async () => {
-    await initRepo(main)
-    await $`git remote add origin https://github.com/skill-placement/fixture.git`.cwd(main).quiet()
-    await $`git clone --no-hardlinks ${main} ${clone}`.quiet()
-    await $`git remote set-url origin https://github.com/skill-placement/fixture.git`.cwd(clone).quiet()
-    await $`git worktree add ${linked} -b linked`.cwd(main).quiet()
-  })
-  return { main, clone, linked }
-})
+const checkouts = () => createAssetCheckouts("https://github.com/skill-placement/fixture.git")
 
-const faultService = Effect.fnUntraced(function* (
+const faultService = (
   graph: LocationGraph,
   input: {
     readonly files?: Partial<FileMutation.Interface>
     readonly fs?: Partial<FSUtil.Interface>
     readonly registry?: Partial<SkillAsset.Interface>
   },
-) {
-  return yield* SkillAssetService.Service.pipe(
-    Effect.provide(Layer.fresh(SkillAssetService.layer)),
-    Effect.provideService(FSUtil.Service, { ...graph.fs, ...input.fs }),
-    Effect.provideService(LocationMutation.Service, graph.mutation),
-    Effect.provideService(SkillAsset.Service, { ...graph.registry, ...input.registry }),
-    Effect.provideService(FileMutation.Service, { ...graph.files, ...input.files }),
-  )
-})
+) => createFaultAssetService(assetTarget, graph, input)
 
 describe("Skill selected owner", () => {
   it.live("uses the actual current Project from a repository child and keeps legacy Location writes separate", () =>

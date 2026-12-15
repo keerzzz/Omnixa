@@ -1,6 +1,5 @@
 import path from "path"
 import { describe, expect, test } from "bun:test"
-import { $ } from "bun"
 import { Context, Deferred, Effect, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { systemError } from "effect/PlatformError"
 import { ToolFailure } from "@omnixa/ai"
@@ -13,7 +12,6 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Environment } from "@omnixa/core/environment/index"
 import { FileMutation } from "@omnixa/core/file-mutation"
 import { LocationMutation } from "@omnixa/core/location-mutation"
-import { Project } from "@omnixa/core/project"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
 import { Hash } from "@omnixa/util/hash"
@@ -23,20 +21,17 @@ import { Bus } from "@omnixa/core/bus"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { location } from "./fixture/location"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
-import { hostEnvironmentLayer, transformEnvironmentFiles } from "./fixture/environment"
+import { hostEnvironmentLayer } from "./fixture/environment"
 import { tempGlobalLayer } from "./fixture/global"
 import { initRepo } from "./fixture/git"
-import { awaitWithTimeout, testEffect } from "./lib/effect"
+import { assetTest, createAssetCheckouts, createFaultAssetService, openAssetLocation } from "./fixture/asset-service"
+import { awaitWithTimeout } from "./lib/effect"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Event } from "@omnixa/schema/event"
 import fs from "fs/promises"
 
 const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
-const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([FSUtil.node, Project.node, Global.node]), [
-    Global.node.replace(tempGlobalLayer),
-  ]),
-)
+const it = assetTest
 
 function locationLayer(dir: string) {
   return Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(dir) })))
@@ -83,40 +78,10 @@ function makeCandidate(name: string, description = "desc", template = "content")
   return Schema.decodeUnknownSync(Candidate)({ name, description, template, relativePath: "" })
 }
 
-const openLocation = Effect.fnUntraced(function* (
-  directory: string,
-  options: { readonly global?: Global.Interface } = {},
-) {
-  const fs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = options.global ?? (yield* Global.Service)
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([
-        Location.node,
-        LocationMutation.node,
-        PromptAsset.node,
-        PromptAssetService.node,
-        FileMutation.node,
-      ]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
-        Environment.node.replace(transformEnvironmentFiles()),
-      ],
-    ),
-  )
-  return {
-    fs,
-    location: Context.get(services, Location.Service),
-    mutation: Context.get(services, LocationMutation.Service),
-    registry: Context.get(services, PromptAsset.Service),
-    service: Context.get(services, PromptAssetService.Service),
-    files: Context.get(services, FileMutation.Service),
-  }
-})
+const assetTarget = { registry: PromptAsset, service: PromptAssetService }
+
+const openLocation = (directory: string, options: { readonly global?: Global.Interface } = {}) =>
+  openAssetLocation(directory, assetTarget, options)
 
 type LocationGraph = Effect.Success<ReturnType<typeof openLocation>>
 
@@ -132,39 +97,16 @@ const candidate = (
     relativePath,
   })
 
-const checkouts = Effect.fnUntraced(function* () {
-  const tmp = yield* tmpdirScoped()
-  const fs = yield* FSUtil.Service
-  const main = path.join(tmp.path, "main")
-  const clone = path.join(tmp.path, "clone")
-  const linked = path.join(tmp.path, "linked")
-  yield* fs.makeDirectory(main)
-  yield* Effect.promise(async () => {
-    await initRepo(main)
-    await $`git remote add origin https://github.com/prompt-placement/fixture.git`.cwd(main).quiet()
-    await $`git clone --no-hardlinks ${main} ${clone}`.quiet()
-    await $`git remote set-url origin https://github.com/prompt-placement/fixture.git`.cwd(clone).quiet()
-    await $`git worktree add ${linked} -b linked`.cwd(main).quiet()
-  })
-  return { main, clone, linked }
-})
+const checkouts = () => createAssetCheckouts("https://github.com/prompt-placement/fixture.git")
 
-const faultService = Effect.fnUntraced(function* (
+const faultService = (
   graph: LocationGraph,
   input: {
     readonly files?: Partial<FileMutation.Interface>
     readonly fs?: Partial<FSUtil.Interface>
     readonly registry?: Partial<PromptAsset.Interface>
   },
-) {
-  return yield* PromptAssetService.Service.pipe(
-    Effect.provide(Layer.fresh(PromptAssetService.layer)),
-    Effect.provideService(FSUtil.Service, { ...graph.fs, ...input.fs }),
-    Effect.provideService(LocationMutation.Service, graph.mutation),
-    Effect.provideService(PromptAsset.Service, { ...graph.registry, ...input.registry }),
-    Effect.provideService(FileMutation.Service, { ...graph.files, ...input.files }),
-  )
-})
+) => createFaultAssetService(assetTarget, graph, input)
 
 const concurrentOwners = Effect.fnUntraced(function* (mode: "legacy" | "project" | "global" | "mixed") {
   const tmp = yield* tmpdirScoped()
