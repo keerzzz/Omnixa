@@ -1,114 +1,33 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Context, Effect, Layer, Schema } from "effect"
-import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
-import { FileMutation } from "@omnixa/core/file-mutation"
-import { Location } from "@omnixa/core/location"
-import { LocationMutation } from "@omnixa/core/location-mutation"
-import { Project } from "@omnixa/core/project"
-import { AbsolutePath } from "@omnixa/core/schema"
+import { Effect, Schema } from "effect"
 import { WorkPresetRegistry } from "@omnixa/core/session/work-preset"
 import { WorkPresetService } from "@omnixa/core/work-preset-service"
 import { WorkPreset } from "@omnixa/schema/work-preset"
-import { LayerNode } from "@omnixa/util/effect/layer-node"
-import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
-import { initRepo } from "./fixture/git"
-import { tempGlobalLayer } from "./fixture/global"
-import { tmpdirScoped } from "./fixture/tmpdir"
-import { testEffect } from "./lib/effect"
+import { createPresetRepo, openInstrumentedPresetScope, openPresetScope, presetTest } from "./fixture/preset-service"
 
-const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([FSUtil.node, Project.node, Global.node]), [
-    Global.node.replace(tempGlobalLayer),
-  ]),
-)
+const it = presetTest
 
-const openScope = Effect.fnUntraced(function* (directory: string) {
-  const fs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = yield* Global.Service
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([Location.node, LocationMutation.node, FileMutation.node, WorkPresetService.node]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
-      ],
-    ),
-  )
-  return Context.get(services, WorkPresetService.Service)
-})
+const openScope = (directory: string) => openPresetScope(directory, WorkPresetService)
 
-const openInstrumentedScope = Effect.fnUntraced(function* (
-  directory: string,
-  hooks: {
-    readonly targetFile: string
-    readonly onTargetReadAfterWrite: (
-      readIndex: number,
-      baseRead: () => ReturnType<FSUtil.Interface["readFile"]>,
-    ) => ReturnType<FSUtil.Interface["readFile"]>
-  },
-) {
-  const baseFs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = yield* Global.Service
-  const baseServices = yield* Layer.build(
-    AppNodeBuilder.build(LayerNode.group([Location.node, LocationMutation.node, FileMutation.node]), [
-      Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-      Project.node.replace(Layer.succeed(Project.Service, project)),
-      Global.node.replace(Layer.succeed(Global.Service, global)),
-      FSUtil.node.replace(Layer.succeed(FSUtil.Service, baseFs)),
-    ]),
-  )
-  const baseFiles = Context.get(baseServices, FileMutation.Service)
-  const targetPath = path.resolve(hooks.targetFile)
-  let writesToTarget = 0
-  let postWriteReads = 0
-
-  const fsUtil: FSUtil.Interface = {
-    ...baseFs,
-    readFile: (filePath) => {
-      if (writesToTarget > 0 && path.resolve(filePath) === targetPath) {
-        postWriteReads += 1
-        return hooks.onTargetReadAfterWrite(postWriteReads, () => baseFs.readFile(filePath))
-      }
-      return baseFs.readFile(filePath)
-    },
-  }
-
-  const fileMutation: FileMutation.Interface = {
-    ...baseFiles,
-    writeAtomic: (input) =>
-      baseFiles.writeAtomic(input).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            if (path.resolve(input.target.absolute) === targetPath) writesToTarget += 1
-          }),
-        ),
-      ),
-  }
-
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([Location.node, LocationMutation.node, FileMutation.node, WorkPresetService.node]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fsUtil)),
-        FileMutation.node.replace(Layer.succeed(FileMutation.Service, fileMutation)),
-      ],
-    ),
-  )
+function candidateFrom(base: WorkPreset.Preset, guidance: string, requireReview = false): WorkPreset.Candidate {
   return {
-    service: Context.get(services, WorkPresetService.Service),
-    stats: () => ({ writesToTarget, postWriteReads }),
+    id: base.id,
+    title: base.title,
+    category: base.category,
+    description: base.description,
+    guided: base.guided,
+    guidance,
+    questions: base.questions,
+    outputType: base.outputType,
+    artifact: base.artifact,
+    recommendedAgent: base.recommendedAgent,
+    requireReview,
+    linkedAssets: base.linkedAssets,
   }
-})
+}
 
 function presetMarkdown(options: {
   readonly id: string
@@ -137,20 +56,18 @@ function presetMarkdown(options: {
 describe("WorkPresetService (AC02)", () => {
   it.live("lists and previews a hand-authored Playbook without persisting identities", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const directory = path.join(root.path, ".omnixa", "work-presets")
+      const projectDir = yield* createPresetRepo(path.join(".omnixa", "work-presets"))
+      const directory = path.join(projectDir, ".omnixa", "work-presets")
       const relativePath = "team-prd.md"
       const ledger = path.join(directory, "_identities.json")
-      yield* Effect.promise(async () => {
-        await initRepo(root.path)
-        await fs.mkdir(directory, { recursive: true })
-        await fs.writeFile(
+      yield* Effect.promise(() =>
+        fs.writeFile(
           path.join(directory, relativePath),
           presetMarkdown({ id: "write-prd", title: "Team PRD", guidance: "HAND_AUTHORED" }),
-        )
-      })
+        ),
+      )
 
-      const service = yield* openScope(root.path)
+      const service = yield* openScope(projectDir)
       expect((yield* service.list()).presets).toContainEqual(
         expect.objectContaining({ id: "write-prd", relativePath, origin: "location" }),
       )
@@ -166,13 +83,8 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("resolves 3-scope overrides with location > project > global > builtin precedence", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
+      const projectDir = yield* createPresetRepo("sub")
       const locationDir = path.join(projectDir, "sub")
-      yield* Effect.promise(async () => {
-        await fs.mkdir(locationDir, { recursive: true })
-        await initRepo(projectDir)
-      })
 
       const global = yield* Global.Service
       yield* Effect.promise(async () => {
@@ -219,20 +131,14 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("fails closed on corrupted higher-priority overrides instead of falling back to builtin", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
-      yield* Effect.promise(async () => {
-        await fs.mkdir(projectDir, { recursive: true })
-        await initRepo(projectDir)
-      })
+      const projectDir = yield* createPresetRepo(path.join(".omnixa", "work-presets"))
 
-      yield* Effect.promise(async () => {
-        await fs.mkdir(path.join(projectDir, ".omnixa", "work-presets"), { recursive: true })
-        await fs.writeFile(
+      yield* Effect.promise(() =>
+        fs.writeFile(
           path.join(projectDir, ".omnixa", "work-presets", "arch-adr.md"),
           "---\nid: arch-adr\ntitle: Broken Override\n---\n   \n",
-        )
-      })
+        ),
+      )
 
       const service = yield* openScope(projectDir)
       const listed = yield* service.list()
@@ -256,12 +162,7 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("enforces CAS baseRevision, overwrite guard, path traversal rejection, and 6-kind linkedAssets", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
-      yield* Effect.promise(async () => {
-        await fs.mkdir(projectDir, { recursive: true })
-        await initRepo(projectDir)
-      })
+      const projectDir = yield* createPresetRepo()
       const service = yield* openScope(projectDir)
 
       const candidate = Schema.decodeUnknownSync(WorkPreset.Candidate)({
@@ -356,12 +257,7 @@ describe("WorkPresetService (AC02)", () => {
     "blocks lower-scope fallback when a higher-scope preset saved under a custom filename becomes unparseable",
     () =>
       Effect.gen(function* () {
-        const root = yield* tmpdirScoped()
-        const projectDir = path.join(root.path, "repo")
-        yield* Effect.promise(async () => {
-          await fs.mkdir(projectDir, { recursive: true })
-          await initRepo(projectDir)
-        })
+        const projectDir = yield* createPresetRepo()
 
         const firstService = yield* openScope(projectDir)
         const base = yield* firstService.content({ id: "write-prd" })
@@ -371,20 +267,7 @@ describe("WorkPresetService (AC02)", () => {
           scope: "location",
           relativePath: "wk11-custom-adr-name.md",
           overwrite: false,
-          candidate: {
-            id: base.id,
-            title: base.title,
-            category: base.category,
-            description: base.description,
-            guided: base.guided,
-            guidance: "Review catalog overlay at a custom filename.",
-            questions: base.questions,
-            outputType: base.outputType,
-            artifact: base.artifact,
-            recommendedAgent: base.recommendedAgent,
-            requireReview: true,
-            linkedAssets: base.linkedAssets,
-          },
+          candidate: candidateFrom(base, "Review catalog overlay at a custom filename.", true),
         })
         expect(saved.origin).toBe("location")
         expect(saved.requireReview).toBe(true)
@@ -425,18 +308,15 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("recovers logical id from raw frontmatter when YAML parsing fails without an identity index", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
+      const projectDir = yield* createPresetRepo(path.join(".omnixa", "work-presets"))
       const presetDir = path.join(projectDir, ".omnixa", "work-presets")
       const relativePath = "unindexed-parse-broken.md"
       const customFile = path.join(presetDir, relativePath)
       const ledger = path.join(presetDir, "_identities.json")
 
-      yield* Effect.promise(async () => {
-        await fs.mkdir(presetDir, { recursive: true })
-        await initRepo(projectDir)
-        await fs.writeFile(customFile, "---\nid: write-prd\nbroken: [unclosed\n---\nBroken YAML frontmatter.\n")
-      })
+      yield* Effect.promise(() =>
+        fs.writeFile(customFile, "---\nid: write-prd\nbroken: [unclosed\n---\nBroken YAML frontmatter.\n"),
+      )
 
       expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
 
@@ -471,18 +351,15 @@ describe("WorkPresetService (AC02)", () => {
     "recovers logical id from parsed data.id when schema validation fails and raw frontmatter regex cannot match without an identity index",
     () =>
       Effect.gen(function* () {
-        const root = yield* tmpdirScoped()
-        const projectDir = path.join(root.path, "repo")
+        const projectDir = yield* createPresetRepo(path.join(".omnixa", "work-presets"))
         const presetDir = path.join(projectDir, ".omnixa", "work-presets")
         const relativePath = "unindexed-schema-broken.md"
         const customFile = path.join(presetDir, relativePath)
         const ledger = path.join(presetDir, "_identities.json")
 
-        yield* Effect.promise(async () => {
-          await fs.mkdir(presetDir, { recursive: true })
-          await initRepo(projectDir)
-          await fs.writeFile(customFile, "---\nid: >-\n  write-prd\ntitle: 123\n---\nBroken schema frontmatter.\n")
-        })
+        yield* Effect.promise(() =>
+          fs.writeFile(customFile, "---\nid: >-\n  write-prd\ntitle: 123\n---\nBroken schema frontmatter.\n"),
+        )
 
         expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
 
@@ -518,13 +395,7 @@ describe("WorkPresetService (AC02)", () => {
       `rolls back ${mode === "create" ? "by removing the new file" : "to previous bytes"} when post-write readback bytes differ from written snapshot`,
       () =>
         Effect.gen(function* () {
-          const root = yield* tmpdirScoped()
-          const projectDir = path.join(root.path, "repo")
-          yield* Effect.promise(async () => {
-            await fs.mkdir(projectDir, { recursive: true })
-            await initRepo(projectDir)
-          })
-
+          const projectDir = yield* createPresetRepo()
           const initialService = yield* openScope(projectDir)
           const base = yield* initialService.content({ id: "write-prd" })
           const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
@@ -534,25 +405,12 @@ describe("WorkPresetService (AC02)", () => {
                   scope: "location",
                   relativePath: "custom-work.md",
                   overwrite: false,
-                  candidate: {
-                    id: base.id,
-                    title: base.title,
-                    category: base.category,
-                    description: base.description,
-                    guided: base.guided,
-                    guidance: "Initial work guidance.",
-                    questions: base.questions,
-                    outputType: base.outputType,
-                    artifact: base.artifact,
-                    recommendedAgent: base.recommendedAgent,
-                    requireReview: false,
-                    linkedAssets: base.linkedAssets,
-                  },
+                  candidate: candidateFrom(base, "Initial work guidance."),
                 })
               : undefined
           const previousBytes = saved ? yield* Effect.promise(() => fs.readFile(targetFile)) : undefined
 
-          const faulty = yield* openInstrumentedScope(projectDir, {
+          const faulty = yield* openInstrumentedPresetScope(projectDir, WorkPresetService, {
             targetFile,
             onTargetReadAfterWrite: (readIndex, baseRead) =>
               readIndex === 1 ? Effect.succeed(new TextEncoder().encode("corrupted readback")) : baseRead(),
@@ -563,20 +421,7 @@ describe("WorkPresetService (AC02)", () => {
               scope: "location",
               relativePath: "custom-work.md",
               ...(saved ? { baseRevision: saved.revision, overwrite: true } : { overwrite: false }),
-              candidate: {
-                id: base.id,
-                title: base.title,
-                category: base.category,
-                description: base.description,
-                guided: base.guided,
-                guidance: "Updated work guidance.",
-                questions: base.questions,
-                outputType: base.outputType,
-                artifact: base.artifact,
-                recommendedAgent: base.recommendedAgent,
-                requireReview: true,
-                linkedAssets: base.linkedAssets,
-              },
+              candidate: candidateFrom(base, "Updated work guidance.", true),
             })
             .pipe(Effect.flip)
 
@@ -593,38 +438,19 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("aborts rollback with ConcurrentModification when target bytes changed before rollback", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
-      yield* Effect.promise(async () => {
-        await fs.mkdir(projectDir, { recursive: true })
-        await initRepo(projectDir)
-      })
-
+      const projectDir = yield* createPresetRepo()
       const initialService = yield* openScope(projectDir)
       const base = yield* initialService.content({ id: "write-prd" })
       const saved = yield* initialService.apply({
         scope: "location",
         relativePath: "custom-work.md",
         overwrite: false,
-        candidate: {
-          id: base.id,
-          title: base.title,
-          category: base.category,
-          description: base.description,
-          guided: base.guided,
-          guidance: "Initial work guidance.",
-          questions: base.questions,
-          outputType: base.outputType,
-          artifact: base.artifact,
-          recommendedAgent: base.recommendedAgent,
-          requireReview: false,
-          linkedAssets: base.linkedAssets,
-        },
+        candidate: candidateFrom(base, "Initial work guidance."),
       })
       const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
       const externalContent = "---\nid: write-prd\n---\nExternal concurrent edit.\n"
 
-      const faulty = yield* openInstrumentedScope(projectDir, {
+      const faulty = yield* openInstrumentedPresetScope(projectDir, WorkPresetService, {
         targetFile,
         onTargetReadAfterWrite: (readIndex, baseRead) =>
           readIndex === 1
@@ -638,20 +464,7 @@ describe("WorkPresetService (AC02)", () => {
           relativePath: "custom-work.md",
           baseRevision: saved.revision,
           overwrite: true,
-          candidate: {
-            id: base.id,
-            title: base.title,
-            category: base.category,
-            description: base.description,
-            guided: base.guided,
-            guidance: "Updated work guidance.",
-            questions: base.questions,
-            outputType: base.outputType,
-            artifact: base.artifact,
-            recommendedAgent: base.recommendedAgent,
-            requireReview: true,
-            linkedAssets: base.linkedAssets,
-          },
+          candidate: candidateFrom(base, "Updated work guidance.", true),
         })
         .pipe(Effect.flip)
 
@@ -663,37 +476,18 @@ describe("WorkPresetService (AC02)", () => {
 
   it.live("surfaces RollbackFailed when restored bytes do not match previous snapshot", () =>
     Effect.gen(function* () {
-      const root = yield* tmpdirScoped()
-      const projectDir = path.join(root.path, "repo")
-      yield* Effect.promise(async () => {
-        await fs.mkdir(projectDir, { recursive: true })
-        await initRepo(projectDir)
-      })
-
+      const projectDir = yield* createPresetRepo()
       const initialService = yield* openScope(projectDir)
       const base = yield* initialService.content({ id: "write-prd" })
       const saved = yield* initialService.apply({
         scope: "location",
         relativePath: "custom-work.md",
         overwrite: false,
-        candidate: {
-          id: base.id,
-          title: base.title,
-          category: base.category,
-          description: base.description,
-          guided: base.guided,
-          guidance: "Initial work guidance.",
-          questions: base.questions,
-          outputType: base.outputType,
-          artifact: base.artifact,
-          recommendedAgent: base.recommendedAgent,
-          requireReview: false,
-          linkedAssets: base.linkedAssets,
-        },
+        candidate: candidateFrom(base, "Initial work guidance."),
       })
       const targetFile = path.join(projectDir, ".omnixa", "work-presets", "custom-work.md")
 
-      const faulty = yield* openInstrumentedScope(projectDir, {
+      const faulty = yield* openInstrumentedPresetScope(projectDir, WorkPresetService, {
         targetFile,
         onTargetReadAfterWrite: (readIndex, baseRead) =>
           readIndex === 1 || readIndex === 3
@@ -707,20 +501,7 @@ describe("WorkPresetService (AC02)", () => {
           relativePath: "custom-work.md",
           baseRevision: saved.revision,
           overwrite: true,
-          candidate: {
-            id: base.id,
-            title: base.title,
-            category: base.category,
-            description: base.description,
-            guided: base.guided,
-            guidance: "Updated work guidance.",
-            questions: base.questions,
-            outputType: base.outputType,
-            artifact: base.artifact,
-            recommendedAgent: base.recommendedAgent,
-            requireReview: true,
-            linkedAssets: base.linkedAssets,
-          },
+          candidate: candidateFrom(base, "Updated work guidance.", true),
         })
         .pipe(Effect.flip)
 
@@ -733,12 +514,7 @@ describe("WorkPresetService (AC02)", () => {
     "preserves list order, builtin immutability, content stripping, and location explicit false overrides over global preferences",
     () =>
       Effect.gen(function* () {
-        const root = yield* tmpdirScoped()
-        const projectDir = path.join(root.path, "repo")
-        yield* Effect.promise(async () => {
-          await fs.mkdir(projectDir, { recursive: true })
-          await initRepo(projectDir)
-        })
+        const projectDir = yield* createPresetRepo()
 
         const builtinPrd = WorkPresetRegistry.list().find((item) => item.id === "write-prd")
         expect(builtinPrd?.pinned).toBe(false)
