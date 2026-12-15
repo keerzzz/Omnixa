@@ -9,7 +9,6 @@ import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Session } from "@omnixa/core/session"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
-import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionCompositionSnapshotTable } from "@omnixa/core/session/sql"
 import { ProposeWorkflowAssetTool } from "@omnixa/core/tool/propose-workflow-asset"
 import { AssetYaml } from "@omnixa/core/util/asset-yaml"
@@ -36,7 +35,7 @@ import { withEnv } from "../../core/test/fixture/env"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../../core/test/lib/effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
-import { AssetHttpFixture } from "./fixture/asset-http"
+import { AssetHttpFixture, contextResponse, promptResponse, readBody } from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 const model = Model.Ref.make({ id: Model.ID.make("workflow-asset"), providerID: Provider.ID.make("test") })
@@ -72,8 +71,6 @@ const facts = Schema.Struct({
   nameConflict: Schema.Boolean,
   pathConflict: Schema.Boolean,
 })
-const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
-const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
 const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Schema.Array(InvalidEntry) })
 const setup = (files: readonly { relativePath: string; content: string }[] = []) =>
   AssetHttpFixture.setup({ prefix: "omnixa-workflow-http-", assetDirectory: ".omnixa/workflows", model, files })
@@ -614,14 +611,6 @@ it.live("serves read-only /workflow-asset/source snapshots for valid and invalid
     expect((yield* fixture.request("/workflow-asset/source?path=..%2Fescape.yaml")).status).toBe(400)
   }),
 )
-
-function readBody(response: Response) {
-  return Effect.gen(function* () {
-    if (response.status !== 200) throw new Error(yield* Effect.promise(() => response.clone().text()))
-    expect(response.status).toBe(200)
-    return yield* Effect.promise<unknown>(() => response.json())
-  })
-}
 
 const assertNoWorkflowExecution = Effect.fnUntraced(function* (
   fixture: Effect.Success<ReturnType<typeof setup>>,

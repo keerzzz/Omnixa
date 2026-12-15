@@ -5,7 +5,6 @@ import { Agent } from "@omnixa/core/agent"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Session } from "@omnixa/core/session"
-import { SessionInputResult } from "@omnixa/core/session/input-result"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { AgentAsset } from "@omnixa/core/agent-asset"
 import { AgentAssetService } from "@omnixa/core/agent-asset-service"
@@ -29,9 +28,16 @@ import { Hash } from "@omnixa/util/hash"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { useOfflineCatalog } from "../../core/test/fixture/models"
-import { awaitWithTimeout, pollWithTimeout, testEffect } from "../../core/test/lib/effect"
+import { awaitWithTimeout, testEffect } from "../../core/test/lib/effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
-import { AssetHttpFixture } from "./fixture/asset-http"
+import {
+  AssetHttpFixture,
+  awaitInputCompletion,
+  completedProposalTool,
+  contextResponse,
+  promptResponse,
+  readBody,
+} from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 const model = Model.Ref.make({ id: Model.ID.make("agent-asset"), providerID: Provider.ID.make("test") })
@@ -43,8 +49,6 @@ const facts = Schema.Struct({
   pathConflict: Schema.Boolean,
   warnings: Schema.Array(Warning),
 })
-const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
-const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
 const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Schema.Array(InvalidEntry) })
 const decodeInput = Schema.decodeUnknownSync(ProposeAgentAssetTool.Input)
 const input = (() => {
@@ -417,41 +421,6 @@ it.live("reloads on-disk edits when listing Agent assets", () =>
 )
 
 function proposal(messages: readonly SessionMessage.Info[], id: string) {
-  const tool = messages
-    .flatMap((message) => (message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : []))
-    .find((part) => part.id === id && part.name === "propose_agent_asset")
-  if (tool?.state.status === "error") throw new Error(JSON.stringify(tool.state.error))
-  if (!tool || tool.state.status !== "completed")
-    throw new Error(`Completed proposer Tool result missing: ${tool?.state.status ?? "absent"}`)
-  return {
-    input: tool.state.input,
-    metadata: tool.state.metadata,
-    facts: Schema.decodeUnknownSync(facts)(tool.state.metadata),
-  }
+  const tool = completedProposalTool(messages, id, "propose_agent_asset")
+  return { ...tool, facts: Schema.decodeUnknownSync(facts)(tool.metadata) }
 }
-
-const readBody = (response: Response, request = "Agent asset HTTP request") =>
-  Effect.gen(function* () {
-    if (response.status !== 200)
-      throw new Error(`${request} returned HTTP ${response.status}: ${yield* Effect.promise(() => response.text())}`)
-    expect(response.status).toBe(200)
-    return yield* Effect.promise<unknown>(() => response.json())
-  })
-
-const awaitInputCompletion = (
-  fixture: Effect.Success<ReturnType<typeof setup>>,
-  sessionID: Session.ID,
-  inputID: SessionMessage.ID,
-  message: string,
-) =>
-  pollWithTimeout(
-    SessionInputResult.read(fixture.database.db, { sessionID, inputID }).pipe(
-      Effect.flatMap((result) => {
-        if (result.status === "failed" || result.status === "interrupted")
-          return Effect.fail(new Error(message + ": " + result.status))
-        return Effect.succeed(result.status === "completed" ? result : undefined)
-      }),
-    ),
-    message,
-    "10 seconds",
-  )

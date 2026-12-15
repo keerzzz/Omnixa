@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
+import { expect } from "bun:test"
 import { LanguageModel, LLMClient } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols"
 import { Auth } from "@omnixa/ai/route"
@@ -8,6 +9,7 @@ import { Bus } from "@omnixa/core/bus"
 import { Credential } from "@omnixa/core/credential"
 import { Database } from "@omnixa/core/database/database"
 import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
+import { Environment } from "@omnixa/core/environment/index"
 import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-services"
@@ -21,12 +23,16 @@ import { SessionTask } from "@omnixa/core/session/task"
 import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
 import { ScheduleService } from "@omnixa/core/session/schedule-service"
 import { Session } from "@omnixa/core/session"
+import { SessionInputResult } from "@omnixa/core/session/input-result"
+import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { Global } from "@omnixa/util/global"
-import { Cause, Context, Effect, Layer, Option, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerRequest } from "effect/http"
+import { initRepo } from "../../../core/test/fixture/git"
 import { tempGlobalLayer } from "../../../core/test/fixture/global"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
+import { pollWithTimeout } from "../../../core/test/lib/effect"
 import { isAllowedCorsOrigin } from "../../src/cors"
 import { locationRefForRoute } from "../../src/middleware/workspace-routing"
 import { createRoutes } from "../../src/routes"
@@ -271,5 +277,65 @@ export function observeWatchers(onObservation?: (observation: WatchObservation) 
   ).pipe(Layer.provide(Watcher.layer().pipe(Layer.provide(Watcher.nativeLayer))))
   return { layer, active, events }
 }
+
+export const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
+export const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
+
+export async function prepareProject(directory: string) {
+  await initRepo(directory)
+  await Promise.all(
+    ["first", "second"].map((name) => mkdir(path.join(directory, "packages", name), { recursive: true })),
+  )
+}
+
+export const isDirectory = (environment: Environment.Interface, root: string) =>
+  environment.files.stat(root).pipe(
+    Effect.map((info) => info.type === "directory"),
+    Effect.catchTag("Environment.NotFound", () => Effect.succeed(false)),
+  )
+
+export function completedProposalTool(messages: readonly SessionMessage.Info[], id: string, name: string) {
+  const tool = messages
+    .flatMap((message) => (message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : []))
+    .find((part) => part.id === id && part.name === name)
+  if (!tool) throw new Error("Proposer Tool result missing")
+  if (tool.state.status === "error")
+    throw new Error(`Proposer Tool failed (${tool.state.error.type}): ${tool.state.error.message}`)
+  if (tool.state.status !== "completed") throw new Error(`Proposer Tool is ${tool.state.status}`)
+  return {
+    input: tool.state.input,
+    metadata: tool.state.metadata,
+  }
+}
+
+export const readBody = (response: Response, label?: string) =>
+  Effect.gen(function* () {
+    const failure =
+      response.status === 200
+        ? undefined
+        : label
+          ? `${label} returned HTTP ${response.status}: ${yield* Effect.promise(() => response.clone().text())}`
+          : yield* Effect.promise(() => response.clone().text())
+    expect(response.status, failure).toBe(200)
+    return yield* Effect.promise<unknown>(() => response.json())
+  })
+
+export const awaitInputCompletion = (
+  fixture: { readonly database: Database.Interface },
+  sessionID: Session.ID,
+  inputID: SessionMessage.ID,
+  message: string,
+) =>
+  pollWithTimeout(
+    SessionInputResult.read(fixture.database.db, { sessionID, inputID }).pipe(
+      Effect.flatMap((result) => {
+        if (result.status === "failed" || result.status === "interrupted")
+          return Effect.fail(new Error(message + ": " + result.status))
+        return Effect.succeed(result.status === "completed" ? result : undefined)
+      }),
+    ),
+    message,
+    "10 seconds",
+  )
 
 export * as AssetHttpFixture from "./asset-http"
