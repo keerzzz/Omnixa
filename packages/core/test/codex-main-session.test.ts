@@ -5,8 +5,15 @@ import path from "node:path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { NodeChildProcessSpawner, NodeFileSystem, NodePath } from "@effect/platform-node"
+import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
+import { LayerNode } from "@omnixa/util/effect/layer-node"
+import { Location } from "@omnixa/schema/location"
+import { SessionID } from "@omnixa/schema/session-id"
+import { SessionMessageID } from "@omnixa/schema/session-message-id"
+import { AbsolutePath } from "@omnixa/core/schema"
 import { CodexAppServer } from "@omnixa/core/tool/codex-app-server"
 import { ExecutionSourceBuiltins } from "@omnixa/core/execution-source/builtins"
+import { withEnv } from "./fixture/env"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { which } from "@omnixa/core/util/which"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
@@ -581,6 +588,305 @@ printf '%s\n' 'Codex 0.163.0'
       expect(dropped.status).toBe("unknown")
       expect(dropped.phase).toBe("sent_no_ack")
     }),
+  )
+
+  posixTest(
+    "strips inherited parent-session env in readCliVersion and default Codex app-server spawn while preserving CODEX_HOME",
+    async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), "omnixa-codex-env-"))
+      try {
+        const recordPath = path.join(directory, "codex-env.jsonl")
+        const command = path.join(directory, "codex")
+        const script = `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs"
+const args = process.argv.slice(2)
+const stage = args[0] === "--version" ? "version" : args[0] === "app-server" ? "app-server" : "other"
+appendFileSync(${JSON.stringify(recordPath)}, JSON.stringify({
+  stage,
+  hasClaudeCode: "CLAUDECODE" in process.env,
+  hasClaudeSession: "CLAUDE_CODE_SESSION_ID" in process.env,
+  hasCodexThread: "CODEX_THREAD_ID" in process.env,
+  hasCodexSession: "CODEX_SESSION_ID" in process.env,
+  hasCodexToolCall: "CODEX_TOOL_CALL_ID" in process.env,
+  hasUserMarker: process.env.OMNIXA_USER_ENV_MARKER === "keep-codex",
+  codexHome: process.env.CODEX_HOME ?? null,
+}) + "\\n")
+if (stage === "version") {
+  process.stdout.write("Codex 0.162.1\\n")
+  process.exit(0)
+}
+if (stage === "app-server") {
+  const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
+  let buffer = ""
+  process.stdin.setEncoding("utf8")
+  process.stdin.on("data", (chunk) => {
+    buffer += chunk
+    for (;;) {
+      const index = buffer.indexOf("\\n")
+      if (index < 0) break
+      const line = buffer.slice(0, index).trim()
+      buffer = buffer.slice(index + 1)
+      if (!line) continue
+      const message = JSON.parse(line)
+      if (message.method === "initialize") {
+        send({ id: message.id, result: { userAgent: "codex/0.162.1 (linux)" } })
+      } else if (message.method === "model/list") {
+        send({ id: message.id, result: { data: [{ id: "gpt-5.3-codex", isDefault: true }], nextCursor: null } })
+      } else if (message.method === "thread/start") {
+        send({
+          id: message.id,
+          result: {
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            cwd: message.params.cwd,
+            model: "gpt-5.3-codex",
+            modelProvider: "openai",
+            sandbox: { type: "readOnly", networkAccess: false },
+            thread: {
+              id: "thread-env-1",
+              cliVersion: "0.162.1",
+              createdAt: 1,
+              cwd: message.params.cwd,
+              ephemeral: false,
+              modelProvider: "openai",
+              preview: "",
+              projectId: null,
+              sessionId: "thread-env-1",
+              source: "app-server",
+              status: { type: "idle" },
+              turns: [],
+              updatedAt: 1,
+            },
+          },
+        })
+      } else if (message.method === "turn/start") {
+        send({ id: message.id, result: { turn: { id: "turn-env-1", items: [], status: "inProgress", error: null } } })
+        send({
+          method: "turn/completed",
+          params: {
+            threadId: "thread-env-1",
+            turn: {
+              id: "turn-env-1",
+              status: "completed",
+              error: null,
+              itemsView: "full",
+              items: [{ type: "agentMessage", id: "msg-1", text: "ok" }],
+            },
+          },
+        })
+      } else if (message.method === "thread/read") {
+        send({
+          id: message.id,
+          result: {
+            thread: {
+              id: "thread-env-1",
+              cliVersion: "0.162.1",
+              createdAt: 1,
+              cwd: ${JSON.stringify(directory)},
+              ephemeral: false,
+              modelProvider: "openai",
+              preview: "",
+              projectId: null,
+              sessionId: "thread-env-1",
+              source: "app-server",
+              status: { type: "idle" },
+              turns: [],
+              updatedAt: 1,
+            },
+          },
+        })
+      } else if (message.method === "thread/turns/list") {
+        send({
+          id: message.id,
+          result: {
+            turns: [
+              {
+                id: "turn-env-1",
+                status: "completed",
+                error: null,
+                itemsView: "full",
+                items: [{ type: "agentMessage", id: "msg-1", text: "reconciled" }],
+              },
+            ],
+            nextCursor: null,
+          },
+        })
+      }
+    }
+  })
+} else {
+  process.exit(64)
+}
+`
+        await Bun.write(command, script)
+        await chmod(command, 0o755)
+
+        const isolatedHome = path.join(directory, "profile-home")
+        const contribution = ExecutionSourceBuiltins.codexContribution({ command, dataDir: directory })
+
+        await Effect.runPromise(
+          withEnv(
+            {
+              CLAUDECODE: "1",
+              CLAUDE_CODE_SESSION_ID: "parent-claude-ses",
+              CODEX_THREAD_ID: "parent-codex-thread",
+              CODEX_SESSION_ID: "parent-codex-ses",
+              CODEX_TOOL_CALL_ID: "parent-codex-tool",
+              OMNIXA_USER_ENV_MARKER: "keep-codex",
+              CODEX_HOME: undefined,
+            },
+            () =>
+              Effect.gen(function* () {
+                const version = yield* Effect.promise(() => CodexAppServer.readCliVersion(command))
+                expect(version).toBe("0.162.1")
+
+                const instance = (yield* contribution.inspect()).instances[0]
+                const discovered = yield* contribution.discover!({ cwd: directory, instance })
+                expect(discovered.cliVersion).toBe("0.162.1")
+
+                const executed = yield* Effect.scoped(
+                  contribution.startRun!({
+                    sessionID: SessionID.make("ses_codex_env"),
+                    executionID: "exec_codex_env",
+                    bindingID: "bind_codex_env",
+                    generation: 1,
+                    inputID: SessionMessageID.ID.make("msg_codex_env"),
+                    cwd: directory,
+                    location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+                    selection: {
+                      source: "codex",
+                      model: "gpt-5.3-codex",
+                      connection: { mode: "native_default", instanceID: "native-default" },
+                    },
+                    connectionKey: "native:default",
+                    configDir: isolatedHome,
+                    prompt: "Check env",
+                    readOnly: true,
+                  }),
+                )
+                expect(executed.status).toBe("completed")
+
+                const reconciled = yield* contribution.reconcile!({
+                  cwd: directory,
+                  nativeID: "thread-env-1",
+                  nativeTurnID: "turn-env-1",
+                  connectionKey: "native:default",
+                  configDir: isolatedHome,
+                })
+                expect(reconciled).toEqual({ status: "completed", text: "reconciled" })
+              }).pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node))),
+          ),
+        )
+
+        // When host CODEX_HOME is set, default discovery/execution inherits it while explicit profile overrides it.
+        const hostCodexHome = "/tmp/omnixa-review-fixture-codex"
+        await Effect.runPromise(
+          withEnv(
+            {
+              CLAUDECODE: "1",
+              CODEX_THREAD_ID: "parent-codex-thread",
+              OMNIXA_USER_ENV_MARKER: "keep-codex",
+              CODEX_HOME: hostCodexHome,
+            },
+            () =>
+              Effect.gen(function* () {
+                const instance = (yield* contribution.inspect()).instances[0]
+                yield* contribution.discover!({ cwd: directory, instance })
+                yield* contribution.discover!({
+                  cwd: directory,
+                  instance: {
+                    ...instance,
+                    id: "profile-codex",
+                    connection: { mode: "native_default", instanceID: "profile-codex", configProfile: "profile-codex" },
+                  },
+                })
+                const executedDefault = yield* Effect.scoped(
+                  contribution.startRun!({
+                    sessionID: SessionID.make("ses_codex_env_inherited"),
+                    executionID: "exec_codex_env_inherited",
+                    bindingID: "bind_codex_env_inherited",
+                    generation: 1,
+                    inputID: SessionMessageID.ID.make("msg_codex_env_inherited"),
+                    cwd: directory,
+                    location: Location.Ref.make({ directory: AbsolutePath.make(directory) }),
+                    selection: {
+                      source: "codex",
+                      model: "gpt-5.3-codex",
+                      connection: { mode: "native_default", instanceID: "native-default" },
+                    },
+                    connectionKey: "native:default",
+                    prompt: "Check inherited CODEX_HOME",
+                    readOnly: true,
+                  }),
+                )
+                expect(executedDefault.status).toBe("completed")
+              }).pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node))),
+          ),
+        )
+
+        const parseRecord = Schema.decodeUnknownSync(
+          Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+        )
+        const records = (await Bun.file(recordPath).text())
+          .trim()
+          .split("\n")
+          .map((line) => parseRecord(line))
+
+        expect(records).toHaveLength(7)
+        expect(records.map((r) => r.stage)).toEqual([
+          "version",
+          "app-server",
+          "app-server",
+          "app-server",
+          "app-server",
+          "app-server",
+          "app-server",
+        ])
+        for (const rec of records) {
+          expect(rec.hasClaudeCode).toBe(false)
+          expect(rec.hasClaudeSession).toBe(false)
+          expect(rec.hasCodexThread).toBe(false)
+          expect(rec.hasCodexSession).toBe(false)
+          expect(rec.hasCodexToolCall).toBe(false)
+          expect(rec.hasUserMarker).toBe(true)
+        }
+        expect(records[1]?.codexHome).toBeNull()
+        expect(records[2]?.codexHome).toBe(isolatedHome)
+        expect(records[3]?.codexHome).toBe(isolatedHome)
+        expect(records[4]?.codexHome).toBe(hostCodexHome)
+        expect(typeof records[5]?.codexHome).toBe("string")
+        expect(records[5]?.codexHome).not.toBe(hostCodexHome)
+        expect(String(records[5]?.codexHome).startsWith(path.join(directory, "execution-sources"))).toBe(true)
+        expect(records[6]?.codexHome).toBe(hostCodexHome)
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.effect("does not expose host process.env to an injected Codex connectionFactory", () =>
+    withEnv({ OMNIXA_HOST_SECRET_MARKER: "do-not-expose", CODEX_THREAD_ID: "parent-thread" }, () =>
+      Effect.gen(function* () {
+        const directory = yield* tmpdirScoped("omnixa-codex-injected-factory-")
+        const peer = makePeer()
+        const seenEnvs: Array<Readonly<Record<string, string | undefined>> | undefined> = []
+        const contribution = ExecutionSourceBuiltins.codexContribution({
+          dataDir: directory.path,
+          connectionFactory: (input) => {
+            seenEnvs.push(input.env)
+            return peer.factory()
+          },
+        })
+        const instance = (yield* contribution.inspect()).instances[0]
+        yield* contribution.discover!({ cwd: directory.path, instance })
+        yield* contribution.discover!({
+          cwd: directory.path,
+          instance: { ...instance, connection: { mode: "native_default", configProfile: "isolated" } },
+        })
+        expect(seenEnvs[0]).toBeUndefined()
+        expect(Object.keys(seenEnvs[1] ?? {})).toEqual(["CODEX_HOME"])
+      }).pipe(Effect.scoped),
+    ),
   )
 })
 
