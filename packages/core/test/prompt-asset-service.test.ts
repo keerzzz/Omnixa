@@ -1,7 +1,6 @@
 import path from "path"
-import { describe, expect, test } from "bun:test"
-import { $ } from "bun"
-import { Context, Deferred, Effect, Fiber, Layer, Schema, Scope, Stream } from "effect"
+import { describe, expect } from "bun:test"
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect"
 import { systemError } from "effect/PlatformError"
 import { ToolFailure } from "@omnixa/ai"
 import { Candidate, Revision } from "@omnixa/schema/prompt-asset"
@@ -13,110 +12,37 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Environment } from "@omnixa/core/environment/index"
 import { FileMutation } from "@omnixa/core/file-mutation"
 import { LocationMutation } from "@omnixa/core/location-mutation"
-import { Project } from "@omnixa/core/project"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Global } from "@omnixa/util/global"
 import { Hash } from "@omnixa/util/hash"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Location } from "@omnixa/core/location"
 import { Bus } from "@omnixa/core/bus"
+import { Database } from "@omnixa/core/database/database"
 import { AbsolutePath } from "@omnixa/core/schema"
-import { location } from "./fixture/location"
-import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
-import { hostEnvironmentLayer, transformEnvironmentFiles } from "./fixture/environment"
-import { tempGlobalLayer } from "./fixture/global"
+import { tmpdirScoped } from "./fixture/tmpdir"
 import { initRepo } from "./fixture/git"
-import { awaitWithTimeout, testEffect } from "./lib/effect"
-import { NodeFileSystem } from "@effect/platform-node"
-import { Event } from "@omnixa/schema/event"
-import fs from "fs/promises"
+import { assetTest, createAssetCheckouts, createFaultAssetService, openAssetLocation } from "./fixture/asset-service"
+import { awaitWithTimeout } from "./lib/effect"
 
-const fsLayer = FSUtil.layer.pipe(Layer.provide(NodeFileSystem.layer))
-const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([FSUtil.node, Project.node, Global.node]), [
-    Global.node.replace(tempGlobalLayer),
-  ]),
-)
+const it = assetTest
 
-function locationLayer(dir: string) {
-  return Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(dir) })))
-}
-
-function fullLayer(dir: string) {
-  return PromptAssetService.locationLayer.pipe(
-    Layer.provide(FileMutation.layer),
-    Layer.provide(PromptAsset.locationLayer),
-    Layer.provide(LocationMutation.locationLayer),
-    Layer.provide(tempGlobalLayer),
-    Layer.provide(fsLayer),
-    Layer.provide(hostEnvironmentLayer),
-    Layer.provide(locationLayer(dir)),
-    Layer.provide(fsLayer),
-  )
-}
-
-function runNow<A>(effect: Effect.Effect<A, unknown, unknown>): Promise<A> {
-  return (Effect as unknown as { runPromise: (e: Effect.Effect<A, unknown>) => Promise<A> }).runPromise(
-    effect as unknown as Effect.Effect<A, unknown>,
-  )
-}
-
-async function withTmp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-  const tmp = await tmpdir()
-  try {
-    return await fn(tmp.path)
-  } finally {
-    await tmp[Symbol.asyncDispose]()
-  }
-}
-
-async function initAsset(dir: string, name: string) {
-  const d = path.join(dir, ".omnixa", "prompts")
-  await fs.mkdir(d, { recursive: true })
-  await fs.writeFile(
-    path.join(d, `${name}.md`),
+const initAsset = Effect.fnUntraced(function* (dir: string, name: string) {
+  const fs = yield* FSUtil.Service
+  yield* fs.writeWithDirs(
+    path.join(dir, ".omnixa", "prompts", `${name}.md`),
     `---\nkind: prompt\nname: "${name}"\ndescription: "test"\n---\noriginal content`,
   )
-}
+})
 
 function makeCandidate(name: string, description = "desc", template = "content") {
   return Schema.decodeUnknownSync(Candidate)({ name, description, template, relativePath: "" })
 }
 
-const openLocation = Effect.fnUntraced(function* (
-  directory: string,
-  options: { readonly global?: Global.Interface } = {},
-) {
-  const fs = yield* FSUtil.Service
-  const project = yield* Project.Service
-  const global = options.global ?? (yield* Global.Service)
-  const services = yield* Layer.build(
-    AppNodeBuilder.build(
-      LayerNode.group([
-        Location.node,
-        LocationMutation.node,
-        PromptAsset.node,
-        PromptAssetService.node,
-        FileMutation.node,
-      ]),
-      [
-        Location.node.replace(Location.boundNode({ directory: AbsolutePath.make(directory) })),
-        Project.node.replace(Layer.succeed(Project.Service, project)),
-        Global.node.replace(Layer.succeed(Global.Service, global)),
-        FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
-        Environment.node.replace(transformEnvironmentFiles()),
-      ],
-    ),
-  )
-  return {
-    fs,
-    location: Context.get(services, Location.Service),
-    mutation: Context.get(services, LocationMutation.Service),
-    registry: Context.get(services, PromptAsset.Service),
-    service: Context.get(services, PromptAssetService.Service),
-    files: Context.get(services, FileMutation.Service),
-  }
-})
+const assetTarget = { registry: PromptAsset, service: PromptAssetService }
+
+const openLocation = (directory: string, options: { readonly global?: Global.Interface } = {}) =>
+  openAssetLocation(directory, assetTarget, options)
 
 type LocationGraph = Effect.Success<ReturnType<typeof openLocation>>
 
@@ -132,39 +58,16 @@ const candidate = (
     relativePath,
   })
 
-const checkouts = Effect.fnUntraced(function* () {
-  const tmp = yield* tmpdirScoped()
-  const fs = yield* FSUtil.Service
-  const main = path.join(tmp.path, "main")
-  const clone = path.join(tmp.path, "clone")
-  const linked = path.join(tmp.path, "linked")
-  yield* fs.makeDirectory(main)
-  yield* Effect.promise(async () => {
-    await initRepo(main)
-    await $`git remote add origin https://github.com/prompt-placement/fixture.git`.cwd(main).quiet()
-    await $`git clone --no-hardlinks ${main} ${clone}`.quiet()
-    await $`git remote set-url origin https://github.com/prompt-placement/fixture.git`.cwd(clone).quiet()
-    await $`git worktree add ${linked} -b linked`.cwd(main).quiet()
-  })
-  return { main, clone, linked }
-})
+const checkouts = () => createAssetCheckouts("https://github.com/prompt-placement/fixture.git")
 
-const faultService = Effect.fnUntraced(function* (
+const faultService = (
   graph: LocationGraph,
   input: {
     readonly files?: Partial<FileMutation.Interface>
     readonly fs?: Partial<FSUtil.Interface>
     readonly registry?: Partial<PromptAsset.Interface>
   },
-) {
-  return yield* PromptAssetService.Service.pipe(
-    Effect.provide(Layer.fresh(PromptAssetService.layer)),
-    Effect.provideService(FSUtil.Service, { ...graph.fs, ...input.fs }),
-    Effect.provideService(LocationMutation.Service, graph.mutation),
-    Effect.provideService(PromptAsset.Service, { ...graph.registry, ...input.registry }),
-    Effect.provideService(FileMutation.Service, { ...graph.files, ...input.files }),
-  )
-})
+) => createFaultAssetService(assetTarget, graph, input)
 
 const concurrentOwners = Effect.fnUntraced(function* (mode: "legacy" | "project" | "global" | "mixed") {
   const tmp = yield* tmpdirScoped()
@@ -198,416 +101,316 @@ const concurrentOwners = Effect.fnUntraced(function* (mode: "legacy" | "project"
 // ---- Phase C.3: Fault injection & concurrency ----
 
 describe("PromptAssetService.propose", () => {
-  test("propose returns not-exists for new asset", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const r = await runNow(svc.propose(makeCandidate("new-prompt", "desc", "hello")))
+  it.live("propose returns not-exists for new asset", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const r = yield* graph.service.propose(makeCandidate("new-prompt", "desc", "hello"))
       expect(r.exists).toBe(false)
       expect(r.revision).toBeNull()
-    })
-  })
+    }),
+  )
 
-  test("propose returns exists for file on disk", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "myprompt")
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const r = await runNow(svc.propose(makeCandidate("myprompt", "desc", "new")))
+  it.live("propose returns exists for file on disk", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "myprompt")
+      const graph = yield* openLocation(tmp.path)
+      const r = yield* graph.service.propose(makeCandidate("myprompt", "desc", "new"))
       expect(r.exists).toBe(true)
       expect(typeof r.revision).toBe("string")
-    })
-  })
+    }),
+  )
 })
 
 describe("PromptAssetService.apply creates", () => {
-  test("creates a new asset", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const info = await runNow(
-        svc.apply({
-          candidate: makeCandidate("my-prompt", "My prompt", "Hello world"),
-          baseRevision: null,
-          overwrite: false,
-        }),
-      )
+  it.live("creates a new asset", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const info = yield* graph.service.apply({
+        candidate: makeCandidate("my-prompt", "My prompt", "Hello world"),
+        baseRevision: null,
+        overwrite: false,
+      })
       expect(info.name).toBe("my-prompt")
       expect(info.description).toBe("My prompt")
       expect(info.template).toBe("Hello world")
       expect(info.relativePath).toBe("my-prompt.md")
       expect(info.revision.length).toBe(64)
-    })
-  })
+    }),
+  )
 
-  test("publishes work.asset_saved after a successful apply (M2 telemetry, no body)", async () => {
-    await withTmp(async (dir) => {
-      // M1 范式（artifact.test.ts）：Layer.mock EventV2，记录 publish 调用。
+  it.live("publishes work.asset_saved after a successful apply (M2 telemetry, no body)", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const global = yield* Global.Service
+      const busServices = yield* Layer.build(
+        AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node]), [
+          Global.node.replace(Layer.succeed(Global.Service, global)),
+        ]),
+      )
+      const bus = Context.get(busServices, Bus.Service)
       const published: Array<{ type: string; data: unknown }> = []
-      const mockEvents = Layer.succeed(
-        Bus.Service,
-        Bus.Service.of({
-          retainsEvents: false,
-          publish: ((definition: any, data: any) =>
-            Effect.sync(() => {
-              published.push({ type: definition.type, data })
-              return { id: Event.ID.create(), type: definition.type, data } as Event.Payload
-            })) as unknown as Bus.Interface["publish"],
-          publishAll: (() => Effect.succeed([])) as unknown as Bus.Interface["publishAll"],
-          subscribe: () => Stream.empty,
-          log: () => Stream.empty,
-          listen: () => Effect.succeed(Effect.void),
-          project: () => Effect.void,
-          replay: () => Effect.void,
-          remove: () => Effect.void,
-          claim: () => Effect.void,
-        }),
-      )
-      const svc = await runNow(
+      const received = yield* Deferred.make<void>()
+      const unsubscribe = yield* bus.listen((event) =>
         Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(
-          // M1 范式：mock 放在 locationLayer 的 provide 链内（构造时生效）。
-          Effect.provide(
-            PromptAssetService.locationLayer.pipe(
-              Layer.provide(FileMutation.layer),
-              Layer.provide(PromptAsset.locationLayer),
-              Layer.provide(LocationMutation.locationLayer),
-              Layer.provide(tempGlobalLayer),
-              Layer.provide(mockEvents),
-              Layer.provide(locationLayer(dir)),
-              Layer.provide(fsLayer),
-              Layer.provide(hostEnvironmentLayer),
-            ),
-          ),
-          Effect.scoped,
-        ),
-      )
-      await runNow(
-        svc.apply({
-          candidate: makeCandidate("m2-telemetry", "desc", "content"),
-          baseRevision: null,
-          overwrite: false,
+          published.push({ type: event.type, data: event.data })
+          yield* Deferred.succeed(received, undefined)
         }),
       )
+      const graph = yield* openLocation(tmp.path).pipe(Effect.provideService(Bus.Service, bus))
+      yield* graph.service.apply({
+        candidate: makeCandidate("m2-telemetry", "desc", "content"),
+        baseRevision: null,
+        overwrite: false,
+      })
+      yield* awaitWithTimeout(Deferred.await(received), "work.asset_saved telemetry event")
+      yield* unsubscribe
       expect(published).toEqual([{ type: "work.asset_saved", data: { relativePath: "m2-telemetry.md" } }])
-    })
-  })
+    }),
+  )
 
-  test("creates with Chinese name", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const info = await runNow(
-        svc.apply({ candidate: makeCandidate("提示词", "中文", "你好"), baseRevision: null, overwrite: false }),
-      )
+  it.live("creates with Chinese name", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const info = yield* graph.service.apply({
+        candidate: makeCandidate("提示词", "中文", "你好"),
+        baseRevision: null,
+        overwrite: false,
+      })
       expect(info.name).toBe("提示词")
       expect(info.template).toBe("你好")
-    })
-  })
+    }),
+  )
 
-  test("rolls back when the registry rejects a duplicate name", async () => {
-    await withTmp(async (dir) => {
-      const promptsDir = path.join(dir, ".omnixa", "prompts")
-      await fs.mkdir(promptsDir, { recursive: true })
-      await fs.writeFile(
+  it.live("rolls back when the registry rejects a duplicate name", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const fs = yield* FSUtil.Service
+      const promptsDir = path.join(tmp.path, ".omnixa", "prompts")
+      yield* fs.writeWithDirs(
         path.join(promptsDir, "existing.md"),
         `---\nkind: prompt\nname: "duplicate"\ndescription: "existing"\n---\nold`,
       )
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-
-      const error = await runNow(
-        svc
-          .apply({ candidate: makeCandidate("duplicate", "new", "new"), baseRevision: null, overwrite: false })
-          .pipe(Effect.flip),
-      )
-
+      const graph = yield* openLocation(tmp.path)
+      const error = yield* graph.service
+        .apply({ candidate: makeCandidate("duplicate", "new", "new"), baseRevision: null, overwrite: false })
+        .pipe(Effect.flip)
       expect(error).toMatchObject({ _tag: "PromptAssetService.ReadbackMismatch" })
-      expect(
-        await fs.stat(path.join(promptsDir, "duplicate.md")).then(
-          () => true,
-          () => false,
-        ),
-      ).toBe(false)
-    })
-  })
+      expect(yield* fs.exists(path.join(promptsDir, "duplicate.md"))).toBe(false)
+    }),
+  )
 
-  test("creates and is retrievable after reload", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      await runNow(
-        svc.apply({ candidate: makeCandidate("persist", "desc", "data"), baseRevision: null, overwrite: false }),
-      )
-      const reg = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAsset.Service
-        }).pipe(
-          Effect.provide(
-            PromptAsset.locationLayer.pipe(
-              Layer.provide(LocationMutation.locationLayer),
-              Layer.provide(tempGlobalLayer),
-              Layer.provide(fsLayer),
-              Layer.provide(locationLayer(dir)),
-              Layer.provide(fsLayer),
-            ),
-          ),
-          Effect.scoped,
-        ),
-      )
-      const list = await runNow(reg.list())
+  it.live("creates and is retrievable after reload", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      yield* graph.service.apply({
+        candidate: makeCandidate("persist", "desc", "data"),
+        baseRevision: null,
+        overwrite: false,
+      })
+      const reloaded = yield* openLocation(tmp.path)
+      const list = yield* reloaded.registry.list()
       expect(list.length).toBe(1)
       expect(list[0].name).toBe("persist")
-    })
-  })
+    }),
+  )
 })
 
 describe("PromptAssetService.apply overwrite", () => {
-  test("overwrites with matching revision", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "existing")
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const propose = await runNow(svc.propose(makeCandidate("existing")))
+  it.live("overwrites with matching revision", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "existing")
+      const graph = yield* openLocation(tmp.path)
+      const propose = yield* graph.service.propose(makeCandidate("existing"))
       expect(propose.exists).toBe(true)
       expect(propose.revision).not.toBeNull()
-      const info = await runNow(
-        svc.apply({
-          candidate: makeCandidate("existing", "updated", "new content"),
-          baseRevision: propose.revision!,
-          overwrite: true,
-        }),
-      )
+      const info = yield* graph.service.apply({
+        candidate: makeCandidate("existing", "updated", "new content"),
+        baseRevision: propose.revision!,
+        overwrite: true,
+      })
       expect(info.description).toBe("updated")
       expect(info.template).toBe("new content")
-    })
-  })
+    }),
+  )
 
-  test("fails StaleRevisionError when file exists but baseRevision=null", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "locked")
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
+  it.live("fails StaleRevisionError when file exists but baseRevision=null", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "locked")
+      const graph = yield* openLocation(tmp.path)
       // baseRevision=null means "expect new file", but file exists → StaleRevision
-      const err = await runNow(
-        svc.apply({ candidate: makeCandidate("locked"), baseRevision: null, overwrite: false }).pipe(Effect.flip),
-      )
+      const err = yield* graph.service
+        .apply({ candidate: makeCandidate("locked"), baseRevision: null, overwrite: false })
+        .pipe(Effect.flip)
       expect(err).toMatchObject({ _tag: "PromptAssetService.StaleRevision" })
-    })
-  })
+    }),
+  )
 
-  test("fails StaleRevisionError on revision mismatch", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "stale")
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
-      const err = await runNow(
-        svc
-          .apply({ candidate: makeCandidate("stale"), baseRevision: "bad".repeat(32), overwrite: true })
-          .pipe(Effect.flip),
-      )
+  it.live("fails StaleRevisionError on revision mismatch", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "stale")
+      const graph = yield* openLocation(tmp.path)
+      const err = yield* graph.service
+        .apply({ candidate: makeCandidate("stale"), baseRevision: "bad".repeat(32), overwrite: true })
+        .pipe(Effect.flip)
       expect(err).toMatchObject({ _tag: "PromptAssetService.StaleRevision" })
-    })
-  })
+    }),
+  )
 
-  test("fails StaleRevisionError when new file appears between propose and apply", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-      )
+  it.live("fails StaleRevisionError when new file appears between propose and apply", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
       // File doesn't exist at propose time
-      const propose = await runNow(svc.propose(makeCandidate("surprise")))
+      const propose = yield* graph.service.propose(makeCandidate("surprise"))
       expect(propose.exists).toBe(false)
 
       // File appears before apply
-      await initAsset(dir, "surprise")
+      yield* initAsset(tmp.path, "surprise")
 
       // apply with baseRevision=null (file was new) should fail
-      const err = await runNow(
-        svc.apply({ candidate: makeCandidate("surprise"), baseRevision: null, overwrite: false }).pipe(Effect.flip),
-      )
+      const err = yield* graph.service
+        .apply({ candidate: makeCandidate("surprise"), baseRevision: null, overwrite: false })
+        .pipe(Effect.flip)
       expect(err).toMatchObject({ _tag: "PromptAssetService.StaleRevision" })
-    })
-  })
+    }),
+  )
 })
 
 describe("PromptAssetService serializes concurrent writes", () => {
-  test("serializes writes to the same target", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
+  it.live("serializes writes to the same target", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const results = yield* Effect.all(
+        [
+          graph.service
+            .apply({ candidate: makeCandidate("shared", "a", "first"), baseRevision: null, overwrite: false })
+            .pipe(Effect.exit),
+          graph.service
+            .apply({ candidate: makeCandidate("shared", "b", "second"), baseRevision: null, overwrite: false })
+            .pipe(Effect.exit),
+        ],
+        { concurrency: "unbounded" },
       )
+      expect(results.filter(Exit.isSuccess).length).toBe(1)
+    }),
+  )
 
-      const results = await Promise.allSettled([
-        runNow(svc.apply({ candidate: makeCandidate("shared", "a", "first"), baseRevision: null, overwrite: false })),
-        runNow(svc.apply({ candidate: makeCandidate("shared", "b", "second"), baseRevision: null, overwrite: false })),
-      ])
-      const successes = results.filter((r): r is PromiseFulfilledResult<PromptAsset.Info> => r.status === "fulfilled")
-      expect(successes.length).toBe(1)
-    })
-  })
-
-  test("allows writes to different targets", async () => {
-    await withTmp(async (dir) => {
-      const svc = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAssetService.Service
-        }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
+  it.live("allows writes to different targets", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const [a, b] = yield* Effect.all(
+        [
+          graph.service.apply({ candidate: makeCandidate("alpha", "a", "aaa"), baseRevision: null, overwrite: false }),
+          graph.service.apply({ candidate: makeCandidate("beta", "b", "bbb"), baseRevision: null, overwrite: false }),
+        ],
+        { concurrency: "unbounded" },
       )
-      const [a, b] = await Promise.all([
-        runNow(svc.apply({ candidate: makeCandidate("alpha", "a", "aaa"), baseRevision: null, overwrite: false })),
-        runNow(svc.apply({ candidate: makeCandidate("beta", "b", "bbb"), baseRevision: null, overwrite: false })),
-      ])
       expect(a.name).toBe("alpha")
       expect(b.name).toBe("beta")
-    })
-  })
+    }),
+  )
 })
 
 describe("PromptAssetService.delete", () => {
-  async function fileExists(dir: string, name: string): Promise<boolean> {
-    try {
-      await fs.access(path.join(dir, ".omnixa", "prompts", `${name}.md`))
-      return true
-    } catch {
-      return false
-    }
-  }
+  const promptPath = (dir: string, name: string) => path.join(dir, ".omnixa", "prompts", `${name}.md`)
 
-  async function makeSvc(dir: string) {
-    return runNow(
-      Effect.gen(function* () {
-        return yield* PromptAssetService.Service
-      }).pipe(Effect.provide(fullLayer(dir)), Effect.scoped),
-    )
-  }
-
-  test("deletes an existing asset with matching revision", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "todelete")
-      const svc = await makeSvc(dir)
-      const propose = await runNow(svc.propose(makeCandidate("todelete")))
+  it.live("deletes an existing asset with matching revision", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "todelete")
+      const graph = yield* openLocation(tmp.path)
+      const propose = yield* graph.service.propose(makeCandidate("todelete"))
       expect(propose.revision).not.toBeNull()
-      await runNow(svc.delete({ relativePath: "todelete.md", baseRevision: propose.revision! }))
-      expect(await fileExists(dir, "todelete")).toBe(false)
-    })
-  })
+      yield* graph.service.delete({ relativePath: "todelete.md", baseRevision: propose.revision! })
+      expect(yield* graph.fs.exists(promptPath(tmp.path, "todelete"))).toBe(false)
+    }),
+  )
 
-  test("idempotent: deleting non-existent asset succeeds (REST DELETE semantics)", async () => {
-    await withTmp(async (dir) => {
-      const svc = await makeSvc(dir)
+  it.live("idempotent: deleting non-existent asset succeeds (REST DELETE semantics)", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
       // 不存在 -> 成功(幂等),不抛 NotFound
-      await runNow(svc.delete({ relativePath: "ghost.md", baseRevision: null }))
-    })
-  })
+      yield* graph.service.delete({ relativePath: "ghost.md", baseRevision: null })
+    }),
+  )
 
-  test("idempotent: re-delete after success succeeds", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "once")
-      const svc = await makeSvc(dir)
-      await runNow(svc.delete({ relativePath: "once.md", baseRevision: null }))
-      expect(await fileExists(dir, "once")).toBe(false)
+  it.live("idempotent: re-delete after success succeeds", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "once")
+      const graph = yield* openLocation(tmp.path)
+      yield* graph.service.delete({ relativePath: "once.md", baseRevision: null })
+      expect(yield* graph.fs.exists(promptPath(tmp.path, "once"))).toBe(false)
       // 重删(已不存在)-> 成功(幂等)
-      await runNow(svc.delete({ relativePath: "once.md", baseRevision: null }))
-    })
-  })
+      yield* graph.service.delete({ relativePath: "once.md", baseRevision: null })
+    }),
+  )
 
-  test("fails StaleRevisionError on revision mismatch and keeps file", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "locked")
-      const svc = await makeSvc(dir)
-      const err = await runNow(
-        svc.delete({ relativePath: "locked.md", baseRevision: "bad".repeat(32) }).pipe(Effect.flip),
-      )
+  it.live("fails StaleRevisionError on revision mismatch and keeps file", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "locked")
+      const graph = yield* openLocation(tmp.path)
+      const err = yield* graph.service
+        .delete({ relativePath: "locked.md", baseRevision: "bad".repeat(32) })
+        .pipe(Effect.flip)
       expect(err).toMatchObject({ _tag: "PromptAssetService.StaleRevision" })
-      expect(await fileExists(dir, "locked")).toBe(true)
-    })
-  })
+      expect(yield* graph.fs.exists(promptPath(tmp.path, "locked"))).toBe(true)
+    }),
+  )
 
-  test("baseRevision=null force-deletes (no CAS, delete-specific semantics)", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "force")
-      const svc = await makeSvc(dir)
-      await runNow(svc.delete({ relativePath: "force.md", baseRevision: null }))
-      expect(await fileExists(dir, "force")).toBe(false)
-    })
-  })
+  it.live("baseRevision=null force-deletes (no CAS, delete-specific semantics)", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "force")
+      const graph = yield* openLocation(tmp.path)
+      yield* graph.service.delete({ relativePath: "force.md", baseRevision: null })
+      expect(yield* graph.fs.exists(promptPath(tmp.path, "force"))).toBe(false)
+    }),
+  )
 
-  test("rejects invalid path (traversal/backslash normalized)", async () => {
-    await withTmp(async (dir) => {
-      const svc = await makeSvc(dir)
-      const err = await runNow(svc.delete({ relativePath: "../escape.md", baseRevision: null }).pipe(Effect.flip))
+  it.live("rejects invalid path (traversal/backslash normalized)", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const graph = yield* openLocation(tmp.path)
+      const err = yield* graph.service.delete({ relativePath: "../escape.md", baseRevision: null }).pipe(Effect.flip)
       expect(err).toMatchObject({ _tag: "PromptAssetService.InvalidCandidate" })
-    })
-  })
+    }),
+  )
 
-  test("uses normalized path: leading/trailing whitespace does not cause NotFound", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "trim")
-      const svc = await makeSvc(dir)
+  it.live("uses normalized path: leading/trailing whitespace does not cause NotFound", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "trim")
+      const graph = yield* openLocation(tmp.path)
       // 带空格的 relativePath 应被 normalize(trim)后正确删除,而非 NotFound
-      await runNow(svc.delete({ relativePath: " trim.md ", baseRevision: null }))
-      expect(await fileExists(dir, "trim")).toBe(false)
-    })
-  })
+      yield* graph.service.delete({ relativePath: " trim.md ", baseRevision: null })
+      expect(yield* graph.fs.exists(promptPath(tmp.path, "trim"))).toBe(false)
+    }),
+  )
 
-  test("delete is retrievable as gone after reload", async () => {
-    await withTmp(async (dir) => {
-      await initAsset(dir, "gone")
-      const svc = await makeSvc(dir)
-      await runNow(svc.delete({ relativePath: "gone.md", baseRevision: null }))
-      const reg = await runNow(
-        Effect.gen(function* () {
-          return yield* PromptAsset.Service
-        }).pipe(
-          Effect.provide(
-            PromptAsset.locationLayer.pipe(
-              Layer.provide(LocationMutation.locationLayer),
-              Layer.provide(tempGlobalLayer),
-              Layer.provide(fsLayer),
-              Layer.provide(locationLayer(dir)),
-              Layer.provide(fsLayer),
-            ),
-          ),
-          Effect.scoped,
-        ),
-      )
-      const list = await runNow(reg.list())
+  it.live("delete is retrievable as gone after reload", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* initAsset(tmp.path, "gone")
+      const graph = yield* openLocation(tmp.path)
+      yield* graph.service.delete({ relativePath: "gone.md", baseRevision: null })
+      const reloaded = yield* openLocation(tmp.path)
+      const list = yield* reloaded.registry.list()
       expect(list.length).toBe(0)
-    })
-  })
+    }),
+  )
 })
 
 describe("Prompt selected owner", () => {
