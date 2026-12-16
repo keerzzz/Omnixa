@@ -135,7 +135,7 @@ describe("release intent", () => {
     )
   })
 
-  test("trusted CI selects preparation, not the legacy publisher", () => {
+  test("trusted CI classifies the event without starting a batch", () => {
     const plan = Release.route("workflow_run", event(), "publish", "owner/repo", "refs/heads/main", other)
     expect(plan.mode).toBe("prepare")
     expect(plan.sha).toBe(source)
@@ -157,6 +157,16 @@ describe("release intent", () => {
       Release.route("workflow_dispatch", new Release.Event({}), "publish", "owner/repo", "refs/heads/main", source)
         .mode,
     ).toBe("desktop-draft")
+    expect(() =>
+      Release.route(
+        "workflow_dispatch",
+        new Release.Event({ inputs: { release_mode: "prepare" } }),
+        "off",
+        "owner/repo",
+        "refs/heads/main",
+        source,
+      ),
+    ).toThrow("Enable desktop automation")
     expect(
       Release.route(
         "workflow_dispatch",
@@ -429,16 +439,24 @@ describe("automatic planning", () => {
       if (url.pathname.includes("/git/ref/tags/")) return Response.json({ object: { type: "commit", sha: repo.base } })
       return Response.json([pull({ merge_commit_sha: head })])
     })
-    const plan = await Release.automatic(
-      repo.root,
-      client,
-      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "trusted main CI" }),
-      "publish",
-      "release-app[bot]",
-    )
-    expect(plan.mode).toBe("skip")
-    expect(plan.reason).toContain("2.0.26")
-    expect(plan.reason).toContain("0.0.8")
+    await expect(
+      Release.automatic(
+        repo.root,
+        client,
+        new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
+        "publish",
+        "release-app[bot]",
+      ),
+    ).rejects.toThrow("2.0.26")
+    await expect(
+      Release.automatic(
+        repo.root,
+        client,
+        new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
+        "publish",
+        "release-app[bot]",
+      ),
+    ).rejects.toThrow("0.0.8")
   })
 
   test("a verified merged version PR recovers a version that was never published", async () => {
@@ -490,7 +508,7 @@ describe("automatic planning", () => {
     const plan = await Release.automatic(
       repo.root,
       client,
-      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "manual" }),
       "publish",
       "release-app[bot]",
     )
@@ -505,7 +523,7 @@ describe("automatic planning", () => {
     const draft = await Release.automatic(
       repo.root,
       client,
-      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+      new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "manual" }),
       "draft",
       "release-app[bot]",
     )
@@ -562,37 +580,65 @@ describe("automatic planning", () => {
       Release.automatic(
         repo.root,
         client,
-        new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "trusted main CI" }),
+        new Release.Plan({ mode: "prepare", sha: tip, version: "", reason: "manual" }),
         "publish",
         "release-app[bot]",
       ),
     ).rejects.toThrow("unit (windows)")
   })
 
+  test("ordinary merged main PRs do not start release batches", async () => {
+    const repo = await repository()
+    await Bun.write(path.join(repo.root, "packages/app/feature.ts"), "export const feature = true\n")
+    await $`git -C ${repo.root} add packages/app/feature.ts`.quiet()
+    await $`git -C ${repo.root} commit -m "feat(app): add feature"`.quiet()
+    const head = (await $`git -C ${repo.root} rev-parse HEAD`.quiet().text()).trim()
+    await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${head}`.quiet()
+    const client = github((url) => {
+      if (url.pathname.includes("/commits/")) return Response.json([pull({ merge_commit_sha: head })])
+      return new Response(null, { status: 404 })
+    })
+    const plan = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "trusted main CI" }),
+      "publish",
+      "release-app[bot]",
+    )
+    expect(plan.mode).toBe("skip")
+    expect(plan.reason).toContain("release batches are manual")
+  })
+
   test("manual prepare resolves major, minor, or explicit version bumps from aligned main", async () => {
     const repo = await repository()
+    await Bun.write(path.join(repo.root, "packages/app/feature.ts"), "export const feature = true\n")
+    await $`git -C ${repo.root} add packages/app/feature.ts`.quiet()
+    await $`git -C ${repo.root} commit -m "feat(app): add feature"`.quiet()
+    const head = (await $`git -C ${repo.root} rev-parse HEAD`.quiet().text()).trim()
+    await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${head}`.quiet()
     const client = github((url) => {
       if (url.pathname.endsWith("/latest"))
         return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: repo.base }))
       if (url.pathname.endsWith("/git/ref/tags/v0.0.2"))
         return Response.json({ object: { type: "commit", sha: repo.base } })
+      if (url.pathname.includes("/commits/")) return Response.json([pull({ merge_commit_sha: head })])
       return new Response(null, { status: 404 })
     })
     const major = await Release.automatic(
       repo.root,
       client,
-      new Release.Plan({ mode: "prepare", sha: repo.base, version: "", reason: "manual" }),
+      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
       "publish",
       "release-app[bot]",
       "major",
     )
     expect(major).toEqual(
-      new Release.Plan({ mode: "prepare", sha: repo.base, version: "1.0.0", reason: "manual version PR" }),
+      new Release.Plan({ mode: "prepare", sha: head, version: "1.0.0", reason: "manual version PR" }),
     )
     const minor = await Release.automatic(
       repo.root,
       client,
-      new Release.Plan({ mode: "prepare", sha: repo.base, version: "", reason: "manual" }),
+      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
       "publish",
       "release-app[bot]",
       "minor",
@@ -601,22 +647,58 @@ describe("automatic planning", () => {
     const explicit = await Release.automatic(
       repo.root,
       client,
-      new Release.Plan({ mode: "prepare", sha: repo.base, version: "2.0.0", reason: "manual" }),
+      new Release.Plan({ mode: "prepare", sha: head, version: "2.0.0", reason: "manual" }),
       "publish",
       "release-app[bot]",
       "patch",
     )
     expect(explicit.version).toBe("2.0.0")
+    const auto = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
+      "publish",
+      "release-app[bot]",
+      "auto",
+    )
+    expect(auto.version).toBe("0.0.3")
     await expect(
       Release.automatic(
         repo.root,
         client,
-        new Release.Plan({ mode: "prepare", sha: repo.base, version: "0.0.2", reason: "manual" }),
+        new Release.Plan({ mode: "prepare", sha: head, version: "0.0.2", reason: "manual" }),
         "publish",
         "release-app[bot]",
         "patch",
       ),
     ).rejects.toThrow("greater")
+  })
+
+  test("manual prepare skips batches without desktop changes", async () => {
+    const repo = await repository()
+    await Bun.write(path.join(repo.root, "docs/guide.md"), "# Guide\n")
+    await $`git -C ${repo.root} add docs/guide.md`.quiet()
+    await $`git -C ${repo.root} commit -m "docs: guide"`.quiet()
+    const head = (await $`git -C ${repo.root} rev-parse HEAD`.quiet().text()).trim()
+    await $`git -C ${repo.root} update-ref refs/remotes/origin/main ${head}`.quiet()
+    const client = github((url) => {
+      if (url.pathname.endsWith("/latest"))
+        return Response.json(release({ draft: false, tag_name: "v0.0.2", target_commitish: repo.base }))
+      if (url.pathname.endsWith("/git/ref/tags/v0.0.2"))
+        return Response.json({ object: { type: "commit", sha: repo.base } })
+      if (url.pathname.includes("/commits/")) return Response.json([pull({ merge_commit_sha: head })])
+      return new Response(null, { status: 404 })
+    })
+    const plan = await Release.automatic(
+      repo.root,
+      client,
+      new Release.Plan({ mode: "prepare", sha: head, version: "", reason: "manual" }),
+      "publish",
+      "release-app[bot]",
+      "auto",
+    )
+    expect(plan.mode).toBe("skip")
+    expect(plan.reason).toContain("no desktop-affecting changes")
   })
 })
 

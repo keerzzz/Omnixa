@@ -212,8 +212,10 @@ export function route(eventName: string, event: Event, automation: string, repo:
     const mode = event.inputs?.release_mode ?? "desktop-draft"
     if (mode !== "desktop-draft" && mode !== "prepare" && mode !== "full")
       throw new Failure({ reason: "Invalid manual release mode" })
+    if (mode === "prepare" && automation !== "draft" && automation !== "publish")
+      throw new Failure({ reason: "Enable desktop automation (draft or publish) before preparing a release" })
     if (event.inputs?.version) version(event.inputs.version)
-    if (event.inputs?.bump && !["major", "minor", "patch"].includes(event.inputs.bump))
+    if (event.inputs?.bump && !["auto", "major", "minor", "patch"].includes(event.inputs.bump))
       throw new Failure({ reason: "Invalid version bump" })
     return new Plan({ mode, sha: source, version: event.inputs?.version ?? "", reason: "manual" })
   }
@@ -664,12 +666,39 @@ export async function automatic(
     version(pkg.version)
     const latest = await github.latest()
     if (!latest) throw new Failure({ reason: "Seed and verify an initial desktop release before enabling automation" })
-    if (pkg.version !== latest.tag_name.slice(1))
+    const published = latest.tag_name.slice(1)
+    if (semver.gt(pkg.version, published)) {
+      if (input.version && input.version !== pkg.version)
+        throw new Failure({
+          reason: `Root version ${pkg.version} is ahead of latest release ${published}; reconcile the existing candidate before preparing ${input.version}`,
+        })
+      if (await recoverVersion(root, github, published, input.sha, pkg.version, bot)) {
+        return new Plan({
+          ...input,
+          mode: automation === "publish" ? "desktop-release" : "desktop-draft",
+          version: pkg.version,
+          reason: "verified unpublished version PR",
+        })
+      }
       throw new Failure({
-        reason: `Root version ${pkg.version} does not match latest release ${latest.tag_name.slice(1)}; reconcile the pending release first`,
+        reason: `Root version ${pkg.version} is ahead of latest release ${published}; reconcile the existing candidate before preparing another release`,
       })
-    if (!(await github.tagCommit(pkg.version))) throw new Failure({ reason: "Latest release tag is missing" })
-    const kind = manualBump || "patch"
+    }
+    if (pkg.version !== published)
+      throw new Failure({
+        reason: `Root version ${pkg.version} does not match latest release ${published}; reconcile the pending release first`,
+      })
+    const base = await github.tagCommit(pkg.version)
+    if (!base) throw new Failure({ reason: "Latest release tag is missing" })
+    const changes = await changesSince(root, github, base, input.sha)
+    if (changes.kind === "none")
+      return new Plan({
+        ...input,
+        mode: "skip",
+        version: "",
+        reason: "no desktop-affecting changes since the latest release",
+      })
+    const kind = manualBump && manualBump !== "auto" ? manualBump : changes.kind
     if (kind !== "patch" && kind !== "minor" && kind !== "major") throw new Failure({ reason: "Invalid version bump" })
     const target = input.version ? version(input.version) : next(pkg.version, kind)
     if (!semver.gt(target, pkg.version))
@@ -683,6 +712,12 @@ export async function automatic(
   const pulls = await github.pullsFor(input.sha)
   if (pulls.length !== 1) return new Plan({ ...input, mode: "skip", reason: "not one merged main PR" })
   const pull = pulls[0]
+  if (pull.head.ref !== branch)
+    return new Plan({
+      ...input,
+      mode: "skip",
+      reason: "release batches are manual; dispatch publish in prepare mode to open one version PR",
+    })
   const pkg = json(Root, await $`git -C ${root} show ${`${input.sha}:package.json`}`.quiet().text(), "source manifest")
   const latest = await github.latest()
   if (!latest) throw new Failure({ reason: "Seed and verify an initial desktop release before enabling automation" })
@@ -719,34 +754,18 @@ export async function automatic(
     return new Plan({ ...input, mode: "skip", reason: "superseded main CI; wait for the current tip" })
   version(pkg.version)
   const published = latest.tag_name.slice(1)
-  if (semver.gt(pkg.version, published)) {
-    if (await recoverVersion(root, github, published, input.sha, pkg.version, bot)) {
-      return new Plan({
-        ...input,
-        mode: automation === "publish" ? "desktop-release" : "desktop-draft",
-        version: pkg.version,
-        reason: "verified unpublished version PR",
-      })
-    }
-    // A version ahead of the newest release normally means an earlier candidate is
-    // still building. Left silent, a permanently stale root version disables every
-    // future release, so the skip names the mismatch that has to be reconciled.
+  if (semver.gt(pkg.version, published))
     return new Plan({
       ...input,
       mode: "skip",
-      reason: `root version ${pkg.version} is ahead of the latest release ${published}; finish the existing candidate or run publish in desktop-draft mode on a verified main with explicit version ${pkg.version}`,
+      reason: `root version ${pkg.version} is ahead of the latest release ${published}; dispatch publish in prepare mode on the current main to recover the existing candidate or reconcile it`,
     })
-  }
   if (pkg.version !== latest.tag_name.slice(1))
     throw new Failure({ reason: "Root version is behind the latest release" })
-  const base = await github.tagCommit(pkg.version)
-  if (!base) throw new Failure({ reason: "Latest release tag is missing" })
-  const changes = await changesSince(root, github, base, input.sha)
-  if (changes.kind === "none") return new Plan({ ...input, mode: "skip", reason: "no desktop-affecting changes" })
   return new Plan({
     ...input,
-    version: next(pkg.version, changes.kind),
-    reason: "desktop changes require a version PR",
+    mode: "skip",
+    reason: "release batches are manual; dispatch publish in prepare mode to open one version PR",
   })
 }
 
