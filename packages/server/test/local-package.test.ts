@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import { createHash, randomUUID } from "node:crypto"
+import path from "node:path"
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { PackageStore } from "@omnixa/plugin/package-store"
 import { packageProof } from "@omnixa/plugin/package-grant"
@@ -282,11 +283,12 @@ it.live("grant roots permit real subdirectories but never a sibling or a path th
   Effect.gen(function* () {
     const f = yield* setupPackages()
     const root = f.test.directory
-    expect(f.grant.permitted(root + "/.omnixa/skills")).toBe(true)
+    expect(f.grant.permitted(path.join(root, ".omnixa", "skills"))).toBe(true)
     expect(f.grant.permitted(f.test.other)).toBe(false)
     const { symlink } = yield* Effect.promise(() => import("node:fs/promises"))
-    yield* Effect.promise(() => symlink(f.test.other, root + "/alias", "dir"))
-    expect(f.grant.permitted(root + "/alias")).toBe(false)
+    const alias = path.join(root, "alias")
+    yield* Effect.promise(() => symlink(f.test.other, alias, process.platform === "win32" ? "junction" : "dir"))
+    expect(f.grant.permitted(alias)).toBe(false)
     f.grant.revoke()
     expect(f.grant.permitted(root)).toBe(false)
   }),
