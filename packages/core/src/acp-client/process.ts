@@ -15,7 +15,11 @@ import { makeClientConnection } from "./connection.js"
  * provides it, so the bridge process lives exactly as long as the turn and is
  * killed when the scope closes (success, failure, timeout, or interrupt).
  */
-export function makeBridgeConnectionFactory(input: { command: string; args: readonly string[] }): AcpConnectionFactory {
+export function makeBridgeConnectionFactory(input: {
+  command: string
+  args: readonly string[]
+  env?: Readonly<Record<string, string | undefined>>
+}): AcpConnectionFactory {
   return ({ cwd, onUpdate, requestPermission, readTextFile }) =>
     Effect.gen(function* () {
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner)
@@ -34,7 +38,7 @@ export function makeBridgeConnectionFactory(input: { command: string; args: read
       const handle = yield* spawner.value.spawn(
         ChildProcess.make(input.command, [...input.args], {
           cwd,
-          extendEnv: true,
+          ...(input.env !== undefined ? { env: input.env, extendEnv: false } : { extendEnv: true }),
           stdin: { stream: stdin, endOnDone: false },
           stdout: "pipe",
           stderr: "ignore",

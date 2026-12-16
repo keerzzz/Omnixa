@@ -5,12 +5,14 @@ import { realpathSync } from "node:fs"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { Effect, Schema } from "effect"
-import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
+import type { InitializeResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk"
 import type { ExecutionSource } from "@omnixa/schema/execution-source"
+import type { OpenSessionOptions } from "../acp-client/connection.js"
 import { AcpProcessConnection } from "../acp-client/process.js"
 import { AcpUpdate } from "../acp-client/update.js"
 import type { AcpConnectionFactory } from "../tool/acp.js"
 import { which } from "../util/which.js"
+import { ExecutionSourceProcessEnv } from "./process-env.js"
 import type { ExecutionPermissionRequest, ExecutionRunResult, ExecutionSourceContribution } from "./types.js"
 
 export const versions = { agy: "1.5.30", opencode: "2.5.1" } as const
@@ -27,7 +29,14 @@ function executable(id: Source) {
     : command
 }
 
-function read(command: string, args: readonly string[], cwd: string) {
+function probeEnv(id: Source, baseEnv?: Readonly<Record<string, string | undefined>>) {
+  return ExecutionSourceProcessEnv.buildExecutionSourceEnv({
+    baseEnv,
+    overrides: id === "opencode" ? { NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" } : { NO_COLOR: "1" },
+  })
+}
+
+function read(command: string, args: readonly string[], cwd: string, env: Readonly<Record<string, string>>) {
   return Effect.tryPromise({
     try: (signal) =>
       new Promise<string>((resolve, reject) => {
@@ -41,7 +50,7 @@ function read(command: string, args: readonly string[], cwd: string) {
             maxBuffer: 1024 * 1024,
             killSignal: "SIGKILL",
             windowsHide: true,
-            env: { ...process.env, NO_COLOR: "1", OPENCODE_DISABLE_AUTOUPDATE: "true" },
+            env,
           },
           (error, stdout, stderr) => {
             if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return reject("output_limit")
@@ -102,6 +111,41 @@ function permissionResponse(request: RequestPermissionRequest, decision: "allow"
   return option
     ? { outcome: { outcome: "selected", optionId: option.optionId } }
     : { outcome: { outcome: "cancelled" } }
+}
+
+const AntigravitySystemPromptMeta = Schema.Struct({
+  antigravity: Schema.Struct({
+    systemPrompt: Schema.Struct({
+      append: Schema.Literal(true),
+    }),
+  }),
+})
+
+function resolveSystemPromptOption(
+  id: Source,
+  handshake: InitializeResponse,
+  instructionsText?: string,
+): OpenSessionOptions | undefined {
+  if (!instructionsText?.trim()) return undefined
+  const capabilities = handshake.agentCapabilities
+  if (capabilities?.sessionCapabilities?.systemPrompt) {
+    return {
+      systemPrompt: {
+        mode: "append",
+        content: [{ type: "text", text: instructionsText }],
+      },
+    }
+  }
+  if (id === "agy" && Schema.decodeUnknownOption(AntigravitySystemPromptMeta)(capabilities?._meta)._tag === "Some") {
+    return {
+      meta: {
+        antigravity: {
+          systemPrompt: { append: instructionsText },
+        },
+      },
+    }
+  }
+  return undefined
 }
 
 function modelsOf(id: Source, output: string) {
@@ -185,11 +229,12 @@ export function contribution(
         if (!native(instance.connection)) return yield* Effect.fail("configuration_required" as const)
         const binary = command()
         if (!binary) return yield* Effect.fail("not_installed" as const)
-        const cliVersion = (yield* read(binary, ["--version"], cwd)).replace(/^(?:opencode )?v/, "")
+        const env = probeEnv(id)
+        const cliVersion = (yield* read(binary, ["--version"], cwd, env)).replace(/^(?:opencode )?v/, "")
         if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
         const models = modelsOf(
           id,
-          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd),
+          yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd, env),
         )
         if (!models) return yield* Effect.fail("incompatible" as const)
         return { cliVersion, models }
@@ -211,13 +256,17 @@ export function contribution(
           return failed(`${name} requires its native default connection`)
         const binary = command()
         if (!binary) return failed(`${name} CLI unavailable`)
-        const version = yield* read(binary, ["--version"], input.cwd).pipe(Effect.orElseSucceed(() => ""))
+        const baseEnv = ExecutionSourceProcessEnv.buildExecutionSourceEnv()
+        const versionEnv = probeEnv(id, baseEnv)
+        const bridgeEnv = id === "opencode" ? versionEnv : baseEnv
+        const version = yield* read(binary, ["--version"], input.cwd, versionEnv).pipe(Effect.orElseSucceed(() => ""))
         if (version.replace(/^(?:opencode )?v/, "") !== versions[id]) return failed(`${name} requires ${versions[id]}`)
         const factory =
           options?.connectionFactory ??
-          AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"] })
+          AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"], env: bridgeEnv })
         const run = Effect.runPromiseWith(yield* Effect.context())
         const chunks: string[] = []
+        let sawResponse = false
         let model: string | undefined
         let availableModels: string[] = []
         const runtime = () => ({
@@ -229,6 +278,7 @@ export function contribution(
           factory({
             cwd: input.cwd,
             requestPermission: async (request) => {
+              sawResponse = true
               const decision = input.onPermission
                 ? await run(
                     input
@@ -239,6 +289,7 @@ export function contribution(
               return permissionResponse(request, decision)
             },
             onUpdate: async (notification) => {
+              sawResponse = true
               const update = AcpUpdate.updateOf(notification)
               if (update.sessionUpdate === "config_option_update") {
                 model = AcpUpdate.selectedModel(update.configOptions, availableModels) ?? model
@@ -259,18 +310,20 @@ export function contribution(
         const protocolIdentity = { transport: "acp", handshakeVersion: "1", cliVersion: versions[id] }
         if (input.onHandshake) yield* input.onHandshake(protocolIdentity)
         const selectedModel = input.selection.model === "default" ? undefined : input.selection.model
-        const opened = yield* Effect.tryPromise(() => connection.openSession!(input.cwd, selectedModel)).pipe(
-          Effect.option,
-        )
+        const instructionsText = input.instructionsText?.trim() ? input.instructionsText : undefined
+        const systemPromptOption = resolveSystemPromptOption(id, handshake.value, instructionsText)
+        const opened = yield* Effect.tryPromise(() =>
+          connection.openSession!(input.cwd, selectedModel, systemPromptOption),
+        ).pipe(Effect.option)
         if (opened._tag === "None") return failed(`${name} session or model unavailable`)
         const nativeID = opened.value.sessionID
         availableModels = opened.value.availableModels ?? []
         model = opened.value.model
         if (input.onNativeBinding)
           yield* input.onNativeBinding({ nativeID, protocolIdentity, resolvedRuntime: runtime() })
-        // ACP 1 has no system/developer channel. Keep the context distinct from the current user text.
+        // Prefer negotiated native system prompt channel; fall back to inline prefix when unadvertised.
         const prompt = [
-          input.instructionsText && `[Omnixa instructions]\n${input.instructionsText}`,
+          !systemPromptOption && instructionsText && `[Omnixa instructions]\n${instructionsText}`,
           input.handoffPrompt,
           input.prompt,
         ]
@@ -279,31 +332,60 @@ export function contribution(
         const interrupt = () =>
           Effect.tryPromise(() => connection.cancel(nativeID)).pipe(Effect.timeout("1 second"), Effect.ignore)
         if (input.onActiveHandle) yield* input.onActiveHandle({ interrupt })
-        const result = yield* Effect.tryPromise(() => connection.prompt(nativeID, prompt)).pipe(
-          Effect.timeout(input.timeoutMs ?? 300_000),
-          Effect.option,
+        sawResponse = false
+        const promptOutcome = yield* Effect.tryPromise({
+          try: () => connection.prompt(nativeID, prompt),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        }).pipe(
+          Effect.map((value) => ({ kind: "ok" as const, value })),
+          Effect.timeoutOrElse({
+            duration: input.timeoutMs ?? 300_000,
+            orElse: () => Effect.succeed({ kind: "timeout" as const }),
+          }),
+          Effect.orElseSucceed(() => ({ kind: "transport" as const })),
         )
         const base = { nativeID, protocolIdentity, resolvedRuntime: runtime(), text: chunks.join("") }
-        if (result._tag === "None") {
+        if (promptOutcome.kind === "timeout") {
           yield* interrupt()
           return {
             ...base,
             status: "unknown" as const,
             phase: "unknown" as const,
+            errorCode: "timeout",
+            errorMessage: `${name} ACP prompt timed out`,
+          }
+        }
+        if (promptOutcome.kind === "transport") {
+          yield* interrupt()
+          const sawActivity = sawResponse || chunks.length > 0
+          return {
+            ...base,
+            status: "unknown" as const,
+            phase: sawActivity ? ("unknown" as const) : ("sent_no_ack" as const),
+            errorCode: sawActivity ? "transport_unknown" : "prompt_no_ack",
             errorMessage: `${name} ACP response unavailable`,
           }
         }
-        const usage = result.value.usage
+        const usage = promptOutcome.value.usage
         const status =
-          result.value.stopReason === "cancelled"
+          promptOutcome.value.stopReason === "cancelled"
             ? ("interrupted" as const)
-            : result.value.stopReason === "end_turn" && base.text.trim()
+            : promptOutcome.value.stopReason === "end_turn" && base.text.trim()
               ? ("completed" as const)
               : ("failed" as const)
+        const errorCode =
+          status === "interrupted"
+            ? "interrupted"
+            : status === "failed"
+              ? promptOutcome.value.stopReason === "end_turn"
+                ? "empty_response"
+                : "acp_incomplete"
+              : undefined
         return {
           ...base,
           status,
           phase: "settled" as const,
+          ...(errorCode ? { errorCode } : {}),
           ...(status === "failed" ? { errorMessage: `${name} did not complete the prompt` } : {}),
           tokens: usage && {
             input: usage.inputTokens,

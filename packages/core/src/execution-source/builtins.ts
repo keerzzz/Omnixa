@@ -8,6 +8,7 @@ import type { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Global } from "@omnixa/util/global"
 import { ClaudeCodeSdkAdapter } from "../tool/claude-code-sdk.js"
 import { CliAdapter } from "../tool/cli-adapter.js"
+import { ExecutionSourceProcessEnv } from "./process-env.js"
 import { ExecutionSourceStore } from "./store.js"
 import { CodexAppServer } from "../tool/codex-app-server.js"
 import { which } from "../util/which.js"
@@ -376,7 +377,14 @@ export const codexContribution = (options?: {
   readonly dataDir?: string
 }): ExecutionSourceContribution => {
   const command = options?.command ?? "codex"
-  const connectionFactory = options?.connectionFactory ?? CodexAppServer.makeCodexAppServerProcessConnection
+  const connectionFactory: CodexAppServer.CodexAppServerConnectionFactory =
+    options?.connectionFactory ??
+    ((input) =>
+      CodexAppServer.makeCodexAppServerProcessConnection({
+        ...input,
+        env: ExecutionSourceProcessEnv.buildExecutionSourceEnv({ overrides: input.env }),
+        extendEnv: false,
+      }))
   return {
     localID: "codex",
     id: "codex",
