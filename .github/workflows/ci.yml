@@ -287,19 +287,12 @@ jobs:
         run: bunx playwright test --config e2e/service-worker/playwright.config.ts
         timeout-minutes: 5
 
-      - name: Run session UI component tests
+      - name: Run component tests
         if: ${{ !cancelled() }}
-        run: bun --cwd packages/session-ui test:components
+        run: bun packages/storybook/playwright/run-ci.mjs
         env:
           CI: true
-        timeout-minutes: 15
-
-      - name: Run app component tests
-        if: ${{ !cancelled() }}
-        run: bun --cwd packages/app test:components
-        env:
-          CI: true
-        timeout-minutes: 15
+        timeout-minutes: 30
 
       - name: Upload Playwright artifacts
         if: always()
