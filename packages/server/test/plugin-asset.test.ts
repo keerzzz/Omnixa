@@ -9,7 +9,6 @@ import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { Session } from "@omnixa/core/session"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
-import { SessionMessage } from "@omnixa/core/session/message"
 import { ProposePluginAssetTool } from "@omnixa/core/tool/propose-plugin-asset"
 import { AssetPlacement } from "@omnixa/schema/asset-placement"
 import { BaseRevision, Candidate, Info, InvalidEntry, Summary, BridgeEntry } from "@omnixa/schema/plugin-asset"
@@ -18,7 +17,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../../core/test/lib/effect"
 import { locationRefForRoute } from "../src/middleware/workspace-routing"
-import { AssetHttpFixture } from "./fixture/asset-http"
+import { AssetHttpFixture, contextResponse, promptResponse, readBody } from "./fixture/asset-http"
 
 const it = testEffect(Layer.empty)
 const model = Model.Ref.make({ id: Model.ID.make("plugin-asset"), providerID: Provider.ID.make("test") })
@@ -36,8 +35,6 @@ const facts = Schema.Struct({
   nameConflict: Schema.Boolean,
   pathConflict: Schema.Boolean,
 })
-const contextResponse = Schema.Struct({ data: Schema.Array(SessionMessage.Info) })
-const promptResponse = Schema.Struct({ data: Schema.Struct({ id: SessionMessage.ID }) })
 const listResponse = Schema.Struct({
   assets: Schema.Array(Summary),
   invalid: Schema.Array(InvalidEntry),
@@ -276,8 +273,3 @@ it.live("disabled creation leaves explicit deletion available", () =>
     }),
   ),
 )
-
-function readBody(response: Response) {
-  expect(response.status).toBe(200)
-  return Effect.promise<unknown>(() => response.json())
-}
