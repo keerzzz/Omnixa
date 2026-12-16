@@ -128,7 +128,7 @@ export function createHost(input: {
     input.db,
     (id) => id.startsWith("omnixa") || definitions.some((definition) => definition.id === id),
     definitions,
-    { packaged: app.isPackaged },
+    { packaged: app.isPackaged, version: VERSION },
   )
 
   const embeds = createEmbeds()

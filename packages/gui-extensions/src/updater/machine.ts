@@ -1,6 +1,11 @@
 import { Deferred, Effect, Exit, Fiber } from "effect"
 import type { UpdaterState } from "./contract"
 
+// The current release workflow publishes only production update manifests.
+export function allowsUpdates(build: { packaged: boolean; channel: string }, pilot: string | undefined) {
+  return pilot === undefined && build.packaged && build.channel === "prod"
+}
+
 type UpdateTarget =
   | { readonly mode: "restart"; readonly version: string }
   | { readonly mode: "external"; readonly version: string; readonly url: string }

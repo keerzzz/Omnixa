@@ -35,10 +35,14 @@ import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 import { pollWithTimeout } from "../../../core/test/lib/effect"
 import { isAllowedCorsOrigin } from "../../src/cors"
 import { locationRefForRoute } from "../../src/middleware/workspace-routing"
+import { ManagedPolicy } from "@omnixa/core/managed-policy"
+import type { PackageAuthority } from "../../src/package-grant"
 import { createRoutes } from "../../src/routes"
 
 // Share only real HTTP/runtime bootstrapping. Asset schemas, native readers and assertions stay with each suite.
 export const setup = Effect.fnUntraced(function* (input: {
+  policy?: ManagedPolicy.Interface
+  packages?: (directory: string, other: string) => PackageAuthority["Service"]
   prefix: string
   assetDirectory: string
   model: Model.Ref
@@ -93,6 +97,7 @@ export const setup = Effect.fnUntraced(function* (input: {
       () => [],
       [
         Global.node.replace(tempGlobalLayer),
+        ...(input.policy ? [ManagedPolicy.node.replace(Layer.succeed(ManagedPolicy.Service, input.policy))] : []),
         ...(input.watcher ? [Watcher.node.replace(input.watcher)] : []),
         ...(input.runtimeModel === true || input.loopbackPort !== undefined
           ? []
@@ -127,6 +132,7 @@ export const setup = Effect.fnUntraced(function* (input: {
               ),
             ]),
       ],
+      input.packages?.(directory, other),
     ).pipe(Layer.provide(HttpServer.layerServices)),
   )
   const router = Context.get(context, HttpRouter.HttpRouter)

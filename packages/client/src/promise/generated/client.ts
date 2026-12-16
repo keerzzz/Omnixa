@@ -1,5 +1,7 @@
 import type {
   ServerInfoOutput,
+  ServerLocalPackageInput,
+  ServerLocalPackageOutput,
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
@@ -12663,6 +12665,23 @@ export function make(options: ClientOptions) {
           { method: "GET", path: `/api/info`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
           requestOptions,
         ),
+      localPackage: (input: ServerLocalPackageInput, requestOptions?: RequestOptions) =>
+        request<ServerLocalPackageOutput>(
+          {
+            method: "POST",
+            path: `/api/local-package`,
+            body: {
+              directory: input["directory"],
+              instance: input["instance"],
+              command: input["command"],
+              source: input["source"],
+            },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
       pair: (requestOptions?: RequestOptions) =>
         request<ServerPairOutput>(
           { method: "POST", path: `/api/pair`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
@@ -14544,7 +14563,7 @@ export function make(options: ClientOptions) {
             method: "POST",
             path: `/api/rpc/${encodeURIComponent(input.rpcID)}/${encodeURIComponent(input.method)}`,
             query: { location: input["location"] },
-            body: { input: input["input"] },
+            body: { input: input["input"], managed: input["managed"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 404, 500],
             empty: false,

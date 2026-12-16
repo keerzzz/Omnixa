@@ -3,6 +3,7 @@ import type { IntegrationApi } from "@omnixa/client/effect/api"
 import { Connection } from "@omnixa/schema/connection"
 import { Credential } from "@omnixa/schema/credential"
 import { Form } from "@omnixa/schema/form"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { Effect, Scope } from "effect"
 import type { Transform } from "./registration.js"
 
@@ -104,7 +105,9 @@ export interface IntegrationDomain extends Omit<IntegrationApi<unknown>, "wellkn
   readonly reload: () => Effect.Effect<void>
   readonly connection: {
     readonly active: (integrationID: string) => Effect.Effect<ConnectionInfo | undefined>
-    readonly resolve: (connection: ConnectionInfo) => Effect.Effect<Credential.Value | undefined, unknown>
+    readonly resolve: (
+      connection: ConnectionInfo | ModelSource.ConnectionRef,
+    ) => Effect.Effect<Credential.Value | undefined, unknown>
     /** Reports a problem with a connection, such as a required sign-in; `undefined` clears it. */
     readonly status: (input: {
       readonly integrationID: string

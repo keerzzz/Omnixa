@@ -22,7 +22,7 @@ export const AgentAssetHandler = HttpApiBuilder.group(Api, "agent-asset", (handl
             yield* registry.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
             return {
-              assets: (yield* registry.list())
+              assets: [...registry.packages().map((item) => item.agent), ...(yield* registry.list())]
                 .filter(
                   (asset) =>
                     !search ||
@@ -46,11 +46,13 @@ export const AgentAssetHandler = HttpApiBuilder.group(Api, "agent-asset", (handl
       )
       .handle("agent-asset.content", ({ query }) =>
         scope.atLocation(
-          AgentAsset.Service.use((registry) =>
-            registry
-              .getByPath(query.path)
-              .pipe(Effect.mapError(agentAssetReadError), Effect.map(Schema.decodeUnknownSync(Info))),
-          ),
+          AgentAsset.Service.use((registry) => {
+            const asset = registry.packages().find((item) => item.agent.relativePath === query.path)?.agent
+            return (asset ? Effect.succeed(asset) : registry.getByPath(query.path)).pipe(
+              Effect.mapError(agentAssetReadError),
+              Effect.map(Schema.decodeUnknownSync(Info)),
+            )
+          }),
         ),
       )
       .handle("agent-asset.source", ({ query }) =>

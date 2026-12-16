@@ -4,13 +4,12 @@ import { MenubarItem, type MainSetup } from "../sdk/main"
 import { Updater } from "./contract"
 import type definition from "./index"
 import { logContext } from "./log"
-import { make } from "./machine"
+import { allowsUpdates, make } from "./machine"
 
 const setup: MainSetup<typeof definition> = async (ctx) => {
   const build = ctx.build
   const lifecycle = ctx.lifecycle
-  // The current release workflow publishes only the production GitHub update manifests.
-  const enabled = build.packaged && build.channel === "prod"
+  const enabled = allowsUpdates(build, process.env.OMNIXA_PACKAGE_PILOT)
   // Holds no resources, so it needs no cleanup.
   const context = logContext(ctx.log.write)
   const runPromise = Effect.runPromiseWith(context)

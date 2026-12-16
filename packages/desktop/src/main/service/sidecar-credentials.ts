@@ -13,6 +13,10 @@ export function set(data: Data) {
   current = data
 }
 
+export function clear(owner: Data) {
+  if (current === owner) current = undefined
+}
+
 export function get() {
   return current
 }

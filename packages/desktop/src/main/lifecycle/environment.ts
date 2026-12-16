@@ -20,10 +20,12 @@ export const prepareApplicationEnvironment = Effect.gen(function* () {
 })
 
 export const preferApplicationEnvironment = Effect.gen(function* () {
+  if (process.env.OMNIXA_PACKAGE_PILOT !== undefined) return
   const shell = process.platform === "win32" ? null : getUserShell()
   const shellEnv = shell ? yield* loadShellEnv(shell) : null
   yield* Effect.sync(() => {
     if (!shellEnv?.XDG_STATE_HOME) delete process.env.XDG_STATE_HOME
+    if (shellEnv) delete shellEnv.OMNIXA_PACKAGE_PILOT
     Object.assign(process.env, {
       ...shellEnv,
       OMNIXA_EXPERIMENTAL_ICON_DISCOVERY: "true",
@@ -37,7 +39,10 @@ export const prepareDesktop = Effect.gen(function* () {
   const path = yield* Path.Path
   const paths = yield* DesktopPaths.resolve
 
-  if (app.isPackaged || process.env.OMNIXA_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
+  if (
+    process.env.OMNIXA_PACKAGE_PILOT === undefined &&
+    (app.isPackaged || process.env.OMNIXA_DESKTOP_DISABLE_PROTOCOL_REGISTRATION !== "1")
+  )
     app.setAsDefaultProtocolClient("omnixa")
   const runFork = Effect.runForkWith(yield* Effect.context())
   setProtocolReporter((level, message, data) =>

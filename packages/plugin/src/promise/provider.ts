@@ -1,6 +1,8 @@
 import type { ProviderApi } from "@omnixa/client/promise/api"
 import type { Model } from "@omnixa/schema/model"
 import type { Provider } from "@omnixa/schema/provider"
+import type { Connection } from "@omnixa/schema/connection"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { ConnectionInfo } from "@omnixa/client"
 import type { Transform } from "./registration.js"
 import type { DeepMutable } from "./types.js"
@@ -13,6 +15,8 @@ export interface ProviderRecord {
 }
 
 export interface ProviderEditor {
+  readonly scope?: { readonly providerID: Provider.ID; readonly connection: ModelSource.ConnectionRef }
+  connection(integrationID: string): Connection.Info | undefined
   list(): readonly ProviderRecord[]
   get(providerID: string): ProviderRecord | undefined
   /** A discovered account-specific inventory can be bound to the connection that produced it. */

@@ -34,7 +34,9 @@
     "@omnixa/protocol": "workspace:*",
     "@omnixa/schema": "workspace:*",
     "@omnixa/util": "workspace:*",
-    "effect": "catalog:"
+    "@zip.js/zip.js": "2.7.62",
+    "effect": "catalog:",
+    "yaml": "2.9.0"
   },
   "peerDependencies": {
     "@omnixa/theme": "workspace:*",

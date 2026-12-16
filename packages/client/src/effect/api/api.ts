@@ -93,6 +93,191 @@ export type ServerInfoOutput = {
 }
 export type ServerInfoOperation<E = never> = () => Effect.Effect<ServerInfoOutput, E>
 
+export type ServerLocalPackageInput = {
+  readonly directory: string
+  readonly instance: string
+  readonly command?:
+    | {
+        readonly id: string
+        readonly version: string
+        readonly digest: string
+        readonly action: "install" | "enable" | "disable" | "switch" | "restore" | "remove"
+        readonly operation: string
+        readonly window: number
+        readonly port: number
+        readonly confirmed: number
+        readonly location: Location.PublicInfo
+        readonly before: {
+          readonly selected: {
+            readonly id: string
+            readonly version: string
+            readonly digest: string
+            readonly name: string
+            readonly capabilities: ReadonlyArray<string>
+            readonly management?: { readonly page: string; readonly rpc: string } | undefined
+            readonly origin?:
+              | { readonly kind: "archive" }
+              | { readonly kind: "directory"; readonly builtFromSource: boolean }
+              | {
+                  readonly kind: "git"
+                  readonly repository: string
+                  readonly ref: string
+                  readonly commit: string
+                  readonly objectFormat?: "sha1" | "sha256" | undefined
+                  readonly builtFromSource: boolean
+                }
+              | undefined
+          }
+          readonly candidate?:
+            | {
+                readonly id: string
+                readonly version: string
+                readonly digest: string
+                readonly name: string
+                readonly capabilities: ReadonlyArray<string>
+                readonly management?: { readonly page: string; readonly rpc: string } | undefined
+                readonly origin?:
+                  | { readonly kind: "archive" }
+                  | { readonly kind: "directory"; readonly builtFromSource: boolean }
+                  | {
+                      readonly kind: "git"
+                      readonly repository: string
+                      readonly ref: string
+                      readonly commit: string
+                      readonly objectFormat?: "sha1" | "sha256" | undefined
+                      readonly builtFromSource: boolean
+                    }
+                  | undefined
+              }
+            | undefined
+          readonly recovery?:
+            | {
+                readonly id: string
+                readonly version: string
+                readonly digest: string
+                readonly name: string
+                readonly capabilities: ReadonlyArray<string>
+                readonly management?: { readonly page: string; readonly rpc: string } | undefined
+                readonly origin?:
+                  | { readonly kind: "archive" }
+                  | { readonly kind: "directory"; readonly builtFromSource: boolean }
+                  | {
+                      readonly kind: "git"
+                      readonly repository: string
+                      readonly ref: string
+                      readonly commit: string
+                      readonly objectFormat?: "sha1" | "sha256" | undefined
+                      readonly builtFromSource: boolean
+                    }
+                  | undefined
+              }
+            | undefined
+          readonly enabled: boolean
+        } | null
+        readonly origin?:
+          | { readonly kind: "archive" }
+          | { readonly kind: "directory"; readonly builtFromSource: boolean }
+          | {
+              readonly kind: "git"
+              readonly repository: string
+              readonly ref: string
+              readonly commit: string
+              readonly objectFormat?: "sha1" | "sha256" | undefined
+              readonly builtFromSource: boolean
+            }
+          | undefined
+        readonly phase?: "backend" | "window" | undefined
+        readonly error?: string | undefined
+      }
+    | undefined
+  readonly source?: string | undefined
+}
+export type ServerLocalPackageOutput = {
+  readonly instance: string
+  readonly location: Location.PublicInfo
+  readonly packages: ReadonlyArray<{
+    readonly selected: {
+      readonly id: string
+      readonly version: string
+      readonly digest: string
+      readonly name: string
+      readonly capabilities: ReadonlyArray<string>
+      readonly management?: { readonly page: string; readonly rpc: string } | undefined
+      readonly origin?:
+        | { readonly kind: "archive" }
+        | { readonly kind: "directory"; readonly builtFromSource: boolean }
+        | {
+            readonly kind: "git"
+            readonly repository: string
+            readonly ref: string
+            readonly commit: string
+            readonly objectFormat?: "sha1" | "sha256" | undefined
+            readonly builtFromSource: boolean
+          }
+        | undefined
+    }
+    readonly candidate?:
+      | {
+          readonly id: string
+          readonly version: string
+          readonly digest: string
+          readonly name: string
+          readonly capabilities: ReadonlyArray<string>
+          readonly management?: { readonly page: string; readonly rpc: string } | undefined
+          readonly origin?:
+            | { readonly kind: "archive" }
+            | { readonly kind: "directory"; readonly builtFromSource: boolean }
+            | {
+                readonly kind: "git"
+                readonly repository: string
+                readonly ref: string
+                readonly commit: string
+                readonly objectFormat?: "sha1" | "sha256" | undefined
+                readonly builtFromSource: boolean
+              }
+            | undefined
+        }
+      | undefined
+    readonly recovery?:
+      | {
+          readonly id: string
+          readonly version: string
+          readonly digest: string
+          readonly name: string
+          readonly capabilities: ReadonlyArray<string>
+          readonly management?: { readonly page: string; readonly rpc: string } | undefined
+          readonly origin?:
+            | { readonly kind: "archive" }
+            | { readonly kind: "directory"; readonly builtFromSource: boolean }
+            | {
+                readonly kind: "git"
+                readonly repository: string
+                readonly ref: string
+                readonly commit: string
+                readonly objectFormat?: "sha1" | "sha256" | undefined
+                readonly builtFromSource: boolean
+              }
+            | undefined
+        }
+      | undefined
+    readonly enabled: boolean
+  }>
+  readonly active?: ReadonlyArray<string> | undefined
+  readonly serverPackages?:
+    | ReadonlyArray<{
+        readonly id: string
+        readonly serverID: string
+        readonly digest: string
+        readonly activationGeneration?: string | undefined
+        readonly status: "active" | "failed" | "policy_blocked"
+        readonly error?: string | undefined
+      }>
+    | undefined
+}
+export type ServerLocalPackageOperation<E = never> = (
+  input: ServerLocalPackageInput,
+) => Effect.Effect<ServerLocalPackageOutput, E>
+
 export type ServerPairOutput = { readonly code: string; readonly expires_in: number }
 export type ServerPairOperation<E = never> = () => Effect.Effect<ServerPairOutput, E>
 
@@ -102,6 +287,7 @@ export type ServerConnectOperation<E = never> = (input: ServerConnectInput) => E
 
 export interface ServerApi<E = never> {
   readonly info: ServerInfoOperation<E>
+  readonly localPackage: ServerLocalPackageOperation<E>
   readonly pair: ServerPairOperation<E>
   readonly connect: ServerConnectOperation<E>
 }
@@ -1660,6 +1846,14 @@ export type RpcCallInput = {
   readonly method: string
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly input?: unknown | undefined
+  readonly managed?:
+    | {
+        readonly packageID: string
+        readonly digest: string
+        readonly pluginID?: string | undefined
+        readonly activationGeneration: string
+      }
+    | undefined
 }
 export type RpcCallOutput = { readonly output?: unknown }
 export type RpcCallOperation<E = never> = (input: RpcCallInput) => Effect.Effect<RpcCallOutput, E>

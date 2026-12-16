@@ -6,6 +6,8 @@ import { HttpApi, HttpApiClient } from "effect/http-api"
 import { ClientApi } from "../../contract"
 import type {
   ServerInfoOutput,
+  ServerLocalPackageInput,
+  ServerLocalPackageOutput,
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
@@ -905,6 +907,18 @@ const preserveStream =
 const EndpointServerInfo = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerInfoOutput>()(raw["server.info"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointServerLocalPackage = (raw: RawClient["server.server"]) => (input: ServerLocalPackageInput) =>
+  preserveEffect<ServerLocalPackageOutput>()(
+    raw["server.localPackage"]({
+      payload: {
+        directory: input["directory"],
+        instance: input["instance"],
+        command: input["command"],
+        source: input["source"],
+      },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointServerPair = (raw: RawClient["server.server"]) => () =>
   preserveEffect<ServerPairOutput>()(raw["server.pair"]({}).pipe(Effect.mapError(mapClientError)))
 
@@ -915,6 +929,7 @@ const EndpointServerConnect = (raw: RawClient["server.server"]) => (input: Serve
 
 const adaptGroupServer = (raw: RawClient["server.server"]) => ({
   info: EndpointServerInfo(raw),
+  localPackage: EndpointServerLocalPackage(raw),
   pair: EndpointServerPair(raw),
   connect: EndpointServerConnect(raw),
 })
@@ -2771,7 +2786,7 @@ const EndpointRpcCall = (raw: RawClient["server.rpc"]) => (input: RpcCallInput) 
     raw["rpc.call"]({
       params: { rpcID: input["rpcID"], method: input["method"] },
       query: { location: input["location"] },
-      payload: { input: input["input"] },
+      payload: { input: input["input"], managed: input["managed"] },
     }).pipe(Effect.mapError(mapClientError)),
   )
 

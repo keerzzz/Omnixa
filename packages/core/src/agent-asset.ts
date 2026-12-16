@@ -17,6 +17,7 @@ import { Hash } from "@omnixa/util/hash"
 import { Watcher } from "./filesystem/watcher"
 import { AGENTS_DIR } from "./constants"
 import { AssetPlacement } from "./asset-placement"
+import type { CustomProfile } from "./custom-profile"
 import type { Agent } from "@omnixa/schema/agent"
 
 export { AGENTS_DIR }
@@ -50,7 +51,17 @@ interface InvalidEntry {
 
 export type ReadError = AssetPlacement.Error | NotFoundError
 
+/** Installed documents are only visible to the Custom composer, never to the global Agent transform. */
+export interface PackageEntry {
+  readonly digest: string
+  readonly agent: Info
+  readonly profile: CustomProfile.Info
+  readonly current: () => boolean
+}
+
 export interface Interface {
+  readonly packages: () => readonly PackageEntry[]
+  readonly selectPackage: (id: string, entry: PackageEntry | undefined) => void
   readonly list: () => Effect.Effect<ReadonlyArray<Info>>
   readonly getByPath: (relativePath: string) => Effect.Effect<Info, NotFoundError>
   readonly readSource: (relativePath: string) => Effect.Effect<AssetPlacement.SourceSnapshot, ReadError>
@@ -86,60 +97,53 @@ export function loadDir<E = never>(
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)))
       if (!raw) continue
 
-      const text = new TextDecoder().decode(raw)
-      const parsed = ConfigMarkdown.parseOption(text)
-      if (!parsed || Object.keys(parsed.data).length === 0) {
-        invalid.set(relativePath, { relativePath, errorTag: "parse_error" })
-        yield* Effect.logWarning("Skipping invalid agent asset", { relativePath, errorTag: "parse_error" })
+      const entry = decodeFile(relativePath, raw)
+      if ("errorTag" in entry) {
+        invalid.set(relativePath, entry)
+        yield* Effect.logWarning("Skipping invalid agent asset", { relativePath, errorTag: entry.errorTag })
         continue
       }
 
-      let frontmatter: AgentAsset.Frontmatter
-      try {
-        frontmatter = Schema.decodeUnknownSync(AgentAsset.Frontmatter)(parsed.data)
-      } catch {
-        invalid.set(relativePath, { relativePath, errorTag: "bad_frontmatter" })
-        yield* Effect.logWarning("Skipping invalid agent asset", { relativePath, errorTag: "bad_frontmatter" })
-        continue
-      }
-
-      const config = parseAgentAssetConfig(frontmatter.config)
-      if (frontmatter.config?.trim() && config === undefined) {
-        invalid.set(relativePath, { relativePath, errorTag: "bad_frontmatter" })
-        continue
-      }
-      const revision = Hash.sha256(Buffer.from(raw))
-
-      const conflicts = byName.get(frontmatter.name)
+      const conflicts = byName.get(entry.name)
       if (conflicts) {
         conflicts.push(relativePath)
         for (const p of conflicts) {
           assets.delete(p)
           invalid.set(p, { relativePath: p, errorTag: "name_conflict" })
         }
-        yield* Effect.logWarning("Agent asset name conflict", { name: frontmatter.name, paths: [...conflicts] })
+        yield* Effect.logWarning("Agent asset name conflict", { name: entry.name, paths: [...conflicts] })
         continue
       }
-      byName.set(frontmatter.name, [relativePath])
+      byName.set(entry.name, [relativePath])
 
-      assets.set(relativePath, {
-        kind: "agent",
-        name: frontmatter.name,
-        description: frontmatter.description,
-        relativePath,
-        config: frontmatter.config || "",
-        source: parsed.content,
-        revision,
-        // D13 (S3): handoffs ride the asset config YAML (ConfigAgent.Info) and/or a
-        // top-level frontmatter key; surface them as a typed field so consumers
-        // (asset-bridge, the workbench) read them from the asset itself.
-        handoffs: frontmatter.handoffs ?? config?.handoffs ?? [],
-        ...(config?.card === undefined ? {} : { card: config.card }),
-      })
+      assets.set(relativePath, entry)
     }
 
     return { assets, invalid, byName }
   })
+}
+
+export function decodeFile(relativePath: string, raw: Uint8Array): Info | InvalidEntry {
+  const parsed = ConfigMarkdown.parseOption(new TextDecoder().decode(raw))
+  if (!parsed || Object.keys(parsed.data).length === 0) return { relativePath, errorTag: "parse_error" }
+  const frontmatter = Option.getOrUndefined(Schema.decodeUnknownOption(AgentAsset.Frontmatter)(parsed.data))
+  if (!frontmatter) return { relativePath, errorTag: "bad_frontmatter" }
+  const config = parseAgentAssetConfig(frontmatter.config)
+  if (frontmatter.config?.trim() && config === undefined) return { relativePath, errorTag: "bad_frontmatter" }
+  return {
+    kind: "agent",
+    name: frontmatter.name,
+    description: frontmatter.description,
+    relativePath,
+    config: frontmatter.config || "",
+    source: parsed.content,
+    revision: Hash.sha256(Buffer.from(raw)),
+    // D13 (S3): handoffs ride the asset config YAML (ConfigAgent.Info) and/or a
+    // top-level frontmatter key; surface them as a typed field so consumers
+    // (asset-bridge, the workbench) read them from the asset itself.
+    handoffs: frontmatter.handoffs ?? config?.handoffs ?? [],
+    ...(config?.card === undefined ? {} : { card: config.card }),
+  }
 }
 
 export const layer = Layer.effect(
@@ -148,6 +152,7 @@ export const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
 
+    const installed = new Map<string, PackageEntry>()
     const ownerRoot = path.resolve(location.directory, AGENTS_DIR)
     let assets = new Map<string, Info>()
     let invalid = new Map<string, InvalidEntry>()
@@ -232,7 +237,13 @@ export const layer = Layer.effect(
     yield* migrateLegacy(fs, location.directory, ownerRoot)
     yield* reload().pipe(Effect.orDie)
 
+    yield* Effect.addFinalizer(() => Effect.sync(() => installed.clear()))
     return Service.of({
+      packages: () => Array.from(installed.values()).filter((item) => item.current()),
+      selectPackage: (id, entry) => {
+        if (entry) installed.set(id, entry)
+        else installed.delete(id)
+      },
       list,
       getByPath,
       readSource,

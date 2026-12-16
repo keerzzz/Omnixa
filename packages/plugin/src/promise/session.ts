@@ -2,6 +2,7 @@ import type { SessionApi } from "@omnixa/client/promise/api"
 import type { GenerationOptionsFields, Message, SystemPart } from "@omnixa/ai"
 import type { Agent } from "@omnixa/schema/agent"
 import type { Model } from "@omnixa/schema/model"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { PromptInput } from "@omnixa/schema/prompt-input"
 import type { Session } from "@omnixa/schema/session"
 import type { SessionInbox } from "@omnixa/schema/session-inbox"
@@ -25,6 +26,7 @@ export type SessionRequestOptions = Types.DeepMutable<GenerationOptionsFields> &
 export interface SessionRequest {
   readonly sessionID: Session.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   system: Array<SystemPart>
   messages: Array<Message>
   options: SessionRequestOptions
@@ -64,15 +66,25 @@ export interface SessionModelRequest {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   baseURL?: string
   headers: Record<string, string>
+}
+
+/** Requested only when a model selection needs account quota observations. */
+export interface SessionModelQuota {
+  readonly sessionID: Session.ID
+  readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
+  quota?: ModelSource.Quota
 }
 
 export interface SessionHttpRequest {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   request: Request
 }
@@ -81,6 +93,7 @@ export interface SessionHttpResponse {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   readonly request: Request
   response: Response
@@ -94,6 +107,7 @@ export interface SessionWebSocketHandshake {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   url: string
   headers: Record<string, string>
@@ -108,6 +122,7 @@ export interface SessionWebSocketSend {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   frame: string
 }
@@ -120,6 +135,7 @@ export interface SessionWebSocketReceive {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly kind: SessionRequestKind
   frame: string
 }
@@ -130,6 +146,7 @@ export interface SessionRetry {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
+  readonly connection?: ModelSource.ConnectionRef
   readonly error: SessionError.Error
   readonly attempt: number
   decision: SessionRetryDecision
@@ -142,6 +159,7 @@ export interface SessionHooks {
   readonly generate: SessionGenerate
   readonly title: SessionTitle
   readonly "model.request": SessionModelRequest
+  readonly "model.quota": SessionModelQuota
   readonly "http.request": SessionHttpRequest
   readonly "http.response": SessionHttpResponse
   readonly "experimental.ws.handshake": SessionWebSocketHandshake

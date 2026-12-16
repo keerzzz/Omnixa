@@ -41,7 +41,13 @@ const manual = Skill.Info.make({
 
 const layer = (list: () => Skill.Info[]) =>
   AppNodeBuilder.build(SkillInstructions.node, [
-    Skill.node.replace(Layer.mock(Skill.Service, { list: () => Effect.succeed(list()) })),
+    Skill.node.replace(
+      Layer.mock(Skill.Service, {
+        list: () => Effect.succeed(list()),
+        hasPackage: () => false,
+        activePackages: () => [],
+      }),
+    ),
   ])
 
 describe("SkillInstructions", () => {

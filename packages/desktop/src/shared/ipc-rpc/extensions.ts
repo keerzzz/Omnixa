@@ -1,6 +1,8 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { Transferable } from "effect/workers"
+import { Location } from "@omnixa/schema/location"
+import { LocalPackage } from "@omnixa/schema/local-package"
 import { GuiExtension } from "@omnixa/schema/gui-extension"
 
 const text = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum))
@@ -25,11 +27,19 @@ export const ExtensionErrorCode = Schema.Literals([
   "reserved",
   "invalidArchive",
   "invalidManifest",
+  "missingEntry",
   "invalidPath",
   "invalidModule",
   "tooLarge",
   "download",
   "url",
+  "invalidSource",
+  "invalidUrl",
+  "unsupportedSource",
+  "gitFailed",
+  "gitRefNotFound",
+  "aborted",
+  "contentChanged",
 ])
 
 export type ExtensionErrorCode = typeof ExtensionErrorCode.Type
@@ -88,6 +98,12 @@ export const ExtensionMenubarItem = Schema.Struct({
 
 export type ExtensionMenubarItem = typeof ExtensionMenubarItem.Type
 
+// The renderer sends a structured clone, not the base64 string the JSON codec expects for plain Uint8Array.
+const packageAction = Schema.Union([
+  LocalPackage.Action.members[0],
+  Schema.Struct({ ...LocalPackage.Action.members[1].fields, source: Schema.optional(Transferable.Uint8Array) }),
+])
+
 export const ExtensionRpcs = RpcGroup.make(
   Rpc.make("ExtensionCall", {
     payload: { ipc: id, method: id, input: Schema.optionalKey(ExtensionPayload) },
@@ -107,6 +123,44 @@ export const ExtensionRpcs = RpcGroup.make(
   Rpc.make("ExtensionPreview", {
     payload: { source: Transferable.Uint8Array },
     success: GuiExtension.Preview,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPreviewDirectory", {
+    payload: { directory: Schema.optionalKey(text(16_384)) },
+    success: Schema.NullOr(Schema.Struct({ preview: GuiExtension.Preview, source: Transferable.Uint8Array })),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPreviewGit", {
+    payload: { repository: text(4_096), ref: text(1_024) },
+    success: Schema.Struct({ preview: GuiExtension.Preview, source: Transferable.Uint8Array }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPackageConnection", { success: Schema.NullOr(LocalPackage.Connection), error: ExtensionFailure }),
+  Rpc.make("ExtensionPackageManage", {
+    payload: { ...LocalPackage.Target.fields, operation: packageAction },
+    success: LocalPackage.Receipt,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPackageWindowConfirm", {
+    payload: {
+      ...LocalPackage.Target.fields,
+      location: Location.PublicInfo,
+      id: LocalPackage.Release.fields.id,
+      version: LocalPackage.Release.fields.version,
+      digest: LocalPackage.Release.fields.digest,
+      operation: LocalPackage.Command.fields.operation,
+      attempt: Schema.optionalKey(LocalPackage.Command.fields.operation),
+      serverID: Schema.optionalKey(LocalPackage.ServerPackageState.fields.serverID),
+      activationGeneration: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+      ok: Schema.Boolean,
+      error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+    },
+    success: Schema.Struct({ ok: Schema.Boolean, pending: Schema.Array(LocalPackage.Command) }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("ExtensionPackageExport", {
+    payload: { ...LocalPackage.Target.fields, digest: LocalPackage.Release.fields.digest },
+    success: Schema.Boolean,
     error: ExtensionFailure,
   }),
   Rpc.make("ExtensionEnable", { payload: { id }, error: ExtensionFailure }),
