@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Config } from "@omnixa/core/config"
 import { Location } from "@omnixa/core/location"
@@ -19,6 +20,7 @@ import { toolIdentity } from "./lib/tool"
 
 const toolNode = AppNodeBuilder.build(Tool.node, [
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+  Watcher.node.replace(Watcher.configured({ enabled: false })),
 ])
 
 describe("CodeMode", () => {

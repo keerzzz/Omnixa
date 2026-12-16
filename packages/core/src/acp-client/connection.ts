@@ -1,5 +1,6 @@
 export * as AcpClientConnection from "./connection.js"
 
+import { Schema } from "effect"
 import { ClientSideConnection } from "@agentclientprotocol/sdk"
 import { AcpUpdate } from "./update.js"
 import type {
@@ -12,6 +13,7 @@ import type {
   RequestPermissionRequest,
   RequestPermissionResponse,
   SessionNotification,
+  SystemPrompt,
   Usage,
   Stream,
 } from "@agentclientprotocol/sdk"
@@ -29,6 +31,17 @@ export type UpdateHandler = (update: Update) => void | Promise<void>
 export type PermissionHandler = (request: RequestPermissionRequest) => Promise<RequestPermissionResponse>
 
 export type ReadTextFileHandler = (request: ReadTextFileRequest) => Promise<ReadTextFileResponse>
+
+const LegacySessionModels = Schema.Struct({
+  models: Schema.Struct({
+    currentModelId: Schema.optional(Schema.String),
+    availableModels: Schema.Array(Schema.Struct({ modelId: Schema.String })),
+  }),
+})
+
+const LegacyPromptUserMessage = Schema.Struct({
+  userMessageId: Schema.NullOr(Schema.String),
+})
 
 /** Request identity belongs to this connection's prompt call, not a native turn. */
 type PromptResult = {
@@ -55,12 +68,21 @@ type PromptScope = {
  * `makeClientConnection` takes a stream so tests can feed an in-memory transport
  * while production passes an `ndJsonStream` over a spawned bridge process.
  */
+export interface OpenSessionOptions {
+  readonly systemPrompt?: SystemPrompt
+  readonly meta?: Record<string, unknown>
+}
+
 export interface AcpClientConnectionValue {
   initialize(): Promise<InitializeResponse>
   /** Create a session and return its id. */
   newSession(cwd: string): Promise<string>
   /** Open a fresh session, selecting the requested model only over an advertised protocol. */
-  openSession?(cwd: string, model?: string): Promise<{ sessionID: string; model?: string; availableModels?: string[] }>
+  openSession?(
+    cwd: string,
+    model?: string,
+    options?: OpenSessionOptions,
+  ): Promise<{ sessionID: string; model?: string; availableModels?: string[] }>
   /** Load an existing session; the original request owns the resumed SID. */
   loadSession(cwd: string, sessionId: string): Promise<void>
   /** Send one prompt and retain its actual connection-local request identity. */
@@ -182,21 +204,33 @@ export function makeClientConnection(
         ...(readTextFile ? { clientCapabilities: { fs: { readTextFile: true } } } : {}),
       }),
     newSession: async (cwd) => (await conn.newSession({ cwd, mcpServers: [] })).sessionId,
-    openSession: async (cwd, model) => {
-      const session = await conn.newSession({ cwd, mcpServers: [] })
+    openSession: async (cwd, model, options) => {
+      const session = await conn.newSession({
+        cwd,
+        mcpServers: [],
+        ...(options?.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+        ...(options?.meta ? { _meta: options.meta } : {}),
+      })
       const sessionId = session.sessionId
-      const models = session.models?.availableModels.map((item) => item.modelId)
+      const legacyModels = Schema.decodeUnknownOption(LegacySessionModels)(session)
+      const models =
+        legacyModels._tag === "Some" ? legacyModels.value.models.availableModels.map((item) => item.modelId) : undefined
       const option = session.configOptions?.find((item) => item.category === "model" && item.type === "select")
-      const current = AcpUpdate.selectedModel(session.configOptions, models) ?? session.models?.currentModelId
+      const current =
+        AcpUpdate.selectedModel(session.configOptions, models) ??
+        (legacyModels._tag === "Some" ? legacyModels.value.models.currentModelId : undefined)
       if (!model || model === current) return { sessionID: sessionId, model: current, availableModels: models }
       if (option) {
         const result = await conn.setSessionConfigOption({ sessionId, configId: option.id, value: model })
         if (AcpUpdate.selectedModel(result.configOptions, models) !== model)
           throw new Error("ACP model was not applied")
-      } else if (models?.includes(model)) {
-        await conn.unstable_setSessionModel({ sessionId, modelId: model })
-      } else throw new Error("ACP model selection unavailable")
-      return { sessionID: sessionId, model, availableModels: models }
+        return { sessionID: sessionId, model, availableModels: models }
+      }
+      if (models?.includes(model)) {
+        await conn.request("session/set_model", { sessionId, modelId: model })
+        return { sessionID: sessionId, model, availableModels: models }
+      }
+      throw new Error("ACP model selection unavailable")
     },
     loadSession: async (cwd, sessionId) => {
       await conn.loadSession({ sessionId, cwd, mcpServers: [] })
@@ -211,12 +245,13 @@ export function makeClientConnection(
         const response = await conn.prompt({ sessionId, prompt: [{ type: "text", text: prompt }] })
         await current.updates
         if (current.requestID === undefined) throw new Error("ACP prompt has no observed wire request identity")
+        const legacyUserMessage = Schema.decodeUnknownOption(LegacyPromptUserMessage)(response)
         return {
           stopReason: response.stopReason,
           ...(response.usage ? { usage: response.usage } : {}),
           sessionID: current.sessionID,
           requestID: current.requestID,
-          ...(response.userMessageId === undefined ? {} : { userMessageID: response.userMessageId }),
+          ...(legacyUserMessage._tag === "Some" ? { userMessageID: legacyUserMessage.value.userMessageId } : {}),
         }
       } finally {
         if (pending === current) pending = undefined

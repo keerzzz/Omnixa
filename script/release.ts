@@ -22,7 +22,6 @@ const { values, positionals } = parseArgs({
   },
   allowPositionals: true,
 })
-const version = positionals[0] ?? "patch"
 const model = (() => {
   const raw = process.env.OMNIXA_RELEASE_MODEL?.trim()
   if (!raw) return undefined
@@ -34,29 +33,32 @@ const model = (() => {
 })()
 
 if (values.help) {
-  console.log(`Usage: ./script/release.ts [--prepare] [major|minor|patch|version]
+  console.log(`Usage: ./script/release.ts [--prepare] [auto|major|minor|patch|version]
        ./script/release.ts --print [--from <tag>] [--to <ref>]
 
 Generates release notes and a public API review, opens the result in your
 editor, and asks for confirmation before triggering the release workflow.
-Pass --prepare to open a synced version PR on main for automated publication.
+Pass --prepare to open one batched version PR on main; its required checks
+gate the build and publication after merge.
 
 The editor is selected from $VISUAL, then $EDITOR, and defaults to vim.
 
 Options:
   -f, --from <tag>   Previous release tag (default: newest stable v* tag)
   -t, --to <ref>     Ending ref (default: HEAD)
-      --prepare      Trigger version-sync PR preparation instead of a raw draft
+      --prepare      Trigger one batched version PR instead of a raw draft
       --print        Print the generated review and exit without releasing`)
   process.exit(0)
 }
 
+const resolved = positionals[0] ?? (values.prepare ? "auto" : "patch")
 const mode = values.prepare ? "prepare" : "desktop-draft"
-const input = ["major", "minor", "patch"].includes(version)
-  ? ["-f", `bump=${version}`, "-f", `release_mode=${mode}`]
-  : /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(version)
-    ? ["-f", `version=${version}`, "-f", `release_mode=${mode}`]
-    : undefined
+const input =
+  ["major", "minor", "patch"].includes(resolved) || (values.prepare && resolved === "auto")
+    ? ["-f", `bump=${resolved}`, "-f", `release_mode=${mode}`]
+    : /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(resolved)
+      ? ["-f", `version=${resolved}`, "-f", `release_mode=${mode}`]
+      : undefined
 
 if (
   !input ||
@@ -64,7 +66,7 @@ if (
   (values.prepare && values.print) ||
   (!values.print && (values.from || values.to !== "HEAD"))
 ) {
-  console.error("Usage: ./script/release.ts [--prepare] [major|minor|patch|version]")
+  console.error("Usage: ./script/release.ts [--prepare] [auto|major|minor|patch|version]")
   console.error("       ./script/release.ts --print [--from <tag>] [--to <ref>]")
   process.exit(1)
 }
@@ -72,13 +74,13 @@ if (
 process.chdir(root)
 
 if (values.prepare) {
-  const answer = prompt(`Prepare and auto-publish the ${version} release PR from main? [y/N]`)
+  const answer = prompt(`Prepare one release batch PR (${resolved}) from main? [y/N]`)
   if (answer?.trim().toLowerCase() !== "y" && answer?.trim().toLowerCase() !== "yes") {
     console.log("Release cancelled")
     process.exit(0)
   }
   await $`gh workflow run publish.yml --ref main ${input}`
-  console.log(`Triggered ${version} version preparation; required CI checks will merge and publish it automatically`)
+  console.log(`Triggered ${resolved} batch preparation; required checks gate the version PR and its build`)
   process.exit(0)
 }
 
@@ -117,14 +119,14 @@ if (!Release.bilingualNotes(releaseNotes))
   throw new Error("Release review needs matching English and Chinese release notes")
 await Bun.write(changelog, `${releaseNotes}\n`)
 
-const answer = prompt(`Trigger the ${version} release? [y/N]`)
+const answer = prompt(`Trigger the ${resolved} draft release? [y/N]`)
 if (answer?.trim().toLowerCase() !== "y" && answer?.trim().toLowerCase() !== "yes") {
   console.log("Release cancelled")
   process.exit(0)
 }
 
 await $`gh workflow run publish.yml --ref main ${input} -f ${"release_notes=" + releaseNotes}`
-console.log(`Triggered the ${version} draft release; publish it from the draft when the assets verify`)
+console.log(`Triggered the ${resolved} draft release; publish it from the draft when the assets verify`)
 
 async function latestStableTag() {
   const tags = await $`git ls-remote --tags origin "refs/tags/v*"`.quiet().text()
@@ -150,7 +152,7 @@ async function generateReview(base: string, head: string) {
   if (connected.done) throw new Error("Omnixa event stream disconnected")
 
   const session = await client.session.create({
-    title: `Review ${version} release`,
+    title: `Review ${resolved} release`,
     location: { directory: root },
     // The reviewer inherits the maintainer's configured default model unless
     // OMNIXA_RELEASE_MODEL selects one as provider/model#variant.

@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { CodeModeCatalog } from "@omnixa/core/codemode/catalog"
 import { CodeModeInstructions } from "@omnixa/core/codemode/instructions"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Location } from "@omnixa/core/location"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Tool } from "@omnixa/core/tool"
@@ -86,6 +87,7 @@ describe("CodeModeInstructions", () => {
     }
     const layer = AppNodeBuilder.build(Tool.node, [
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
     ])
 
     return Effect.gen(function* () {

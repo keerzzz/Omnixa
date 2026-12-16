@@ -3,9 +3,13 @@ import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Agent } from "@omnixa/schema/agent"
+import { AssistantPreset } from "@omnixa/schema/assistant-preset"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { Location } from "@omnixa/schema/location"
+import { ProductMode } from "@omnixa/schema/product-mode"
 import { Project } from "@omnixa/schema/project"
+import { SessionAssistantSnapshot } from "@omnixa/core/session/assistant-snapshot"
+import { AcpExecutionSource } from "@omnixa/core/execution-source/acp"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { SessionInbox } from "@omnixa/core/session/inbox"
 import { SessionMessage } from "@omnixa/core/session/message"
@@ -889,6 +893,368 @@ describe("Execution Source Acceptance Scenarios (A06, A07, A08, A09, A12-A14, A1
           expect(permissionResults[2]).toEqual({ readOnly: true, decision: "deny" })
         }),
       ).pipe(Effect.provide(makeRuntime("/repo/a08"))),
+  )
+
+  it.effect(
+    "E04: OpenCode ACP rejects Plan mode and Assistant frozen workspaceWrite=deny before version probe or bridge creation",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const bus = yield* Bus.Service
+          const store = yield* SessionStore.Service
+          const inbox = yield* SessionInbox.Service
+          const registry = yield* ExecutionSourceRegistry.Service
+          const credentials = yield* Credential.Service
+          const compositions = yield* SessionComposition.Service
+          const location = yield* LocationService.Service
+
+          let askCalls = 0
+          const mockPermission = makePermissionStub(() => {
+            askCalls += 1
+            return "allow"
+          })
+          let bridgeCalls = 0
+          const opencodeContribution = AcpExecutionSource.contribution("opencode", {
+            // Nonexistent command path proves startRun fails before any subprocess version probe.
+            command: "/nonexistent/opencode-e04-must-not-spawn",
+            connectionFactory: () => {
+              bridgeCalls += 1
+              return Effect.fail(new Error("E04 bridge must not be created for read-only sessions"))
+            },
+          })
+
+          yield* registry.register({
+            pluginID: "builtin-opencode-e04",
+            contribution: opencodeContribution,
+            producer: new Plugin.Producer({ id: "builtin-opencode-e04", revision: "r1" }),
+          })
+          yield* registry.setEnabled("opencode", true)
+
+          // 1) Plan session -> SessionExternalRunner sets readOnly=true and OpenCode rejects at entry.
+          const planSession = yield* createProjectAndSession("ses_e04_plan", "/repo/e04", "plan")
+          const planMsg = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: planMsg,
+            sessionID: planSession.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Summarize the repository in plan mode",
+                executionSource: { source: "opencode", contributionID: "builtin-opencode-e04:opencode" },
+              },
+            },
+          })
+          const planOut = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission: mockPermission,
+            credentials,
+            compositions,
+            session: (yield* store.get(planSession.id))!,
+            pending: (yield* SessionInbox.list(db, planSession.id))[0],
+            promotable: "input",
+          })
+          expect(planOut.handled).toBe(true)
+          expect(planOut.outcome).toBe("failed")
+          const planExecutions = yield* ExecutionSourceStore.listExecutions(db, planSession.id)
+          expect(planExecutions[0]?.errorCode).toBe("unsupported")
+          expect(planExecutions[0]?.errorMessage).toContain("cannot enforce Omnixa tool restrictions")
+
+          // 2) Assistant session with frozen capabilities.workspaceWrite="deny" -> also rejected before spawn.
+          const assistantID = Session.ID.make("ses_e04_assistant")
+          const capabilities = { ...AssistantPreset.defaultCapabilities, workspaceWrite: "deny" as const }
+          const snapshotDigest = SessionAssistantSnapshot.computeSnapshotDigest({
+            source: "ad-hoc",
+            capabilities,
+            prompts: [],
+            skills: [],
+            mcps: [],
+          })
+          yield* bus.publish(SessionEvent.Created, {
+            sessionID: assistantID,
+            slug: "ses_e04_assistant",
+            version: "2.0.0",
+            projectID: Project.ID.make("proj_scenarios"),
+            location: Location.Ref.make({ directory: AbsolutePath.make("/repo/e04") }),
+            title: "Assistant read-only session",
+            mode: ProductMode.ID.make("assistant"),
+          })
+          yield* SessionAssistantSnapshot.insert(db, assistantID, {
+            contract: {
+              contractVersion: 1,
+              source: "ad-hoc",
+              snapshotDigest,
+            },
+            capabilities,
+            prompts: [],
+            skills: [],
+            mcps: [],
+          })
+          const assistantMsg = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: assistantMsg,
+            sessionID: assistantID,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Inspect files with frozen workspaceWrite=deny",
+                executionSource: { source: "opencode", contributionID: "builtin-opencode-e04:opencode" },
+              },
+            },
+          })
+          const assistantOut = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission: mockPermission,
+            credentials,
+            compositions,
+            session: (yield* store.get(assistantID))!,
+            pending: (yield* SessionInbox.list(db, assistantID))[0],
+            promotable: "input",
+          })
+          expect(assistantOut.handled).toBe(true)
+          expect(assistantOut.outcome).toBe("failed")
+          const assistantExecutions = yield* ExecutionSourceStore.listExecutions(db, assistantID)
+          expect(assistantExecutions[0]?.errorCode).toBe("unsupported")
+          expect(assistantExecutions[0]?.errorMessage).toContain("cannot enforce Omnixa tool restrictions")
+          expect(bridgeCalls).toBe(0)
+          expect(askCalls).toBe(0)
+        }),
+      ).pipe(Effect.provide(makeRuntime("/repo/e04"))),
+  )
+
+  it.effect(
+    "E05: SessionExternalRunner promotes sent_no_ack to unknown with recoveryReason while keeping not_sent as failed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { db } = yield* Database.Service
+          const bus = yield* Bus.Service
+          const store = yield* SessionStore.Service
+          const inbox = yield* SessionInbox.Service
+          const registry = yield* ExecutionSourceRegistry.Service
+          const credentials = yield* Credential.Service
+          const compositions = yield* SessionComposition.Service
+          const location = yield* LocationService.Service
+          const permission = yield* Permission.Service
+
+          let mode: "sent_no_ack" | "running_failed" | "sent_no_ack_interrupted" | "not_sent" = "sent_no_ack"
+          let runCalls = 0
+          const phaseAgent: ExecutionSourceContribution = {
+            id: "phase-agent",
+            localID: "phase-agent",
+            name: "Phase Agent",
+            description: "Tests sent_no_ack promotion vs not_sent failure",
+            kind: "external",
+            capabilities: fullCapabilities,
+            inspect: () =>
+              Effect.succeed({
+                availability: { status: "ready" },
+                instances: [{ id: "native", label: "Native", connection: { mode: "native_default" }, available: true }],
+                models: [{ id: "m1", name: "M1", isDefault: true }],
+              }),
+            startRun: (input: ExecutionRunInput) =>
+              Effect.gen(function* () {
+                runCalls += 1
+                if (mode === "sent_no_ack") {
+                  // Even if a contribution misreports status="failed" with phase="sent_no_ack", runner must settle as unknown.
+                  return {
+                    status: "failed" as const,
+                    phase: "sent_no_ack" as const,
+                    text: "",
+                    nativeID: `native_${input.sessionID}`,
+                    errorMessage: "Transport dropped before acknowledgement",
+                  }
+                }
+                if (mode === "running_failed") {
+                  return {
+                    status: "failed" as const,
+                    phase: "running" as const,
+                    text: "",
+                    nativeID: `native_${input.sessionID}`,
+                    errorMessage: "Stream aborted while running",
+                  }
+                }
+                if (mode === "sent_no_ack_interrupted") {
+                  return {
+                    status: "interrupted" as const,
+                    phase: "sent_no_ack" as const,
+                    text: "",
+                    errorCode: "interrupted",
+                    errorMessage: "Cancelled by user",
+                  }
+                }
+                return {
+                  status: "failed" as const,
+                  phase: "not_sent" as const,
+                  text: "",
+                  errorCode: "turn_start_rejected",
+                  errorMessage: "Explicitly rejected before execution",
+                }
+              }),
+          }
+
+          yield* registry.register({
+            pluginID: "test-e05",
+            contribution: phaseAgent,
+            producer: new Plugin.Producer({ id: "test-e05", revision: "r1" }),
+          })
+
+          // 1) sent_no_ack must settle as unknown (binding=unknown, receipt=unknown, recoveryReason populated, single dispatch).
+          const s1 = yield* createProjectAndSession("ses_e05_no_ack", "/repo/e05")
+          const m1 = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1,
+            sessionID: s1.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send unacknowledged request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1 = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1.id))!,
+            pending: (yield* SessionInbox.list(db, s1.id))[0],
+            promotable: "input",
+          })
+          expect(out1.handled).toBe(true)
+          expect(out1.outcome).toBe("unknown")
+          expect(runCalls).toBe(1)
+          const exec1 = (yield* ExecutionSourceStore.listExecutions(db, s1.id))[0]
+          expect(exec1?.phase).toBe("unknown")
+          expect(exec1?.errorCode).toBe("sent_no_ack")
+          expect(exec1?.recoveryReason).toContain("reconcile before retrying")
+          const binding1 = (yield* ExecutionSourceStore.listBindings(db, s1.id))[0]
+          expect(binding1?.status).toBe("unknown")
+          const receipt1 = (yield* ExecutionSourceStore.listReceipts(db, s1.id))[0]
+          expect(receipt1?.status).toBe("unknown")
+          const result1 = yield* SessionInputResult.read(db, { sessionID: s1.id, inputID: m1 })
+          expect(result1?.status).toBe("unverified")
+
+          // 1b) running + status="failed" also promotes to unknown; interrupted is preserved.
+          mode = "running_failed"
+          const s1b = yield* createProjectAndSession("ses_e05_running_failed", "/repo/e05")
+          const m1b = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1b,
+            sessionID: s1b.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send running failed request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1b = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1b.id))!,
+            pending: (yield* SessionInbox.list(db, s1b.id))[0],
+            promotable: "input",
+          })
+          expect(out1b.outcome).toBe("unknown")
+          expect((yield* SessionInputResult.read(db, { sessionID: s1b.id, inputID: m1b }))?.status).toBe("unverified")
+
+          mode = "sent_no_ack_interrupted"
+          const s1c = yield* createProjectAndSession("ses_e05_interrupted", "/repo/e05")
+          const m1c = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m1c,
+            sessionID: s1c.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Cancel before ack",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out1c = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s1c.id))!,
+            pending: (yield* SessionInbox.list(db, s1c.id))[0],
+            promotable: "input",
+          })
+          expect(out1c.outcome).toBe("interrupted")
+          expect((yield* SessionInputResult.read(db, { sessionID: s1c.id, inputID: m1c }))?.status).toBe("interrupted")
+
+          // 2) not_sent keeps deterministic failed settlement without forcing unknown.
+          mode = "not_sent"
+          const s2 = yield* createProjectAndSession("ses_e05_not_sent", "/repo/e05")
+          const m2 = SessionMessage.ID.create()
+          yield* inbox.admit({
+            id: m2,
+            sessionID: s2.id,
+            item: {
+              type: "user",
+              delivery: "steer",
+              payload: {
+                text: "Send rejected request",
+                executionSource: { source: "phase-agent", contributionID: "test-e05:phase-agent" },
+              },
+            },
+          })
+          const out2 = yield* SessionExternalRunner.tryDrainExternal({
+            db,
+            bus,
+            store,
+            location,
+            registry,
+            permission,
+            credentials,
+            compositions,
+            session: (yield* store.get(s2.id))!,
+            pending: (yield* SessionInbox.list(db, s2.id))[0],
+            promotable: "input",
+          })
+          expect(out2.handled).toBe(true)
+          expect(out2.outcome).toBe("failed")
+          expect(runCalls).toBe(4)
+          const exec2 = (yield* ExecutionSourceStore.listExecutions(db, s2.id))[0]
+          expect(exec2?.phase).toBe("failed")
+          expect(exec2?.errorCode).toBe("turn_start_rejected")
+          expect(exec2?.recoveryReason).toBeUndefined()
+          const receipt2 = (yield* ExecutionSourceStore.listReceipts(db, s2.id))[0]
+          expect(receipt2?.status).toBe("failed")
+          expect((yield* SessionInputResult.read(db, { sessionID: s2.id, inputID: m2 }))?.status).toBe("failed")
+        }),
+      ).pipe(Effect.provide(makeRuntime("/repo/e05"))),
   )
 
   it.effect(

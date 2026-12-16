@@ -8,6 +8,7 @@ import { Duration, Effect, Option, Redacted, Schema } from "effect"
 import type { CanUseTool, HookCallback, ModelInfo, Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { DelegatedRoute } from "./delegated-model.js"
 import { CliExecutable } from "./cli-executable.js"
+import { ExecutionSourceProcessEnv } from "../execution-source/process-env.js"
 import { which } from "../util/which"
 import type { CliAdapterValue, DelegationResult, SdkPermissionRequest } from "./cli-adapter.js"
 import { DelegationParser } from "./delegation-parser.js"
@@ -378,7 +379,9 @@ function errorMessage(error: unknown, route?: DelegatedRoute) {
 }
 
 export const readCliVersion = async (command = "claude") =>
-  probeVersion(CliExecutable.resolve("claude", which(command)))
+  probeVersion(CliExecutable.resolve("claude", which(command)), {
+    env: ExecutionSourceProcessEnv.buildExecutionSourceEnv(),
+  })
 
 const probeVersion = (executable: string, options?: Pick<ExecFileOptions, "cwd" | "env" | "signal">) =>
   new Promise<string>((resolve, reject) => {
@@ -572,33 +575,29 @@ const redactSecret = (text: string, secret?: Redacted.Redacted<string>) =>
 
 const buildMainSessionEnv = (
   input: Pick<ClaudeMainSessionInput, "configDir" | "managedRoute">,
-): Record<string, string | undefined> | undefined => {
-  if (!input.configDir && !input.managedRoute) return undefined
-  const base: Record<string, string | undefined> = {
-    ...process.env,
-  }
+): Record<string, string> => {
+  const overrides: Record<string, string | undefined> = {}
+  const remove: string[] = []
   if (input.configDir) {
-    base.CLAUDE_CONFIG_DIR = input.configDir
-    base.XDG_CONFIG_HOME = path.join(input.configDir, "config")
-    base.XDG_CACHE_HOME = path.join(input.configDir, "cache")
-    base.XDG_DATA_HOME = path.join(input.configDir, "data")
+    overrides.CLAUDE_CONFIG_DIR = input.configDir
+    overrides.XDG_CONFIG_HOME = path.join(input.configDir, "config")
+    overrides.XDG_CACHE_HOME = path.join(input.configDir, "cache")
+    overrides.XDG_DATA_HOME = path.join(input.configDir, "data")
   }
   if (input.managedRoute) {
     // Replace inherited auth variables when using an Omnixa-managed endpoint so credentials never leak or mix.
-    delete base.ANTHROPIC_AUTH_TOKEN
-    delete base.CLAUDE_CODE_USE_BEDROCK
-    delete base.CLAUDE_CODE_USE_VERTEX
-    base.ANTHROPIC_BASE_URL = input.managedRoute.baseURL
-    base.ANTHROPIC_API_KEY = Redacted.value(input.managedRoute.apiKey)
+    remove.push("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+    overrides.ANTHROPIC_BASE_URL = input.managedRoute.baseURL
+    overrides.ANTHROPIC_API_KEY = Redacted.value(input.managedRoute.apiKey)
     if (input.managedRoute.apiModelID) {
-      base.ANTHROPIC_MODEL = input.managedRoute.apiModelID
-      base.ANTHROPIC_DEFAULT_SONNET_MODEL = input.managedRoute.apiModelID
-      base.ANTHROPIC_DEFAULT_HAIKU_MODEL = input.managedRoute.apiModelID
-      base.ANTHROPIC_DEFAULT_OPUS_MODEL = input.managedRoute.apiModelID
+      overrides.ANTHROPIC_MODEL = input.managedRoute.apiModelID
+      overrides.ANTHROPIC_DEFAULT_SONNET_MODEL = input.managedRoute.apiModelID
+      overrides.ANTHROPIC_DEFAULT_HAIKU_MODEL = input.managedRoute.apiModelID
+      overrides.ANTHROPIC_DEFAULT_OPUS_MODEL = input.managedRoute.apiModelID
     }
-    base.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+    overrides.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
   }
-  return base
+  return ExecutionSourceProcessEnv.buildExecutionSourceEnv({ overrides, remove })
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -744,7 +743,7 @@ export const executeMainSession = (
                 ...(requestedModel ? { model: requestedModel } : {}),
                 ...(input.effort ? { effort: input.effort } : {}),
                 ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
-                ...(env ? { env } : {}),
+                env,
                 abortController,
                 settingSources: input.settingSources ?? [],
                 strictMcpConfig: input.strictMcpConfig ?? true,
@@ -999,7 +998,7 @@ export const executeMainSession = (
       }
       if (collected.transportError) {
         return {
-          status: collected.sawAnyFrame ? ("unknown" as const) : ("failed" as const),
+          status: "unknown" as const,
           text: collected.text,
           sessionID: collected.sessionID,
           messageID: collected.messageID,
@@ -1008,7 +1007,7 @@ export const executeMainSession = (
           resolvedModel,
           usage: collected.usage,
           costUSD: collected.costUSD,
-          errorCode: collected.sawAnyFrame ? "transport_unknown" : "provider_error",
+          errorCode: collected.sawAnyFrame ? "transport_unknown" : "sent_no_ack",
           errorMessage: collected.transportError,
           phase: collected.sawAnyFrame ? ("unknown" as const) : ("sent_no_ack" as const),
         }

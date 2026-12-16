@@ -14,6 +14,7 @@ import type { StreamOptions } from "@omnixa/ai/route"
 import { Agent } from "@omnixa/core/agent"
 import { Database } from "@omnixa/core/database/database"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { llmClient } from "@omnixa/core/effect/app-node-platform"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Bus } from "@omnixa/core/bus"
@@ -174,6 +175,7 @@ const it = testEffect(
       ReferenceInstructions.node.replace(references),
       McpInstructions.node.replace(mcp),
       PluginSupervisor.node.replace(Layer.empty),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Tool.node.replace(tools),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
     ],

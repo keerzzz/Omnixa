@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Context, Effect, Layer, Option } from "effect"
 import { Node } from "@omnixa/util/effect/app-node"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
@@ -108,6 +109,7 @@ describe("node build", () => {
     const ref = Location.Ref.make({ directory: AbsolutePath.make(tmp.path) })
     const layer = AppNodeBuilder.build(LayerNode.group([LocationServiceMap.node, Project.node]), [
       Project.node.replace(projectLayer),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
     ])
     const program = Effect.gen(function* () {
       yield* Project.Service

@@ -651,7 +651,7 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
       ).pipe(Effect.exit)
       const interrupted = Exit.isFailure(execution) && Cause.hasInterrupts(execution.cause)
       const shutdown = interrupted && input.isClosed?.() === true
-      const runResult: ExecutionRunResult = Exit.isSuccess(execution)
+      const rawResult: ExecutionRunResult = Exit.isSuccess(execution)
         ? execution.value
         : {
             status: interrupted && !shutdown ? "interrupted" : "unknown",
@@ -667,6 +667,16 @@ export const tryDrainExternal = Effect.fn("SessionExternalRunner.tryDrainExterna
                 ? "External execution cancelled by user"
                 : Cause.pretty(execution.cause),
           }
+      // Unsettled dispatches (sent_no_ack/running/unknown) cannot prove non-execution; never settle them as failed.
+      const runResult: ExecutionRunResult =
+        rawResult.status === "failed" &&
+        (rawResult.phase === "sent_no_ack" || rawResult.phase === "running" || rawResult.phase === "unknown")
+          ? {
+              ...rawResult,
+              status: "unknown",
+              errorCode: rawResult.errorCode ?? rawResult.phase,
+            }
+          : rawResult
 
       const finalNativeID = runResult.nativeID ?? observedNativeID
       const finalRuntime = runResult.resolvedRuntime ?? observedRuntime
