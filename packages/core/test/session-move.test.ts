@@ -10,6 +10,7 @@ import { Bus } from "@omnixa/core/bus"
 import { Config } from "@omnixa/core/config"
 import { Database } from "@omnixa/core/database/database"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Instance } from "@omnixa/core/instance"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
@@ -91,6 +92,7 @@ const itWithUnavailableDestination = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, Project.node, SessionProjector.node, SessionStore.node, Session.node]),
     [
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Project.node.replace(globalProjectNode),
       SessionExecution.node.replace(SessionExecution.noopLayer),
       LocationServiceMap.node.replace(unavailableLocations),

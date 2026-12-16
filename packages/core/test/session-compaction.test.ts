@@ -3,6 +3,7 @@ import { GenerationOptions, LLMClient, LLMEvent, LanguageModel, ToolDefinition, 
 import { OpenAIChat } from "@omnixa/ai/protocols"
 import { Database } from "@omnixa/core/database/database"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { llmClient } from "@omnixa/core/effect/app-node-platform"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Bus } from "@omnixa/core/bus"
@@ -92,6 +93,7 @@ const it = testEffect(
       Bus.node.replace(Bus.configured({ persist: true })),
       llmClient.replace(client),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
     ],
   ),
 )

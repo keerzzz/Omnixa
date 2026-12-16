@@ -127,6 +127,7 @@ export const makePluginTestLayerWith = <A, E>(
     ]),
     [
       offlineModels,
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Location.node.replace(tempLocationLayer),
       Npm.node.replace(npmLayer),
       Config.node.replace(configLayer),

@@ -12,6 +12,7 @@ import { CompositionResolver } from "@omnixa/core/composition-resolver"
 import { CustomProfile } from "@omnixa/core/custom-profile"
 import { CustomProfileService } from "@omnixa/core/custom-profile-service"
 import { Database } from "@omnixa/core/database/database"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { FileAccess } from "@omnixa/core/file-access"
 import { Location } from "@omnixa/core/location"
 import { LocationMutation } from "@omnixa/core/location-mutation"
@@ -87,6 +88,7 @@ const it = testEffect(
       WorkflowAssetService.node,
     ]),
     [
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Location.node.replace(tempLocationLayer),
       Global.node.replace(tempGlobalLayer),
       Database.node.replace(Database.layer({ path: ":memory:" }).pipe(Layer.provide(tempGlobalLayer))),
