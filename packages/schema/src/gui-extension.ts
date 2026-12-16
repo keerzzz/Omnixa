@@ -1,6 +1,6 @@
 export * as GuiExtension from "./gui-extension.js"
 
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { optional } from "./schema.js"
 
 /** Maximum local GUI archive size before expansion, and maximum total expanded file bytes. */
@@ -314,4 +314,74 @@ export function installable(
         preview.issues?.length === 1 &&
         preview.issues[0] === "executable"))
   )
+}
+
+/** Explicit minimal capability allowlist for isolated third-party Web Panel extensions (`omnixa.gui-extension/2`). */
+export const webPanelCapabilities = ["session.context.read", "session.intent.propose", "panel.storage"] as const
+
+export const WebPanelCapability = Schema.Literals(webPanelCapabilities).annotate({
+  identifier: "GuiExtension.WebPanelCapability",
+})
+export type WebPanelCapability = typeof WebPanelCapability.Type
+
+export const WebPanelSlot = Schema.Literal("side_panel").annotate({
+  identifier: "GuiExtension.WebPanelSlot",
+})
+export type WebPanelSlot = typeof WebPanelSlot.Type
+
+const webPanelEntry = path.check(Schema.isPattern(/\.html$/))
+
+const webPanelCapabilitiesField = Schema.Array(WebPanelCapability)
+  .check(
+    Schema.makeFilter((items) => new Set(items).size === items.length, {
+      message: "WebPanel capabilities must not contain duplicates",
+    }),
+  )
+  .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
+
+/**
+ * Isolated third-party Web Panel manifest (`omnixa.gui-extension/2`).
+ * Strictly separated from `omnixa.gui-extension/1` and `omnixa.local-package/1`:
+ * fixed `runtime: "web_panel"`, forbids `main` (and excess properties), and capability declarations never auto-grant.
+ */
+export const WebPanelManifest = Schema.Struct({
+  schema: Schema.Literal("omnixa.gui-extension/2"),
+  runtime: Schema.Literal("web_panel"),
+  ...identity,
+  webPanel: Schema.Struct({
+    entry: webPanelEntry,
+    slot: WebPanelSlot,
+    title: text(64),
+  }),
+  capabilities: webPanelCapabilitiesField,
+}).annotate({
+  identifier: "GuiExtension.WebPanelManifest",
+  parseOptions: { onExcessProperty: "error" },
+})
+export interface WebPanelManifest extends Schema.Schema.Type<typeof WebPanelManifest> {}
+
+/** Read-only preview of a local `omnixa.gui-extension/2` archive; carries no installation or grant receipt. */
+export const WebPanelPreview = Schema.Struct({
+  manifest: WebPanelManifest,
+  contentDigest: digest,
+  files: Schema.Array(
+    Schema.Struct({
+      path,
+      byteLength: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      digest,
+    }),
+  ),
+}).annotate({ identifier: "GuiExtension.WebPanelPreview" })
+export interface WebPanelPreview extends Schema.Schema.Type<typeof WebPanelPreview> {}
+
+/** Canonical sorted deduplicated capability list for persistence and confirmation comparison. */
+export function normalizeWebPanelCapabilities(
+  capabilities: readonly WebPanelCapability[],
+): readonly WebPanelCapability[] {
+  return [...new Set(capabilities)].sort()
+}
+
+/** `omnixa*` namespace is reserved for official built-in extensions. */
+export function isReservedWebPanelId(id: string): boolean {
+  return id.startsWith("omnixa")
 }

@@ -25,4 +25,14 @@ export const migrations = [
       "CREATE TABLE `extension_file` (\n\t`extension_id` text NOT NULL,\n\t`path` text NOT NULL,\n\t`data` blob NOT NULL,\n\tCONSTRAINT `extension_file_pk` PRIMARY KEY(`extension_id`, `path`)\n);",
     ],
   },
+  {
+    id: "20261216113109_web-panel",
+    statements: [
+      "CREATE TABLE `web_panel_activation` (\n\t`extension_id` text PRIMARY KEY,\n\t`active_digest` text,\n\t`previous_digest` text,\n\t`enabled` integer DEFAULT 0 NOT NULL,\n\t`revision` integer DEFAULT 0 NOT NULL\n);",
+      "CREATE TABLE `web_panel_artifact` (\n\t`extension_id` text NOT NULL,\n\t`content_digest` text NOT NULL,\n\t`version` text NOT NULL,\n\t`manifest_json` text NOT NULL,\n\t`installed_at` integer NOT NULL,\n\tCONSTRAINT `web_panel_artifact_pk` PRIMARY KEY(`extension_id`, `content_digest`)\n);",
+      "CREATE TABLE `web_panel_artifact_file` (\n\t`extension_id` text NOT NULL,\n\t`content_digest` text NOT NULL,\n\t`path` text NOT NULL,\n\t`sha256` text NOT NULL,\n\t`byte_length` integer NOT NULL,\n\t`data` blob NOT NULL,\n\tCONSTRAINT `web_panel_artifact_file_pk` PRIMARY KEY(`extension_id`, `content_digest`, `path`)\n);",
+      "CREATE TABLE `web_panel_grant` (\n\t`extension_id` text NOT NULL,\n\t`content_digest` text NOT NULL,\n\t`granted_capabilities_json` text NOT NULL,\n\t`granted_at` integer NOT NULL,\n\t`revoked_at` integer,\n\tCONSTRAINT `web_panel_grant_pk` PRIMARY KEY(`extension_id`, `content_digest`)\n);",
+      "CREATE TABLE `web_panel_storage` (\n\t`extension_id` text NOT NULL,\n\t`content_digest` text NOT NULL,\n\t`key` text NOT NULL,\n\t`value_json` text NOT NULL,\n\t`byte_length` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `web_panel_storage_pk` PRIMARY KEY(`extension_id`, `content_digest`, `key`)\n);",
+    ],
+  },
 ]
