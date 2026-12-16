@@ -279,7 +279,8 @@ jobs:
         run: bun --cwd packages/app test:e2e:built
         env:
           CI: true
-          PLAYWRIGHT_WORKERS: ${{ runner.os == 'Windows' && '2' || '3' }}
+          # The 2,000-project fan-out spec that triggered ERR_NO_BUFFER_SPACE at 5 workers was removed in 5afd079ae1.
+          PLAYWRIGHT_WORKERS: "3"
         timeout-minutes: 90
 
       - name: Verify service worker precaching and upgrades
