@@ -56,6 +56,8 @@ import {
 } from "../utils/mock-server"
 import type { WorkspaceInput } from "../utils/workspace"
 
+test.describe.configure({ mode: "parallel" })
+
 test("web browser module uses the shared launcher without native IPC or extra controls", async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))

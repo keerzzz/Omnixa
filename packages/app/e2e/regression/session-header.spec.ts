@@ -40,6 +40,8 @@ import { attachSession, openAdvanced, openSidePanel } from "../utils/side-panel"
 
 const tabs = (page: Page) => page.locator('[data-slot="titlebar-tabs"] a')
 
+test.describe.configure({ mode: "parallel" })
+
 test("status bar follows the main location and preserves navigation controls across work surfaces", async ({
   page,
 }) => {

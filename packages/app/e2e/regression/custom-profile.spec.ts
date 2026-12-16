@@ -29,6 +29,7 @@ import { installSseTransport } from "../utils/sse-transport"
 import { SkillAssets } from "../utils/skill-asset"
 import { buildFirstPromptPayload, customBuildPrompt, initialComposeDraft } from "../../src/home/custom/draft"
 
+test.describe.configure({ mode: "parallel" })
 test.use({ serviceWorkers: "block" })
 
 test("F6 Custom Profile proposal follows the same Session into its new Location", async ({ page }) => {

@@ -49,6 +49,7 @@ import { fixture, mockStressTimeline } from "../utils/session-fixture"
 import { mockRemoteServer, mockWorkspace } from "../utils/workspace"
 import { APP_READY_TIMEOUT, expectAppVisible } from "../utils/waits"
 
+test.describe.configure({ mode: "parallel" })
 test.use({ serviceWorkers: "block" })
 
 const row = (page: Page, title: string) =>

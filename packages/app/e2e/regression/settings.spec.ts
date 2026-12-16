@@ -47,6 +47,7 @@ const sandboxes = Array.from({ length: 12 }, (_, index) => `${directory}/workspa
 const override =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='red'/%3E%3C/svg%3E"
 
+test.describe.configure({ mode: "parallel" })
 test.use({ serviceWorkers: "block" })
 
 // One project with 12 worktrees, each with one session, and a configured zsh shell.

@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test"
 
 const port = Number(process.env.PLAYWRIGHT_STORYBOOK_PORT ?? 6006)
 const baseURL = process.env.PLAYWRIGHT_STORYBOOK_URL ?? `http://127.0.0.1:${port}`
+const workers = Number(process.env.PLAYWRIGHT_WORKERS ?? (process.env.CI ? 2 : 0)) || undefined
 
 export function componentConfig(directory: string) {
   return defineConfig({
@@ -12,14 +13,16 @@ export function componentConfig(directory: string) {
     fullyParallel: true,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
-    workers: process.env.CI ? 2 : undefined,
+    workers,
     reporter: [["html", { outputFolder: `${directory}/component-tests/playwright-report`, open: "never" }], ["line"]],
-    webServer: {
-      command: `bun run --cwd ${directory}/../storybook storybook -- --port ${port} --ci --no-open`,
-      url: baseURL,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-    },
+    webServer: process.env.PLAYWRIGHT_STORYBOOK_URL
+      ? undefined
+      : {
+          command: `bun run --cwd ${directory}/../storybook storybook -- --port ${port} --ci --no-open`,
+          url: baseURL,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120_000,
+        },
     use: {
       baseURL,
       trace: "on-first-retry",
