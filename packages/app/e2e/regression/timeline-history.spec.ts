@@ -22,6 +22,7 @@ import {
 } from "../utils/timeline"
 import { expectSessionTitle } from "../utils/waits"
 
+test.describe.configure({ mode: "parallel" })
 test.use({ serviceWorkers: "block" })
 
 test.describe("timeline history", () => {
