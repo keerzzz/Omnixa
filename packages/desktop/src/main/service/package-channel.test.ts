@@ -1,7 +1,7 @@
 import { SidecarCredentials } from "./sidecar-credentials"
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { openPackageChannel } from "./package-channel"
@@ -33,27 +33,27 @@ test("private handoff never exposes either credential or accepts a different tar
 
 test("an opt-in launch requires an isolated home, state and synthetic projects; regular startup does nothing", async () => {
   expect(packagePilot({})).toBeUndefined()
-  const root = await mkdtemp(path.join(tmpdir(), "omnixa-pilot-"))
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "omnixa-pilot-")))
   try {
     const env = {
       OMNIXA_PACKAGE_PILOT: root,
-      HOME: root + "/home",
-      XDG_CONFIG_HOME: root + "/config",
-      XDG_DATA_HOME: root + "/data",
-      XDG_STATE_HOME: root + "/state",
-      XDG_CACHE_HOME: root + "/cache",
-      TMPDIR: root + "/tmp",
+      HOME: path.join(root, "home"),
+      XDG_CONFIG_HOME: path.join(root, "config"),
+      XDG_DATA_HOME: path.join(root, "data"),
+      XDG_STATE_HOME: path.join(root, "state"),
+      XDG_CACHE_HOME: path.join(root, "cache"),
+      TMPDIR: path.join(root, "tmp"),
     }
     await Promise.all(
       [
         ...Object.values(env).slice(1),
-        root + "/projects/a",
-        root + "/projects/b",
-        root + "/desktop",
-        root + "/session",
+        path.join(root, "projects/a"),
+        path.join(root, "projects/b"),
+        path.join(root, "desktop"),
+        path.join(root, "session"),
       ].map((p) => mkdir(p, { recursive: true })),
     )
-    expect(packagePilot(env)?.directories).toEqual([root + "/projects/a", root + "/projects/b"])
+    expect(packagePilot(env)?.directories).toEqual([path.join(root, "projects/a"), path.join(root, "projects/b")])
     expect(packagePilot({ OMNIXA_PACKAGE_COMPOSER_SHA256: approvedDigest })).toBeUndefined()
     expect(packagePilot({ OMNIXA_PACKAGE_PILOT_SHA256: approvedDigest })).toBeUndefined()
     expect(packagePilot(env)?.approvedDigest).toBeUndefined()

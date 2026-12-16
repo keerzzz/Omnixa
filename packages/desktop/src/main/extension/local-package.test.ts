@@ -137,7 +137,7 @@ test("documents install disabled, stage, switch, restore, survive cold start and
     expect(db.prepare("select count(*) as n from package_blob").get()).toMatchObject({ n: 0 })
   } finally {
     db.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined)
   }
 })
 
@@ -700,7 +700,7 @@ test("two-phase window confirmation keeps pending on receiver failure, survives 
     }
   } finally {
     remoteDb.close()
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => undefined)
   }
 })
 
