@@ -2,6 +2,7 @@ export * as PluginHost from "./host.js"
 
 import { Plugin } from "@omnixa/plugin/effect"
 import type { IntegrationMethodRegistration } from "@omnixa/plugin/effect/integration"
+import type { RpcHandlers } from "@omnixa/plugin/effect/rpc"
 import { EventManifest } from "@omnixa/schema/event-manifest"
 import type { Event } from "@omnixa/schema/event"
 import { ServerConfig } from "@omnixa/schema/mcp"
@@ -716,9 +717,15 @@ export const make = Effect.fn("PluginHost.make")(function* (
   }
   return {
     ...context,
-    forPlugin: (pluginID: string, producer?: Producer): Plugin.Context => ({
+    forPlugin: (pluginID: string, producer?: Producer, rpcOwner?: Rpc.Owner): Plugin.Context => ({
       ...context,
       storage: storage(kv, pluginID),
+      rpc: rpcOwner
+        ? Object.assign(<D extends Rpc.Definition>(definition: D) => rpc.client(definition), {
+            register: <const D extends Rpc.Definition>(definition: D, handlers: RpcHandlers<NoInfer<D>>) =>
+              rpc.registerOwned(definition, handlers, rpcOwner),
+          })
+        : context.rpc,
       executionSource: {
         list: () => executionSources.list(),
         get: (id) => executionSources.get(id),

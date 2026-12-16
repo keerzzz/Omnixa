@@ -3,18 +3,22 @@ export * as PluginSupervisor from "./supervisor.js"
 import { Event } from "@omnixa/schema/config"
 import { Cause, Effect, Layer, Queue, Stream } from "effect"
 import path from "path"
+import { Config } from "../config.js"
 import { ConfigPluginSource } from "../config/plugin/source.js"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { ManagedPolicy } from "../managed-policy.js"
 import { Bus } from "../bus.js"
 import { Npm } from "@omnixa/util/npm"
 import { Plugin } from "../plugin.js"
+import { Rpc } from "../rpc.js"
 import { InstancePlugins } from "./instance.js"
 import { PluginInternal } from "./internal.js"
+import { ManagedPackages } from "./managed-packages.js"
 import { PluginModule } from "./module.js"
 import { SdkPlugins } from "./sdk.js"
 import { PluginUpdate } from "./update.js"
 import { Watcher } from "../filesystem/watcher.js"
+import type { LocalPackage } from "@omnixa/schema/local-package"
 
 const resolve = Effect.fn("PluginSupervisor.resolve")(function* (
   modules: Effect.Success<ReturnType<typeof PluginModule.make>>,
@@ -123,8 +127,11 @@ const resolve = Effect.fn("PluginSupervisor.resolve")(function* (
 
 const layer = Layer.effectDiscard(
   Effect.gen(function* () {
+    const config = yield* Config.Service
     const managed = yield* ManagedPolicy.Service
+    const managedPackages = yield* ManagedPackages.Service
     const registry = yield* Plugin.Service
+    const rpc = yield* Rpc.Service
     const sdk = yield* SdkPlugins.Service
     const instance = yield* InstancePlugins.Service
     const sources = yield* ConfigPluginSource.Service
@@ -160,8 +167,86 @@ const layer = Layer.effectDiscard(
         source: { type: "builtin" as const },
       }))
       const operations = yield* sources.operations()
+      const policyStatements = ManagedPolicy.statements(yield* config.entries(), managed.current())
+      const managedEntries = managedPackages.list()
+      const managedGenerations: Plugin.Generation[] = []
+      const managedPendingStates = new Map<string, LocalPackage.ServerPackageState>()
+      for (const entry of managedEntries) {
+        if (!entry.current()) continue
+        const blockedByServerID =
+          ManagedPolicy.decision(policyStatements, "integration.use", `plugin:${entry.serverID}`) === "deny"
+        const blockedByPackageID =
+          ManagedPolicy.decision(policyStatements, "integration.use", `plugin:${entry.id}`) === "deny"
+        if (blockedByServerID || blockedByPackageID) {
+          managedPendingStates.set(entry.id, {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "policy_blocked",
+            error: `Blocked by managed policy: plugin:${blockedByServerID ? entry.serverID : entry.id}`,
+          })
+          continue
+        }
+        const loaded = yield* modules
+          .load({ type: "add", target: entry.entryPath, options: {} }, { install: false })
+          .pipe(
+            Effect.catchCause((cause) => {
+              const error = Cause.squash(cause)
+              return Effect.logWarning("failed to load managed server package", {
+                package: entry.id,
+                serverID: entry.serverID,
+                cause,
+              }).pipe(
+                Effect.as({
+                  error:
+                    error instanceof PluginModule.LoadError ? error.message : "Managed server package failed to load",
+                }),
+              )
+            }),
+          )
+        if ("blocked" in loaded) {
+          managedPendingStates.set(entry.id, {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "policy_blocked",
+            error: `Blocked by managed policy: plugin:${entry.serverID}`,
+          })
+          continue
+        }
+        if ("pending" in loaded || "error" in loaded) {
+          managedPendingStates.set(entry.id, {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "failed",
+            error: "error" in loaded ? loaded.error : "Managed server package unavailable",
+          })
+          continue
+        }
+        if (loaded.id !== entry.serverID) {
+          managedPendingStates.set(entry.id, {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "failed",
+            error: `Server plugin ID mismatch: expected ${entry.serverID}, got ${loaded.id}`,
+          })
+          continue
+        }
+        managedGenerations.push({
+          ...loaded,
+          revision: JSON.stringify(["managed-package", entry.id, entry.digest, entry.activationNonce]),
+          managedPackage: {
+            id: entry.id,
+            version: entry.version,
+            digest: entry.digest,
+            current: entry.current,
+          },
+        })
+      }
       // Activate everything available locally before waiting on missing package installs.
-      const immediate = yield* resolve(modules, pre, post, operations, false, running)
+      const immediate = yield* resolve(modules, pre, [...managedGenerations, ...post], operations, false, running)
       const source = (source: Plugin.Source) =>
         source.type === "package"
           ? {
@@ -177,9 +262,72 @@ const layer = Layer.effectDiscard(
         )
       yield* apply(immediate)
       const resolved = immediate.pending.length
-        ? yield* resolve(modules, pre, post, operations, true, running)
+        ? yield* resolve(modules, pre, [...managedGenerations, ...post], operations, true, running)
         : immediate
       if (resolved !== immediate) yield* apply(resolved)
+      const activeList = yield* registry.list()
+      const nextManagedStates: LocalPackage.ServerPackageState[] = []
+      for (const entry of managedEntries) {
+        const predetermined = managedPendingStates.get(entry.id)
+        if (predetermined) {
+          nextManagedStates.push(predetermined)
+          continue
+        }
+        const info = activeList.find((item) => item.id === entry.serverID)
+        const activeInfo = yield* registry.activeManaged(entry.serverID)
+        const origin = activeInfo?.managedPackage
+        const matchesOrigin =
+          activeInfo !== undefined &&
+          origin !== undefined &&
+          origin.id === entry.id &&
+          origin.digest === entry.digest &&
+          origin.current() &&
+          entry.current()
+        if (matchesOrigin) {
+          const rpcReady = entry.managementRpc
+            ? yield* rpc.hasManagedRegistration(entry.managementRpc, {
+                packageID: entry.id,
+                digest: entry.digest,
+                pluginID: entry.serverID,
+                activationGeneration: activeInfo.generation,
+              })
+            : true
+          if (rpcReady) {
+            nextManagedStates.push({
+              id: entry.id,
+              serverID: entry.serverID,
+              digest: entry.digest,
+              activationGeneration: activeInfo.generation,
+              status: "active",
+            })
+            continue
+          }
+          nextManagedStates.push({
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            status: "failed",
+            error: `Declared management RPC is not registered by active managed plugin: ${entry.managementRpc}`,
+          })
+          continue
+        }
+        const conflictReason =
+          activeInfo && (!origin || origin.id !== entry.id)
+            ? `Duplicate plugin ID conflict: ${entry.serverID} is owned by another plugin`
+            : activeInfo && origin?.digest !== entry.digest
+              ? `Active server plugin digest mismatch: expected ${entry.digest}, active ${origin?.digest ?? "unknown"}`
+              : info?.state.status === "failed"
+                ? info.state.error
+                : "Managed server plugin is not active"
+        nextManagedStates.push({
+          id: entry.id,
+          serverID: entry.serverID,
+          digest: entry.digest,
+          status: "failed",
+          error: conflictReason,
+        })
+      }
+      managedPackages.setStatuses(nextManagedStates)
       running = resolved.packages
       const targets = new Set(
         [...resolved.plugins, ...resolved.failures].flatMap((plugin) =>
@@ -217,6 +365,7 @@ const layer = Layer.effectDiscard(
         Effect.forkScoped({ startImmediately: true }),
       )
     yield* watch(sources.changes())
+    yield* watch(managedPackages.changes())
     yield* watch(modules.changes())
     yield* watch(managed.changes())
     yield* watch(Stream.fromEffectRepeat(Effect.sleep("24 hours")))
@@ -249,7 +398,10 @@ const layer = Layer.effectDiscard(
 )
 
 const nodeDeps = [
+  Config.node,
   Plugin.node,
+  Rpc.node,
+  ManagedPackages.node,
   SdkPlugins.node,
   InstancePlugins.node,
   ConfigPluginSource.node,

@@ -1,6 +1,13 @@
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, dialog } from "electron"
 import { Effect } from "effect"
+import {
+  buildDirectoryArchive,
+  fetchGitArchive,
+  SourceError,
+  verifyDirectorySnapshot,
+} from "@omnixa/plugin/package-source"
 import { ExtensionRpcs } from "../../shared/ipc-rpc"
+import { VERSION } from "../constants"
 import { ExtensionError, extensionFailure } from "../extension/error"
 import type { ExtensionHost } from "../extension/host"
 import { Extensions } from "../extension"
@@ -36,7 +43,59 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
         catch: extensionFailure,
       })
 
+    const documents = async (context: RpcContext) => {
+      caller(context)
+      const { packageDialog } = await import("../extension/package-dialog")
+      return packageDialog(await extensions.host(), () => ({ window: caller(context), port: context.client.id }))
+    }
+    const sourceFailure = (error: unknown) => {
+      if (error instanceof SourceError)
+        return extensionFailure(new ExtensionError(error.code, { message: error.message }))
+      return extensionFailure(error)
+    }
+    const failed = () => extensionFailure(new ExtensionError("failed"))
     return ExtensionRpcs.of({
+      ExtensionPackageConnection: (_, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            caller(context)
+            if (process.env.OMNIXA_PACKAGE_PILOT === undefined) return null
+            const { packageChannel } = await import("../service/package-sidecar")
+            return packageChannel()?.connection() ?? null
+          },
+          catch: failed,
+        }),
+      ExtensionPackageManage: ({ operation, ...target }, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (operation.action === "install" && operation.sourceDirectory) {
+              const unchanged = await verifyDirectorySnapshot(
+                operation.sourceDirectory.directory,
+                operation.sourceDirectory.sourceDigest,
+              )
+              if (!unchanged) throw new ExtensionError("contentChanged")
+            }
+            const dialogManager = await documents(context)
+            return dialogManager.run({ ...target, ...operation })
+          },
+          catch: (error) => (error instanceof ExtensionError ? extensionFailure(error) : failed()),
+        }),
+      ExtensionPackageWindowConfirm: (input, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            const dialogManager = await documents(context)
+            return dialogManager.confirmWindow(input)
+          },
+          catch: (error) => (error instanceof ExtensionError ? extensionFailure(error) : failed()),
+        }),
+      ExtensionPackageExport: (input, context) =>
+        Effect.tryPromise({
+          try: async () => {
+            const dialog = await documents(context)
+            return dialog.save(input)
+          },
+          catch: failed,
+        }),
       ExtensionCall: (request, context) =>
         Effect.tryPromise({
           try: (signal) => extensions.host().then((host) => host.call(request, { window: caller(context), signal })),
@@ -59,6 +118,42 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
             return extensions.host().then((host) => host.preview(source))
           },
           catch: extensionFailure,
+        }),
+      ExtensionPreviewDirectory: ({ directory }, context) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const winId = caller(context)
+            let selected = directory
+            if (!selected) {
+              const win = BrowserWindow.fromId(winId)
+              if (!win) throw new ExtensionError("unavailable")
+              const picked = await dialog.showOpenDialog(win, { properties: ["openDirectory"] })
+              if (picked.canceled || !picked.filePaths[0]) return null
+              selected = picked.filePaths[0]
+            }
+            const built = await buildDirectoryArchive(selected, { signal, hostVersion: VERSION })
+            const host = await extensions.host()
+            const checked = await host.preview(built.bytes)
+            return {
+              preview: { ...checked, origin: built.preview.origin, sourceDigest: built.sourceDigest },
+              source: new Uint8Array(built.bytes),
+            }
+          },
+          catch: sourceFailure,
+        }),
+      ExtensionPreviewGit: ({ repository, ref }, context) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            caller(context)
+            const built = await fetchGitArchive(repository, ref, { signal, hostVersion: VERSION })
+            const host = await extensions.host()
+            const checked = await host.preview(built.bytes)
+            return {
+              preview: { ...checked, origin: built.preview.origin, sourceDigest: built.sourceDigest },
+              source: new Uint8Array(built.bytes),
+            }
+          },
+          catch: sourceFailure,
         }),
       ExtensionEnable: ({ id }) => manage((host) => host.enable(id)),
       ExtensionDisable: ({ id }) => manage((host) => host.disable(id)),

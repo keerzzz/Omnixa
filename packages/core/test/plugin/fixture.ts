@@ -75,7 +75,11 @@ const permissionLayer = Layer.succeed(
   }),
 )
 
-export const makePluginTestLayerWith = <A, E>(roots: LayerNode.Graph<A, E>, permission = permissionLayer) =>
+export const makePluginTestLayerWith = <A, E>(
+  roots: LayerNode.Graph<A, E>,
+  permission = permissionLayer,
+  extraOverrides: LayerNode.Replacements = [],
+) =>
   AppNodeBuilder.build(
     LayerNode.group([
       AppProcess.node,
@@ -129,6 +133,7 @@ export const makePluginTestLayerWith = <A, E>(roots: LayerNode.Graph<A, E>, perm
       Mcp.node.replace(emptyMcpLayer),
       Generate.node.replace(generateLayer),
       Permission.node.replace(permission),
+      ...extraOverrides,
     ],
   ).pipe(Layer.provideMerge(configLayer))
 

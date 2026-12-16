@@ -1,5 +1,4 @@
-import { For, onCleanup, Show } from "solid-js"
-import { createStore, reconcile } from "solid-js/store"
+import { For, Show } from "solid-js"
 import { Button } from "@omnixa/ui/button"
 import { Switch } from "@omnixa/ui/switch"
 import type { Installed } from "@omnixa/gui-extensions/sdk/bridge"
@@ -8,30 +7,22 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { useExtensionHost } from "./host"
+import { createInstalled } from "./installed"
 import { ExtensionPackagePreview } from "./package-preview"
 
-/** Built-in settings project this window's state; mutation controls remain in the existing development manager. */
+/** Built-in settings project this window's state; legacy controls retain their existing development-only restrictions. */
 export function GuiExtensionsSettings() {
   const language = useLanguage()
   const host = useExtensionHost()
   const bridge = usePlatform().extensions
-  const [installed, setInstalled] = createStore<{ list: Installed[] }>({ list: [] })
+  const installed = createInstalled(bridge)
 
-  if (bridge) {
-    void bridge.manager.list().then((list) => setInstalled("list", reconcile([...list])))
-    onCleanup(
-      bridge.on((message) => {
-        if (message.type === "extensions") setInstalled("list", reconcile([...message.list]))
-      }),
-    )
-  }
-
-  const enabled = (id: string) => installed.list.find((item) => item.id === id)?.enabled ?? true
+  const enabled = (id: string) => installed.list().find((item) => item.id === id)?.enabled ?? true
 
   const external = () =>
-    installed.list.filter(
-      (item) => !item.builtin && !host.definitions().some((definition) => definition.id === item.id),
-    )
+    installed
+      .list()
+      .filter((item) => !item.builtin && !host.definitions().some((definition) => definition.id === item.id))
 
   const externalStatus = (item: Installed) => {
     if (!item.enabled) return language.t("settings.guiExtensions.status.disabled")

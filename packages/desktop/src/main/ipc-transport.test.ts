@@ -6,10 +6,24 @@ import { Effect, Layer, ManagedRuntime, Predicate, Schema, Stream } from "effect
 import { Rpc, RpcGroup, RpcMessage, RpcServer } from "effect/rpc"
 import { Transferable } from "effect/workers"
 import { omitUndefined } from "../shared/ipc-transport"
+import { ExtensionRpcs } from "../shared/ipc-rpc/extensions"
 import { FilesOpenFilePicker } from "../shared/ipc-rpc/files"
 import { IpcPortHandoff, IpcServerProtocolLive } from "./ipc-transport"
 
 describe("desktop RPC transport", () => {
+  test("accepts the structured-cloned archive bytes used by the packaged installation request", () => {
+    const rpc = ExtensionRpcs.requests.get("ExtensionPackageManage")
+    if (!rpc || rpc._tag !== "ExtensionPackageManage") throw new Error("Missing package RPC")
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(rpc.payloadSchema))
+    const target = { directory: "/project", server: "http://127.0.0.1:4111", instance: "pilot" }
+    const operation = { action: "install" as const, id: "notes", version: "1", digest: "a".repeat(64) }
+    const source = new Uint8Array([0x50, 0x4b, 0, 255])
+    const payload = { ...target, operation: { ...operation, source } }
+    expect(decode(structuredClone(omitUndefined(payload))).operation).toEqual(payload.operation)
+    expect(decode({ ...target, operation }).operation).toEqual(operation)
+    expect(() => decode({ ...target, operation: { ...operation, source: "UEsA/w==" } })).toThrow()
+  })
+
   test("decodes renderer payloads whose optional fields are undefined", async () => {
     let received: unknown
     const rpcs = RpcGroup.make(FilesOpenFilePicker)

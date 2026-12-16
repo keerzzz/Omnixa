@@ -1,3 +1,5 @@
+import { GuiExtension } from "@omnixa/schema/gui-extension"
+import { Schema } from "effect"
 import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -7,7 +9,7 @@ import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
 import details from "../../../../gui-extensions/src/details/index"
 import context from "../../../../gui-extensions/src/context/index"
 import { openDatabase } from "../storage/database"
-import { extension } from "../storage/schema"
+import { extension, extensionFile } from "../storage/schema"
 import { archiveLimit, readArchive } from "./archive"
 import { extensionAsset } from "./assets"
 import { readEnableState } from "./enable-state"
@@ -16,7 +18,6 @@ import { createLifecycle } from "./lifecycle"
 import { createManager, PACKAGED_EXTENSION_BLOCKED } from "./manager"
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { createHash } from "node:crypto"
-import { extensionFile } from "../storage/schema"
 
 test("previews exact archive bytes without replacing an installed version or evaluating entrypoints", async () => {
   const database = openDatabase(":memory:")
@@ -64,6 +65,197 @@ test("previews exact archive bytes without replacing an installed version or eva
   })
   expect(database.db.select().from(extension).all()).toEqual(before.installed)
   expect(database.db.select().from(extensionFile).all()).toEqual(before.files)
+  database.close()
+})
+
+const local = {
+  schema: "omnixa.local-package/1",
+  id: "preview-pilot",
+  name: "Preview pilot",
+  version: "2",
+  hostVersion: "0.0.28",
+  capabilities: [],
+  assets: [{ kind: "skill", path: "skills/notes/SKILL.md" }],
+}
+const notes = { "skills/notes/SKILL.md": "---\nname: notes\ndescription: Read notes\n---\nRead the supplied notes." }
+const legacy = {
+  schema: "omnixa.gui-extension/1",
+  id: local.id,
+  name: local.name,
+  version: local.version,
+  renderer: "index.js",
+  imports: { renderer: [] },
+} satisfies GuiExtension.Manifest
+const sentinel = 'throw new Error("preview must never run package code")'
+
+async function pack(manifest: object, files: Record<string, string>) {
+  const writer = new ZipWriter(new Uint8ArrayWriter())
+  await writer.add("manifest.json", new TextReader(JSON.stringify(manifest)))
+  for (const [name, content] of Object.entries(files)) await writer.add(name, new TextReader(content))
+  return writer.close()
+}
+
+const cases: {
+  name: string
+  manifest: { schema: string } & Record<string, unknown>
+  files: Record<string, string>
+  missing?: string
+  issues?: string[]
+}[] = [
+  { name: "missing renderer", manifest: legacy, files: {}, missing: "index.js" },
+  {
+    name: "missing Server entry",
+    manifest: { ...local, server: { id: "org.notes", entry: "server.ts", imports: [] } },
+    files: notes,
+    missing: "server.ts",
+  },
+  { name: "missing asset", manifest: local, files: {}, missing: "skills/notes/SKILL.md" },
+  { name: "document only", manifest: local, files: notes, issues: [] },
+  {
+    name: "extra code beside a document",
+    manifest: local,
+    files: { ...notes, "setup.py": "raise Exception()" },
+    issues: ["unclassifiedFiles"],
+  },
+  {
+    name: "invalid Skill metadata",
+    manifest: local,
+    files: { "skills/notes/SKILL.md": "---\nname: []\n---\ntext" },
+    issues: ["invalidAsset"],
+  },
+  {
+    name: "legacy with undeclared server and scripts",
+    manifest: legacy,
+    files: { "index.js": sentinel, "__main__.py": "raise Exception()", "server.ts": sentinel },
+    issues: ["legacy", "unclassifiedFiles"],
+  },
+  { name: "incompatible host", manifest: { ...local, hostVersion: "0.0.27" }, files: notes, issues: ["hostMismatch"] },
+  {
+    name: "two declared entries",
+    manifest: {
+      ...local,
+      assets: [],
+      renderer: "renderer.cjs",
+      imports: { renderer: [] },
+      server: { id: "org.notes", entry: "server.ts", imports: [] },
+    },
+    files: { "renderer.cjs": sentinel, "server.ts": sentinel },
+    issues: ["executable"],
+  },
+]
+
+test.each(cases)("read-only package inspection: $name", async (input) => {
+  const database = openDatabase(":memory:")
+  const manager = createManager(database.db, () => false, [], { packaged: true, version: "0.0.28" })
+  const bytes = await pack(input.manifest, input.files)
+  try {
+    if (input.missing) {
+      await expect(manager.preview(bytes)).rejects.toMatchObject({ code: "missingEntry", message: input.missing })
+    } else {
+      const result = await manager.preview(bytes)
+      expect(result).toMatchObject({ manifest: input.manifest, issues: input.issues })
+      expect(Schema.encodeSync(GuiExtension.Preview)(result)).toEqual(result)
+      if (input.manifest.schema === local.schema)
+        await expect(manager.install(bytes)).rejects.toMatchObject({ code: "invalidManifest" })
+    }
+  } finally {
+    expect(database.db.select().from(extension).all()).toEqual([])
+    expect(database.db.select().from(extensionFile).all()).toEqual([])
+    database.close()
+  }
+})
+
+test.each([
+  { name: "unexpected entry", manifest: { ...local, shell: "run.sh" } },
+  { name: "duplicate role", manifest: { ...local, assets: [...local.assets, ...local.assets] } },
+  { name: "undeclared renderer imports", manifest: { ...local, renderer: "renderer.cjs" } },
+  { name: "management without a server", manifest: { ...local, management: { page: "notes", rpc: "notes" } } },
+  { name: "unsupported asset role", manifest: { ...local, assets: [{ kind: "script", path: "run.sh" }] } },
+])("local package refuses $name", async (input) => {
+  await expect(readArchive(await pack(input.manifest, notes))).rejects.toMatchObject({ code: "invalidManifest" })
+})
+
+test("reports unreadable local rows and incomplete legacy files without mutating them", async () => {
+  const database = openDatabase(":memory:")
+  const manager = createManager(database.db, () => false, [])
+  database.db.insert(extension).values({ id: legacy.id, enabled: false, manifest: "{" }).run()
+  const bytes = await pack(legacy, { "index.js": sentinel })
+  expect((await manager.preview(bytes)).issues).toEqual(["legacy", "unknownInstallation"])
+  database.db
+    .update(extension)
+    .set({ manifest: JSON.stringify(legacy) })
+    .run()
+  expect((await manager.preview(bytes)).issues).toEqual(["legacy", "unknownInstallation"])
+  expect(database.db.select().from(extensionFile).all()).toEqual([])
+  expect(manager.installed()[0].enabled).toBe(false)
+  database.close()
+})
+
+test("an Agent with extra executable metadata is not a verified document", async () => {
+  const bytes = await pack(
+    { ...local, assets: [{ kind: "agent", path: "a.md" }] },
+    { "a.md": "---\nkind: agent\nname: demo\ndescription: sample\nscript: run.sh\n---\nbody" },
+  )
+  expect((await readArchive(bytes)).issues).toEqual(["invalidAsset"])
+})
+
+test("archive paths must fit the preview wire contract before IPC", async () => {
+  const bytes = await pack(local, { ...notes, ["a".repeat(1025)]: "text" })
+  await expect(readArchive(bytes)).rejects.toMatchObject({ code: "invalidPath" })
+})
+
+test("the preview bridge still accepts the original GUI inspector response", () => {
+  const result = { manifest: legacy, contentDigest: "a".repeat(64), files: [] }
+  expect(Schema.decodeUnknownSync(GuiExtension.Preview)(result)).toEqual(result)
+})
+
+test("the preview wire limit does not change legacy installation or stored assets", async () => {
+  const database = openDatabase(":memory:")
+  const manager = createManager(database.db, () => false, [])
+  const asset = "assets/".repeat(147) + "extra.txt"
+  const bytes = await pack(legacy, { "index.js": sentinel, [asset]: "kept" })
+  try {
+    await expect(manager.preview(bytes)).rejects.toMatchObject({ code: "invalidPath" })
+    expect(await manager.install(bytes)).toEqual(legacy)
+    expect(manager.file(legacy.id, asset)?.toString()).toBe("kept")
+    expect(manager.source(legacy.id)).toBe(sentinel)
+  } finally {
+    database.close()
+  }
+})
+
+test("failed legacy replacement preserves the existing error code, selection, and content", async () => {
+  const database = openDatabase(":memory:")
+  const manager = createManager(database.db, () => false, [])
+  try {
+    await manager.install(await pack(legacy, { "index.js": sentinel }))
+    manager.setEnabled(legacy.id, false)
+    const before = manager.installed()
+    const missing = await pack({ ...legacy, version: "3" }, {})
+    await expect(manager.install(missing)).rejects.toMatchObject({ code: "invalidManifest" })
+    await expect(manager.preview(missing)).rejects.toMatchObject({ code: "missingEntry", message: "index.js" })
+    await expect(manager.install(await pack(local, notes))).rejects.toMatchObject({ code: "invalidManifest" })
+    expect(manager.installed()).toEqual(before)
+    expect(manager.source(legacy.id)).toBe(sentinel)
+    expect(manager.enabled(legacy.id)).toBe(false)
+  } finally {
+    database.close()
+  }
+})
+
+test("compares the actual legacy file tree without changing the installed version", async () => {
+  const database = openDatabase(":memory:")
+  const manager = createManager(database.db, () => false, [])
+  const bytes = await pack(legacy, { "index.js": sentinel })
+  await manager.install(bytes)
+  const before = database.db.select().from(extension).all()
+  expect(await manager.preview(bytes)).toMatchObject({ installedVersion: "2", issues: ["legacy"] })
+  const changed = await manager.preview(await pack(legacy, { "index.js": "throw 42" }))
+  expect(changed).toMatchObject({ installedVersion: "2", issues: ["legacy", "versionConflict"] })
+  const update = await manager.preview(await pack({ ...legacy, version: "3" }, { "index.js": "throw 42" }))
+  expect(update).toMatchObject({ installedVersion: "2", issues: ["legacy"] })
+  expect(database.db.select().from(extension).all()).toEqual(before)
+  expect(manager.source(legacy.id)).toBe(sentinel)
   database.close()
 })
 

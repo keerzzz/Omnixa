@@ -532,7 +532,7 @@ const layer = Layer.effect(
                     name: skill.name,
                     description: skill.description,
                     autoinvoke: skill.autoinvoke,
-                    path: skill.path,
+                    ...(skill.package ? { package: skill.package } : { path: skill.path }),
                   }),
                 }))
               : []),

@@ -47,6 +47,25 @@ export const run = Effect.fnUntraced(function* (options: Options) {
 })
 
 const processEffect = Effect.fnUntraced(function* (options: Options) {
+  const pilot =
+    process.env.OMNIXA_PACKAGE_PILOT === undefined
+      ? undefined
+      : yield* Effect.tryPromise(async () => {
+          const { packagePilot } = await import("@omnixa/plugin/package-pilot")
+          const { fstatSync } = await import("node:fs")
+          if (
+            options.mode !== "stdio" ||
+            options.hostname !== "127.0.0.1" ||
+            options.port !== 0 ||
+            options.cors?.length
+          )
+            throw new Error("invalidPilot")
+          const pipe = fstatSync(3)
+          if (!pipe.isFIFO() && !pipe.isSocket()) throw new Error("missingPipe")
+          const pilot = packagePilot(process.env)
+          delete process.env.OMNIXA_PACKAGE_PILOT
+          return pilot
+        })
   const inherited = process.env.OMNIXA_PTY_HANDOFF
   delete process.env.OMNIXA_PTY_HANDOFF
   const handoff =
@@ -106,6 +125,24 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             ? Redacted.value(environmentPassword)
             : randomBytes(32).toString("base64url")
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
+      const packages = pilot
+        ? yield* Effect.acquireRelease(
+            Effect.tryPromise(async () => {
+              const { DatabaseSync } = await import("node:sqlite")
+              const { PackageStore } = await import("@omnixa/plugin/package-store")
+              const { grantPackages } = await import("@omnixa/server/package-grant")
+              const db = new DatabaseSync(path.join(pilot.root, "data", "packages.sqlite"))
+              const approved = pilot.approvedDigests ?? pilot.approvedDigest
+              const grant = grantPackages(pilot.directories, new PackageStore(db, OMNIXA_VERSION, approved))
+              return { db, grant, approvedDigest: pilot.approvedDigest, approvedDigests: pilot.approvedDigests }
+            }),
+            (owner) =>
+              Effect.sync(() => {
+                owner.grant.revoke()
+                owner.db.close()
+              }),
+          )
+        : undefined
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
@@ -129,7 +166,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             models: {
               url: process.env.OMNIXA_MODELS_URL,
               file: process.env.OMNIXA_MODELS_PATH,
-              fetch: !truthy(process.env.OMNIXA_DISABLE_MODELS_FETCH),
+              fetch: !pilot && !truthy(process.env.OMNIXA_DISABLE_MODELS_FETCH),
             },
             config: {
               directory: process.env.OMNIXA_CONFIG_DIR,
@@ -167,6 +204,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               },
           transform,
           () => remote.urls,
+          packages?.grant,
         )
       const launchImplicitService = Effect.gen(function* () {
         const base = preferredPort ?? ServiceConfig.defaultPort()
@@ -234,6 +272,22 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         )
       }
       const url = HttpServer.formatAddress(server.address)
+      if (packages) {
+        const { writeSync, closeSync } = yield* Effect.promise(() => import("node:fs"))
+        const payload = Buffer.from(
+          JSON.stringify({
+            ...packages.grant.handoff,
+            ...(packages.approvedDigest ? { approvedDigest: packages.approvedDigest } : {}),
+            ...(packages.approvedDigests ? { approvedDigests: packages.approvedDigests } : {}),
+            server: new URL(url).origin,
+            password,
+          }) + "\n",
+        )
+        if (writeSync(3, payload) !== payload.length) throw new Error("privateHandoffFailed")
+        closeSync(3)
+        yield* waitForStdinClose()
+        return
+      }
       console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
       if (foreground && !environmentPassword) console.log(`server password ${password}`)
       return yield* options.mode === "service"

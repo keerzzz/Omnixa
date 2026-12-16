@@ -6,8 +6,12 @@ import { Integration } from "@omnixa/core/integration"
 import { Location } from "@omnixa/core/location"
 import { Model } from "@omnixa/core/model"
 import { Plugin } from "@omnixa/core/plugin"
+import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Provider } from "@omnixa/core/provider"
+import { Session } from "@omnixa/core/session"
 import { State } from "@omnixa/core/state"
+import { ModelSource } from "@omnixa/plugin"
+import { define } from "@omnixa/plugin/promise/plugin"
 import { fromPromise } from "@omnixa/plugin/promise/adapter"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
@@ -466,4 +470,165 @@ it.effect(
       expect(yield* models.get(upstream, modelID)).toMatchObject({ limit: { context: 4096 } })
       expect(yield* models.get(custom, modelID)).toMatchObject({ limit: { context: 32_768 } })
     }),
+)
+
+it.effect("dispatches Promise SDK connection scopes, model.quota, and connection.resolve in the real host", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const models = yield* Model.Service
+    const credentials = yield* Credential.Service
+    const hooks = yield* PluginHooks.Service
+    const integrationID = Integration.ID.make("pool-sdk")
+    const providerID = Provider.ID.make("pool-sdk")
+    const alpha = Model.ID.make("alpha")
+    const beta = Model.ID.make("beta")
+    const resolvedTokens: string[] = []
+    let refreshed = 0
+
+    const poolPlugin = define({
+      id: "pool-sdk-promise",
+      async setup(ctx) {
+        await ctx.integration.transform((editor) => {
+          editor.update("pool-sdk", (integration) => {
+            integration.name = "Pool SDK"
+          })
+          editor.method.update({
+            integrationID: "pool-sdk",
+            method: { id: "oauth", type: "oauth", label: "Synthetic OAuth" },
+            authorize: async () => ({
+              url: "http://127.0.0.1/auth",
+              instructions: "synthetic",
+              mode: "auto",
+              callback: Promise.resolve(
+                Credential.OAuth.make({
+                  type: "oauth",
+                  methodID: Integration.MethodID.make("oauth"),
+                  refresh: "refresh-1",
+                  access: "access-1",
+                  expires: Date.now() + 3_600_000,
+                }),
+              ),
+            }),
+            refresh: async (cred) => {
+              refreshed += 1
+              return Credential.OAuth.make({
+                ...cred,
+                access: `${cred.access}-refreshed-${refreshed}`,
+                expires: Date.now() + 3_600_000,
+              })
+            },
+          })
+        })
+
+        await ctx.provider.transform((editor) => {
+          const connection = editor.connection("pool-sdk")
+          const base = { ...Provider.Info.empty(providerID), integrationID }
+          if (!connection || connection.type !== "credential") {
+            editor.add({ info: base, models: [] })
+            return
+          }
+          const catalog =
+            connection.label === "Account A"
+              ? [Model.Info.default(providerID, alpha)]
+              : [Model.Info.default(providerID, beta)]
+          editor.add({ info: base, models: catalog, sourceConnection: connection })
+        })
+
+        await ctx.model.transform((editor) => {
+          const connection = editor.connection("pool-sdk")
+          const scopedProvider = editor.scope?.providerID ?? providerID
+          if (!connection || connection.type !== "credential") return
+          for (const item of editor.list(scopedProvider)) {
+            editor.update(scopedProvider, item.id, (draft) => {
+              draft.name = `${item.id}@${connection.label ?? "unknown"}`
+            })
+          }
+        })
+
+        await ctx.session.hook(
+          "model.quota",
+          async (evt) => {
+            if (!evt.connection) return
+            const cred = await ctx.integration.connection.resolve(evt.connection)
+            if (cred?.type === "oauth") resolvedTokens.push(cred.access)
+            const integration = await ctx.integration.get({ integrationID: "pool-sdk" })
+            const matched = integration.data.connections.find(
+              (c) => c.type === "credential" && evt.connection?.type === "credential" && c.id === evt.connection.id,
+            )
+            const label = matched?.type === "credential" ? (matched.label ?? "unknown") : "unknown"
+            evt.quota = {
+              status: "known",
+              source: "pool-sdk",
+              connection: evt.connection,
+              windows: [
+                {
+                  id: label,
+                  unit: "request",
+                  scope: "account",
+                  remaining: label === "Account A" ? 90 : 10,
+                  total: 100,
+                },
+              ],
+            }
+          },
+          { providerID },
+        )
+      },
+    })
+
+    yield* plugins.activate([{ ...fromPromise(poolPlugin), revision: "1" }])
+
+    const credA = yield* credentials.create({
+      integrationID,
+      label: "Account A",
+      value: Credential.OAuth.make({
+        type: "oauth",
+        methodID: Integration.MethodID.make("oauth"),
+        refresh: "ref-a",
+        access: "tok-a",
+        expires: Date.now() + 3_600_000,
+      }),
+    })
+    const credB = yield* credentials.create({
+      integrationID,
+      label: "Account B",
+      value: Credential.OAuth.make({
+        type: "oauth",
+        methodID: Integration.MethodID.make("oauth"),
+        refresh: "ref-b",
+        access: "tok-b-expired",
+        expires: Date.now() - 1000,
+      }),
+    })
+
+    const refA: ModelSource.ConnectionRef = { type: "credential", id: credA.id }
+    const refB: ModelSource.ConnectionRef = { type: "credential", id: credB.id }
+
+    const modelA = yield* models.get(providerID, alpha, refA)
+    const modelB = yield* models.get(providerID, beta, refB)
+    expect(modelA?.name).toBe("alpha@Account A")
+    expect(modelB?.name).toBe("beta@Account B")
+    expect(yield* models.get(providerID, beta, refA)).toBeUndefined()
+    expect(yield* models.get(providerID, alpha, refB)).toBeUndefined()
+
+    const quotaA = yield* hooks.trigger("session", "model.quota", {
+      sessionID: Session.ID.make("ses_sdk_test"),
+      model: { providerID, id: alpha },
+      connection: refA,
+    })
+    const quotaB = yield* hooks.trigger("session", "model.quota", {
+      sessionID: Session.ID.make("ses_sdk_test"),
+      model: { providerID, id: beta },
+      connection: refB,
+    })
+
+    expect(quotaA.quota?.windows[0]).toMatchObject({ id: "Account A", remaining: 90 })
+    expect(quotaB.quota?.windows[0]).toMatchObject({ id: "Account B", remaining: 10 })
+    expect(refreshed).toBe(1)
+    expect(resolvedTokens).toEqual(["tok-a", "tok-b-expired-refreshed-1"])
+    expect((yield* credentials.get(credB.id))?.value).toMatchObject({
+      type: "oauth",
+      access: "tok-b-expired-refreshed-1",
+    })
+  }),
 )

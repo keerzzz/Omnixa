@@ -47,6 +47,13 @@ export class ExtensionAvailable extends Schema.TaggedClass<ExtensionAvailable>()
   available: Schema.Boolean,
 }) {}
 
+export class PackageComposerRevoked extends Schema.TaggedClass<PackageComposerRevoked>()("PackageComposerRevoked", {
+  instance: Schema.String,
+  directory: Schema.optionalKey(Schema.String),
+  packageID: Schema.optionalKey(Schema.String),
+  digest: Schema.optionalKey(Schema.String),
+}) {}
+
 export class ExtensionsChanged extends Schema.TaggedClass<ExtensionsChanged>()("ExtensionsChanged", {
   list: Schema.Array(ExtensionInstalled),
 }) {}
@@ -67,6 +74,7 @@ export const DesktopEvent = Schema.Union([
   ExtensionEvent,
   ExtensionAvailable,
   ExtensionsChanged,
+  PackageComposerRevoked,
   ExtensionMenubarItemsChanged,
 ])
 

@@ -25,10 +25,14 @@ import { resolveTemplate } from "@solid-primitives/i18n"
 import { useDialog } from "@omnixa/ui/context/dialog"
 import { pluralCategory } from "@omnixa/ui/context/i18n"
 import {
+  Command,
   ExtensionContext,
   LifetimeContext,
   LinkHandler,
   Live,
+  Panel,
+  SettingsPage,
+  Slot,
   type BaseContext,
   type Catalog,
   type Cleanup,
@@ -49,6 +53,8 @@ import {
   type SetupContext,
   type Token,
 } from "@omnixa/gui-extensions/sdk"
+import type { Bridge } from "@omnixa/gui-extensions/sdk/bridge"
+import { subscribeManagedWindow } from "./managed-window"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createSessionStore, whenLoaded } from "./stores"
 
@@ -130,6 +136,7 @@ type HostInput = {
   definitions: readonly Definition[]
   disabled: Accessor<ReadonlySet<string> | undefined>
   apis: HostApiFactories
+  onPackage?: Bridge["manager"]["onPackage"]
   /**
    * Runs `run` once the app interface has mounted, behind the HostApis writes made before it, or now when it has.
    * Returns a cancel for a run that still waits.
@@ -388,12 +395,12 @@ function createHost(input: HostInput) {
     }),
   } satisfies { readonly [K in keyof HostApis]: HostApiFactory<HostApis[K]> }
 
-  const activate = async (definition: Definition) => {
+  const activate = async (definition: Definition, managed = false) => {
     const load = definition.renderer
 
     // A disabled extension, e.g. one reloaded from settings, stays disabled: marking it loading would make the
     // enable watcher skip it later. Before the list loads nothing activates; the watcher starts each entry then.
-    if (!load || input.disabled()?.has(definition.id) !== false) return
+    if (!load || (!managed && input.disabled()?.has(definition.id) !== false)) return
 
     const unavailable = Object.values(definition.requires ?? {}).some((token) => {
       const provider = untrack(() => providerState(token))
@@ -430,7 +437,7 @@ function createHost(input: HostInput) {
     // Disabling mid-load deactivates, which drops this load before it gets here.
     if (instances.has(definition.id)) return
 
-    runWithOwner(owner, () =>
+    return runWithOwner(owner, () =>
       createRoot((dispose) => {
         const root = getOwner()
         const instance = createInstance(definition, dispose, root, messages)
@@ -453,7 +460,7 @@ function createHost(input: HostInput) {
         const setup = module.default as (ctx: InstanceContext) => void
 
         const start = () =>
-          void Promise.try(() =>
+          Promise.try(() =>
             // Errors from the extension's own effects, at setup or later, fail the extension and nothing else.
             catchError(
               () =>
@@ -473,16 +480,17 @@ function createHost(input: HostInput) {
               (cause) => queueMicrotask(() => crash(cause)),
             ),
           ).then(() => {
-            if (instances.get(definition.id) !== instance) return
+            if (instances.get(definition.id) !== instance) return undefined
 
             setState("status", definition.id, "active")
+            return instance
           }, crash)
 
         // Setup runs synchronously inside the extension root so its effects and memos are owned.
         if (windowStores(definition).length === 0) return start()
 
         // Global stores load in their storage namespace's one read before setup, so setup reads them as plain values.
-        Promise.try(instance.prepare).then(() => {
+        void Promise.try(() => instance.prepare()).then(() => {
           if (instances.get(definition.id) === instance) runWithOwner(root, start)
         }, crash)
       }),
@@ -878,6 +886,42 @@ function createHost(input: HostInput) {
       }),
     )
   })
+
+  if (input.onPackage) {
+    onCleanup(
+      subscribeManagedWindow(input.onPackage, {
+        reserved: (id) => input.definitions.some((definition) => definition.id === id),
+        async mount(definition) {
+          const instance = await activate(definition, true)
+          return !!instance && instances.get(definition.id) === instance
+        },
+        mounted(id, entry) {
+          const capabilities = entry.capabilities ?? ["window.session.composer.actions", "window.session.compose"]
+          if (capabilities.includes("window.session.compose")) {
+            const slots = items(Slot).filter((item) => item.extension === id)
+            return slots.length === 1 && slots[0].value.at === "session.composer.actions"
+          }
+          if (!instances.has(id)) return false
+          if (entry.management?.page) {
+            return items(SettingsPage).some(
+              (item) => item.extension === id && item.value.id === entry.management?.page && item.value.pluginOnly,
+            )
+          }
+          return (
+            items(SettingsPage).some((item) => item.extension === id) ||
+            items(Slot).some((item) => item.extension === id) ||
+            items(Panel).some((item) => item.extension === id) ||
+            items(Command).some((item) => item.extension === id)
+          )
+        },
+        unmount(id) {
+          deactivate(id)
+          setState("status", id, undefined)
+          setState("failures", id, undefined)
+        },
+      }),
+    )
+  }
 
   onCleanup(() => {
     lifetime.disposed = true

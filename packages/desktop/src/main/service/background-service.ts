@@ -36,6 +36,14 @@ const connect = Effect.fn("BackgroundService.connect")(function* (mode: "initial
   const runFork = Effect.runForkWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>())
   const isolated = !app.isPackaged && process.env.OMNIXA_DESKTOP_ISOLATED_SERVER === "1"
   const cli = yield* desktopCli.resolve
+  if (process.env.OMNIXA_PACKAGE_PILOT !== undefined) {
+    const { packagePilot } = yield* Effect.promise(() => import("@omnixa/plugin/package-pilot"))
+    const { connectPilot } = yield* Effect.promise(() => import("./package-sidecar"))
+    const pilot = packagePilot(process.env)
+    const binary = cli.binary
+    if (!binary || !pilot) throw new Error("invalidPilot")
+    return yield* Effect.tryPromise(() => connectPilot(binary, pilot))
+  }
   const version = mode === "initial" ? cli.version : undefined
 
   if (isolated) process.env.XDG_STATE_HOME = app.getPath("userData")

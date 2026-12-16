@@ -3,6 +3,7 @@ import type { IntegrationApi } from "@omnixa/client/promise/api"
 import { Connection } from "@omnixa/schema/connection"
 import { Credential } from "@omnixa/schema/credential"
 import { Form } from "@omnixa/schema/form"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { Transform } from "./registration.js"
 
 type IntegrationRef = { id: string; name: string }
@@ -96,7 +97,7 @@ export interface IntegrationDomain extends Omit<IntegrationApi, "wellknown"> {
   readonly reload: () => Promise<void>
   readonly connection: {
     readonly active: (integrationID: string) => Promise<ConnectionInfo | undefined>
-    readonly resolve: (connection: ConnectionInfo) => Promise<Credential.Value | undefined>
+    readonly resolve: (connection: ConnectionInfo | ModelSource.ConnectionRef) => Promise<Credential.Value | undefined>
     /** Reports a problem with a connection, such as a required sign-in; `undefined` clears it. */
     readonly status: (input: {
       readonly integrationID: string

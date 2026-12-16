@@ -4,6 +4,7 @@ Every feature of the desktop and web app that is not the core shell is an extens
 
 - Window SDK: `@omnixa/gui-extensions/sdk` ([`index.ts`](src/sdk/index.ts))
 - Main-process SDK: `@omnixa/gui-extensions/sdk/main` ([`main.ts`](src/sdk/main.ts))
+- Third-party local packages & Extension Center: [Extension Center](../../docs/extension-center/README.md) · [Developer Guide](../../docs/extension-center/developer-guide.md) (built-in extensions ship via `src/renderer.ts` & `src/main.ts`; third-party packages use `omnixa.local-package/1` with `pluginOnly` management pages and never ship Electron `main.ts`)
 - Rules for agents: [`AGENTS.md`](AGENTS.md)
 
 ```mermaid
@@ -268,6 +269,11 @@ SDK icon fields use `IconName` from `@omnixa/ui/icons/catalog`, a dependency-fre
 | [`ToolRenderer`](src/sdk/registries.ts)  | window  | Recorded `read` and `patch` presentation, with lifetime owned by the contributing window extension                                                                                                 |
 | [`WorkspaceView`](src/sdk/registries.ts) | window  | Work, Notebook, Home sessions, Session projects, Prompt/Skill asset pickers, and Custom Workshop, retaining their target and domain owners                                                         |
 | [`MenubarItem`](src/sdk/main.ts)         | main    | An item of the native app menu                                                                                                                                                                     |
+
+A `SettingsPage` with `pluginOnly: true` stays out of the regular settings tabs, sections and search index.
+The host reserves it for the owning extension's management view. Without a verified target the page stays
+unmounted. Regular pages receive no `server` or `directory`. A management page must never infer a target
+from the current working directory or treat a server key as permission to act.
 
 ### Recorded tool presentation
 
@@ -840,3 +846,14 @@ Your own extension takes the same steps:
 7. **Register both entries** in `src/renderer.ts` and `src/main.ts`, as above. The graph matrix then boots each new optional edge with its provider disabled.
 8. **Test it.** Unit-test pure logic beside the code. Prove what the user sees with a case in the area's keeper suite in `packages/app/e2e/regression/`.
 9. **Check it.** Run `bun run lint`, which includes `script/sdk-docs.ts`, then `bun run lint:changed`, and `bun typecheck` in `packages/gui-extensions`.
+
+## Third-party managed window packages
+
+Built-in extensions above are composed into `src/renderer.ts` and `src/main.ts` and ship with the host. Third-party packages installed through **Settings → Extension Center** use the same window SDK primitives (`@omnixa/gui-extensions/sdk`, `SettingsPage`, `Style`, `Slot`, `Panel`, `Command`) with stricter boundaries:
+
+- **No Electron `main.ts`**: Packaged desktop builds reject third-party Electron main entries; backend logic runs in the selected local Server via [`@omnixa/plugin`](../plugin/README.md).
+- **Allowlisted host imports**: Managed window bundles may only import modules declared in their `omnixa.local-package/1` manifest and permitted by the host's `windowHostImports` list, sharing the host's Solid and UI instances.
+- **`pluginOnly` management pages**: Managed `SettingsPage` contributions are forced to `pluginOnly: true`, open only from the Extension Center's **Manage** entry after both window and target Server readiness match, and stay hidden from ordinary settings navigation and search.
+- **Per-window version and guarded RPC**: Each window mounts at most one version per GUI ID (R1). Capability-gated `ctx.servers` RPC calls automatically attach target, package digest, and activation generation metadata (R2) so stale writes after version switches, restarts, or disables are rejected before reaching a handler.
+
+See the [Extension Center overview](../../docs/extension-center/README.md) and [Developer Guide](../../docs/extension-center/developer-guide.md) for packaging, three-source installation, and approval rules.

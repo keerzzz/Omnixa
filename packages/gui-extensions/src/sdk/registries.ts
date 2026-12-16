@@ -338,6 +338,11 @@ export interface SettingEntry {
 
 /** A settings page, a section on a host page, or rows in a host section. */
 export interface SettingsPage {
+  /**
+   * Only allow this contribution inside its owning extension's management view. By default a page participates
+   * in regular settings. A plugin-only page has no standalone tab, search entry or fallback target.
+   */
+  readonly pluginOnly?: boolean
   /** A page's settings tab value (`/settings?tab=<id>`), and `Layout.settings`'s argument. */
   readonly id: string
   /**
@@ -367,9 +372,14 @@ export interface SettingsPage {
   /**
    * Renders the page, section or rows.
    *
-   * @param input - `target` is the entry search is revealing.
+   * @param input - `target` is the entry search is revealing. A management page needs an explicit local
+   * target. When the host has no verified target it leaves the page unmounted.
    */
   render(input: {
+    /** The host's selected server key for a management page. Absent for regular settings. */
+    readonly server?: string
+    /** The selected Location directory for a management page. Never default to a working directory. */
+    readonly directory?: string
     /** The `SettingEntry.id` search is revealing, if any. */
     readonly target?: string
   }): JSX.Element

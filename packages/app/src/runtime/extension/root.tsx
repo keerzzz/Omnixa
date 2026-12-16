@@ -39,8 +39,7 @@ export function ExtensionRoot(props: ParentProps) {
 
   const os = platform.platform === "desktop" ? platform.os : undefined
 
-  // Built-ins only: installed `.ocdx` archives run their main entry until that format ships renderer bundles.
-  // The pilot list is empty in ordinary assembly, so this appends nothing there.
+  // Static definitions use saved preferences. Managed renderers arrive only on explicit activation.
   const definitions = [...builtins, ...pilotExtensions].filter(
     (definition: Definition) => !definition.os || (!!os && definition.os.includes(os)),
   )
@@ -63,6 +62,7 @@ export function ExtensionRoot(props: ParentProps) {
         disabled={disabled}
         apis={apis.apis}
         whenMounted={apis.whenMounted}
+        onPackage={bridge?.manager.onPackage}
         ipc={bridge ? (token) => ipcs.client(token) : undefined}
         generation={ipcs.generation}
         failed={failed}

@@ -2,21 +2,50 @@ export * as Rpc from "./rpc.js"
 export { define } from "@omnixa/schema/rpc"
 export type { Definition, EventPayload, Failure } from "@omnixa/schema/rpc"
 
-import type { RpcClient, RpcDomain, RpcHandlers } from "@omnixa/plugin/effect/rpc"
+import type { RpcClient, RpcDomain, RpcHandlers, RpcRegistration } from "@omnixa/plugin/effect/rpc"
 import type { Rpc } from "@omnixa/schema/rpc"
 import { Event } from "@omnixa/schema/event"
 import type { Tool } from "@omnixa/schema/tool"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
-import { Context, Deferred, Effect, JsonSchema, Layer, Schema, SchemaRepresentation, Stream } from "effect"
+import { Context, Deferred, Effect, JsonSchema, Layer, Schema, SchemaRepresentation, Scope, Stream } from "effect"
 import { Bus } from "./bus.js"
 import { Location } from "./location.js"
 import { optional, statics } from "./schema.js"
 
+export interface ManagedGuard {
+  readonly packageID: string
+  readonly digest: string
+  readonly pluginID?: string
+  readonly activationGeneration: string
+}
+
+export interface Owner {
+  readonly pluginID: string
+  readonly activationGeneration: string
+  readonly managedPackage?: {
+    readonly id: string
+    readonly digest: string
+    readonly current: () => boolean
+  }
+  readonly active: () => boolean
+}
+
 export interface Interface {
   readonly register: RpcDomain["register"]
+  readonly registerOwned: <const D extends Rpc.Definition>(
+    definition: D,
+    handlers: RpcHandlers<NoInfer<D>>,
+    owner: Owner,
+  ) => Effect.Effect<RpcRegistration<D>, unknown, Scope.Scope>
   readonly client: <D extends Rpc.Definition>(definition: D) => RpcClient<D, Rpc.SystemError, never, unknown>
-  readonly call: (rpcID: string, method: string, input: unknown) => Effect.Effect<unknown, Rpc.Failure>
+  readonly call: (
+    rpcID: string,
+    method: string,
+    input: unknown,
+    guard?: ManagedGuard,
+  ) => Effect.Effect<unknown, Rpc.Failure>
+  readonly hasManagedRegistration: (rpcID: string, guard: ManagedGuard) => Effect.Effect<boolean>
   readonly close: Effect.Effect<void>
 }
 
@@ -47,6 +76,8 @@ const layer = Layer.effect(
       Array<{
         readonly definition: Rpc.Definition
         readonly handlers: Readonly<Record<string, Function>>
+        readonly owner?: Owner
+        disposed: boolean
       }>
     >()
     const definitions = new WeakMap<
@@ -66,12 +97,14 @@ const layer = Layer.effect(
       return events
     }
 
-    const register = Effect.fn("Rpc.register")(function* <const D extends Rpc.Definition>(
+    const registerInternal = Effect.fn("Rpc.register")(function* <const D extends Rpc.Definition>(
       definition: D,
       handlers: RpcHandlers<NoInfer<D>>,
+      owner?: Owner,
     ) {
-      const entry = { definition, handlers }
+      const entry = { definition, handlers, owner, disposed: false }
       const dispose = Effect.sync(() => {
+        entry.disposed = true
         const remaining = (registrations.get(definition.id) ?? []).filter((candidate) => candidate !== entry)
         if (remaining.length === 0) {
           registrations.delete(definition.id)
@@ -105,11 +138,53 @@ const layer = Layer.effect(
       }
     })
 
-    const call = Effect.fn("Rpc.call")(function* (rpcID: string, name: string, input: unknown) {
+    const register: Interface["register"] = (definition, handlers) => registerInternal(definition, handlers)
+    const registerOwned: Interface["registerOwned"] = (definition, handlers, owner) =>
+      registerInternal(definition, handlers, owner)
+
+    const verifyEntry = (
+      rpcID: string,
+      entry: { readonly owner?: Owner; readonly disposed: boolean },
+      guard?: ManagedGuard,
+    ): Rpc.Failure | undefined => {
+      if (entry.disposed) {
+        return failure(guard ? "rpc.stale_target" : "rpc.unavailable", `RPC is unavailable: ${rpcID}`)
+      }
+      const owner = entry.owner
+      if (guard) {
+        if (
+          !owner ||
+          !owner.managedPackage ||
+          owner.managedPackage.id !== guard.packageID ||
+          owner.managedPackage.digest !== guard.digest ||
+          (guard.pluginID !== undefined && owner.pluginID !== guard.pluginID) ||
+          owner.activationGeneration !== guard.activationGeneration ||
+          !owner.active() ||
+          !owner.managedPackage.current()
+        ) {
+          return failure(
+            "rpc.stale_target",
+            `RPC registration no longer matches the confirmed package activation: ${rpcID}`,
+          )
+        }
+        return undefined
+      }
+      if (owner?.managedPackage && !owner.active()) {
+        return failure("rpc.unavailable", `Managed RPC is unavailable: ${rpcID}`)
+      }
+      return undefined
+    }
+
+    const call = Effect.fn("Rpc.call")(function* (rpcID: string, name: string, input: unknown, guard?: ManagedGuard) {
       if (yield* Deferred.isDone(closed))
         return yield* Effect.fail(failure("rpc.unavailable", `RPC is unavailable: ${rpcID}`))
       const entry = registrations.get(rpcID)?.at(-1)
-      if (!entry) return yield* Effect.fail(failure("rpc.unavailable", `RPC is unavailable: ${rpcID}`))
+      if (!entry)
+        return yield* Effect.fail(
+          failure(guard ? "rpc.stale_target" : "rpc.unavailable", `RPC is unavailable: ${rpcID}`),
+        )
+      const initialCheck = verifyEntry(rpcID, entry, guard)
+      if (initialCheck) return yield* Effect.fail(initialCheck)
       if (!Object.hasOwn(entry.definition.methods, name) || !Object.hasOwn(entry.handlers, name))
         return yield* Effect.fail(failure("rpc.method_not_found", `Unknown RPC method: ${rpcID}.${name}`))
       const method = entry.definition.methods[name]
@@ -118,17 +193,23 @@ const layer = Layer.effect(
         Effect.mapError((error) => failure("rpc.invalid_input", errorMessage(error, "Invalid RPC input"))),
       )
       const result = yield* Effect.suspend(() => {
-        // The heterogeneous registry erases handlers after their selected schema validates input.
-        const execution: Effect.Effect<unknown, unknown> = handler(parsed, callContext)
-        return execution
-      }).pipe(
-        Effect.catch((error) => encodeError(method, error)),
-        // Normalize handler bugs here so direct callers can recover just like HTTP callers.
-        Effect.catchDefect((defect) =>
-          Effect.logError("rpc handler failed", { rpc: rpcID, method: name, defect }).pipe(
-            Effect.andThen(Effect.fail(failure("rpc.internal", "RPC call failed"))),
+        // Re-verify on the exact selected registration entry immediately before invoking the handler.
+        const dispatchCheck = verifyEntry(rpcID, entry, guard)
+        if (dispatchCheck) return Effect.fail(dispatchCheck)
+        return Effect.suspend(() => {
+          // The heterogeneous registry erases handlers after their selected schema validates input.
+          const execution: Effect.Effect<unknown, unknown> = handler(parsed, callContext)
+          return execution
+        }).pipe(
+          Effect.catch((error) => encodeError(method, error)),
+          // Normalize handler bugs here so direct callers can recover just like HTTP callers.
+          Effect.catchDefect((defect) =>
+            Effect.logError("rpc handler failed", { rpc: rpcID, method: name, defect }).pipe(
+              Effect.andThen(Effect.fail(failure("rpc.internal", "RPC call failed"))),
+            ),
           ),
-        ),
+        )
+      }).pipe(
         // A long-lived RPC must release its location when the routing cache invalidates it.
         Effect.raceFirst(
           Deferred.await(closed).pipe(
@@ -170,7 +251,21 @@ const layer = Layer.effect(
       } as RpcClient<D, Rpc.SystemError, never, unknown>
     }
 
-    return Service.of({ register, call, client, close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid) })
+    const hasManagedRegistration: Interface["hasManagedRegistration"] = (rpcID, guard) =>
+      Effect.sync(() => {
+        const entry = registrations.get(rpcID)?.at(-1)
+        if (!entry) return false
+        return verifyEntry(rpcID, entry, guard) === undefined
+      })
+
+    return Service.of({
+      register,
+      registerOwned,
+      call,
+      hasManagedRegistration,
+      client,
+      close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
+    })
   }),
 )
 

@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { UnauthorizedError } from "../errors.js"
+import { LocalPackage } from "@omnixa/schema/local-package"
+import { InvalidRequestError, UnauthorizedError } from "../errors.js"
 
 export const ServerInfo = Schema.Struct({
   version: Schema.String,
@@ -46,6 +47,20 @@ export const ServerGroup = HttpApiGroup.make("server.server")
         identifier: "server.info",
         summary: "Get server info",
         description: "Return the server identity, connection URLs, paths, and readiness status.",
+      }),
+    ),
+  )
+  .add(
+    HttpApiEndpoint.post("server.localPackage", "/api/local-package", {
+      payload: LocalPackage.Request,
+      success: LocalPackage.Inventory,
+      error: [InvalidRequestError, UnauthorizedError],
+    }).annotateMerge(
+      OpenApi.annotations({
+        identifier: "server.localPackage",
+        summary: "Inspect or manage a selected local document package",
+        description:
+          "Requires an independent, current desktop management grant and an explicit local directory. Ordinary server authentication does not issue a grant.",
       }),
     ),
   )

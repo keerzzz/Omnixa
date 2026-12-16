@@ -5,6 +5,7 @@
  */
 
 import type { Definition } from "./core"
+import type { LocalPackage } from "@omnixa/schema/local-package"
 import type { GuiExtension } from "@omnixa/schema/gui-extension"
 
 /** One explicit desktop enable-state row. An absent row means there is no setting under that id. */
@@ -242,6 +243,60 @@ export interface Bridge {
      * @param source - Archive bytes selected by the user; the native owner snapshots them before inspection.
      */
     readonly preview?: (source: Uint8Array) => Promise<GuiExtension.Preview>
+    /** Inspects a local directory by building an immutable snapshot without running author scripts. */
+    readonly previewDirectory?: (directory?: string) => Promise<{
+      /** Read-only preview result for the snapshotted directory. */
+      readonly preview: GuiExtension.Preview
+      /** Immutable archive bytes produced from the static directory snapshot. */
+      readonly source: Uint8Array
+    } | null>
+    /** Resolves a Git repository ref to a pinned commit OID and inspects an immutable snapshot without running scripts. */
+    readonly previewGit?: (
+      input: {
+        /** Remote or loopback Git repository URL to fetch from. */
+        readonly repository: string
+        /** Branch, tag, or full commit object ID to pin and inspect. */
+        readonly ref: string
+      },
+      signal?: AbortSignal,
+    ) => Promise<{
+      /** Read-only preview result for the pinned Git commit snapshot. */
+      readonly preview: GuiExtension.Preview
+      /** Immutable archive bytes produced from the pinned Git commit snapshot. */
+      readonly source: Uint8Array
+    }>
+    /** An ordinary sidecar exposes no management grant. */
+    readonly connection?: () => Promise<LocalPackage.Connection | null>
+    /**
+     * Only the window host receives a confirmed renderer. Omitting the entry withdraws that target (or a single package on that target when `packageID` is given).
+     *
+     * @param listener - Handles a confirmed renderer entry or a target/package withdrawal.
+     */
+    readonly onPackage?: (
+      listener: (target: LocalPackage.Target, entry?: LocalPackage.Window, packageID?: string) => Promise<boolean>,
+    ) => () => void
+    /**
+     * A package, target, or entire private connection was withdrawn.
+     *
+     * @param listener - Receives the revoked instance, optional directory, optional package ID, and optional outgoing digest.
+     */
+    readonly onPackageRevoked?: (
+      listener: (instance: string, directory?: string, packageID?: string, digest?: string) => void,
+    ) => () => void
+    /** Request a native operation and report both Server and actual window activation. */
+    readonly managePackage?: (
+      input: LocalPackage.Target & {
+        /** Managed package action to execute for the selected target. */
+        operation: LocalPackage.Action
+      },
+    ) => Promise<LocalPackage.Status>
+    /** Exports a redistributable archive for an installed package without credentials, grants, or user data. */
+    readonly exportPackage?: (
+      input: LocalPackage.Target & {
+        /** Content SHA-256 digest of the installed package version to export. */
+        digest: string
+      },
+    ) => Promise<boolean>
     /**
      * Enables an extension.
      *

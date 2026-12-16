@@ -8,13 +8,13 @@ export type ServerInfo = {
   capabilities?: { persistentPty?: boolean | undefined } | undefined
 }
 
-export type PairingCode = { code: string; expires_in: number }
-
-export type PairingSession = { token: string }
-
 export type AbsolutePath = string
 
 export type ProjectID = string
+
+export type PairingCode = { code: string; expires_in: number }
+
+export type PairingSession = { token: string }
 
 export type AgentID = string
 
@@ -2038,6 +2038,7 @@ export type SkillInfo = {
   autoinvoke?: boolean
   path: AbsolutePath
   content: string
+  package?: { id: string; digest: string; path: string }
 }
 
 export type SessionMessageProducedOrigin = {
@@ -11348,6 +11349,175 @@ export const isProviderDiscoverError = (value: unknown): value is ProviderDiscov
 
 export type ServerInfoOutput = ServerInfo
 
+export type ServerLocalPackageInput = {
+  readonly directory: string
+  readonly instance: string
+  readonly command?:
+    | {
+        readonly id: string
+        readonly version: string
+        readonly digest: string
+        readonly action: "install" | "enable" | "disable" | "switch" | "restore" | "remove"
+        readonly operation: string
+        readonly window: number
+        readonly port: number
+        readonly confirmed: number
+        readonly location: {
+          readonly directory: string
+          readonly project: { readonly id: string; readonly directory: string; readonly canonical: string }
+        }
+        readonly before: {
+          readonly selected: {
+            readonly id: string
+            readonly version: string
+            readonly digest: string
+            readonly name: string
+            readonly capabilities: ReadonlyArray<string>
+            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly origin?:
+              | { readonly kind: "archive" }
+              | { readonly kind: "directory"; readonly builtFromSource: boolean }
+              | {
+                  readonly kind: "git"
+                  readonly repository: string
+                  readonly ref: string
+                  readonly commit: string
+                  readonly objectFormat?: "sha1" | "sha256"
+                  readonly builtFromSource: boolean
+                }
+          }
+          readonly candidate?: {
+            readonly id: string
+            readonly version: string
+            readonly digest: string
+            readonly name: string
+            readonly capabilities: ReadonlyArray<string>
+            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly origin?:
+              | { readonly kind: "archive" }
+              | { readonly kind: "directory"; readonly builtFromSource: boolean }
+              | {
+                  readonly kind: "git"
+                  readonly repository: string
+                  readonly ref: string
+                  readonly commit: string
+                  readonly objectFormat?: "sha1" | "sha256"
+                  readonly builtFromSource: boolean
+                }
+          }
+          readonly recovery?: {
+            readonly id: string
+            readonly version: string
+            readonly digest: string
+            readonly name: string
+            readonly capabilities: ReadonlyArray<string>
+            readonly management?: { readonly page: string; readonly rpc: string }
+            readonly origin?:
+              | { readonly kind: "archive" }
+              | { readonly kind: "directory"; readonly builtFromSource: boolean }
+              | {
+                  readonly kind: "git"
+                  readonly repository: string
+                  readonly ref: string
+                  readonly commit: string
+                  readonly objectFormat?: "sha1" | "sha256"
+                  readonly builtFromSource: boolean
+                }
+          }
+          readonly enabled: boolean
+        } | null
+        readonly origin?:
+          | { readonly kind: "archive" }
+          | { readonly kind: "directory"; readonly builtFromSource: boolean }
+          | {
+              readonly kind: "git"
+              readonly repository: string
+              readonly ref: string
+              readonly commit: string
+              readonly objectFormat?: "sha1" | "sha256"
+              readonly builtFromSource: boolean
+            }
+        readonly phase?: "backend" | "window"
+        readonly error?: string
+      }
+    | undefined
+  readonly source?: string | undefined
+}
+
+export type ServerLocalPackageOutput = {
+  instance: string
+  location: LocationPublicInfo
+  packages: Array<{
+    selected: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { page: string; rpc: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    candidate?: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { page: string; rpc: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    recovery?: {
+      id: string
+      version: string
+      digest: string
+      name: string
+      capabilities: Array<string>
+      management?: { page: string; rpc: string }
+      origin?:
+        | { kind: "archive" }
+        | { kind: "directory"; builtFromSource: boolean }
+        | {
+            kind: "git"
+            repository: string
+            ref: string
+            commit: string
+            objectFormat?: "sha1" | "sha256"
+            builtFromSource: boolean
+          }
+    }
+    enabled: boolean
+  }>
+  active?: Array<string>
+  serverPackages?: Array<{
+    id: string
+    serverID: string
+    digest: string
+    activationGeneration?: string
+    status: "active" | "failed" | "policy_blocked"
+    error?: string
+  }>
+}
+
 export type ServerPairOutput = PairingCode
 
 export type ServerConnectInput = { readonly code: string }
@@ -15295,6 +15465,14 @@ export type RpcCallInput = {
   readonly method: string
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly input?: JsonValue | undefined
+  readonly managed?:
+    | {
+        readonly packageID: string
+        readonly digest: string
+        readonly pluginID?: string
+        readonly activationGeneration: string
+      }
+    | undefined
 }
 
 export type RpcCallOutput = RpcOutput

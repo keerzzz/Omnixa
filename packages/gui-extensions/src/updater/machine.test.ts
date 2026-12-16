@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import type { UpdaterState } from "./contract"
-import { make, type Dependencies } from "./machine"
+import { allowsUpdates, make, type Dependencies } from "./machine"
 
 const scopes: Scope.Closeable[] = []
 
@@ -106,6 +106,15 @@ async function setup(input?: {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe("updater", () => {
+  test("an isolated package trial has no update checks, normal production keeps them", async () => {
+    const prod = { packaged: true, channel: "prod" }
+    const trial = await setup({ disabled: !allowsUpdates(prod, "/trial") })
+    await trial.start()
+    expect(trial.calls).toEqual([])
+    expect(allowsUpdates(prod, undefined)).toBe(true)
+    expect(allowsUpdates({ ...prod, channel: "dev" }, undefined)).toBe(false)
+    expect(allowsUpdates({ ...prod, packaged: false }, undefined)).toBe(false)
+  })
   test("keeps an unsupported platform disabled without claiming it is up to date", async () => {
     const app = await setup({ disabled: true })
     await app.start()

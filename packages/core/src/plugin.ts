@@ -44,10 +44,34 @@ const layer = Layer.effect(
     const list = Effect.fn("Plugin.list")(function* () {
       return inventory
     })
+    const activationGeneration = Effect.fn("Plugin.activationGeneration")(function* (pluginID: string) {
+      const slot = active.get(Plugin.ID.make(pluginID))
+      if (!slot?.activation || slot.activation.failure || slot.activation.disposed) return undefined
+      return slot.activation.generation
+    })
+    const activeManaged = Effect.fn("Plugin.activeManaged")(function* (pluginID: string) {
+      const slot = active.get(Plugin.ID.make(pluginID))
+      if (!slot?.activation || slot.activation.failure || slot.activation.disposed) return undefined
+      return {
+        generation: slot.activation.generation,
+        managedPackage: slot.activation.plugin.managedPackage,
+      }
+    })
     // Service handles belong to this layer, not the context that later calls activate().
     const host = yield* PluginHost.make({ list })
     const load = Effect.fnUntraced(function* (plugin: Generation) {
-      const activation: Activation = { plugin, scope: yield* Scope.fork(scope) }
+      const activation: Activation = {
+        plugin,
+        scope: yield* Scope.fork(scope),
+        generation: `act_${crypto.randomUUID()}`,
+        disposed: false,
+      }
+      yield* Scope.addFinalizer(
+        activation.scope,
+        Effect.sync(() => {
+          activation.disposed = true
+        }),
+      )
       // Only host-owned definitions may use the host build as their implementation identity.
       const producer =
         plugin.producer ??
@@ -72,7 +96,17 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const exit = yield* Effect.suspend(() => plugin.effect(host.forPlugin(plugin.id, producer))).pipe(
+      const rpcOwner = {
+        pluginID: plugin.id,
+        activationGeneration: activation.generation,
+        managedPackage: plugin.managedPackage,
+        active: () =>
+          !closed &&
+          !activation.disposed &&
+          !activation.failure &&
+          (plugin.managedPackage ? plugin.managedPackage.current() : true),
+      }
+      const exit = yield* Effect.suspend(() => plugin.effect(host.forPlugin(plugin.id, producer, rpcOwner))).pipe(
         grouped,
         inherit,
         Effect.updateContext((context: Context.Context<never>) =>
@@ -258,6 +292,8 @@ const layer = Layer.effect(
 
     return Service.of({
       activate,
+      activationGeneration,
+      activeManaged,
       close,
       awaitActivation: ready.await,
       hold,
@@ -279,6 +315,8 @@ type Slot = {
 type Activation = {
   readonly plugin: Generation
   readonly scope: Scope.Closeable
+  readonly generation: string
+  disposed: boolean
   failure?: { readonly error: string; readonly ref: string }
 }
 

@@ -1,19 +1,27 @@
 import { Duration, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
+import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { PersistentPty } from "@omnixa/core/persistent-pty"
 import { UnauthorizedError } from "@omnixa/protocol/errors"
 import { Api } from "../api"
+import { PackageAuthority } from "../package-grant"
+import { handleLocalPackage } from "./local-package"
 import { ServerAuth } from "../auth"
 import { ServerInfo } from "../server-info"
 import { ServerPairing } from "../pairing"
 
 export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handlers) =>
   Effect.gen(function* () {
+    const locations = yield* LocationServiceMap.Service
+    const packages = yield* PackageAuthority
     const pairing = yield* ServerPairing.Service
     const auth = yield* ServerAuth.Config
 
     return handlers
+      .handle("server.localPackage", ({ payload }) =>
+        handleLocalPackage(packages, payload).pipe(Effect.provideService(LocationServiceMap.Service, locations)),
+      )
       .handle("server.info", () =>
         Effect.gen(function* () {
           const info = yield* ServerInfo.Service

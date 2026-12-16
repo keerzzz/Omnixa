@@ -185,7 +185,7 @@ export interface Interface extends State.Transformable<Editor> {
     ) => Effect.Effect<IntegrationConnection.Info | undefined>
     /** Resolves a connection into credential material or an external credential-source reference. */
     readonly resolve: (
-      connection: IntegrationConnection.Info,
+      connection: IntegrationConnection.Info | ModelSource.ConnectionRef,
     ) => Effect.Effect<Credential.Value | undefined, AuthorizationError>
     /** Runs a key method and stores the resulting credential. */
     readonly key: (input: {

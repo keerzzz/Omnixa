@@ -1532,11 +1532,17 @@ const layer = Layer.effect(
       const sessionID = input.id ?? SessionSchema.ID.create()
       const recorded = yield* store.get(sessionID)
       if (recorded) return yield* retryCustom(recorded, input)
+      const installed: { current?: () => boolean } = {}
       const frozen = yield* Effect.gen(function* () {
         yield* Plugin.awaitActivation
         const resolver = yield* CompositionResolver.Service
         return yield* resolver.freeze(new Composition.FreezeInput({ input: input.composition, sessionID }), {
           managed: input.adoption !== undefined,
+          confirmPackage: input.adoption
+            ? (check) => {
+                installed.current = check
+              }
+            : undefined,
           model: input.model,
         })
       }).pipe(Effect.provide(locations.get(input.location)))
@@ -1703,6 +1709,15 @@ const layer = Layer.effect(
             commit: () =>
               Effect.gen(function* () {
                 if (beforeCommit) yield* beforeCommit()
+                // Reject withdrawal during model/source verification inside the existing atomic projection.
+                if (installed.current && !installed.current())
+                  return yield* Effect.die(
+                    new Composition.ResolveError({
+                      code: "invalid_composition_plan",
+                      message: "The installed Agent changed. Preview again.",
+                      diagnostics: [{ severity: "blocking", code: "package_source_changed", message: "Preview again" }],
+                    }),
+                  )
                 yield* SessionComposition.insertSnapshot(db, sessionID, snapshot)
                 if (meta)
                   yield* commitMetaAssociation(
@@ -1718,6 +1733,7 @@ const layer = Layer.effect(
         )
         .pipe(
           Effect.catchDefect((defect) => {
+            if (defect instanceof Composition.ResolveError) return Effect.fail(defect)
             if (!(defect instanceof SessionProjector.SessionAlreadyProjected)) return Effect.die(defect)
             return store
               .get(sessionID)
