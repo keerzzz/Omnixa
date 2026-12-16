@@ -605,7 +605,7 @@ test.describe("timeline history", () => {
   })
 
   test("mounts every part once and in order while paging to the start", async ({ page }, testInfo) => {
-    test.setTimeout(600_000)
+    test.slow()
     const errors = trackPageErrors(page)
     const held: (() => void)[] = []
     const loads = { started: 0, ended: 0 }
@@ -624,8 +624,7 @@ test.describe("timeline history", () => {
     const expectedMessages = fixture.expected.targetMessageIDs
     const seenParts = new Set<string>()
     const seenMessages = new Set<string>()
-    const observe = async () => {
-      const state = await visibleTimeline(page)
+    const recordObservation = (state: TimelineObservation) => {
       expectOrdered(expectedParts, state.parts, "mounted parts")
       expectOrdered(expectedParts, state.visibleParts, "visible parts")
       expectOrdered(expectedMessages, state.messages, "mounted messages")
@@ -633,41 +632,54 @@ test.describe("timeline history", () => {
       expect(state.errorToasts).toBe(0)
       state.parts.forEach((id) => seenParts.add(id))
       state.messages.forEach((id) => seenMessages.add(id))
-
-      return {
-        ...state,
-        ready:
-          state.covered &&
-          state.parts.length > 0 &&
-          state.visibleParts.length > 0 &&
-          state.messages.length > 0 &&
-          state.visibleMessages.length > 0,
-      }
+      return state
     }
+    const observe = async () => recordObservation(await visibleTimeline(page))
 
     for (;;) {
-      const state = await observe()
-
-      if (state.ready && state.scrollTop <= 1 && seenParts.size === expectedParts.length) break
-
       if (held.length) {
         held.splice(0).forEach((release) => release())
-        await expect.poll(() => loads.ended).toBe(loads.started)
+        await expect.poll(() => loads.ended, { intervals: [20, 50, 100] }).toBe(loads.started)
         let previous = ""
         await expect
-          .poll(async () => {
-            const next = await observe()
-            if (held.length) return true
-            const stable = next.ready && next.signature === previous
-            previous = next.ready ? next.signature : ""
+          .poll(
+            async () => {
+              const next = await observe()
+              if (held.length) return true
+              const stable = next.ready && next.signature === previous
+              previous = next.ready ? next.signature : ""
 
-            return stable
-          })
+              return stable
+            },
+            { intervals: [20, 50, 100] },
+          )
           .toBe(true)
         continue
       }
 
-      if (!state.ready) {
+      const batch = await stepTimelineUp(page, {
+        expectedParts,
+        expectedMessages,
+        maxSteps: 24,
+        nearTopPx: 600,
+        stepTimeoutMs: 10_000,
+      })
+      batch.seenParts.forEach((id) => seenParts.add(id))
+      batch.seenMessages.forEach((id) => seenMessages.add(id))
+
+      if (batch.violation) {
+        if (batch.violation.kind === "errorToasts") {
+          expect(batch.violation.count).toBe(0)
+        }
+        if (batch.violation.kind === "order") {
+          const expected = batch.violation.domain === "parts" ? expectedParts : expectedMessages
+          expectOrdered(expected, batch.violation.actual, batch.violation.label)
+        }
+      }
+
+      if (batch.status === "top" && seenParts.size === expectedParts.length) break
+
+      if (batch.status === "not-ready") {
         await expect
           .poll(async () => {
             const next = await observe()
@@ -677,35 +689,21 @@ test.describe("timeline history", () => {
         continue
       }
 
-      // Keep consecutive observation windows overlapping. A large measured overscan row can otherwise
-      // carry a step past rows mounted during the next range and size update.
-      await timelineScroller(page).evaluate((element, delta) => {
-        element.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -delta }))
-        element.scrollTop -= delta
-      }, state.mountedAbove)
-      const observed = { next: state }
-      await expect
-        .poll(async () => {
-          const next = await observe()
-          observed.next = next
-
-          return held.length > 0 || (next.ready && next.signature !== state.signature)
+      if (batch.status === "no-progress") {
+        if (held.length) continue
+        await testInfo.attach("timeline-paging-no-progress.json", {
+          body: JSON.stringify({
+            before: batch.before,
+            after: batch.state,
+            held: held.length,
+            loads,
+            missingParts: expectedParts.filter((id) => !seenParts.has(id)),
+            missingMessages: expectedMessages.filter((id) => !seenMessages.has(id)),
+          }),
+          contentType: "application/json",
         })
-        .toBe(true)
-        .catch(async (error) => {
-          await testInfo.attach("timeline-paging-no-progress.json", {
-            body: JSON.stringify({
-              before: state,
-              after: observed.next,
-              held: held.length,
-              loads,
-              missingParts: expectedParts.filter((id) => !seenParts.has(id)),
-              missingMessages: expectedMessages.filter((id) => !seenMessages.has(id)),
-            }),
-            contentType: "application/json",
-          })
-          throw error
-        })
+        throw new Error(`Timeline paging made no progress at scrollTop=${batch.before.scrollTop}`)
+      }
     }
 
     expect(expectedParts.filter((id) => !seenParts.has(id))).toEqual([])
@@ -952,7 +950,27 @@ function timelineScroller(page: Page) {
   return page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
 }
 
-function visibleTimeline(page: Page) {
+type TimelineObservation = {
+  parts: string[]
+  visibleParts: string[]
+  messages: string[]
+  visibleMessages: string[]
+  scrollTop: number
+  scrollHeight: number
+  viewportTop: number
+  firstRowTop: number
+  covered: boolean
+  mountedAbove: number
+  errorToasts: number
+  signature: string
+  ready: boolean
+}
+
+type TimelineStepViolation =
+  | { kind: "errorToasts"; count: number }
+  | { kind: "order"; domain: "parts" | "messages"; label: string; actual: string[] }
+
+function visibleTimeline(page: Page): Promise<TimelineObservation> {
   return timelineScroller(page).evaluate((scroller) => {
     const view = scroller.getBoundingClientRect()
 
@@ -976,27 +994,238 @@ function visibleTimeline(page: Page) {
       ...[...scroller.querySelectorAll("[data-timeline-key]")].map((row) => row.getBoundingClientRect().top),
     )
 
+    const mountedParts = parts.flatMap(partIDs)
+    const visibleParts = parts.filter(inView).flatMap(partIDs)
+    const mountedMessages = messageIDs(messages)
+    const visibleMessages = messageIDs(messages.filter(inView))
+    const covered = scroller.scrollTop < 200 || firstRowTop <= view.top + 1
+
     return {
-      parts: parts.flatMap(partIDs),
-      visibleParts: parts.filter(inView).flatMap(partIDs),
-      messages: messageIDs(messages),
-      visibleMessages: messageIDs(messages.filter(inView)),
+      parts: mountedParts,
+      visibleParts,
+      messages: mountedMessages,
+      visibleMessages,
       scrollTop: Math.round(scroller.scrollTop),
       scrollHeight: scroller.scrollHeight,
       viewportTop: view.top,
       firstRowTop,
       // Mounted rows reach the top edge, so the virtualizer has rendered this position. Below 200px the
       // timeline requests the next older page instead.
-      covered: scroller.scrollTop < 200 || firstRowTop <= view.top + 1,
+      covered,
       mountedAbove: Math.min(Math.floor(view.height / 2), Math.max(80, Math.floor(view.top - firstRowTop))),
       errorToasts: document.querySelectorAll(".toast-v2--error").length,
-      signature: JSON.stringify([
-        Math.round(scroller.scrollTop),
-        Math.round(scroller.scrollHeight),
-        parts.flatMap(partIDs),
-      ]),
+      signature: JSON.stringify([Math.round(scroller.scrollTop), Math.round(scroller.scrollHeight), mountedParts]),
+      ready:
+        covered &&
+        mountedParts.length > 0 &&
+        visibleParts.length > 0 &&
+        mountedMessages.length > 0 &&
+        visibleMessages.length > 0,
     }
   })
+}
+
+function stepTimelineUp(
+  page: Page,
+  input: {
+    expectedParts: string[]
+    expectedMessages: string[]
+    maxSteps: number
+    nearTopPx: number
+    stepTimeoutMs: number
+  },
+) {
+  return timelineScroller(page).evaluate(async (scroller, input) => {
+    const partRank = new Map(input.expectedParts.map((id, index) => [id, index]))
+    const messageRank = new Map(input.expectedMessages.map((id, index) => [id, index]))
+    const seenParts = new Set<string>()
+    const seenMessages = new Set<string>()
+
+    const readPartIDs = (element: HTMLElement) =>
+      [element.dataset.timelinePartId, ...(element.dataset.timelinePartIds?.split(",") ?? [])].filter(
+        (id): id is string => !!id,
+      )
+
+    const readMessageIDs = (elements: HTMLElement[]) => [
+      ...new Set(elements.map((element) => element.dataset.messageId!)),
+    ]
+
+    const snapshot = (): TimelineObservation => {
+      const view = scroller.getBoundingClientRect()
+      const inView = (element: Element) => {
+        const rect = element.getBoundingClientRect()
+        return rect.bottom >= view.top && rect.top <= view.bottom
+      }
+      const partElements = [
+        ...scroller.querySelectorAll<HTMLElement>("[data-timeline-part-id], [data-timeline-part-ids]"),
+      ]
+      const messageElements = [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")]
+      const firstRowTop = Math.min(
+        ...[...scroller.querySelectorAll("[data-timeline-key]")].map((row) => row.getBoundingClientRect().top),
+      )
+      const spanningRow = [...scroller.querySelectorAll<HTMLElement>("[data-timeline-key]")].find((row) => {
+        const rect = row.getBoundingClientRect()
+        return rect.top < view.top - view.height && rect.bottom > view.top
+      })
+      const parts = partElements.flatMap(readPartIDs)
+      const visibleParts = partElements.filter(inView).flatMap(readPartIDs)
+      const messages = readMessageIDs(messageElements)
+      const visibleMessages = readMessageIDs(messageElements.filter(inView))
+      const scrollTop = Math.round(scroller.scrollTop)
+      const scrollHeight = scroller.scrollHeight
+      const covered = scroller.scrollTop < 200 || firstRowTop <= view.top + 1
+      // Keep consecutive observation windows overlapping. When a single visible row is much taller
+      // than the viewport, jump to half a viewport below its top edge instead of crawling through its
+      // interior; otherwise cap at half the viewport so an overscan row cannot skip unmounted rows.
+      const halfViewport = Math.floor(view.height / 2)
+      const mountedAbove = spanningRow
+        ? Math.floor(view.top - spanningRow.getBoundingClientRect().top - halfViewport)
+        : Math.min(halfViewport, Math.max(80, Math.floor(view.top - firstRowTop)))
+
+      return {
+        parts,
+        visibleParts,
+        messages,
+        visibleMessages,
+        scrollTop,
+        scrollHeight,
+        viewportTop: view.top,
+        firstRowTop,
+        covered,
+        mountedAbove,
+        errorToasts: document.querySelectorAll(".toast-v2--error").length,
+        signature: JSON.stringify([scrollTop, Math.round(scrollHeight), parts]),
+        ready:
+          covered && parts.length > 0 && visibleParts.length > 0 && messages.length > 0 && visibleMessages.length > 0,
+      }
+    }
+
+    const checkOrder = (
+      rank: Map<string, number>,
+      actual: string[],
+      domain: "parts" | "messages",
+      label: string,
+    ): TimelineStepViolation | undefined => {
+      let previous = -1
+      for (const id of actual) {
+        const index = rank.get(id)
+        if (index === undefined || index <= previous) return { kind: "order", domain, label, actual }
+        previous = index
+      }
+      return undefined
+    }
+
+    const validate = (state: TimelineObservation): TimelineStepViolation | undefined => {
+      const violation =
+        checkOrder(partRank, state.parts, "parts", "mounted parts") ??
+        checkOrder(partRank, state.visibleParts, "parts", "visible parts") ??
+        checkOrder(messageRank, state.messages, "messages", "mounted messages") ??
+        checkOrder(messageRank, state.visibleMessages, "messages", "visible messages") ??
+        (state.errorToasts !== 0 ? { kind: "errorToasts" as const, count: state.errorToasts } : undefined)
+      state.parts.forEach((id) => seenParts.add(id))
+      state.messages.forEach((id) => seenMessages.add(id))
+      return violation
+    }
+
+    const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+    let state = snapshot()
+    const initialViolation = validate(state)
+    if (initialViolation) {
+      return {
+        status: "violation" as const,
+        violation: initialViolation,
+        before: state,
+        state,
+        seenParts: [...seenParts],
+        seenMessages: [...seenMessages],
+      }
+    }
+    if (!state.ready) {
+      return {
+        status: "not-ready" as const,
+        violation: undefined,
+        before: state,
+        state,
+        seenParts: [...seenParts],
+        seenMessages: [...seenMessages],
+      }
+    }
+    if (state.scrollTop <= 1) {
+      return {
+        status: "top" as const,
+        violation: undefined,
+        before: state,
+        state,
+        seenParts: [...seenParts],
+        seenMessages: [...seenMessages],
+      }
+    }
+
+    for (let step = 0; step < input.maxSteps; step++) {
+      const before = state
+      // Keep consecutive observation windows overlapping. A large measured overscan row can otherwise
+      // carry a step past rows mounted during the next range and size update.
+      scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -before.mountedAbove }))
+      scroller.scrollTop -= before.mountedAbove
+
+      const deadline = performance.now() + input.stepTimeoutMs
+      let next = before
+      let progressed = false
+      while (performance.now() < deadline) {
+        await nextFrame()
+        next = snapshot()
+        const violation = validate(next)
+        if (violation) {
+          return {
+            status: "violation" as const,
+            violation,
+            before,
+            state: next,
+            seenParts: [...seenParts],
+            seenMessages: [...seenMessages],
+          }
+        }
+        if (next.ready && next.signature !== before.signature) {
+          progressed = true
+          break
+        }
+      }
+
+      if (!progressed) {
+        return {
+          status: "no-progress" as const,
+          violation: undefined,
+          before,
+          state: next,
+          seenParts: [...seenParts],
+          seenMessages: [...seenMessages],
+        }
+      }
+
+      state = next
+      if (state.scrollTop <= 1) {
+        return {
+          status: "top" as const,
+          violation: undefined,
+          before,
+          state,
+          seenParts: [...seenParts],
+          seenMessages: [...seenMessages],
+        }
+      }
+      if (state.scrollTop < input.nearTopPx) break
+    }
+
+    return {
+      status: "batch" as const,
+      violation: undefined,
+      before: state,
+      state,
+      seenParts: [...seenParts],
+      seenMessages: [...seenMessages],
+    }
+  }, input)
 }
 
 function expectOrdered(expected: string[], actual: string[], label: string) {
