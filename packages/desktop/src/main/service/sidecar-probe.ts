@@ -11,7 +11,7 @@ import type { Endpoint } from "@omnixa/client/service"
 let probe: Promise<Endpoint | undefined> | undefined
 
 export function startSidecarProbe() {
-  if (!app.isPackaged) return
+  if (!app.isPackaged || process.env.OMNIXA_PACKAGE_PILOT !== undefined) return
   const version = bundledVersion()
 
   if (!version) return

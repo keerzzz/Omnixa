@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { and, eq, isNotNull } from "drizzle-orm"
 import { Option, Predicate } from "effect"
+import type { GuiExtension } from "@omnixa/schema/gui-extension"
 import type { Definition } from "@omnixa/gui-extensions/sdk/main"
 import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
 import type { ExtensionInstalled } from "../../shared/ipc-rpc/extensions"
@@ -22,7 +23,7 @@ export function createManager(
   db: Database,
   reserved: (id: string) => boolean,
   definitions: readonly Definition[],
-  options?: { readonly packaged?: boolean },
+  options?: { readonly packaged?: boolean; readonly version?: string },
 ) {
   const installed = () =>
     db
@@ -103,15 +104,35 @@ export function createManager(
     },
     file,
     /** A read-only local-file preview. It neither registers an installation nor evaluates either entrypoint. */
-    async preview(source: Uint8Array) {
+    async preview(source: Uint8Array): Promise<GuiExtension.Preview> {
       if (source.byteLength > archiveLimit) throw new ExtensionError("tooLarge")
       // Snapshot caller-owned bytes before the lazy parser import yields to another event-loop task.
       const bytes = new Uint8Array(source)
       const { readArchive } = await import("./archive")
       const archive = await readArchive(bytes)
       if (reserved(archive.manifest.id)) throw new ExtensionError("reserved")
+      const manifest = archive.manifest
+      const previous = installed().find((item) => item.id === manifest.id)
+      if (manifest.schema === "omnixa.local-package/1" && manifest.hostVersion !== options?.version)
+        archive.issues.push("hostMismatch")
+      if (previous && !previous.manifest) archive.issues.push("unknownInstallation")
+      if (previous?.manifest?.version === manifest.version) {
+        // Old rows have no ZIP digest. Compare the complete stored file set, including manifest.json.
+        const stored = db.select().from(extensionFile).where(eq(extensionFile.extension_id, manifest.id)).all()
+        const files = new Map(stored.map((file) => [file.path, file.data]))
+        const required = ["manifest.json", previous.manifest.renderer, previous.manifest.main, previous.manifest.style]
+        if (required.some((path) => path && !files.has(path))) archive.issues.push("unknownInstallation")
+        else if (
+          files.size !== archive.files.length ||
+          archive.files.some((file) => !files.get(file.path)?.equals(file.data))
+        )
+          archive.issues.push("versionConflict")
+      }
       return {
-        manifest: archive.manifest,
+        manifest,
+        installedVersion: previous?.manifest?.version,
+        unclassified: archive.unclassified,
+        issues: archive.issues,
         contentDigest: archive.contentDigest,
         files: archive.files.map((file) => ({
           path: file.path,
@@ -122,7 +143,9 @@ export function createManager(
     },
     async install(source: Uint8Array | string) {
       const { readArchive } = await import("./archive")
-      const archive = await readArchive(Predicate.isString(source) ? await download(source) : source)
+      const archive = await readArchive(Predicate.isString(source) ? await download(source) : source, "legacyInstall")
+      // The existing development installer auto-enables GUI archives. It must never consume managed packages.
+      if (archive.manifest.schema !== "omnixa.gui-extension/1") throw new ExtensionError("invalidManifest")
       const id = archive.manifest.id
 
       if (reserved(id)) throw new ExtensionError("reserved")

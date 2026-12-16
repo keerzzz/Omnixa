@@ -1,3 +1,5 @@
+import { Location } from "@omnixa/schema/location"
+import type { LocalPackage } from "@omnixa/schema/local-package"
 import { DialogProvider } from "@omnixa/ui/context/dialog"
 import {
   Panel,
@@ -37,7 +39,7 @@ import { ServerScope } from "@/runtime/server/scope"
 import { ExtensionHostProvider, useExtensionHost, type HostApiFactories } from "../src/runtime/extension/host"
 import { createHostApis } from "../src/runtime/extension/host-apis"
 import { createInstalled } from "../src/runtime/extension/installed"
-import { extensionEnabled } from "@omnixa/gui-extensions/sdk/bridge"
+import { extensionEnabled, type Bridge } from "@omnixa/gui-extensions/sdk/bridge"
 import { createRegion, RegionContent } from "../src/runtime/extension/panels"
 import { ExtensionSlot, useWorkspaceView, useToolRenderers } from "../src/runtime/extension/render"
 import toolResults from "@omnixa/gui-extensions/tool-results"
@@ -52,6 +54,7 @@ import type { ComposerPersistedState } from "../src/composer/types"
 import { selectedModel } from "../src/composer/composer.stories"
 import { persistedHandle } from "../src/runtime/extension/stores"
 import { LanguageProvider } from "../src/runtime/i18n/language"
+import { createSettingsPages } from "../src/runtime/extension/settings-pages"
 import { GuiExtensionsSettings } from "../src/runtime/extension/settings-page-dev"
 
 export {
@@ -60,6 +63,7 @@ export {
   Contract,
   createKeyed,
   Panel,
+  SettingsPage,
   Slot,
   Store,
   ToolRenderer,
@@ -458,8 +462,10 @@ export function mountExtensions(input: {
     )
   }
 
+  const navigation: ReturnType<typeof createSettingsPages>[] = []
   function Capture() {
     const host = useExtensionHost()
+    navigation.push(createSettingsPages())
     hosts.push(host)
 
     return (
@@ -515,6 +521,11 @@ export function mountExtensions(input: {
     ready: () => hosts[0]?.ready() ?? false,
     status: (id: string) => hosts[0]?.state.status[id],
     failure: (id: string) => hosts[0]?.state.failures[id],
+    settingsNavigation: () => ({
+      items: navigation[0].items().map((item) => item.value.id),
+      tabs: [...navigation[0].tabs()],
+      sections: navigation[0].sections("general").map((item) => item.value.id),
+    }),
     entries: (registry: string) => hosts[0]?.state.entries[registry]?.length ?? 0,
   }
 }
@@ -915,4 +926,164 @@ function FixtureComposer(props: {
       <Composer model={model} target={props.state.target} borderUnderlay />
     </div>
   )
+}
+
+export const packageLocation = (directory: string) =>
+  Schema.decodeUnknownSync(Location.PublicInfo)({ directory, project: { id: "test", directory, canonical: directory } })
+
+/** Synthetic inspection and management replies only. The fixture never supplies a renderer or an archive. */
+export function mountComposerPackage(approvedDigest?: string) {
+  const release = {
+    id: "review",
+    name: "Review",
+    version: "1",
+    digest: "d".repeat(64),
+    capabilities: [
+      "asset.agent",
+      "asset.profile",
+      "tool.read:notes/*",
+      "window.session.composer.actions",
+      "window.session.compose",
+    ],
+  }
+  const target = { instance: "synthetic-instance", location: packageLocation("/approved/a") }
+  const calls: string[] = []
+  const operations: LocalPackage.Action[] = []
+  let status: LocalPackage.Status = { ...target, packages: [], desktop: [], pending: [] }
+  let failNextError: string | undefined
+  let revoke: ((instance: string, directory?: string) => void) | undefined
+  let held: ReturnType<typeof Promise.withResolvers<void>> | undefined
+  const legacy = () => {
+    throw new Error("Unexpected legacy manager call")
+  }
+  const bridge: Bridge = {
+    packaged: true,
+    call: async () => undefined,
+    subscribe: async () => ({ available: false }),
+    on: () => () => {},
+    embed() {},
+    capture: async () => undefined,
+    runMenubarItem() {},
+    configure() {},
+    manager: {
+      initial: Promise.resolve([]),
+      list: async () => [],
+      enable: legacy,
+      disable: legacy,
+      reload: legacy,
+      install: legacy,
+      remove: legacy,
+      source: legacy,
+      asset: legacy,
+      preview: async () => ({
+        manifest: {
+          schema: "omnixa.local-package/1",
+          id: release.id,
+          name: release.name,
+          version: release.version,
+          hostVersion: "test",
+          capabilities: release.capabilities,
+          assets: [
+            { kind: "agent", path: "agents/review/AGENT.md" },
+            { kind: "profile", path: "custom-profiles/review.md" },
+          ],
+          renderer: "renderer.cjs",
+          imports: { renderer: ["@omnixa/gui-extensions/sdk"] },
+        },
+        issues: ["executable"],
+        contentDigest: release.digest,
+        files: [{ path: "renderer.cjs", byteLength: 1, digest: "e".repeat(64) }],
+      }),
+      connection: async () => ({
+        server: "http://127.0.0.1:4100",
+        instance: target.instance,
+        directories: [target.location.directory],
+        approvedDigest,
+      }),
+      onPackageRevoked(listener) {
+        revoke = listener
+        return () => {
+          revoke = undefined
+        }
+      },
+      async managePackage({ operation }) {
+        calls.push(operation.action)
+        operations.push(operation)
+        if (failNextError && operation.action !== "list") {
+          const message = failNextError
+          failNextError = undefined
+          throw new Error(message)
+        }
+        const reply = status
+        if (held) await held.promise
+        return reply
+      },
+    },
+  }
+  const mounted = mountExtensions({ settings: true, bridge, definitions: [] })
+  return {
+    calls,
+    operations,
+    reply(
+      input: Pick<LocalPackage.Status, "active" | "mounted" | "windowConflicts"> & {
+        enabled?: boolean
+        version?: string
+      },
+    ) {
+      const selected = input.version ? { ...release, version: input.version } : release
+      const rows = input.enabled === undefined ? [] : [{ selected, enabled: input.enabled }]
+      status = {
+        ...target,
+        packages: rows,
+        desktop: rows,
+        pending: [],
+        active: input.active,
+        mounted: input.mounted,
+        windowConflicts: input.windowConflicts,
+      }
+    },
+    failNext(message: string) {
+      failNextError = message
+    },
+    pending(input: {
+      action: "enable" | "install"
+      digest?: string
+      version?: string
+      update?: boolean
+      phase?: "backend" | "window"
+      error?: string
+    }) {
+      const selected = input.version ? { ...release, version: input.version } : release
+      const before = input.action === "enable" || input.update ? { selected, enabled: false } : null
+      const command: LocalPackage.Command = {
+        id: selected.id,
+        version: selected.version,
+        digest: input.digest ?? selected.digest,
+        action: input.action,
+        operation: "interrupted",
+        window: 1,
+        port: 4100,
+        confirmed: 1,
+        location: target.location,
+        before,
+        ...(input.phase ? { phase: input.phase } : {}),
+        ...(input.error ? { error: input.error } : {}),
+      }
+      status = {
+        ...target,
+        packages: before ? [before] : [],
+        desktop: [{ selected, enabled: input.action === "enable" }],
+        pending: [command],
+      }
+    },
+    hold() {
+      held = Promise.withResolvers<void>()
+    },
+    release() {
+      held?.resolve()
+      held = undefined
+    },
+    revoke: (instance: string, directory?: string) => revoke?.(instance, directory),
+    unmount: mounted.unmount,
+  }
 }

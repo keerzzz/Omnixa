@@ -1,10 +1,13 @@
 import type { ModelApi } from "@omnixa/client/promise/api"
 import type { Model } from "@omnixa/schema/model"
-import type { ProviderRecord } from "./provider.js"
+import type { Connection } from "@omnixa/schema/connection"
+import type { ProviderEditor, ProviderRecord } from "./provider.js"
 import type { Transform } from "./registration.js"
 import type { DeepMutable } from "./types.js"
 
 export interface ModelEditor {
+  readonly scope?: ProviderEditor["scope"]
+  connection(integrationID: string): Connection.Info | undefined
   /** Candidates from available providers, including models disabled by earlier transforms. */
   list(providerID?: string): readonly DeepMutable<Model.Info>[]
   get(providerID: string, modelID: string): DeepMutable<Model.Info> | undefined

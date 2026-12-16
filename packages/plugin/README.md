@@ -7,6 +7,24 @@ Authoring interfaces and runtime loader support for Omnixa V2 plugins:
 - `@omnixa/plugin/rpc` — portable RPC contract definitions
 - `@omnixa/plugin/tui` — terminal UI plugin API
 
+For the end-to-end Extension Center overview and standalone third-party plugin authoring workflow, see [Extension Center](../../docs/extension-center/README.md) and the [Developer Guide](../../docs/extension-center/developer-guide.md).
+
+## Connection-Aware Provider, Quota & Session Hooks
+
+Plugins that manage multi-account providers or protocol adaptation use the public connection-aware surfaces across both `@omnixa/plugin` (Promise) and `@omnixa/plugin/effect`:
+
+- `ModelSource` (including `ModelSource.ConnectionRef`) is re-exported from `@omnixa/plugin` and `@omnixa/plugin/effect`.
+- `ProviderEditor` and `ModelEditor` expose `scope` (`{ providerID, connection }`) and `connection()` so `provider.transform` and `model.transform` can supply per-connection catalogs when invoked for a specific `sourceConnection`.
+- Session hooks (`http.request`, `http.response`, `model.params`, `model.headers`, `model.quota`, and related session events) carry optional `connection?: ModelSource.ConnectionRef`.
+- `ctx.session.hook("model.quota", ...)` allows plugins to return `SessionModelQuota` for native `ModelGroup` quota-based routing.
+- `ctx.integration.connection.resolve(...)` accepts either a `ConnectionInfo` or a `ModelSource.ConnectionRef`, reusing Core's OAuth refresh-and-persist chain without exposing raw credential storage writes.
+
+External repositories can test and build offline against distributable local tarballs generated from the matching host commit via:
+
+```bash
+./script/bun run script/pack-plugin-sdk.ts /path/to/sdk-tarballs
+```
+
 ## Authored Provider Definitions
 
 The provider domain exposes `definition.get`, `definition.save`, and

@@ -69,6 +69,7 @@ import { ServerPairing } from "./pairing"
 import { layer } from "./location"
 import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
+import { PackageAuthority } from "./package-grant"
 import { ServerInfo } from "./server-info"
 import type { ServerOptions } from "./options"
 
@@ -123,6 +124,7 @@ export function createRoutes(
   options: ServerOptions = {},
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
+  packages?: PackageAuthority["Service"],
 ) {
   return makeRoutes(
     options.password
@@ -131,6 +133,8 @@ export function createRoutes(
     options,
     serviceURLs,
     overrides,
+    undefined,
+    packages,
   )
 }
 
@@ -153,6 +157,7 @@ function makeRoutes<AuthError, AuthServices>(
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
   instances?: InstanceNode,
+  packages?: PackageAuthority["Service"],
 ) {
   const adoptionSecret = randomBytes(32).toString("base64url")
   const standard: LayerNode.Replacements = [
@@ -225,6 +230,7 @@ function makeRoutes<AuthError, AuthServices>(
             Layer.provide(services),
             Layer.provide(Layer.succeed(CorsConfig, options)),
             Layer.provide(Layer.succeed(AdoptionGrant.Secret, adoptionSecret)),
+            Layer.provide(Layer.succeed(PackageAuthority, packages)),
           ),
         ),
         Layer.provide(formLocationLayer),

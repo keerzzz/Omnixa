@@ -28,6 +28,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@omnixa/core": "workspace:*",
+    "@omnixa/plugin": "workspace:*",
     "@omnixa/protocol": "workspace:*",
     "@omnixa/schema": "workspace:*",
     "@omnixa/simulation": "workspace:*",
@@ -38,9 +39,9 @@
     "@opencode-ai/pty": "0.2.0",
     "@omnixa/ai": "workspace:*",
     "@omnixa/client": "workspace:*",
-    "@omnixa/plugin": "workspace:*",
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",
+    "@zip.js/zip.js": "2.7.62",
     "@typescript/native-preview": "catalog:",
     "drizzle-orm": "catalog:",
     "fast-check": "catalog:"

@@ -9484,8 +9484,10 @@ describe("SessionRunnerLLM", () => {
       const eventTypes = yield* recordedEventTypes(sessionID)
       expect(eventTypes).toContain("session.retry.scheduled.1")
       expect(eventTypes.filter((type) => type === "session.step.started.1")).toHaveLength(1)
+      expect(eventTypes.filter((type) => type === "session.inbox.delivered.1")).toHaveLength(1)
+      expect(yield* s.inbox).toEqual([])
       expect(yield* s.context).toMatchObject([
-        { type: "user" },
+        Expected.user("Retry transport"),
         Expected.assistant({ finish: "stop" }, [Expected.text("Recovered")]),
       ])
       yield* replaySessionProjection(sessionID)

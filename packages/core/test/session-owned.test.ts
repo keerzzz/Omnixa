@@ -68,6 +68,8 @@ const skillInfo = Skill.Info.make({
   path: AbsolutePath.make("/skills/guide/SKILL.md"),
   content: "  Raw guidance\n",
 })
+const skillLayer = (get: Skill.Interface["get"]) =>
+  Layer.mock(Skill.Service, { get, hasPackage: () => false, activePackages: () => [] })
 
 const setup = Effect.fnUntraced(function* (options?: {
   execution?: SessionExecution.Interface
@@ -134,10 +136,7 @@ const setup = Effect.fnUntraced(function* (options?: {
     return Layer.mergeAll(
       services,
       Layer.succeed(Location.Service, location(ref)),
-      options?.skills?.(ref) ??
-        Layer.mock(Skill.Service, {
-          get: (id) => Effect.succeed(id === skillInfo.id ? skillInfo : undefined),
-        }),
+      options?.skills?.(ref) ?? skillLayer((id) => Effect.succeed(id === skillInfo.id ? skillInfo : undefined)),
       options?.snapshot?.(ref) ?? Layer.mock(Snapshot.Service, {}),
       Layer.mock(Plugin.Service, {
         awaitActivation: Effect.sync(() => {
@@ -360,8 +359,7 @@ describe("Session-owned handles", () => {
   it.live("activates skills through detached handles using fresh placement and ambient publication context", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({
-        skills: (ref) =>
-          Layer.mock(Skill.Service, { get: () => Effect.succeed({ ...skillInfo, content: ref.directory }) }),
+        skills: (ref) => skillLayer(() => Effect.succeed({ ...skillInfo, content: ref.directory })),
       })
       const handle = fixture.sessions.forSession(sessionID)
       const { skill } = handle

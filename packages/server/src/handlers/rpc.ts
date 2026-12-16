@@ -10,7 +10,7 @@ export const RpcHandler = HttpApiBuilder.group(Api, "server.rpc", (handlers) =>
     Effect.gen(function* () {
       yield* Plugin.awaitActivation
       const rpc = yield* Rpc.Service
-      const output = yield* rpc.call(params.rpcID, params.method, payload.input)
+      const output = yield* rpc.call(params.rpcID, params.method, payload.input, payload.managed)
       return output === undefined ? {} : { output }
     }).pipe(
       Effect.mapError((error) =>

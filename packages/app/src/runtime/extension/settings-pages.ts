@@ -12,6 +12,8 @@ export function createSettingsPages() {
 
   const items = createMemo(() =>
     host.items(SettingsPage).filter((item) => {
+      if (item.value.pluginOnly) return false
+
       if (item.value.available === "desktop") return platform.platform === "desktop"
 
       if (item.value.available === "mobile") return mobile()

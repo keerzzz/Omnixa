@@ -31,6 +31,8 @@ export const Info = Schema.Struct({
   autoinvoke: Schema.Boolean.pipe(optional),
   path: AbsolutePath,
   content: Schema.String,
+  /** Archive-relative source. The catalog path is virtual and must never be scanned. */
+  package: optional(Schema.Struct({ id: Schema.String, digest: Schema.String, path: Schema.String })),
 }).annotate({ identifier: "Skill.Info" })
 
 const Updated = ephemeral({ type: "skill.updated", schema: {} })

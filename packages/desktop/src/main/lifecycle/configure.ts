@@ -4,6 +4,7 @@ import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
+import { packagePilot } from "@omnixa/plugin/package-pilot"
 import { APP_ID, APP_NAME } from "../constants"
 
 const testOnboarding = process.env.OMNIXA_TEST_ONBOARDING === "1"
@@ -29,7 +30,9 @@ export function configureApplication() {
   if (!app.isPackaged)
     app.commandLine.appendSwitch("remote-debugging-port", process.env.OMNIXA_DESKTOP_REMOTE_DEBUGGING_PORT ?? "9222")
 
-  const testRoot = createTestRoot()
+  const pilot = packagePilot(process.env)
+  if (pilot && !app.isPackaged) throw new Error("packagedPilotRequired")
+  const testRoot = pilot?.root ?? createTestRoot()
   app.setPath("userData", testRoot ? path.join(testRoot, "desktop") : path.join(app.getPath("appData"), APP_ID))
 
   if (testRoot) {

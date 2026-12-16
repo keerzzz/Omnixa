@@ -60,3 +60,103 @@ for (const method of ["dies", "throws", "raw", "undeclared", "invalidError"] as 
     }),
   )
 }
+
+const Encoded = Rpc.define({
+  id: "encoded-errors",
+  methods: {
+    encodedError: {
+      input: Schema.Undefined,
+      output: Schema.String,
+      errors: {
+        expired: Schema.Struct({ at: Schema.DateFromString }),
+      },
+    },
+    guarded: {
+      input: Schema.Undefined,
+      output: Schema.String,
+    },
+  },
+  events: {},
+})
+
+it.effect("encodes declared error payloads on the wire and decodes them for typed clients", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    const at = new Date("2026-12-14T12:00:00.000Z")
+    yield* rpc.register(Encoded, {
+      encodedError: (_input, context) => Effect.fail(context.error("expired", "Token expired", { at })),
+      guarded: () => Effect.succeed("ok"),
+    })
+
+    const raw = yield* rpc.call(Encoded.id, "encodedError", undefined).pipe(Effect.flip)
+    expect(raw).toEqual({
+      type: "expired",
+      message: "Token expired",
+      data: { at: "2026-12-14T12:00:00.000Z" },
+    })
+
+    const decoded = yield* rpc.client(Encoded).encodedError().pipe(Effect.flip)
+    expect(decoded).toEqual({
+      type: "expired",
+      message: "Token expired",
+      data: { at },
+    })
+  }),
+)
+
+it.effect("rejects stale managed RPC dispatch without invoking the handler", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    let calls = 0
+    let active = true
+    yield* rpc.registerOwned(
+      Encoded,
+      {
+        encodedError: () => Effect.succeed("unused"),
+        guarded: () =>
+          Effect.sync(() => {
+            calls += 1
+            return "ok"
+          }),
+      },
+      {
+        pluginID: "demo.server",
+        activationGeneration: "gen-1",
+        managedPackage: { id: "demo", digest: "digest-1", current: () => active },
+        active: () => active,
+      },
+    )
+
+    const ok = yield* rpc.call(Encoded.id, "guarded", undefined, {
+      packageID: "demo",
+      digest: "digest-1",
+      pluginID: "demo.server",
+      activationGeneration: "gen-1",
+    })
+    expect(ok).toBe("ok")
+    expect(calls).toBe(1)
+
+    const wrongGen = yield* rpc
+      .call(Encoded.id, "guarded", undefined, {
+        packageID: "demo",
+        digest: "digest-1",
+        pluginID: "demo.server",
+        activationGeneration: "gen-2",
+      })
+      .pipe(Effect.flip)
+    expect(wrongGen.type).toBe("rpc.stale_target")
+    expect(calls).toBe(1)
+
+    active = false
+    const deactivated = yield* rpc
+      .call(Encoded.id, "guarded", undefined, {
+        packageID: "demo",
+        digest: "digest-1",
+        pluginID: "demo.server",
+        activationGeneration: "gen-1",
+      })
+      .pipe(Effect.flip)
+    expect(deactivated.type).toBe("rpc.stale_target")
+    expect(calls).toBe(1)
+  }),
+)

@@ -136,7 +136,13 @@ const assetLayers = (counts: Partial<Record<SessionIdentity.AssetKind, number>> 
     Layer.mock(SkillAsset.Service, { list: () => assets(counts.skill ?? 0) }),
     Layer.mock(MCPAsset.Service, { list: () => assets(counts.mcp ?? 0) }),
     Layer.mock(CommandAsset.Service, { list: () => assets(counts.command ?? 0) }),
-    Layer.mock(AgentAsset.Service, { list: () => assets(counts.agent ?? 0) }),
+    Layer.mock(AgentAsset.Service, {
+      list: () => assets(counts.agent ?? 0),
+      packages: () => [],
+      selectPackage: () => {
+        throw new Error("Session identity must not change the package selection")
+      },
+    }),
     Layer.mock(WorkflowAssetOwner.Service, { list: () => assets(counts.workflow ?? 0) }),
     Layer.mock(PluginAsset.Service, { list: () => assets(counts.plugin ?? 0) }),
   )

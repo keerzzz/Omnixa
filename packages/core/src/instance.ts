@@ -50,6 +50,7 @@ import { PathIdentity } from "./path-identity.js"
 import { Plugin } from "./plugin.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { InstancePlugins } from "./plugin/instance.js"
+import { ManagedPackages } from "./plugin/managed-packages.js"
 import { PluginSupervisor } from "./plugin/supervisor.js"
 import { WorktreeStrategies } from "./worktree/strategies.js"
 import { Pty } from "./pty.js"
@@ -125,6 +126,7 @@ const nodes = [
   Plugin.node,
   PluginHooks.node,
   InstancePlugins.node,
+  ManagedPackages.node,
   PluginSupervisor.node,
   WorktreeStrategies.node,
   FileSystemSearch.node,

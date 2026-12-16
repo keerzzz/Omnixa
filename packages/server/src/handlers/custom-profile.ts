@@ -1,3 +1,4 @@
+import { AgentAsset } from "@omnixa/core/agent-asset"
 import { CustomProfile } from "@omnixa/core/custom-profile"
 import { CustomProfileService } from "@omnixa/core/custom-profile-service"
 import { ProposeCustomProfileTool } from "@omnixa/core/tool/propose-custom-profile"
@@ -34,7 +35,8 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
             const profiles = yield* CustomProfile.Service
             yield* profiles.reload().pipe(Effect.ignore)
             const search = query.search?.toLowerCase()
-            const assets = (yield* profiles.list()).filter(
+            const agents = yield* AgentAsset.Service
+            const assets = [...agents.packages().map((item) => item.profile), ...(yield* profiles.list())].filter(
               (asset) =>
                 !search ||
                 asset.name.toLowerCase().includes(search) ||
@@ -60,6 +62,9 @@ export const CustomProfileHandler = HttpApiBuilder.group(Api, "custom-profile", 
         atLocation(
           Effect.gen(function* () {
             const profiles = yield* CustomProfileService.Service
+            const agents = yield* AgentAsset.Service
+            const installed = agents.packages().find((item) => item.profile.relativePath === query.path)
+            if (installed) return new Info(installed.profile)
             return yield* profiles.content(query.path).pipe(
               Effect.mapError((error) => {
                 if (error._tag === "PlatformError" && error.reason._tag === "NotFound")

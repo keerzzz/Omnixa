@@ -1,4 +1,5 @@
 import { Predicate } from "effect"
+import { createPackageWindow } from "./package-window"
 import type { Bridge, BridgeMessage } from "@omnixa/gui-extensions/sdk/bridge"
 import type { ExtensionFailure } from "../shared/ipc-rpc/extensions"
 import { api } from "./api"
@@ -10,6 +11,9 @@ type Attachment = { stop?: () => void }
 /** The renderer end of the GUI extension bridge; main hosts every Ipc, embed, and archive. */
 export function createExtensionBridge(): Bridge {
   const listeners = new Set<(message: BridgeMessage) => void>()
+  const packageWindow = createPackageWindow({
+    confirmWindow: (input) => manage(invoke("ExtensionPackageWindowConfirm", input)),
+  })
   const dispatch = (message: BridgeMessage) => listeners.forEach((listener) => listener(message))
   const attached: Attachment = {}
   // MenubarItem contributions change through events; a window that starts listening late asks once.
@@ -25,6 +29,10 @@ export function createExtensionBridge(): Bridge {
         dispatch({ type: "available", ipc: event.ipc, available: event.available }),
       ),
       listen("ExtensionsChanged", (event) => dispatch({ type: "extensions", list: event.list })),
+      listen(
+        "PackageComposerRevoked",
+        (event) => void packageWindow.revoke(event.instance, event.directory, event.packageID, event.digest),
+      ),
       listen("ExtensionMenubarItemsChanged", (event) => {
         menubar.revision++
         dispatch({ type: "menubarItems", items: event.items })
@@ -65,7 +73,30 @@ export function createExtensionBridge(): Bridge {
     manager: {
       initial: window.electron.extensions,
       list: () => invoke("ExtensionList"),
+      connection: () => manage(invoke("ExtensionPackageConnection")),
+      onPackage: (listener) => packageWindow.onPackage(listener),
+      onPackageRevoked: (listener) =>
+        listen("PackageComposerRevoked", (event) =>
+          listener(event.instance, event.directory, event.packageID, event.digest),
+        ),
+      managePackage: (input) =>
+        packageWindow.run(input, () => {
+          const operation = input.operation
+          return manage(
+            invoke("ExtensionPackageManage", {
+              ...input,
+              operation:
+                operation.action === "list"
+                  ? operation
+                  : { ...operation, source: operation.source && new Uint8Array(operation.source) },
+            }),
+          )
+        }),
+      exportPackage: (input) => manage(invoke("ExtensionPackageExport", input)),
       preview: (source) => manage(invoke("ExtensionPreview", { source: new Uint8Array(source) })),
+      previewDirectory: (directory) =>
+        manage(invoke("ExtensionPreviewDirectory", directory === undefined ? {} : { directory })),
+      previewGit: (input, signal) => manage(cancellable("ExtensionPreviewGit", input, signal)),
       enable: (id) => manage(invoke("ExtensionEnable", { id })),
       disable: (id) => manage(invoke("ExtensionDisable", { id })),
       reload: (id) => manage(invoke("ExtensionReload", { id })),

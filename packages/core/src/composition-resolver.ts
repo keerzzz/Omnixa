@@ -37,7 +37,12 @@ export interface Interface {
   ) => Effect.Effect<Composition.Plan, Composition.ResolveError>
   readonly freeze: (
     input: Composition.FreezeInput,
-    options?: { readonly managed?: boolean; readonly model?: Model.Selection },
+    options?: {
+      readonly managed?: boolean
+      readonly model?: Model.Selection
+      /** Only Custom Adopt carries the commit-time check through to the Session transaction. */
+      readonly confirmPackage?: (current: () => boolean) => void
+    },
   ) => Effect.Effect<Composition.SnapshotV2, Composition.ResolveError>
   readonly checkHealth: (profilePath: string) => Effect.Effect<Composition.Health, CustomProfile.NotFoundError>
 }
@@ -82,9 +87,12 @@ export const layer = Layer.effect(
       const issues: { readonly diagnostic: Composition.Diagnostic; readonly broken: boolean }[] = []
       const stale = new Map<string, Composition.StaleRevision>()
       const report = (diagnostic: Composition.Diagnostic, broken = true) => issues.push({ diagnostic, broken })
+      const installed = agentAssets.packages()
       const profile =
         input.source === "profile"
-          ? (profileInfo ?? Option.getOrUndefined(yield* profiles.getByPath(input.profilePath).pipe(Effect.option)))
+          ? (profileInfo ??
+            installed.find((item) => item.profile.relativePath === input.profilePath)?.profile ??
+            Option.getOrUndefined(yield* profiles.getByPath(input.profilePath).pipe(Effect.option)))
           : undefined
       if (input.source === "profile" && !profile) {
         report(
@@ -131,7 +139,7 @@ export const layer = Layer.effect(
       // Fixed owners retain their Location catalogs. Source-aware families are
       // captured once per selected scope below; owners do not share a transaction.
       const catalogs = {
-        agents: yield* agentAssets.list(),
+        agents: [...installed.map((item) => item.agent), ...(yield* agentAssets.list())],
         invalidAgents: yield* agentAssets.listInvalid(),
         workflows: yield* workflowAssets.list(),
         mcp: yield* mcpAssets.list(),
@@ -230,6 +238,18 @@ export const layer = Layer.effect(
         declaredRoot?.source === "asset"
           ? Result.getOrUndefined(readAsset(declaredRoot, catalogs.agents, "orchestrator"))
           : undefined
+      const origin = installed.find((item) => item.agent === rootAsset)
+      if (
+        origin &&
+        (declaredWorkflow || declaredAgents.length || declaredMcp.length || source?.requestedCapabilities.length)
+      )
+        report(
+          new Composition.Diagnostic({
+            severity: "blocking",
+            code: "package_root_only",
+            message: "This installed Agent supports only a standalone Custom root",
+          }),
+        )
       const rootConfig = rootAsset === undefined ? undefined : AgentAssetBridge.parseAgentAssetConfig(rootAsset.config)
       const rootInfo =
         declaredRoot?.source === "asset"
@@ -313,6 +333,17 @@ export const layer = Layer.effect(
               const found = readAsset(ref, catalogs.agents)
               if (Result.isFailure(found)) return []
               const asset = found.success
+              if (installed.some((item) => item.agent === asset)) {
+                report(
+                  new Composition.Diagnostic({
+                    severity: "blocking",
+                    code: "package_root_only",
+                    message: "Adopt the installed Agent as a Custom root",
+                    path: asset.relativePath,
+                  }),
+                )
+                return []
+              }
               if (
                 asset.name === "meta" ||
                 (declaredRoot !== undefined && (asset.name === rootID || asset.name === orchestrator?.name))
@@ -900,6 +931,7 @@ export const layer = Layer.effect(
         diagnostics,
       })
       return {
+        origin,
         plan,
         snapshot,
         bindings,
@@ -1108,6 +1140,22 @@ export const layer = Layer.effect(
             code: "orchestrator_unavailable",
             message: "Custom composition requires a frozen root agent",
           })
+        const origin = resolved.origin
+        if (origin) {
+          if (!options?.managed || !options.confirmPackage)
+            return yield* new Composition.ResolveError({
+              code: "invalid_composition_plan",
+              message: "Preview and confirm the installed Agent in Custom",
+              diagnostics: [
+                {
+                  severity: "blocking",
+                  code: "adoption_confirmation_required",
+                  message: "Use Custom Adopt for this package",
+                },
+              ],
+            })
+          options.confirmPackage(() => agentAssets.packages().includes(origin))
+        }
         const data = yield* snapshotData(resolved, options?.managed, options?.model)
         return new Composition.SnapshotV2({
           version: 2,
