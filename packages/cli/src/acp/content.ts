@@ -7,8 +7,6 @@ export type PromptPart =
   | { readonly type: "text"; readonly text: string; readonly synthetic?: boolean; readonly ignored?: boolean }
   | { readonly type: "file"; readonly url: string; readonly filename?: string; readonly mime: string }
 
-type ReplayPart = PromptPart | { readonly type: "reasoning"; readonly text: string }
-
 export function promptContentToParts(content: readonly ContentBlock[]): PromptPart[] {
   return content.flatMap(contentBlockToParts)
 }
@@ -66,24 +64,8 @@ function contentBlockToParts(block: ContentBlock): PromptPart[] {
   }
 }
 
-export function partsToContentChunks(parts: readonly ReplayPart[]): ContentChunk[] {
-  return parts.flatMap((part): ContentChunk[] => {
-    if (part.type === "text") {
-      if (!part.text) return []
-      return [
-        {
-          content: {
-            type: "text",
-            text: part.text,
-            ...(part.synthetic ? { annotations: { audience: ["assistant" as const] } } : {}),
-            ...(!part.synthetic && part.ignored ? { annotations: { audience: ["user" as const] } } : {}),
-          },
-        },
-      ]
-    }
-    if (part.type === "reasoning") {
-      return part.text ? [{ content: { type: "text", text: part.text } }] : []
-    }
+export function filesToContentChunks(files: readonly Extract<PromptPart, { type: "file" }>[]): ContentChunk[] {
+  return files.flatMap((part): ContentChunk[] => {
     if (part.url.startsWith("file://")) {
       return [
         {
@@ -96,7 +78,6 @@ export function partsToContentChunks(parts: readonly ReplayPart[]): ContentChunk
         },
       ]
     }
-    if (!part.url.startsWith("data:")) return []
     const match = /^data:([^;]+);base64,(.*)$/.exec(part.url)
     if (!match?.[1] || match[2] === undefined) return []
     const mime = match[1]
@@ -117,18 +98,13 @@ export function partsToContentChunks(parts: readonly ReplayPart[]): ContentChunk
       {
         content: {
           type: "resource",
-          resource:
-            mime.startsWith("text/") || mime === "application/json"
-              ? {
-                  uri: pathToFileURL(part.filename ?? "file").href,
-                  mimeType: mime,
-                  text: Buffer.from(data, "base64").toString("utf8"),
-                }
-              : {
-                  uri: pathToFileURL(part.filename ?? "file").href,
-                  mimeType: mime,
-                  blob: data,
-                },
+          resource: {
+            uri: pathToFileURL(part.filename ?? "file").href,
+            mimeType: mime,
+            ...(mime.startsWith("text/") || mime === "application/json"
+              ? { text: Buffer.from(data, "base64").toString("utf8") }
+              : { blob: data }),
+          },
         },
       },
     ]
