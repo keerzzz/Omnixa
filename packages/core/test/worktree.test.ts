@@ -5,6 +5,7 @@ import path from "path"
 import { and, eq, isNull } from "drizzle-orm"
 import { Context, Effect, Exit, Fiber, Layer, Queue, Scope, Stream } from "effect"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Git } from "@omnixa/core/git"
@@ -64,6 +65,7 @@ function worktreeLayer(
       Database.node.replace(Layer.succeed(Database.Service, database)),
       Bus.node.replace(Layer.succeed(Bus.Service, bus)),
       Global.node.replace(Global.layerWith({ data })),
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Location.node.replace(
         Layer.succeed(
           Location.Service,

@@ -1,5 +1,5 @@
 name: publish
-run-name: "${{ github.event_name == 'workflow_run' && format('desktop auto {0}', github.event.workflow_run.head_sha) || format('desktop {0} {1}', inputs.release_mode || 'prepare', inputs.version || inputs.bump || 'patch') }}"
+run-name: "${{ github.event_name == 'workflow_run' && format('desktop auto {0}', github.event.workflow_run.head_sha) || format('desktop {0} {1}', inputs.release_mode || 'prepare', inputs.version || inputs.bump || 'auto') }}"
 
 on:
   workflow_run:
@@ -9,11 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Bump major, minor, or patch"
+        description: "Version bump for one release batch; auto uses desktop PR labels since the latest release"
         required: true
-        default: patch
+        default: auto
         type: choice
         options:
+          - auto
           - major
           - minor
           - patch
@@ -26,7 +27,7 @@ on:
         required: false
         type: string
       release_mode:
-        description: "prepare opens a synced version PR for release; desktop-draft builds a Draft release directly."
+        description: "prepare opens one batched version PR; desktop-draft builds a Draft directly for recovery."
         required: true
         default: prepare
         type: choice

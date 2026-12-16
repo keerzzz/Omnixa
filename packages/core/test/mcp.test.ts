@@ -16,6 +16,7 @@ import { ConfigPolicy } from "@omnixa/schema/config/policy"
 import { ConfigSandbox } from "@omnixa/schema/config/sandbox"
 import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { Config } from "@omnixa/core/config"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { ConfigMcpPlugin } from "@omnixa/core/config/plugin/mcp"
 import { Credential } from "@omnixa/core/credential"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
@@ -2055,6 +2056,7 @@ const shutdownIt = testEffect(
       Location.node,
     ]),
     [
+      Watcher.node.replace(Watcher.configured({ enabled: false })),
       Location.node.replace(
         Layer.succeed(
           Location.Service,

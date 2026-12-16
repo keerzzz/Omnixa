@@ -83,7 +83,7 @@ async function prepare(github: Release.GitHub, source: string, target: string, b
     "main ref",
   ).object.sha
   if (tip !== source) {
-    console.log("Main advanced before preparation; wait for the newer CI event")
+    console.log("Main advanced before preparation; run the batch again from the current main")
     return
   }
   const latest = await github.latest()
@@ -188,7 +188,7 @@ async function prepare(github: Release.GitHub, source: string, target: string, b
   ).object.sha
   if (currentMain !== source)
     throw new Release.Failure({
-      reason: "Main advanced while preparing the version commit; retry from the next successful CI",
+      reason: "Main advanced while preparing the version commit; retry from the current main",
     })
   await $`git push origin ${`${commit}:refs/heads/${Release.branch}`}`.quiet()
   const pull = Release.decode(

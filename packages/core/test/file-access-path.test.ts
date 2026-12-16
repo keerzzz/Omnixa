@@ -5,6 +5,7 @@ import { Effect, Layer, Schema } from "effect"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Location } from "@omnixa/core/location"
 import { FileAccess } from "@omnixa/core/file-access"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Permission } from "@omnixa/core/permission"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Global } from "@omnixa/util/global"
@@ -18,6 +19,7 @@ function provide(directory: string, projectDirectory = directory) {
     LayerNode.compile(FileAccess.node, {
       replacements: [
         Permission.node.replace(permissionLayer()),
+        Watcher.node.replace(Watcher.configured({ enabled: false })),
         Location.node.replace(
           Layer.succeed(
             Location.Service,

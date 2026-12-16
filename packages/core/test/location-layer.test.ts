@@ -31,6 +31,7 @@ import { LocationServiceMap, type LocationServices } from "@omnixa/core/location
 import { LocationActivity } from "@omnixa/core/location-activity"
 import { Location } from "@omnixa/core/location"
 import { LocationWatcher } from "@omnixa/core/filesystem/location-watcher"
+import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Plugin } from "@omnixa/core/plugin"
 import { Model } from "@omnixa/core/model"
 import { Project } from "@omnixa/core/project"
@@ -74,6 +75,7 @@ const activityLocations = Layer.effect(
 )
 const itWithActivity = testEffect(
   AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node, LocationActivity.node]), [
+    Watcher.node.replace(Watcher.configured({ enabled: false })),
     LocationServiceMap.node.replace(activityLocations),
   ]),
 )
