@@ -173,11 +173,33 @@ jobs:
     defaults: *bash-defaults
     steps: *unit-steps
 
-  e2e-linux:
-    name: e2e (linux)
+  e2e-linux-shard:
+    name: e2e (linux, ${{ matrix.label }})
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: app 1/2
+            suite: app
+            shard: "1/2"
+            service_worker: true
+            perf: false
+            artifact: linux-app-1
+          - label: app 2/2
+            suite: app
+            shard: "2/2"
+            service_worker: false
+            perf: false
+            artifact: linux-app-2
+          - label: components
+            suite: components
+            shard: ""
+            service_worker: false
+            perf: true
+            artifact: linux-components
     env: &e2e-env
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     defaults: *bash-defaults
@@ -221,7 +243,7 @@ jobs:
         run: bunx playwright install chromium
 
       - name: Compare base and candidate session performance
-        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        if: github.event_name == 'pull_request' && runner.os == 'Linux' && matrix.perf
         working-directory: packages/app
         timeout-minutes: 15
         env:
@@ -267,7 +289,7 @@ jobs:
           done
 
       - name: Upload session performance evidence
-        if: always() && github.event_name == 'pull_request' && runner.os == 'Linux'
+        if: always() && github.event_name == 'pull_request' && runner.os == 'Linux' && matrix.perf
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: session-performance-${{ github.run_attempt }}
@@ -276,20 +298,22 @@ jobs:
           path: ${{ runner.temp }}/session-performance
 
       - name: Run app e2e tests against production build
-        run: bun --cwd packages/app test:e2e:built
+        if: matrix.suite == 'app'
+        run: bun --cwd packages/app test:e2e:built --shard=${{ matrix.shard }}
         env:
           CI: true
           # The 2,000-project fan-out spec that triggered ERR_NO_BUFFER_SPACE at 5 workers was removed in 5afd079ae1.
           PLAYWRIGHT_WORKERS: "3"
-        timeout-minutes: 90
+        timeout-minutes: 45
 
       - name: Verify service worker precaching and upgrades
+        if: matrix.service_worker
         working-directory: packages/app
         run: bunx playwright test --config e2e/service-worker/playwright.config.ts
         timeout-minutes: 5
 
       - name: Run component tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'components' }}
         run: bun packages/storybook/playwright/run-ci.mjs
         env:
           CI: true
@@ -299,7 +323,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-${{ runner.os == 'Windows' && 'windows' || 'linux' }}-${{ github.run_attempt }}
+          name: playwright-${{ matrix.artifact }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |
@@ -310,14 +334,70 @@ jobs:
             packages/app/component-tests/test-results
             packages/app/component-tests/playwright-report
 
-  e2e-windows:
-    name: e2e (windows)
+  e2e-linux:
+    name: e2e (linux)
+    needs: [scope, e2e-linux-shard]
+    if: ${{ !cancelled() && needs.scope.outputs.lane == 'full' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Linux E2E shards
+        shell: bash
+        env:
+          SHARD_RESULT: ${{ needs.e2e-linux-shard.result }}
+        run: |
+          echo "e2e-linux-shard=$SHARD_RESULT"
+          [[ "$SHARD_RESULT" == success ]]
+
+  e2e-windows-shard:
+    name: e2e (windows, ${{ matrix.label }})
     needs: scope
     if: needs.scope.outputs.lane == 'full'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: app 1/3
+            suite: app
+            shard: "1/3"
+            service_worker: true
+            perf: false
+            artifact: windows-app-1
+          - label: app 2/3
+            suite: app
+            shard: "2/3"
+            service_worker: false
+            perf: false
+            artifact: windows-app-2
+          - label: app 3/3
+            suite: app
+            shard: "3/3"
+            service_worker: false
+            perf: false
+            artifact: windows-app-3
+          - label: components
+            suite: components
+            shard: ""
+            service_worker: false
+            perf: false
+            artifact: windows-components
     env: *e2e-env
     defaults: *bash-defaults
     steps: *e2e-steps
+
+  e2e-windows:
+    name: e2e (windows)
+    needs: [scope, e2e-windows-shard]
+    if: ${{ !cancelled() && needs.scope.outputs.lane == 'full' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Windows E2E shards
+        shell: bash
+        env:
+          SHARD_RESULT: ${{ needs.e2e-windows-shard.result }}
+        run: |
+          echo "e2e-windows-shard=$SHARD_RESULT"
+          [[ "$SHARD_RESULT" == success ]]
 
   lint-test-typecheck:
     name: Lint, Test, and Typecheck
