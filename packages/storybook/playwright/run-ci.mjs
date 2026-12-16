@@ -6,7 +6,18 @@ const suites = ["packages/session-ui", "packages/app"]
 const extraArgs = process.argv.slice(2)
 
 const server = Bun.spawn(
-  [process.execPath, "run", "--cwd", "packages/storybook", "storybook", "--", "--port", String(port), "--ci", "--no-open"],
+  [
+    process.execPath,
+    "run",
+    "--cwd",
+    "packages/storybook",
+    "storybook",
+    "--",
+    "--port",
+    String(port),
+    "--ci",
+    "--no-open",
+  ],
   {
     stdout: "inherit",
     stderr: "inherit",
