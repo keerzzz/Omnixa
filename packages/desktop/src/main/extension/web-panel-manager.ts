@@ -1312,3 +1312,5 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     },
   }
 }
+
+export type WebPanelManager = ReturnType<typeof createWebPanelManager>

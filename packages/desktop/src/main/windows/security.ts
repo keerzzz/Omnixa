@@ -1,4 +1,5 @@
 import type { BrowserWindow } from "electron"
+import { isWebPanelUrl } from "../extension/web-panel-protocol"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { addRendererHeaders, hasHeader, upsertHeader } from "./headers"
 import { isRendererUrl } from "./scheme-url"
@@ -103,6 +104,10 @@ export function wireRendererHeaders(win: BrowserWindow) {
   )
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = details.responseHeaders ?? {}
+    if (isWebPanelUrl(details.url)) {
+      callback({ responseHeaders })
+      return
+    }
     addRendererHeaders(responseHeaders, { document: isRendererUrl(details.url, true) })
     callback({ responseHeaders })
   })
