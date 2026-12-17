@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 
+const require = createRequire(import.meta.url)
 const desktopDir = path.resolve(import.meta.dir, "../../..")
-const electronBin = path.join(desktopDir, "node_modules/.bin/electron")
+const electronBin = String(require("electron"))
 const fixtureEntry = path.join(import.meta.dir, "web-panel-isolation.electron.ts")
 
 describe("G01-b real Electron production isolation fixture", () => {

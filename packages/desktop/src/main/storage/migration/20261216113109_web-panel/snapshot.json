@@ -2,9 +2,7 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "53bf778f-c1d8-49c4-aa68-121727351c9c",
-  "prevIds": [
-    "d77d746e-7940-4f61-b866-08d438efb61e"
-  ],
+  "prevIds": ["d77d746e-7940-4f61-b866-08d438efb61e"],
   "ddl": [
     {
       "name": "blob",
@@ -477,98 +475,70 @@
       "table": "web_panel_storage"
     },
     {
-      "columns": [
-        "extension_id",
-        "path"
-      ],
+      "columns": ["extension_id", "path"],
       "nameExplicit": false,
       "name": "extension_file_pk",
       "entityType": "pks",
       "table": "extension_file"
     },
     {
-      "columns": [
-        "name",
-        "key"
-      ],
+      "columns": ["name", "key"],
       "nameExplicit": false,
       "name": "state_pk",
       "entityType": "pks",
       "table": "state"
     },
     {
-      "columns": [
-        "extension_id",
-        "content_digest"
-      ],
+      "columns": ["extension_id", "content_digest"],
       "nameExplicit": false,
       "name": "web_panel_artifact_pk",
       "entityType": "pks",
       "table": "web_panel_artifact"
     },
     {
-      "columns": [
-        "extension_id",
-        "content_digest",
-        "path"
-      ],
+      "columns": ["extension_id", "content_digest", "path"],
       "nameExplicit": false,
       "name": "web_panel_artifact_file_pk",
       "entityType": "pks",
       "table": "web_panel_artifact_file"
     },
     {
-      "columns": [
-        "extension_id",
-        "content_digest"
-      ],
+      "columns": ["extension_id", "content_digest"],
       "nameExplicit": false,
       "name": "web_panel_grant_pk",
       "entityType": "pks",
       "table": "web_panel_grant"
     },
     {
-      "columns": [
-        "extension_id",
-        "content_digest",
-        "key"
-      ],
+      "columns": ["extension_id", "content_digest", "key"],
       "nameExplicit": false,
       "name": "web_panel_storage_pk",
       "entityType": "pks",
       "table": "web_panel_storage"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "blob_pk",
       "table": "blob",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "key"
-      ],
+      "columns": ["key"],
       "nameExplicit": false,
       "name": "document_pk",
       "table": "document",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "extension_pk",
       "table": "extension",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "extension_id"
-      ],
+      "columns": ["extension_id"],
       "nameExplicit": false,
       "name": "web_panel_activation_pk",
       "table": "web_panel_activation",
