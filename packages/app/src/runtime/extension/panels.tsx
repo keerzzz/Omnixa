@@ -38,6 +38,8 @@ import { useExtensionHost } from "./host"
 import { Contribution } from "./render"
 import { useExtensionAttachment } from "./attachment"
 import { legacyKeys, panelKey } from "./panel-keys"
+import { useWebPanelRuntime } from "./web-panel-host"
+import { WebPanelFrame } from "./web-panel-frame"
 
 type Tabs = Accessor<{
   all(): string[]
@@ -53,6 +55,7 @@ export type RegionEntry = {
   readonly extension: string
   readonly tab: PanelTab
   readonly provider: Panel
+  readonly isWebPanel?: boolean
 }
 
 const SidebarState = Persistence.struct({
@@ -102,11 +105,12 @@ export function createRegion(input: {
   tabs: Tabs
 }) {
   const host = useExtensionHost()
+  const webPanels = useWebPanelRuntime()
   const stored = () => input.tabs().all()
   const providers = createMemo(() => host.items(Panel).filter((item) => item.value.region === input.region))
 
-  const entries = createMemo(() =>
-    providers().flatMap((item) => {
+  const entries = createMemo(() => {
+    const nativeEntries = providers().flatMap((item) => {
       const prefix = `${item.extension}:`
       const open = stored().flatMap((key) => (key.startsWith(prefix) ? [key.slice(prefix.length)] : []))
 
@@ -118,8 +122,34 @@ export function createRegion(input: {
           provider: item.value,
         }),
       )
-    }),
-  )
+    })
+
+    if (input.region !== "side") return nativeEntries
+
+    const isolatedEntries = webPanels.activeSidePanels().map((panel): RegionEntry => {
+      const tab: PanelTab = {
+        id: "panel",
+        title: panel.title,
+        pinned: true,
+        fallback: false,
+      }
+      const provider: Panel = {
+        id: "web-panel",
+        region: "side",
+        list: () => [tab],
+        render: () => null,
+      }
+      return {
+        key: panelKey(panel.id, tab.id),
+        extension: panel.id,
+        tab,
+        provider,
+        isWebPanel: true,
+      }
+    })
+
+    return [...nativeEntries, ...isolatedEntries]
+  })
 
   const byKey = createMemo(() => new Map(entries().map((entry) => [entry.key, entry])))
 
@@ -350,17 +380,28 @@ export function RegionContent(props: {
                   <PanelContext.Provider
                     value={{ ...props.frame, visible: props.frame.shown, open: () => props.region.openFor(extension) }}
                   >
-                    <Contribution extension={extension}>
-                      {() =>
-                        entry()!.provider.render(
-                          panelInput(() => props.view, props.screen, {
-                            get tab() {
-                              return entry()!.tab
-                            },
-                          }),
-                        )
+                    <Show
+                      when={entry()?.isWebPanel}
+                      fallback={
+                        <Contribution extension={extension}>
+                          {() =>
+                            entry()!.provider.render(
+                              panelInput(() => props.view, props.screen, {
+                                get tab() {
+                                  return entry()!.tab
+                                },
+                              }),
+                            )
+                          }
+                        </Contribution>
                       }
-                    </Contribution>
+                    >
+                      <WebPanelFrame
+                        extensionId={extension}
+                        session={props.view}
+                        visible={() => props.frame.shown() && single() === key}
+                      />
+                    </Show>
                   </PanelContext.Provider>
                 </div>
               )}
@@ -574,17 +615,24 @@ export function MobilePanel(props: {
     >
       <Show when={owner()} keyed>
         {(owner) => (
-          <Contribution extension={owner.extension}>
-            {() =>
-              props.entry.provider.render(
-                panelInput(() => props.view, props.screen, {
-                  get tab() {
-                    return props.entry.tab
-                  },
-                }),
-              )
+          <Show
+            when={props.entry.isWebPanel}
+            fallback={
+              <Contribution extension={owner.extension}>
+                {() =>
+                  props.entry.provider.render(
+                    panelInput(() => props.view, props.screen, {
+                      get tab() {
+                        return props.entry.tab
+                      },
+                    }),
+                  )
+                }
+              </Contribution>
             }
-          </Contribution>
+          >
+            <WebPanelFrame extensionId={owner.extension} session={props.view} visible={() => props.visible} />
+          </Show>
         )}
       </Show>
     </PanelContext.Provider>

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
-import { ExtensionInstalled, ExtensionMenubarItem, ExtensionPayload } from "./extensions"
+import { ExtensionInstalled, ExtensionMenubarItem, ExtensionPayload, WebPanelMountTargetSchema } from "./extensions"
 
 export class DeepLinksOpened extends Schema.TaggedClass<DeepLinksOpened>()("DeepLinksOpened", {
   urls: Schema.Array(Schema.String),
@@ -63,6 +63,37 @@ export class ExtensionMenubarItemsChanged extends Schema.TaggedClass<ExtensionMe
   { items: Schema.Array(ExtensionMenubarItem) },
 ) {}
 
+export class WebPanelsChanged extends Schema.TaggedClass<WebPanelsChanged>()("WebPanelsChanged", {}) {}
+
+export class WebPanelMountInvalidated extends Schema.TaggedClass<WebPanelMountInvalidated>()(
+  "WebPanelMountInvalidated",
+  { mountID: Schema.String, epoch: Schema.Number, reason: Schema.String },
+) {}
+
+export class WebPanelResized extends Schema.TaggedClass<WebPanelResized>()("WebPanelResized", {
+  mountID: Schema.String,
+  height: Schema.Number,
+}) {}
+
+export class WebPanelProposalPending extends Schema.TaggedClass<WebPanelProposalPending>()("WebPanelProposalPending", {
+  proposalID: Schema.String,
+  mountID: Schema.String,
+  epoch: Schema.Number,
+  extensionID: Schema.String,
+  contentDigest: Schema.String,
+  target: WebPanelMountTargetSchema,
+  kind: Schema.Literal("prefill_prompt"),
+  text: Schema.String,
+}) {}
+
+export class WebPanelApplyPrefill extends Schema.TaggedClass<WebPanelApplyPrefill>()("WebPanelApplyPrefill", {
+  mountID: Schema.String,
+  epoch: Schema.Number,
+  extensionID: Schema.String,
+  target: WebPanelMountTargetSchema,
+  text: Schema.String,
+}) {}
+
 export const DesktopEvent = Schema.Union([
   DeepLinksOpened,
   MenuCommandTriggered,
@@ -76,6 +107,11 @@ export const DesktopEvent = Schema.Union([
   ExtensionsChanged,
   PackageComposerRevoked,
   ExtensionMenubarItemsChanged,
+  WebPanelsChanged,
+  WebPanelMountInvalidated,
+  WebPanelResized,
+  WebPanelProposalPending,
+  WebPanelApplyPrefill,
 ])
 
 export type DesktopEvent = Schema.Schema.Type<typeof DesktopEvent>

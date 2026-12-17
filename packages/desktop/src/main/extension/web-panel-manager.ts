@@ -411,6 +411,166 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     }
   }
 
+  const settleMountFailure = async (
+    extensionId: string,
+    failedDigest: string,
+    expectedRevision: number,
+    candidatePrevious: string | null | undefined,
+    errorMessage: string,
+    target: WebPanelConfirmTarget,
+    hooks?: WebPanelMountHooks,
+  ): Promise<WebPanelEnableResult> => {
+    const descriptorB: WebPanelMountDescriptor = {
+      extensionId,
+      contentDigest: failedDigest,
+      revision: expectedRevision,
+    }
+    const rollbackAction = await enqueue(extensionId, async () => {
+      const latest = getActivation(extensionId)
+      const stillCurrent =
+        latest?.active_digest === failedDigest && latest.revision === expectedRevision && latest.enabled === 1
+
+      if (!stillCurrent) {
+        return {
+          kind: "discarded" as const,
+          revision: latest?.revision ?? expectedRevision,
+        }
+      }
+
+      await hooks?.teardown?.(descriptorB)
+
+      const previousDigest = candidatePrevious === undefined ? (latest.previous_digest ?? null) : candidatePrevious
+      const candidateA = previousDigest !== failedDigest ? previousDigest : null
+      const recoverableA = target.isValid() ? inspectRecoverableDigest(extensionId, candidateA) : undefined
+      if (recoverableA) {
+        const r2 = expectedRevision + 1
+        db.update(webPanelActivation)
+          .set({ active_digest: recoverableA.digest, enabled: 1, revision: r2 })
+          .where(eq(webPanelActivation.extension_id, extensionId))
+          .run()
+        return {
+          kind: "recover" as const,
+          activeDigest: recoverableA.digest,
+          requiredCapsA: recoverableA.requiredCaps,
+          revision: r2,
+        }
+      }
+
+      const blockedRevision = expectedRevision + 1
+      db.update(webPanelActivation)
+        .set({ enabled: 0, revision: blockedRevision })
+        .where(eq(webPanelActivation.extension_id, extensionId))
+        .run()
+      return {
+        kind: "blocked" as const,
+        revision: blockedRevision,
+      }
+    })
+
+    if (rollbackAction.kind === "discarded") {
+      return {
+        status: "discarded",
+        extensionId,
+        contentDigest: failedDigest,
+        revision: rollbackAction.revision,
+      }
+    }
+
+    if (rollbackAction.kind === "blocked") {
+      return {
+        status: "blocked",
+        extensionId,
+        failedDigest,
+        revision: rollbackAction.revision,
+        error: errorMessage,
+      }
+    }
+
+    if (!hooks?.mount) {
+      return {
+        status: "rolled_back",
+        extensionId,
+        failedDigest,
+        activeDigest: rollbackAction.activeDigest,
+        revision: rollbackAction.revision,
+        error: errorMessage,
+      }
+    }
+
+    // F3: Apply the exact same mount-settlement and failure-blocking contract to recovery A / r2.
+    const descriptorA: WebPanelMountDescriptor = {
+      extensionId,
+      contentDigest: rollbackAction.activeDigest,
+      revision: rollbackAction.revision,
+    }
+
+    const recoveryOutcome = await invokeMount(hooks.mount, descriptorA)
+
+    if (recoveryOutcome.ok) {
+      return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
+        const latest = getActivation(extensionId)
+        const stillOnRecovery =
+          latest?.active_digest === rollbackAction.activeDigest &&
+          latest.revision === rollbackAction.revision &&
+          latest.enabled === 1 &&
+          hasValidGrant(extensionId, rollbackAction.activeDigest, rollbackAction.requiredCapsA) &&
+          target.isValid()
+
+        if (stillOnRecovery) {
+          return {
+            status: "rolled_back",
+            extensionId,
+            failedDigest,
+            activeDigest: rollbackAction.activeDigest,
+            revision: rollbackAction.revision,
+            error: errorMessage,
+          }
+        }
+
+        await hooks.teardown?.(descriptorA)
+        return {
+          status: "discarded",
+          extensionId,
+          contentDigest: rollbackAction.activeDigest,
+          revision: latest?.revision ?? rollbackAction.revision,
+        }
+      })
+    }
+
+    const recoveryErrorMessage = recoveryOutcome.error
+    return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
+      await hooks.teardown?.(descriptorA)
+      const latest = getActivation(extensionId)
+      const stillOnRecovery =
+        latest?.active_digest === rollbackAction.activeDigest &&
+        latest.revision === rollbackAction.revision &&
+        latest.enabled === 1
+
+      if (!stillOnRecovery) {
+        return {
+          status: "discarded",
+          extensionId,
+          contentDigest: rollbackAction.activeDigest,
+          revision: latest?.revision ?? rollbackAction.revision,
+        }
+      }
+
+      const blockedRevision = rollbackAction.revision + 1
+      db.update(webPanelActivation)
+        .set({ enabled: 0, revision: blockedRevision })
+        .where(eq(webPanelActivation.extension_id, extensionId))
+        .run()
+
+      return {
+        status: "blocked",
+        extensionId,
+        failedDigest,
+        revision: blockedRevision,
+        error: `${errorMessage}; rollback failed: ${recoveryErrorMessage}`,
+      }
+    })
+  }
+
   const runActivation = async (
     extensionId: string,
     contentDigest: string,
@@ -597,138 +757,15 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     }
 
     // Phase 5: B mount failed; tear down B and either discard, roll back to A / r2, or enter blocked state.
-    const errorMessage = mountOutcome.error
-    const rollbackAction = await enqueue(extensionId, async () => {
-      await hooks.teardown?.(descriptorB)
-      const latest = getActivation(extensionId)
-      const stillCurrent =
-        latest?.active_digest === contentDigest && latest.revision === commitOutcome.r1 && latest.enabled === 1
-
-      if (!stillCurrent) {
-        return {
-          kind: "discarded" as const,
-          revision: latest?.revision ?? commitOutcome.r1,
-        }
-      }
-
-      const candidateA = commitOutcome.previousActive !== contentDigest ? commitOutcome.previousActive : null
-      const recoverableA = target.isValid() ? inspectRecoverableDigest(extensionId, candidateA) : undefined
-      if (recoverableA) {
-        const r2 = commitOutcome.r1 + 1
-        db.update(webPanelActivation)
-          .set({ active_digest: recoverableA.digest, enabled: 1, revision: r2 })
-          .where(eq(webPanelActivation.extension_id, extensionId))
-          .run()
-        return {
-          kind: "recover" as const,
-          activeDigest: recoverableA.digest,
-          requiredCapsA: recoverableA.requiredCaps,
-          revision: r2,
-        }
-      }
-
-      const blockedRevision = commitOutcome.r1 + 1
-      db.update(webPanelActivation)
-        .set({ enabled: 0, revision: blockedRevision })
-        .where(eq(webPanelActivation.extension_id, extensionId))
-        .run()
-      return {
-        kind: "blocked" as const,
-        revision: blockedRevision,
-      }
-    })
-
-    if (rollbackAction.kind === "discarded") {
-      return {
-        status: "discarded",
-        extensionId,
-        contentDigest,
-        revision: rollbackAction.revision,
-      }
-    }
-
-    if (rollbackAction.kind === "blocked") {
-      return {
-        status: "blocked",
-        extensionId,
-        failedDigest: contentDigest,
-        revision: rollbackAction.revision,
-        error: errorMessage,
-      }
-    }
-
-    // F3: Apply the exact same mount-settlement and failure-blocking contract to recovery A / r2.
-    const descriptorA: WebPanelMountDescriptor = {
+    return settleMountFailure(
       extensionId,
-      contentDigest: rollbackAction.activeDigest,
-      revision: rollbackAction.revision,
-    }
-
-    const recoveryOutcome = await invokeMount(hooks.mount, descriptorA)
-
-    if (recoveryOutcome.ok) {
-      return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
-        const latest = getActivation(extensionId)
-        const stillOnRecovery =
-          latest?.active_digest === rollbackAction.activeDigest &&
-          latest.revision === rollbackAction.revision &&
-          latest.enabled === 1 &&
-          hasValidGrant(extensionId, rollbackAction.activeDigest, rollbackAction.requiredCapsA) &&
-          target.isValid()
-
-        if (stillOnRecovery) {
-          return {
-            status: "rolled_back",
-            extensionId,
-            failedDigest: contentDigest,
-            activeDigest: rollbackAction.activeDigest,
-            revision: rollbackAction.revision,
-            error: errorMessage,
-          }
-        }
-
-        await hooks.teardown?.(descriptorA)
-        return {
-          status: "discarded",
-          extensionId,
-          contentDigest: rollbackAction.activeDigest,
-          revision: latest?.revision ?? rollbackAction.revision,
-        }
-      })
-    }
-
-    const recoveryErrorMessage = recoveryOutcome.error
-    return enqueue(extensionId, async (): Promise<WebPanelEnableResult> => {
-      await hooks.teardown?.(descriptorA)
-      const latest = getActivation(extensionId)
-      const stillOnRecovery =
-        latest?.active_digest === rollbackAction.activeDigest &&
-        latest.revision === rollbackAction.revision &&
-        latest.enabled === 1
-
-      if (!stillOnRecovery) {
-        return {
-          status: "discarded",
-          extensionId,
-          contentDigest: rollbackAction.activeDigest,
-          revision: latest?.revision ?? rollbackAction.revision,
-        }
-      }
-
-      const blockedRevision = rollbackAction.revision + 1
-      db.update(webPanelActivation)
-        .set({ enabled: 0, revision: blockedRevision })
-        .where(eq(webPanelActivation.extension_id, extensionId))
-        .run()
-
-      return {
-        status: "blocked",
-        extensionId,
-        failedDigest: contentDigest,
-        revision: blockedRevision,
-        error: `${errorMessage}; rollback failed: ${recoveryErrorMessage}`,
-      }
-    })
+      contentDigest,
+      commitOutcome.r1,
+      commitOutcome.previousActive,
+      mountOutcome.error,
+      target,
+      hooks,
+    )
   }
 
   return {
@@ -1093,6 +1130,19 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       }
 
       return { pending, blocked }
+    },
+
+    /** Settles a deferred UI mount failure (from `pending_mount`) using the same r1 -> r2 / blocked state machine. */
+    async reportMountFailure(
+      extensionId: string,
+      failedDigest: string,
+      expectedRevision: number,
+      target: WebPanelConfirmTarget,
+      errorMessage: string,
+      hooks?: WebPanelMountHooks,
+    ): Promise<WebPanelEnableResult> {
+      assertUnpackaged()
+      return settleMountFailure(extensionId, failedDigest, expectedRevision, undefined, errorMessage, target, hooks)
     },
 
     getActivation,

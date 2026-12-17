@@ -11,9 +11,11 @@ const LEVELS = { debug: "Debug", info: "Info", warn: "Warn", error: "Error" } as
 import { DesktopCli } from "../service/desktop-cli"
 import { DesktopStorage } from "../storage"
 import { setAppQuitting } from "../windows"
-import { setExtensionAssets } from "../windows/protocol"
+import { setExtensionAssets, setWebPanelAssets } from "../windows/protocol"
 import { extensionAsset } from "./assets"
 import type { ExtensionHost } from "./host"
+import { createWebPanelService, type WebPanelService } from "./web-panel-service"
+import { createElectronWebPanelWindows } from "./web-panel-windows"
 
 /** The host once it loaded, and its load while one is in flight. */
 type LoadedHost = { host?: ExtensionHost; loading?: Promise<ExtensionHost> }
@@ -23,6 +25,8 @@ export interface Interface {
   readonly host: () => Promise<ExtensionHost>
   /** The host when something already loaded it. */
   readonly loaded: () => ExtensionHost | undefined
+  /** Isolated omnixa.gui-extension/2 Web Panel lifecycle and mount host. */
+  readonly webPanels: WebPanelService
   /** Loads the host and activates main extensions. Runs once the first window is up. */
   readonly start: Effect.Effect<void>
   /** Starts state sync for a window. Before the host loads, nothing is available yet. */
@@ -46,8 +50,16 @@ export const layer = Layer.effect(
     const subscriptions = new Map<string, Set<number>>()
     const servers = new Map<number, readonly ExtensionEndpoint[]>()
     const current: LoadedHost = {}
+    const webPanels = createWebPanelService({
+      db: storage.db,
+      servers,
+      packaged: app.isPackaged,
+      rendererDevOrigin: process.env.ELECTRON_RENDERER_URL,
+      windows: createElectronWebPanelWindows(),
+    })
 
     setExtensionAssets((request, url) => extensionAsset(storage.db, request, url, app.isPackaged))
+    setWebPanelAssets((request, url) => webPanels.serveAsset(request, url))
 
     // Disposes every extension but the caller (the host keeps it), then hands off (e.g. quitAndInstall) or relaunches.
     const restart = async (handoff?: () => void | Promise<void>) => {
@@ -94,6 +106,8 @@ export const layer = Layer.effect(
     }
 
     const stop = Effect.promise(async () => {
+      setWebPanelAssets(() => new Response(null, { status: 404 }))
+      webPanels.dispose()
       if (current.loading)
         await current.loading.then(
           (loaded) => loaded.dispose(),
@@ -107,6 +121,7 @@ export const layer = Layer.effect(
     return Service.of({
       host,
       loaded: () => current.host,
+      webPanels,
       start: Effect.tryPromise(() => host().then((loaded) => loaded.start())).pipe(
         Effect.catch((error) => Effect.logError("extensions failed to start", { error })),
       ),

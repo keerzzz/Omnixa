@@ -1,7 +1,15 @@
-import { MessageChannelMain, type BrowserWindow, type Event, type WebFrameMain } from "electron"
+import {
+  MessageChannelMain,
+  type BrowserWindow,
+  type DownloadItem,
+  type Event,
+  type WebContents,
+  type WebFrameMain,
+} from "electron"
+import { hasNavigationPolicy, registerWindowOpenGuard } from "../windows/security"
 import { isRendererUrl } from "../windows/scheme-url"
 import { attachWebPanelBridge } from "./web-panel-bridge"
-import { isWebPanelUrl, type WebPanelRegistry } from "./web-panel-protocol"
+import { isWebPanelUrl, type PanelMount, type WebPanelRegistry } from "./web-panel-protocol"
 
 export type WebPanelBridge = ReturnType<typeof attachWebPanelBridge>
 export type WebPanelBridgeDeps = Parameters<typeof attachWebPanelBridge>[3]
@@ -118,8 +126,27 @@ export function wireWebPanelWindowSecurity(
     blockedDownloads: [],
   }
 
+  const isWebPanelLikeUrl = (url: string) => isWebPanelUrl(url) || url.startsWith("blob:oc://ext-panel/")
+
+  const inspectSubframe = (
+    frame: WebFrameMain | null,
+  ): { readonly inPanelSubtree: boolean; readonly mount?: PanelMount } => {
+    if (!frame || frame.isDestroyed()) return { inPanelSubtree: false }
+    const mainFrame = win.isDestroyed() ? null : win.webContents.mainFrame
+    let current: WebFrameMain | null = frame
+    while (current && !current.isDestroyed() && current !== mainFrame) {
+      const bound = registry.findMountByFrame(windowID, current.frameTreeNodeId, current.frameToken)
+      if (bound) return { inPanelSubtree: true, mount: bound }
+      if (isWebPanelLikeUrl(current.url)) return { inPanelSubtree: true }
+      current = current.parent
+    }
+    return { inPanelSubtree: false }
+  }
+
   const onWillNavigate = (event: Event, url: string) => {
     if (isRendererUrl(url)) return
+    // When wireNavigationPolicy already owns main-frame external links, keep it intact unless navigating to a panel URL.
+    if (hasNavigationPolicy(win) && !isWebPanelLikeUrl(url)) return
     event.preventDefault()
     stats.blockedNavigations.push(url)
     registry.revokeWindow(windowID)
@@ -131,6 +158,7 @@ export function wireWebPanelWindowSecurity(
   ) => {
     if (event.isMainFrame) {
       if (isRendererUrl(event.url)) return
+      if (hasNavigationPolicy(win) && !isWebPanelLikeUrl(event.url)) return
       event.preventDefault()
       stats.blockedNavigations.push(event.url)
       registry.revokeWindow(windowID)
@@ -139,26 +167,31 @@ export function wireWebPanelWindowSecurity(
     }
 
     const frame = event.frame
-    const boundMount = frame ? registry.findMountByFrame(windowID, frame.frameTreeNodeId, frame.frameToken) : undefined
-    if (boundMount) {
-      // Once a subframe is bound to a mount, any subsequent navigation (including same-entry reload
-      // or navigating to another mount's entry URL) is blocked and immediately revokes that mount.
+    const subtree = inspectSubframe(frame)
+    if (subtree.mount) {
+      // Once a subframe (or descendant) is bound to a mount, any subsequent navigation (including
+      // same-entry reload or navigating to another mount's entry URL) is blocked and revokes it.
       event.preventDefault()
       stats.blockedNavigations.push(event.url)
-      registry.revokeMount(boundMount.mountID, "navigation_blocked")
+      registry.revokeMount(subtree.mount.mountID, "navigation_blocked")
       options.onNavigationBlocked?.(event.url)
       return
     }
 
+    const mainFrame = win.webContents.mainFrame
     if (
       frame &&
-      !isWebPanelUrl(frame.url) &&
-      frame.parent === win.webContents.mainFrame &&
+      !subtree.inPanelSubtree &&
+      frame.parent === mainFrame &&
       isWebPanelUrl(event.url) &&
       registry.claimInitialNavigation(windowID, event.url, frame.frameTreeNodeId)
     ) {
       return
     }
+
+    // Only enforce subframe navigation blocks on panel subtrees or unauthorized panel entry URLs;
+    // legitimate non-panel host subframes (e.g. artifact HTML/PDF blob previews) remain unaffected.
+    if (!subtree.inPanelSubtree && !isWebPanelLikeUrl(event.url)) return
 
     event.preventDefault()
     stats.blockedNavigations.push(event.url)
@@ -184,10 +217,12 @@ export function wireWebPanelWindowSecurity(
     registry.claimInitialNavigation(windowID, url, frame.frameTreeNodeId)
   }
 
-  const onWillDownload = (event: Event, item: { getURLChain?: () => string[]; getURL: () => string }) => {
-    const chain = item.getURLChain?.() ?? [item.getURL()]
+  const onWillDownload = (event: Event, item: DownloadItem, contents: WebContents, frame: WebFrameMain | null) => {
+    if (win.isDestroyed() || contents !== win.webContents) return
+    const chain = item.getURLChain()
+    const initiator = item.getInitiatorOrigin?.() ?? ""
     const fromPanel =
-      chain.some((candidate) => isWebPanelUrl(candidate)) || registry.listWindowMounts(windowID).length > 0
+      chain.some(isWebPanelLikeUrl) || isWebPanelLikeUrl(initiator) || inspectSubframe(frame).inPanelSubtree
     if (!fromPanel) return
     event.preventDefault()
     const url = item.getURL()
@@ -195,16 +230,27 @@ export function wireWebPanelWindowSecurity(
     options.onDownloadBlocked?.(url)
   }
 
+  let unregisterWindowOpenGuard: (() => void) | undefined
   const onClosed = () => {
     registry.revokeWindow(windowID)
     winSession.off("will-download", onWillDownload)
+    unregisterWindowOpenGuard?.()
   }
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    stats.blockedPopups.push(url)
-    options.onPopupBlocked?.(url)
-    return { action: "deny" }
-  })
+  if (hasNavigationPolicy(win)) {
+    unregisterWindowOpenGuard = registerWindowOpenGuard(win, (details) => {
+      if (!isWebPanelLikeUrl(details.referrer.url)) return false
+      stats.blockedPopups.push(details.url)
+      options.onPopupBlocked?.(details.url)
+      return true
+    })
+  } else {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      stats.blockedPopups.push(url)
+      options.onPopupBlocked?.(url)
+      return { action: "deny" }
+    })
+  }
   win.webContents.on("will-navigate", onWillNavigate)
   win.webContents.on("will-frame-navigate", onWillFrameNavigate)
   win.webContents.on("did-frame-navigate", onDidFrameNavigate)
@@ -215,6 +261,7 @@ export function wireWebPanelWindowSecurity(
     stats,
     dispose() {
       winSession.off("will-download", onWillDownload)
+      unregisterWindowOpenGuard?.()
       if (!win.isDestroyed()) {
         win.off("closed", onClosed)
         win.webContents.off("will-navigate", onWillNavigate)

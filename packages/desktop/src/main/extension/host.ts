@@ -47,7 +47,6 @@ import {
   nativePluralCategory,
   onNativeTranslations,
 } from "../native/translations"
-import { SidecarCredentials } from "../service/sidecar-credentials"
 import type { Database } from "../storage/database"
 import type { StateStore } from "../storage/state"
 import { getLastFocusedWindow, getMainWindows, onMainWindow } from "../windows"
@@ -55,6 +54,7 @@ import { ExtensionError } from "./error"
 import { createLifecycle, type ErrorLog, type Instance, type Revision } from "./lifecycle"
 import { createManager } from "./manager"
 import { getStore } from "../storage/store"
+import { resolveServerEndpoint } from "./server-endpoint"
 import { createStorage, namespace } from "./storage"
 import { createEmbeds } from "./embeds"
 
@@ -220,42 +220,8 @@ export function createHost(input: {
       return entry.after === undefined ? item : { ...item, after: entry.after }
     })
 
-  const server = (id: string): ServerEndpoint | undefined => {
-    const sidecar = SidecarCredentials.get()
-
-    // The app's own server is known here first-hand; the renderer never holds its credential.
-    if (id === "sidecar") {
-      if (!sidecar) return undefined
-      const authorization = SidecarCredentials.authorization(sidecar, sidecar.url)
-
-      return { id, url: sidecar.url, headers: authorization ? { authorization } : {}, local: true }
-    }
-
-    const endpoint = [...input.servers]
-      .reverse()
-      .flatMap(([window, list]) => {
-        if (BrowserWindow.fromId(window)) return list
-        input.servers.delete(window)
-
-        return []
-      })
-      .find((item) => item.id === id)
-
-    if (!endpoint) return undefined
-
-    const authorization = endpoint.password
-      ? `Basic ${Buffer.from(`${endpoint.username ?? "omnixa"}:${endpoint.password}`).toString("base64")}`
-      : SidecarCredentials.authorization(sidecar, endpoint.url)
-
-    return {
-      id,
-      url: endpoint.url,
-      headers: authorization ? { authorization } : {},
-      local: !!sidecar && URL.canParse(endpoint.url) && new URL(endpoint.url).origin === sidecar.url,
-      username: endpoint.username,
-      password: endpoint.password,
-    }
-  }
+  const server = (id: string): ServerEndpoint | undefined =>
+    resolveServerEndpoint(input.servers, id, (window) => Boolean(BrowserWindow.fromId(window)))
 
   const build = { version: VERSION, channel: CHANNEL, platform: "desktop", packaged: app.isPackaged } satisfies Build
 

@@ -1,5 +1,14 @@
+import type { HandlerDetails } from "electron"
 import { describe, expect, test } from "bun:test"
-import { allowRendererPermissions, type PermissionSession, type PermissionWindow } from "./security"
+import {
+  allowRendererPermissions,
+  hasNavigationPolicy,
+  registerWindowOpenGuard,
+  wireNavigationPolicy,
+  type NavigationWindow,
+  type PermissionSession,
+  type PermissionWindow,
+} from "./security"
 
 type RequestHandler = NonNullable<Parameters<PermissionSession["setPermissionRequestHandler"]>[0]>
 type CheckHandler = NonNullable<Parameters<PermissionSession["setPermissionCheckHandler"]>[0]>
@@ -74,5 +83,93 @@ describe("allowRendererPermissions", () => {
     expect(check(101, "clipboard-sanitized-write", "oc://renderer")).toBe(false)
     expect(request(202, "notifications", "oc://renderer/index.html")).toBe(true)
     expect(check(202, "notifications", "oc://renderer")).toBe(true)
+  })
+})
+
+describe("wireNavigationPolicy & registerWindowOpenGuard", () => {
+  test("coordinates host external URLs with Web Panel popup guards without opening panel popups", () => {
+    const opened: string[] = []
+    let windowOpenHandler: ((details: HandlerDetails) => { action: "deny" }) | undefined
+    const closeListeners: (() => void)[] = []
+    const willNavigateListeners: ((event: { preventDefault(): void }, url: string) => void)[] = []
+
+    const fakeWin: NavigationWindow = {
+      isDestroyed: () => false,
+      once(event: string, listener: () => void) {
+        if (event === "closed") closeListeners.push(listener)
+        return fakeWin
+      },
+      off(event: string, listener: () => void) {
+        if (event === "closed") {
+          const index = closeListeners.indexOf(listener)
+          if (index >= 0) closeListeners.splice(index, 1)
+        }
+        return fakeWin
+      },
+      webContents: {
+        setWindowOpenHandler(fn) {
+          windowOpenHandler = fn
+        },
+        on(event, listener) {
+          if (event === "will-navigate") willNavigateListeners.push(listener)
+          return fakeWin.webContents
+        },
+      },
+    }
+
+    expect(hasNavigationPolicy(fakeWin)).toBe(false)
+    wireNavigationPolicy(fakeWin, (url) => opened.push(url))
+    expect(hasNavigationPolicy(fakeWin)).toBe(true)
+
+    const blockedByGuard: string[] = []
+    const stopGuard = registerWindowOpenGuard(fakeWin, (details) => {
+      if (details.url === "https://blocked-by-guard.example") {
+        blockedByGuard.push(details.url)
+        return true
+      }
+      return false
+    })
+
+    const makeDetails = (url: string, referrerUrl: string): HandlerDetails => ({
+      url,
+      frameName: "_blank",
+      features: "",
+      disposition: "foreground-tab",
+      referrer: { url: referrerUrl, policy: "no-referrer" },
+    })
+
+    expect(windowOpenHandler?.(makeDetails("https://docs.example.com", "oc://renderer/index.html"))).toEqual({
+      action: "deny",
+    })
+    expect(windowOpenHandler?.(makeDetails("https://evil.example.com", "oc://ext-panel/abc/index.html"))).toEqual({
+      action: "deny",
+    })
+    expect(windowOpenHandler?.(makeDetails("https://blocked-by-guard.example", "oc://renderer/index.html"))).toEqual({
+      action: "deny",
+    })
+
+    expect(opened).toEqual(["https://docs.example.com"])
+    expect(blockedByGuard).toEqual(["https://blocked-by-guard.example"])
+
+    stopGuard()
+    expect(windowOpenHandler?.(makeDetails("https://blocked-by-guard.example", "oc://renderer/index.html"))).toEqual({
+      action: "deny",
+    })
+    expect(opened).toEqual(["https://docs.example.com", "https://blocked-by-guard.example"])
+
+    // will-navigate never calls openExternalURL for oc://ext-panel/...
+    let prevented = false
+    willNavigateListeners.forEach((fn) =>
+      fn(
+        {
+          preventDefault() {
+            prevented = true
+          },
+        },
+        "oc://ext-panel/abc/index.html",
+      ),
+    )
+    expect(prevented).toBe(true)
+    expect(opened).toEqual(["https://docs.example.com", "https://blocked-by-guard.example"])
   })
 })

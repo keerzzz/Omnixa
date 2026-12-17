@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 import {
   DragCancelEvent,
   IpcTransportPort,
+  WebPanelPortChannel,
   WindowSnapshotChannel,
   storageSnapshotNames,
   type WindowSnapshot,
@@ -12,6 +13,13 @@ ipcRenderer.on(IpcTransportPort, (event) => {
   const port = event.ports[0]
 
   if (port) window.postMessage(IpcTransportPort, "*", [port])
+})
+
+ipcRenderer.on(WebPanelPortChannel, (event, meta: unknown) => {
+  const port = event.ports[0]
+  if (!port) return
+  const targetOrigin = window.location.origin === "null" ? "*" : window.location.origin
+  window.postMessage({ channel: WebPanelPortChannel, meta }, targetOrigin, [port])
 })
 
 ipcRenderer.on(DragCancelEvent, () => window.dispatchEvent(new Event(DragCancelEvent)))

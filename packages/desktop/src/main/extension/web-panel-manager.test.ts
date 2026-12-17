@@ -23,6 +23,7 @@ import {
   type WebPanelConfirmTarget,
 } from "./web-panel-confirmation"
 import { createWebPanelManager, WEB_PANEL_STORAGE_LIMITS, type WebPanelMountDescriptor } from "./web-panel-manager"
+import { createWebPanelRegistry } from "./web-panel-protocol"
 
 async function packZip(files: Record<string, string>) {
   const writer = new ZipWriter(new Uint8ArrayWriter())
@@ -1099,6 +1100,83 @@ describe("G01-a WebPanelManager contract", () => {
         enabled: 0,
         revision: 7,
       })
+
+      // 3. G01-c: deferred reportMountFailure drives the same r1 -> r2 rollback and blocked convergence
+      const readyA2 = await manager.enable("acme.rej", installA.contentDigest, target, { mount: () => undefined })
+      expect(readyA2.status).toBe("ready")
+      const deferredB = await manager.authorizeAndEnable("acme.rej", installB.contentDigest, target)
+      expect(deferredB).toMatchObject({ status: "pending_mount", contentDigest: installB.contentDigest })
+      const rolledBack = await manager.reportMountFailure(
+        "acme.rej",
+        installB.contentDigest,
+        deferredB.revision,
+        target,
+        "deferred_iframe_error",
+      )
+      expect(rolledBack).toMatchObject({
+        status: "rolled_back",
+        failedDigest: installB.contentDigest,
+        activeDigest: installA.contentDigest,
+      })
+      expect(manager.getActivation("acme.rej")).toMatchObject({
+        active_digest: installA.contentDigest,
+        enabled: 1,
+      })
+
+      // 4. P2: stale reportMountFailure for an older revision of the same digest does not invoke teardown or revoke current mount
+      const registry = createWebPanelRegistry(db)
+      const revOld = await manager.enable("acme.rej", installA.contentDigest, target, { mount: () => undefined })
+      const oldMount = registry.createMount({
+        extensionID: "acme.rej",
+        contentDigest: installA.contentDigest,
+        revision: revOld.revision,
+        windowID: 1,
+        target: { serverID: "srv", serverAttempt: 1, locationDirectory: target.directory, sessionID: "sess" },
+      })
+      await manager.disable("acme.rej", {
+        teardown: (d) => registry.revokeDigest(d.extensionId, d.contentDigest, d.revision),
+      })
+      const revCurrent = await manager.enable("acme.rej", installA.contentDigest, target)
+      const currentMount = registry.createMount({
+        extensionID: "acme.rej",
+        contentDigest: installA.contentDigest,
+        revision: revCurrent.revision,
+        windowID: 1,
+        target: { serverID: "srv", serverAttempt: 2, locationDirectory: target.directory, sessionID: "sess" },
+      })
+
+      const staleTornDown: WebPanelMountDescriptor[] = []
+      const staleResult = await manager.reportMountFailure(
+        "acme.rej",
+        installA.contentDigest,
+        revOld.revision,
+        target,
+        "stale failure",
+        {
+          teardown: (d) => {
+            staleTornDown.push(d)
+            registry.revokeDigest(d.extensionId, d.contentDigest)
+          },
+        },
+      )
+      expect(staleResult).toEqual({
+        status: "discarded",
+        extensionId: "acme.rej",
+        contentDigest: installA.contentDigest,
+        revision: revCurrent.revision,
+      })
+      expect(staleTornDown).toEqual([])
+      expect(manager.getActivation("acme.rej")).toMatchObject({
+        active_digest: installA.contentDigest,
+        enabled: 1,
+        revision: revCurrent.revision,
+      })
+      expect(registry.isLive(currentMount.mountID, currentMount.epoch)).toBe(true)
+      expect(registry.isLive(oldMount.mountID, oldMount.epoch)).toBe(false)
+
+      // Revision-scoped revokeDigest also preserves mounts on newer revisions with the same digest
+      registry.revokeDigest("acme.rej", installA.contentDigest, revOld.revision)
+      expect(registry.isLive(currentMount.mountID, currentMount.epoch)).toBe(true)
     } finally {
       close()
     }
