@@ -70,6 +70,7 @@ const ExtensionLayout = Schema.Struct({
 export const ExtensionEndpoint = Schema.Struct({
   id: text(16_384),
   url: text(16_384),
+  attempt: Schema.optionalKey(Schema.Finite),
   username: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_024))),
   password: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
 })
@@ -103,6 +104,107 @@ const packageAction = Schema.Union([
   LocalPackage.Action.members[0],
   Schema.Struct({ ...LocalPackage.Action.members[1].fields, source: Schema.optional(Transferable.Uint8Array) }),
 ])
+
+const digest = text(128)
+const directoryPath = text(16_384)
+
+export const WebPanelMountTargetSchema = Schema.Struct({
+  serverID: text(512),
+  serverAttempt: Schema.Finite,
+  locationDirectory: directoryPath,
+  locationWorkspaceID: Schema.optionalKey(text(1_024)),
+  sessionID: Schema.optionalKey(text(512)),
+})
+
+export type WebPanelMountTargetInput = typeof WebPanelMountTargetSchema.Type
+
+export const WebPanelInstalledVersionSchema = Schema.Struct({
+  contentDigest: digest,
+  version: Schema.String,
+  manifest: GuiExtension.WebPanelManifest,
+  installedAt: Schema.Finite,
+  grantedCapabilities: Schema.Array(GuiExtension.WebPanelCapability),
+  revokedAt: Schema.optionalKey(Schema.Finite),
+  storageKeys: Schema.Finite,
+  storageBytes: Schema.Finite,
+})
+
+export type WebPanelInstalledVersion = typeof WebPanelInstalledVersionSchema.Type
+
+export const WebPanelInstalledSummarySchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  version: Schema.String,
+  slot: Schema.Literal("side_panel"),
+  title: Schema.String,
+  activeDigest: Schema.optionalKey(Schema.String),
+  previousDigest: Schema.optionalKey(Schema.String),
+  enabled: Schema.Boolean,
+  revision: Schema.Finite,
+  blockedReason: Schema.optionalKey(Schema.String),
+  versions: Schema.Array(WebPanelInstalledVersionSchema),
+})
+
+export type WebPanelInstalledSummary = typeof WebPanelInstalledSummarySchema.Type
+
+export const WebPanelStartupBlockedSchema = Schema.Struct({
+  extensionId: Schema.String,
+  contentDigest: Schema.NullOr(Schema.String),
+  reason: Schema.String,
+})
+
+export const WebPanelListResultSchema = Schema.Struct({
+  packaged: Schema.Boolean,
+  panels: Schema.Array(WebPanelInstalledSummarySchema),
+  startupBlocked: Schema.Array(WebPanelStartupBlockedSchema),
+})
+
+export type WebPanelListResult = typeof WebPanelListResultSchema.Type
+
+export const WebPanelMountInfoSchema = Schema.Struct({
+  mountID: Schema.String,
+  epoch: Schema.Finite,
+  entryUrl: Schema.String,
+  extensionID: Schema.String,
+  contentDigest: Schema.String,
+  revision: Schema.Finite,
+  title: Schema.String,
+  grantedCapabilities: Schema.Array(GuiExtension.WebPanelCapability),
+})
+
+export type WebPanelMountInfo = typeof WebPanelMountInfoSchema.Type
+
+export const WebPanelEnableResultSchema = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literals(["ready", "pending_mount", "discarded"]),
+    extensionId: Schema.String,
+    contentDigest: Schema.String,
+    revision: Schema.Finite,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("rolled_back"),
+    extensionId: Schema.String,
+    failedDigest: Schema.String,
+    activeDigest: Schema.String,
+    revision: Schema.Finite,
+    error: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("blocked"),
+    extensionId: Schema.String,
+    failedDigest: Schema.String,
+    revision: Schema.Finite,
+    error: Schema.String,
+  }),
+])
+
+export const WebPanelPurgePreviewSchema = Schema.Struct({
+  extensionId: Schema.String,
+  contentDigest: Schema.String,
+  keyCount: Schema.Finite,
+  totalBytes: Schema.Finite,
+  snapshotDigest: Schema.String,
+})
 
 export const ExtensionRpcs = RpcGroup.make(
   Rpc.make("ExtensionCall", {
@@ -172,4 +274,90 @@ export const ExtensionRpcs = RpcGroup.make(
   }),
   Rpc.make("ExtensionRemove", { payload: { id }, error: ExtensionFailure }),
   Rpc.make("ExtensionSource", { payload: { id }, success: Schema.String, error: ExtensionFailure }),
+  // Isolated Web Panel (omnixa.gui-extension/2) RPCs: strictly separated from /1 legacy manager & main execution.
+  Rpc.make("WebPanelPreview", {
+    payload: { source: Transferable.Uint8Array },
+    success: GuiExtension.WebPanelPreview,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelList", { success: WebPanelListResultSchema }),
+  Rpc.make("WebPanelInstall", {
+    payload: { directory: directoryPath, source: Transferable.Uint8Array },
+    success: Schema.Struct({ extensionId: Schema.String, contentDigest: Schema.String, version: Schema.String }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelAuthorize", {
+    payload: { directory: directoryPath, extensionId: id, contentDigest: digest },
+    success: Schema.Struct({
+      extensionId: Schema.String,
+      contentDigest: Schema.String,
+      grantedCapabilities: Schema.Array(GuiExtension.WebPanelCapability),
+    }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelEnable", {
+    payload: {
+      directory: directoryPath,
+      extensionId: id,
+      contentDigest: digest,
+      authorize: Schema.optionalKey(Schema.Boolean),
+    },
+    success: WebPanelEnableResultSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelDisable", { payload: { extensionId: id }, error: ExtensionFailure }),
+  Rpc.make("WebPanelRevoke", { payload: { extensionId: id, contentDigest: digest }, error: ExtensionFailure }),
+  Rpc.make("WebPanelRemove", {
+    payload: { extensionId: id, contentDigest: Schema.optionalKey(digest) },
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelMigrateStorage", {
+    payload: { directory: directoryPath, extensionId: id, fromDigest: digest, toDigest: digest },
+    success: Schema.Struct({ copiedKeys: Schema.Finite, copiedBytes: Schema.Finite }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelPurgePreview", {
+    payload: { extensionId: id, contentDigest: digest },
+    success: WebPanelPurgePreviewSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelPurgeStorage", {
+    payload: { directory: directoryPath, extensionId: id, contentDigest: digest },
+    success: WebPanelPurgePreviewSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelMount", {
+    payload: { extensionId: id, target: WebPanelMountTargetSchema },
+    success: WebPanelMountInfoSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelUpdateTarget", {
+    payload: { mountID: id, target: WebPanelMountTargetSchema },
+    success: Schema.NullOr(WebPanelMountInfoSchema),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelSetHidden", {
+    payload: { mountID: id, hidden: Schema.Boolean },
+    success: Schema.NullOr(WebPanelMountInfoSchema),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelReportMountFailure", {
+    payload: { extensionId: id, contentDigest: digest, revision: Schema.Finite, reason: text(1_024) },
+    success: WebPanelEnableResultSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelUnmount", { payload: { mountID: id }, error: ExtensionFailure }),
+  Rpc.make("WebPanelHandoffPort", {
+    payload: { mountID: id, epoch: Schema.Finite },
+    success: Schema.Struct({ granted: Schema.Boolean }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelConfirmProposal", {
+    payload: { mountID: id, epoch: Schema.Finite, proposalID: id },
+    success: Schema.Struct({ applied: Schema.Boolean, reason: Schema.optionalKey(Schema.String) }),
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelNotifyHost", {
+    payload: { theme: Schema.optionalKey(text(128)), locale: Schema.optionalKey(text(64)) },
+  }),
 )

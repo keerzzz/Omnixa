@@ -9,6 +9,7 @@ import { SettingsRow } from "@/settings/row"
 import { useExtensionHost } from "./host"
 import { createInstalled } from "./installed"
 import { ExtensionPackagePreview } from "./package-preview"
+import { WebPanelCenterSection } from "./web-panel-controls"
 
 /** Built-in settings project this window's state; legacy controls retain their existing development-only restrictions. */
 export function GuiExtensionsSettings() {
@@ -67,6 +68,7 @@ export function GuiExtensionsSettings() {
       </div>
       <div class="settings-tab-body settings-tab-body--sectioned">
         <ExtensionPackagePreview />
+        <WebPanelCenterSection />
         <section class="settings-section" aria-label={language.t("settings.guiExtensions.title")}>
           <SettingsList>
             <For each={host.definitions()}>

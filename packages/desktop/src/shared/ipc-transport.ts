@@ -2,9 +2,18 @@ import type { EnableState } from "@omnixa/gui-extensions/sdk/bridge"
 
 export const IpcTransportPort = "desktop-rpc-port"
 
+export const WebPanelPortChannel = "desktop-web-panel-port"
+
 export const DragCancelEvent = "omnixa:drag-cancel"
 
 export const WindowSnapshotChannel = "desktop-window-snapshot"
+
+export type WebPanelPortMeta = {
+  readonly mountID: string
+  readonly epoch: number
+  readonly entryUrl: string
+  readonly frameToken: string
+}
 
 // The main process decodes RPC payloads with the JSON codec, and JSON has no undefined: an
 // optional field the caller left as `undefined` decodes only when its key is absent. Structured

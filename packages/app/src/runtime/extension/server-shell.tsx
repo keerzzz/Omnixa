@@ -1,6 +1,7 @@
 import { createEffect, createMemo, Show, type ParentProps } from "solid-js"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
+import { useGlobal } from "@/runtime/server/runtime"
 import { useCurrentRoute } from "@/shell/state/layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { Contribution } from "./render"
@@ -80,20 +81,36 @@ export function ExtensionServerCover(props: ParentProps) {
   )
 }
 
-/** Tells main the server endpoints so main extensions can reach them. */
+/** Tells main the server endpoints so main extensions and attempt-bound web panels can reach them. */
 export function ExtensionServerEndpoints() {
   const servers = useServers()
+  const global = useGlobal()
   const bridge = usePlatform().extensions
 
   if (bridge) {
     const sent = { value: "" }
     createEffect(() => {
       const endpoints = servers.list.flatMap((conn) => {
-        // Main knows the built-in server first-hand; a contributed server has no endpoint until it is ready.
-        if (conn.type === "sidecar" || (conn.type === "extension" && conn.state !== "ready")) return []
+        // A contributed server has no endpoint until it is ready.
+        if (conn.type === "extension" && conn.state !== "ready") return []
+        const id = ServerConnection.key(conn)
+        const attempt = global.serverCtx(id)?.sdk.connection.attempt()
+
+        // Main knows the sidecar URL and credential first-hand; publish its active attempt without credentials.
+        if (conn.type === "sidecar") {
+          return attempt === undefined ? [] : [{ id, url: conn.http.url, attempt }]
+        }
+
         const password = conn.http.password
 
-        return [{ id: ServerConnection.key(conn), url: conn.http.url, ...(password ? { password } : {}) }]
+        return [
+          {
+            id,
+            url: conn.http.url,
+            ...(attempt === undefined ? {} : { attempt }),
+            ...(password ? { password } : {}),
+          },
+        ]
       })
 
       const value = JSON.stringify(endpoints)

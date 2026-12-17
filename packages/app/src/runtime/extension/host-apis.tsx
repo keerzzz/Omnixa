@@ -394,6 +394,30 @@ export function createHostApis() {
     workspaceRemoved(value: { server: string; directory: string }) {
       removed.forEach((handler) => handler(value))
     },
+    async insertSessionText(target: {
+      readonly serverID: string
+      readonly serverAttempt: number
+      readonly locationDirectory: string
+      readonly sessionID?: string
+      readonly text: string
+    }) {
+      const value = current()
+      if (!value || !target.sessionID) return false
+      const srv = value.server(target.serverID)
+      if (!srv || srv.attempt !== target.serverAttempt) return false
+      const info = srv.data.session.get(target.sessionID)
+      if (!info?.location || info.location.directory !== target.locationDirectory) return false
+      await value.insertText({
+        target: {
+          key: `${srv.id}\n${target.sessionID}`,
+          id: target.sessionID,
+          server: srv,
+          location: info.location,
+        },
+        text: target.text,
+      })
+      return true
+    },
   }
 }
 

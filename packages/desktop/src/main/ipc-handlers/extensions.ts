@@ -161,6 +161,118 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       ExtensionInstall: ({ source }) => manage((host) => host.install(source)),
       ExtensionRemove: ({ id }) => manage((host) => host.remove(id)),
       ExtensionSource: ({ id }) => manage((host) => host.source(id)),
+      // Isolated Web Panel (omnixa.gui-extension/2) handlers: packaged builds stay fail-closed inside webPanels.
+      WebPanelPreview: ({ source }, context) =>
+        Effect.tryPromise({
+          try: () => {
+            caller(context)
+            return extensions.webPanels.preview(source)
+          },
+          catch: extensionFailure,
+        }),
+      WebPanelList: (_, context) =>
+        Effect.sync(() => {
+          caller(context)
+          return extensions.webPanels.list()
+        }),
+      WebPanelInstall: ({ directory, source }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.install(caller(context), directory, source),
+          catch: extensionFailure,
+        }),
+      WebPanelAuthorize: ({ directory, extensionId, contentDigest }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.authorize(caller(context), directory, extensionId, contentDigest),
+          catch: extensionFailure,
+        }),
+      WebPanelEnable: ({ directory, extensionId, contentDigest, authorize }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.enable(caller(context), directory, extensionId, contentDigest, authorize),
+          catch: extensionFailure,
+        }),
+      WebPanelDisable: ({ extensionId }, context) =>
+        Effect.tryPromise({
+          try: () => {
+            caller(context)
+            return extensions.webPanels.disable(extensionId)
+          },
+          catch: extensionFailure,
+        }),
+      WebPanelRevoke: ({ extensionId, contentDigest }, context) =>
+        Effect.tryPromise({
+          try: () => {
+            caller(context)
+            return extensions.webPanels.revoke(extensionId, contentDigest)
+          },
+          catch: extensionFailure,
+        }),
+      WebPanelRemove: ({ extensionId, contentDigest }, context) =>
+        Effect.tryPromise({
+          try: () => {
+            caller(context)
+            return extensions.webPanels.remove(extensionId, contentDigest)
+          },
+          catch: extensionFailure,
+        }),
+      WebPanelMigrateStorage: ({ directory, extensionId, fromDigest, toDigest }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.migrateStorage(caller(context), directory, extensionId, fromDigest, toDigest),
+          catch: extensionFailure,
+        }),
+      WebPanelPurgePreview: ({ extensionId, contentDigest }, context) =>
+        Effect.try({
+          try: () => {
+            caller(context)
+            return extensions.webPanels.previewPurgeStorage(extensionId, contentDigest)
+          },
+          catch: extensionFailure,
+        }),
+      WebPanelPurgeStorage: ({ directory, extensionId, contentDigest }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.purgeStorage(caller(context), directory, extensionId, contentDigest),
+          catch: extensionFailure,
+        }),
+      WebPanelMount: ({ extensionId, target }, context) =>
+        Effect.try({
+          try: () => extensions.webPanels.mount(caller(context), extensionId, target),
+          catch: extensionFailure,
+        }),
+      WebPanelUpdateTarget: ({ mountID, target }, context) =>
+        Effect.try({
+          try: () => extensions.webPanels.updateTarget(caller(context), mountID, target),
+          catch: extensionFailure,
+        }),
+      WebPanelSetHidden: ({ mountID, hidden }, context) =>
+        Effect.try({
+          try: () => extensions.webPanels.setHidden(caller(context), mountID, hidden),
+          catch: extensionFailure,
+        }),
+      WebPanelReportMountFailure: ({ extensionId, contentDigest, revision, reason }, context) =>
+        Effect.tryPromise({
+          try: () =>
+            extensions.webPanels.reportMountFailure(caller(context), "", extensionId, contentDigest, revision, reason),
+          catch: extensionFailure,
+        }),
+      WebPanelUnmount: ({ mountID }, context) =>
+        Effect.try({
+          try: () => extensions.webPanels.unmount(caller(context), mountID),
+          catch: extensionFailure,
+        }),
+      WebPanelHandoffPort: ({ mountID, epoch }, context) =>
+        Effect.try({
+          try: () => extensions.webPanels.handoffPort(caller(context), mountID, epoch),
+          catch: extensionFailure,
+        }),
+      WebPanelConfirmProposal: ({ mountID, epoch, proposalID }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.confirmProposal(caller(context), mountID, epoch, proposalID),
+          catch: extensionFailure,
+        }),
+      WebPanelNotifyHost: (input, context) =>
+        Effect.sync(() => {
+          caller(context)
+          extensions.webPanels.notifyHost(input)
+        }),
     })
   }),
 )

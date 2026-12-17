@@ -13,6 +13,7 @@ import { ExtensionCommands } from "./commands"
 import { ExtensionStyles } from "./render"
 import { ExtensionServersProvider } from "./servers"
 import { ExtensionServerEndpoints } from "./server-shell"
+import { WebPanelRuntimeProvider } from "./web-panel-host"
 import { createContext, useContext } from "solid-js"
 
 const HostApisContext = createContext<HostApis>()
@@ -57,26 +58,28 @@ export function ExtensionRoot(props: ParentProps) {
 
   return (
     <HostApisContext.Provider value={apis}>
-      <ExtensionHostProvider
-        definitions={definitions}
-        disabled={disabled}
-        apis={apis.apis}
-        whenMounted={apis.whenMounted}
-        onPackage={bridge?.manager.onPackage}
-        ipc={bridge ? (token) => ipcs.client(token) : undefined}
-        generation={ipcs.generation}
-        failed={failed}
-      >
-        <ExtensionStyles />
-        {ExtensionHotReload && (
-          <Suspense>
-            <ExtensionHotReload />
-          </Suspense>
-        )}
-        <MenubarItemsProvider value={menubar}>
-          <ExtensionServersProvider failed={failed}>{props.children}</ExtensionServersProvider>
-        </MenubarItemsProvider>
-      </ExtensionHostProvider>
+      <WebPanelRuntimeProvider applyPrefill={(event) => apis.insertSessionText({ ...event.target, text: event.text })}>
+        <ExtensionHostProvider
+          definitions={definitions}
+          disabled={disabled}
+          apis={apis.apis}
+          whenMounted={(run) => apis.whenMounted(run)}
+          onPackage={bridge ? (listener) => bridge.manager.onPackage?.(listener) ?? (() => undefined) : undefined}
+          ipc={bridge ? (token) => ipcs.client(token) : undefined}
+          generation={ipcs.generation}
+          failed={failed}
+        >
+          <ExtensionStyles />
+          {ExtensionHotReload && (
+            <Suspense>
+              <ExtensionHotReload />
+            </Suspense>
+          )}
+          <MenubarItemsProvider value={menubar}>
+            <ExtensionServersProvider failed={failed}>{props.children}</ExtensionServersProvider>
+          </MenubarItemsProvider>
+        </ExtensionHostProvider>
+      </WebPanelRuntimeProvider>
     </HostApisContext.Provider>
   )
 }

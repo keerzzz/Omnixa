@@ -4,7 +4,7 @@ Every feature of the desktop and web app that is not the core shell is an extens
 
 - Window SDK: `@omnixa/gui-extensions/sdk` ([`index.ts`](src/sdk/index.ts))
 - Main-process SDK: `@omnixa/gui-extensions/sdk/main` ([`main.ts`](src/sdk/main.ts))
-- Third-party local packages & Extension Center: [Extension Center](../../docs/extension-center/README.md) · [Developer Guide](../../docs/extension-center/developer-guide.md) (built-in extensions ship via `src/renderer.ts` & `src/main.ts`; third-party packages use `omnixa.local-package/1` with `pluginOnly` management pages and never ship Electron `main.ts`)
+- Third-party local packages, isolated Web Panels & Extension Center: [Extension Center](../../docs/extension-center/README.md) · [Developer Guide](../../docs/extension-center/developer-guide.md) · [Isolated Web Panel Contract](../../docs/extension-center/g01-third-party-gui-isolation-contract.md) (built-in extensions ship via `src/renderer.ts` & `src/main.ts`; third-party Track 1 packages use `omnixa.local-package/1` with `pluginOnly` management pages, Track 2 isolated Web Panels use `omnixa.gui-extension/2` over `Bridge.webPanels`, and neither ships Electron `main.ts`)
 - Rules for agents: [`AGENTS.md`](AGENTS.md)
 
 ```mermaid
@@ -857,3 +857,15 @@ Built-in extensions above are composed into `src/renderer.ts` and `src/main.ts` 
 - **Per-window version and guarded RPC**: Each window mounts at most one version per GUI ID (R1). Capability-gated `ctx.servers` RPC calls automatically attach target, package digest, and activation generation metadata (R2) so stale writes after version switches, restarts, or disables are rejected before reaching a handler.
 
 See the [Extension Center overview](../../docs/extension-center/README.md) and [Developer Guide](../../docs/extension-center/developer-guide.md) for packaging, three-source installation, and approval rules.
+
+## Third-party isolated Web Panels (`omnixa.gui-extension/2`)
+
+Track 2 third-party GUI extensions run as content-addressed Web Panels without access to the host Solid runtime, Node.js, or Electron `main.ts`. The renderer host (`packages/app/src/runtime/extension/web-panel-*`) communicates with Desktop main (`packages/desktop/src/main/extension/web-panel-*`) through the host-internal `Bridge.webPanels` (`WebPanelBridgeClient`) contract in [`src/sdk/bridge.ts`](src/sdk/bridge.ts); extensions never import `Bridge` directly.
+
+- **Sandboxed document & protocol isolation**: Each mount runs in `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` without `allow-same-origin`, loading verified archive bytes from a single-use nonce URL (`oc://ext-panel/<nonce>/<path>`) under a strict per-nonce CSP. Navigation outside the entry URL, popups, and downloads are denied.
+- **Single-use `MessagePort` bridge**: Desktop main verifies the loaded iframe document identity before handing off one `MessagePort` per `(mountID, epoch)`. Target changes (`serverID`, `serverAttempt`, `locationDirectory`, `locationWorkspaceID`, `sessionID`) and visibility changes revoke the prior nonce, close the port, and rotate `epoch`.
+- **Attempt-bound reads & confirmed proposals**: `session.context.read` resolves the bound server endpoint for the mount's window and exact `serverAttempt` (re-checked before and after the fetch) without exposing credentials to the panel. `session.intent.propose` creates a host-owned proposal that inserts text into the composer only after explicit user confirmation and target freshness verification.
+- **Digest-scoped grants, storage, and revision-scoped teardown**: Capabilities, revocations, and `panel.storage` are isolated per `(extensionId, contentDigest)`. Disabling, revoking, or removing retains `panel.storage` until an explicit snapshot-checked purge, and stale mount-failure reports are discarded without tearing down newer activation revisions.
+- **Packaged fail-closed gate**: Packaged desktop builds keep Track 2 Web Panel management and mounting blocked (`PACKAGED_EXTENSION_BLOCKED`) until packaged sign-off.
+
+See the [G01 Third-Party GUI Isolation Contract](../../docs/extension-center/g01-third-party-gui-isolation-contract.md) and [G01-c Threat Model and Audit](../../docs/extension-center/g01c-threat-model-and-audit.md) for the full lifecycle, bridge protocol, and verification boundaries.

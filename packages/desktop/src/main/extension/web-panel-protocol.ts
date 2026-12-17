@@ -499,10 +499,11 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
       }
     },
 
-    revokeDigest(extensionID: string, contentDigest?: string) {
+    revokeDigest(extensionID: string, contentDigest?: string, revision?: number) {
       for (const mount of [...mountsById.values()]) {
         if (mount.extensionID !== extensionID) continue
         if (contentDigest !== undefined && mount.contentDigest !== contentDigest) continue
+        if (revision !== undefined && mount.revision !== revision) continue
         removeMount(mount, "digest_revoked")
       }
     },

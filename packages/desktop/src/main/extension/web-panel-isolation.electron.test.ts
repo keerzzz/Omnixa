@@ -76,6 +76,13 @@ const EvidenceSchema = Schema.Struct({
     oldNonceStatus: Schema.Number,
     regrantAfterReload: Schema.Boolean,
   }),
+  coexistEvidence: Schema.Struct({
+    panelLoaded: Schema.Boolean,
+    hostBlobFrameLoaded: Schema.Boolean,
+    hostExternalOpened: Schema.Boolean,
+    hostDownloadAllowedPastWebPanelGuard: Schema.Boolean,
+    coexistMountStillLive: Schema.Boolean,
+  }),
 })
 const decodeEvidence = Schema.decodeUnknownSync(EvidenceSchema)
 
@@ -201,6 +208,13 @@ describe("G01-b real Electron production isolation fixture", () => {
       expect(evidence.n2Evidence.mountStillLive).toBe(false)
       expect(evidence.n2Evidence.oldNonceStatus).toBe(404)
       expect(evidence.n2Evidence.regrantAfterReload).toBe(false)
+
+      // 8. G01-c coexistence: host wireNavigationPolicy, host blob artifact iframe, and host downloads remain intact alongside mounted panel
+      expect(evidence.coexistEvidence.panelLoaded).toBe(true)
+      expect(evidence.coexistEvidence.hostBlobFrameLoaded).toBe(true)
+      expect(evidence.coexistEvidence.hostExternalOpened).toBe(true)
+      expect(evidence.coexistEvidence.hostDownloadAllowedPastWebPanelGuard).toBe(true)
+      expect(evidence.coexistEvidence.coexistMountStillLive).toBe(true)
     } finally {
       rmSync(buildDir, { recursive: true, force: true })
     }

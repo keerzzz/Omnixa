@@ -805,6 +805,59 @@ describe("G01-b MessageChannel allowlisted bridge contract", () => {
           expect(pushedCtx).toBeDefined()
           if (!pushedCtx) throw new Error("Expected session.context event")
           expect(decodeContextPayload(pushedCtx.payload).messages).toEqual([{ id: "m2", role: "user", text: "hello" }])
+
+          // G01-c: verify onProposalPending notifies host immediately on session.intent.propose
+          const proposeInstalled = await manager.install(
+            await packZip(makePanelFiles({ id: "acme.propose", capabilities: ["session.intent.propose"] })),
+            confirmTarget,
+          )
+          const proposeEnabled = await manager.authorizeAndEnable(
+            "acme.propose",
+            proposeInstalled.contentDigest,
+            confirmTarget,
+            { mount: () => undefined },
+          )
+          if (proposeEnabled.status !== "ready") throw new Error("expected ready")
+          const proposeMount = registry.createMount({
+            extensionID: "acme.propose",
+            contentDigest: proposeInstalled.contentDigest,
+            revision: proposeEnabled.revision,
+            windowID: 50,
+            target: makeTarget({ sessionID: "sess-bound" }),
+          })
+
+          const pendingNotifications: PendingPanelProposal[] = []
+          const notifyCh = new MessageChannel()
+          const notifyBridge = attachWebPanelBridge(notifyCh.port1, proposeMount.mountID, proposeMount.epoch, {
+            registry,
+            manager,
+            host: {
+              getTheme: () => "dark",
+              getLocale: () => "en",
+              onProposalPending: (proposal) => pendingNotifications.push(proposal),
+            },
+          })
+          try {
+            const notifyClient = createRpcClient(notifyCh.port2)
+            const propRes = await notifyClient.sendRaw({
+              mountID: proposeMount.mountID,
+              epoch: proposeMount.epoch,
+              id: "prop-notify",
+              method: "session.intent.propose",
+              params: { kind: "prefill_prompt", text: "Suggested edit" },
+            })
+            expect(propRes).toMatchObject({ ok: true, result: { status: "pending_user_confirmation" } })
+            expect(pendingNotifications.length).toBe(1)
+            expect(pendingNotifications[0]).toMatchObject({
+              mountID: proposeMount.mountID,
+              epoch: proposeMount.epoch,
+              extensionID: "acme.propose",
+              text: "Suggested edit",
+            })
+          } finally {
+            notifyBridge.dispose()
+            notifyCh.port2.close()
+          }
         } finally {
           process.off("unhandledRejection", onUnhandled)
           bridge.dispose()

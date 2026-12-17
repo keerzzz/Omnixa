@@ -1,4 +1,4 @@
-import type { BrowserWindow } from "electron"
+import type { BrowserWindow, HandlerDetails } from "electron"
 import { isWebPanelUrl } from "../extension/web-panel-protocol"
 import { SidecarCredentials } from "../service/sidecar-credentials"
 import { addRendererHeaders, hasHeader, upsertHeader } from "./headers"
@@ -67,16 +67,62 @@ export function allowRendererPermissions(win: PermissionWindow) {
   })
 }
 
-export function wireNavigationPolicy(win: BrowserWindow, openExternalURL: (url: string) => unknown) {
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (!isRendererUrl(url)) openExternalURL(url)
+export interface NavigationWebContents {
+  setWindowOpenHandler(handler: (details: HandlerDetails) => { action: "deny" }): void
+  on(event: "will-navigate", listener: (event: { preventDefault(): void }, url: string) => void): unknown
+}
+
+export interface NavigationWindow {
+  readonly webContents: NavigationWebContents
+  isDestroyed(): boolean
+  once(event: "closed", listener: () => void): unknown
+  off(event: "closed", listener: () => void): unknown
+}
+
+const navigationPolicyWired = new WeakSet<NavigationWindow>()
+const windowOpenGuards = new WeakMap<NavigationWindow, Set<(details: HandlerDetails) => boolean>>()
+
+export function hasNavigationPolicy(win: NavigationWindow) {
+  return navigationPolicyWired.has(win)
+}
+
+/** Registers a pre-external-open guard on a window whose navigation policy is already wired. */
+export function registerWindowOpenGuard(win: NavigationWindow, guard: (details: HandlerDetails) => boolean) {
+  let guards = windowOpenGuards.get(win)
+  if (!guards) {
+    guards = new Set()
+    windowOpenGuards.set(win, guards)
+  }
+  guards.add(guard)
+  const remove = () => {
+    guards.delete(guard)
+    if (guards.size === 0) windowOpenGuards.delete(win)
+  }
+  win.once("closed", remove)
+  return () => {
+    if (!win.isDestroyed()) win.off("closed", remove)
+    remove()
+  }
+}
+
+export function wireNavigationPolicy(win: NavigationWindow, openExternalURL: (url: string) => unknown) {
+  navigationPolicyWired.add(win)
+  win.webContents.setWindowOpenHandler((details) => {
+    const guards = windowOpenGuards.get(win)
+    if (guards) {
+      for (const guard of guards) {
+        if (guard(details)) return { action: "deny" }
+      }
+    }
+    if (isWebPanelUrl(details.referrer.url)) return { action: "deny" }
+    if (!isRendererUrl(details.url)) openExternalURL(details.url)
 
     return { action: "deny" }
   })
   win.webContents.on("will-navigate", (event, url) => {
     if (isRendererUrl(url)) return
     event.preventDefault()
-    openExternalURL(url)
+    if (!isWebPanelUrl(url)) openExternalURL(url)
   })
 }
 

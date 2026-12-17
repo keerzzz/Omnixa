@@ -109,6 +109,7 @@ export type WebPanelBridgeHost = {
   readonly getTheme: () => string
   readonly getLocale: () => string
   readonly onResize?: (mountID: string, height: number) => void
+  readonly onProposalPending?: (proposal: PendingPanelProposal) => void
   readonly readSessionContext?: (
     target: PanelMountTarget,
     maxMessages: number,
@@ -492,7 +493,7 @@ export function attachWebPanelBridge(
         return
       }
       const proposalID = randomUUID()
-      proposals.set(proposalID, {
+      const proposal: PendingPanelProposal = {
         proposalID,
         mountID: mount.mountID,
         epoch: mount.epoch,
@@ -501,7 +502,9 @@ export function attachWebPanelBridge(
         target: { ...mount.target },
         kind: parsed.value.kind,
         text: parsed.value.text,
-      })
+      }
+      proposals.set(proposalID, proposal)
+      deps.host.onProposalPending?.(proposal)
       sendOk(request.id, {
         proposalID,
         status: "pending_user_confirmation",

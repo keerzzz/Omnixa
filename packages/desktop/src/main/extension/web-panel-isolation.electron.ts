@@ -5,6 +5,7 @@ import path from "node:path"
 import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, protocol, session } from "electron"
 import { openDatabase } from "../storage/database"
+import { wireNavigationPolicy } from "../windows/security"
 import { attachWebPanelBridge, type BridgeResponse } from "./web-panel-bridge"
 import { handoffWebPanelPort, wireWebPanelWindowSecurity } from "./web-panel-host"
 import { createWebPanelManager } from "./web-panel-manager"
@@ -928,6 +929,101 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     winN2.destroy()
     activeWin = undefined
 
+    // 7. G01-c: Coexistence with host wireNavigationPolicy, host blob artifact iframe, and host downloads
+    const winCoexist = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        preload: path.join(preloadDir, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    })
+    activeWin = winCoexist
+    const hostExternalUrls: string[] = []
+    wireNavigationPolicy(winCoexist, (url) => hostExternalUrls.push(url))
+    const securityCoexist = wireWebPanelWindowSecurity(winCoexist, registry)
+
+    const panelCoexistArchive = await packZip(makeSimpleStoragePanelFiles("acme.coexist"))
+    const installedCoexist = await manager.install(panelCoexistArchive, {
+      windowId: winCoexist.id,
+      directory: "/synthetic/workspace",
+      isValid: () => !winCoexist.isDestroyed(),
+    })
+    const enableCoexist = await manager.authorizeAndEnable("acme.coexist", installedCoexist.contentDigest, {
+      windowId: winCoexist.id,
+      directory: "/synthetic/workspace",
+      isValid: () => !winCoexist.isDestroyed(),
+    })
+    const mountCoexist = registry.createMount({
+      extensionID: "acme.coexist",
+      contentDigest: installedCoexist.contentDigest,
+      revision: enableCoexist.revision,
+      windowID: winCoexist.id,
+      target: {
+        serverID: "srv-1",
+        serverAttempt: 1,
+        locationDirectory: "/synthetic/workspace",
+        sessionID: "sess-1",
+      },
+    })
+
+    hostPages.set(
+      "/host-coexist.html",
+      `<!doctype html><html><body>
+        <iframe id="panel" sandbox="allow-scripts" src="${mountCoexist.entryUrl}"></iframe>
+        <iframe id="host-blob" sandbox="allow-scripts" src="about:blank"></iframe>
+        <a id="host-dl" href="data:text/plain,ok" download="host.txt">dl</a>
+        <script src="oc://renderer/coexist.js"></script>
+      </body></html>`,
+    )
+    hostPages.set(
+      "/coexist.js",
+      `(() => {
+        window.__panelLoaded = false
+        window.__blobLoaded = false
+        window.addEventListener("message", (event) => {
+          if (event.data?.type === "fixture:simple:loaded") window.__panelLoaded = true
+          if (event.data?.type === "fixture:blob:loaded") window.__blobLoaded = true
+        })
+        const blob = new Blob(['<!doctype html><html><body><script>window.parent.postMessage({ type: "fixture:blob:loaded" }, "*")</script></body></html>'], { type: "text/html" })
+        const blobUrl = URL.createObjectURL(blob)
+        document.getElementById("host-blob").src = blobUrl
+      })()`,
+    )
+
+    let hostDownloadObserved = false
+    let hostDownloadPrevented = false
+    const onCoexistDownload = (event: Electron.Event, item: Electron.DownloadItem) => {
+      if (item.getFilename() === "host.txt" || item.getURL().startsWith("data:text/plain")) {
+        hostDownloadObserved = true
+        hostDownloadPrevented = event.defaultPrevented
+        event.preventDefault()
+      }
+    }
+    winCoexist.webContents.session.on("will-download", onCoexistDownload)
+
+    await winCoexist.loadURL("oc://renderer/host-coexist.html")
+    await waitUntil("coexist panel and host blob subframe loaded", () =>
+      winCoexist.webContents.executeJavaScript("Boolean(window.__panelLoaded && window.__blobLoaded)"),
+    )
+    await winCoexist.webContents.executeJavaScript('window.open("https://example.com/host-external", "_blank")')
+    await winCoexist.webContents.executeJavaScript('document.getElementById("host-dl").click()')
+    await waitUntil("host download event observed", () => hostDownloadObserved)
+
+    winCoexist.webContents.session.off("will-download", onCoexistDownload)
+    const coexistEvidence = {
+      panelLoaded: Boolean(await winCoexist.webContents.executeJavaScript("window.__panelLoaded")),
+      hostBlobFrameLoaded: Boolean(await winCoexist.webContents.executeJavaScript("window.__blobLoaded")),
+      hostExternalOpened: hostExternalUrls.includes("https://example.com/host-external"),
+      hostDownloadAllowedPastWebPanelGuard: hostDownloadObserved && !hostDownloadPrevented,
+      coexistMountStillLive: registry.isLive(mountCoexist.mountID, mountCoexist.epoch),
+    }
+
+    securityCoexist.dispose()
+    winCoexist.destroy()
+    activeWin = undefined
+
     console.log(
       "ELECTRON_ISOLATION_EVIDENCE=" +
         JSON.stringify({
@@ -953,6 +1049,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
           panelResultAfterNav,
           n1Evidence,
           n2Evidence,
+          coexistEvidence,
         }),
     )
   } finally {
