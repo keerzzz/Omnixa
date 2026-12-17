@@ -436,11 +436,17 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
       host: { getTheme: () => "dark", getLocale: () => "en" },
     })
     const mainResponses = new Map<string, (frame: BridgeResponse) => void>()
+    const isBridgeResponse = (value: unknown): value is BridgeResponse =>
+      typeof value === "object" &&
+      value !== null &&
+      "id" in value &&
+      typeof value.id === "string" &&
+      "ok" in value &&
+      typeof value.ok === "boolean"
     mainChannel.port2.on("message", (event) => {
-      const frame = event.data as BridgeResponse
-      if ("id" in frame) {
-        mainResponses.get(frame.id)?.(frame)
-        mainResponses.delete(frame.id)
+      if (isBridgeResponse(event.data)) {
+        mainResponses.get(event.data.id)?.(event.data)
+        mainResponses.delete(event.data.id)
       }
     })
     mainChannel.port2.start()

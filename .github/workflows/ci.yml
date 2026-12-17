@@ -104,6 +104,7 @@ jobs:
       - name: Configure Electron sandbox on Linux
         if: runner.os == 'Linux'
         run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sandbox=$(node -e 'const path = require("path"); const electron = require(require.resolve("electron", { paths: ["packages/desktop"] })); console.log(path.join(path.dirname(electron), "chrome-sandbox"))')
           if [ -f "$sandbox" ]; then
             sudo chown root:root "$sandbox"

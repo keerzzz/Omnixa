@@ -67,7 +67,7 @@ export function handoffWebPanelPort(input: WebPanelPortHandoffInput): WebPanelPo
   )
   if (matchingFrames.length !== 1) return { granted: false }
 
-  const targetFrame = matchingFrames[0]!
+  const targetFrame = matchingFrames[0]
   const claimed = input.registry.claimPortHandoff(
     input.mountID,
     input.epoch,

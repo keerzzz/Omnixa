@@ -379,7 +379,7 @@ export function attachWebPanelBridge(
     }
 
     const now = Date.now()
-    while (requestTimestamps.length > 0 && now - requestTimestamps[0]! >= 1_000) {
+    while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= 1_000) {
       requestTimestamps.shift()
     }
     if (requestTimestamps.length >= WEB_PANEL_BRIDGE_LIMITS.maxRequestsPerSecond) {

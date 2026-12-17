@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { and, eq } from "drizzle-orm"
+import { Schema } from "effect"
 import { DESKTOP_NATIVE_ENGLISH } from "@omnixa/app/i18n/desktop-native"
 import { setNativeTranslations } from "../native/translations"
 import { openDatabase } from "../storage/database"
@@ -988,10 +989,14 @@ describe("G01-a WebPanelManager contract", () => {
           .where(and(eq(webPanelArtifact.extension_id, "acme.cap"), eq(webPanelArtifact.content_digest, contentDigest)))
           .get()
         expect(row).toBeDefined()
-        const parsed = JSON.parse(row!.manifest_json) as { capabilities: string[] }
-        parsed.capabilities.push("session.context.read")
+        if (!row) throw new Error("Expected stored webPanelArtifact row")
+        const parsed = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+          JSON.parse(row.manifest_json),
+        )
+        const existingCaps = Array.isArray(parsed.capabilities) ? parsed.capabilities : []
+        const mutated = { ...parsed, capabilities: [...existingCaps, "session.context.read"] }
         db.update(webPanelArtifact)
-          .set({ manifest_json: JSON.stringify(parsed) })
+          .set({ manifest_json: JSON.stringify(mutated) })
           .where(and(eq(webPanelArtifact.extension_id, "acme.cap"), eq(webPanelArtifact.content_digest, contentDigest)))
           .run()
       }

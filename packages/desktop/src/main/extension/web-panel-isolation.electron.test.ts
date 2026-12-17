@@ -3,11 +3,81 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
+import { Schema } from "effect"
 
 const require = createRequire(import.meta.url)
 const desktopDir = path.resolve(import.meta.dir, "../../..")
 const electronBin = String(require("electron"))
 const fixtureEntry = path.join(import.meta.dir, "web-panel-isolation.electron.ts")
+
+const EvidenceSchema = Schema.Struct({
+  electronVersion: Schema.String,
+  osSandboxEnabled: Schema.Boolean,
+  mainPort: Schema.Struct({
+    readyOk: Schema.Boolean,
+    unauthCode: Schema.NullOr(Schema.String),
+    closedAfterRevoke: Schema.Boolean,
+  }),
+  hostPreloadPresent: Schema.Boolean,
+  fontAssetServed200: Schema.Boolean,
+  storedValueInDb: Schema.Unknown,
+  duplicateHandoffRejected: Schema.Boolean,
+  probeHits: Schema.Array(Schema.String),
+  blockedNavigations: Schema.Array(Schema.String),
+  blockedDownloads: Schema.Array(Schema.String),
+  bridgeClosedAfterNav: Schema.Boolean,
+  revokedNonceStatus: Schema.Number,
+  regrantAfterNav: Schema.Boolean,
+  hiddenNonceStatus: Schema.Number,
+  panelResultBeforeNav: Schema.Struct({
+    classicLoaded: Schema.Boolean,
+    moduleLoaded: Schema.Boolean,
+    cssLoaded: Schema.Boolean,
+    imgLoaded: Schema.Boolean,
+    fontLoaded: Schema.Boolean,
+    fontStatus: Schema.String,
+    noRequire: Schema.Boolean,
+    noProcess: Schema.Boolean,
+    noHostPreloadBridge: Schema.Boolean,
+    localStorageBlocked: Schema.Boolean,
+    crossPanelDomBlocked: Schema.Boolean,
+    crossPanelScriptBlocked: Schema.Boolean,
+    topNavBlocked: Schema.Boolean,
+    fetchBlocked: Schema.Boolean,
+    xhrBlocked: Schema.Boolean,
+    wsBlocked: Schema.Boolean,
+    sseBlocked: Schema.Boolean,
+    popupBlocked: Schema.Boolean,
+    extImgBlocked: Schema.Boolean,
+    extScriptBlocked: Schema.Boolean,
+    portCount: Schema.Number,
+    bridgeReadyOk: Schema.Boolean,
+    storageRoundTripOk: Schema.Boolean,
+  }),
+  panelResultAfterNav: Schema.Struct({
+    portCount: Schema.Number,
+    afterNavReplyReceived: Schema.Boolean,
+  }),
+  n1Evidence: Schema.Struct({
+    navBlocked: Schema.Boolean,
+    mountAAlive: Schema.Boolean,
+    mountANonceStatus: Schema.Number,
+    mountBAlive: Schema.Boolean,
+    handoffAGranted: Schema.Boolean,
+    handoffUnloadedCGranted: Schema.Boolean,
+    portForwarded: Schema.Boolean,
+    storageAValueInDb: Schema.Unknown,
+  }),
+  n2Evidence: Schema.Struct({
+    initialReady: Schema.Boolean,
+    reloadBlocked: Schema.Boolean,
+    bridgeClosed: Schema.Boolean,
+    mountStillLive: Schema.Boolean,
+    oldNonceStatus: Schema.Number,
+    regrantAfterReload: Schema.Boolean,
+  }),
+})
+const decodeEvidence = Schema.decodeUnknownSync(EvidenceSchema)
 
 describe("G01-b real Electron production isolation fixture", () => {
   test("verifies production registry, MessageChannelMain bridge, wireWebPanelWindowSecurity, preload isolation, and asset/network gates in real Electron", async () => {
@@ -61,74 +131,9 @@ describe("G01-b real Electron production isolation fixture", () => {
       const marker = "ELECTRON_ISOLATION_EVIDENCE="
       const line = stdout.split("\n").find((entry) => entry.startsWith(marker))
       expect(line, `Missing evidence marker in stdout:\n${stdout}`).toBeDefined()
+      if (!line) throw new Error("Missing evidence marker")
 
-      const evidence = JSON.parse(line!.slice(marker.length)) as {
-        electronVersion: string
-        osSandboxEnabled: boolean
-        mainPort: {
-          readyOk: boolean
-          unauthCode: string | null
-          closedAfterRevoke: boolean
-        }
-        hostPreloadPresent: boolean
-        fontAssetServed200: boolean
-        storedValueInDb: unknown
-        duplicateHandoffRejected: boolean
-        probeHits: string[]
-        blockedNavigations: string[]
-        blockedDownloads: string[]
-        bridgeClosedAfterNav: boolean
-        revokedNonceStatus: number
-        regrantAfterNav: boolean
-        hiddenNonceStatus: number
-        panelResultBeforeNav: {
-          classicLoaded: boolean
-          moduleLoaded: boolean
-          cssLoaded: boolean
-          imgLoaded: boolean
-          fontLoaded: boolean
-          fontStatus: string
-          noRequire: boolean
-          noProcess: boolean
-          noHostPreloadBridge: boolean
-          localStorageBlocked: boolean
-          crossPanelDomBlocked: boolean
-          crossPanelScriptBlocked: boolean
-          topNavBlocked: boolean
-          fetchBlocked: boolean
-          xhrBlocked: boolean
-          wsBlocked: boolean
-          sseBlocked: boolean
-          popupBlocked: boolean
-          extImgBlocked: boolean
-          extScriptBlocked: boolean
-          portCount: number
-          bridgeReadyOk: boolean
-          storageRoundTripOk: boolean
-        }
-        panelResultAfterNav: {
-          portCount: number
-          afterNavReplyReceived: boolean
-        }
-        n1Evidence: {
-          navBlocked: boolean
-          mountAAlive: boolean
-          mountANonceStatus: number
-          mountBAlive: boolean
-          handoffAGranted: boolean
-          handoffUnloadedCGranted: boolean
-          portForwarded: boolean
-          storageAValueInDb: unknown
-        }
-        n2Evidence: {
-          initialReady: boolean
-          reloadBlocked: boolean
-          bridgeClosed: boolean
-          mountStillLive: boolean
-          oldNonceStatus: number
-          regrantAfterReload: boolean
-        }
-      }
+      const evidence = decodeEvidence(JSON.parse(line.slice(marker.length)))
 
       // 1. B1: real Electron MessageChannelMain + production attachWebPanelBridge
       expect(evidence.mainPort.readyOk).toBe(true)

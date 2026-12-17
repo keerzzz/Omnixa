@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { and, eq } from "drizzle-orm"
+import { Schema } from "effect"
 import { openDatabase } from "../storage/database"
 import { webPanelArtifactFile } from "../storage/schema"
 import {
@@ -62,16 +63,43 @@ function makeTarget(overrides?: Partial<PanelMountTarget>): PanelMountTarget {
   }
 }
 
+const ContextPayloadSchema = Schema.Struct({
+  messages: Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.String, text: Schema.String })),
+})
+const decodeContextPayload = Schema.decodeUnknownSync(ContextPayloadSchema)
+const decodeProposalResult = Schema.decodeUnknownSync(Schema.Struct({ proposalID: Schema.String }))
+
+function isBridgeEvent(value: unknown): value is BridgeEvent {
+  return typeof value === "object" && value !== null && "event" in value && typeof value.event === "string"
+}
+
+function isBridgeResponse(value: unknown): value is BridgeResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    typeof value.id === "string" &&
+    "ok" in value &&
+    typeof value.ok === "boolean"
+  )
+}
+
+function extractFrameId(frame: unknown): string {
+  if (typeof frame !== "object" || frame === null || !("id" in frame)) return ""
+  return typeof frame.id === "string" ? frame.id : ""
+}
+
 function createRpcClient(port: MessagePort) {
   const pending = new Map<string, (frame: BridgeResponse) => void>()
   const events: BridgeEvent[] = []
 
   port.addEventListener("message", (event) => {
-    const data = event.data as BridgeResponse | BridgeEvent
-    if ("event" in data) {
+    const data: unknown = event.data
+    if (isBridgeEvent(data)) {
       events.push(data)
       return
     }
+    if (!isBridgeResponse(data)) return
     const resolver = pending.get(data.id)
     if (resolver) {
       pending.delete(data.id)
@@ -83,14 +111,7 @@ function createRpcClient(port: MessagePort) {
   return {
     events,
     sendRaw(frame: unknown, expectId?: string): Promise<BridgeResponse> {
-      const id =
-        expectId ??
-        (typeof frame === "object" &&
-        frame !== null &&
-        "id" in frame &&
-        typeof (frame as { id?: unknown }).id === "string"
-          ? (frame as { id: string }).id
-          : "")
+      const id = expectId ?? extractFrameId(frame)
       return new Promise<BridgeResponse>((resolve) => {
         pending.set(id, resolve)
         port.postMessage(frame)
@@ -417,9 +438,9 @@ describe("G01-b MessageChannel allowlisted bridge contract", () => {
       })
       expect(ctx.ok).toBe(true)
       if (ctx.ok) {
-        const result = ctx.result as { messages: { id: string; role: string; text: string }[] }
+        const result = decodeContextPayload(ctx.result)
         expect(result.messages.map((m) => m.id)).toEqual(["m1", "m3"])
-        expect(result.messages[0]!.text.length).toBe(WEB_PANEL_BRIDGE_LIMITS.maxMessageChars)
+        expect(result.messages[0].text.length).toBe(WEB_PANEL_BRIDGE_LIMITS.maxMessageChars)
       }
 
       // 2. Propose intent bound to sess-A / epoch 1, then verify panel.storage derives digest strictly.
@@ -431,7 +452,8 @@ describe("G01-b MessageChannel allowlisted bridge contract", () => {
         params: { kind: "prefill_prompt", text: "Summarize changes" },
       })
       expect(proposed).toMatchObject({ ok: true, result: { status: "pending_user_confirmation" } })
-      const proposalID = (proposed as { ok: true; result: { proposalID: string } }).result.proposalID
+      if (!proposed.ok) throw new Error("Expected session.intent.propose to succeed")
+      const proposalID = decodeProposalResult(proposed.result).proposalID
 
       const setRes = await client.sendRaw({
         mountID: mount.mountID,
@@ -781,9 +803,8 @@ describe("G01-b MessageChannel allowlisted bridge contract", () => {
           // Verify authorized pushEvent stripped tool role
           const pushedCtx = client.events.find((e) => e.event === "session.context")
           expect(pushedCtx).toBeDefined()
-          expect((pushedCtx!.payload as { messages: { id: string; role: string; text: string }[] }).messages).toEqual([
-            { id: "m2", role: "user", text: "hello" },
-          ])
+          if (!pushedCtx) throw new Error("Expected session.context event")
+          expect(decodeContextPayload(pushedCtx.payload).messages).toEqual([{ id: "m2", role: "user", text: "hello" }])
         } finally {
           process.off("unhandledRejection", onUnhandled)
           bridge.dispose()
