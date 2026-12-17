@@ -3,6 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { documentPolicyHeader, jsCallStacksDocumentPolicy } from "./headers"
 import { extensionHost, rendererHost, rendererProtocol } from "./scheme"
+import { WEB_PANEL_HOST } from "../extension/web-panel-protocol"
 
 type ProtocolReport = (level: "warning" | "error", message: string, data: Record<string, unknown>) => void
 
@@ -14,6 +15,7 @@ let report: ProtocolReport = (level, message, data) => console[level === "error"
 
 // Extension files live in the storage database, which opens after the first window starts loading.
 let extensionAssets: ExtensionAssets = () => new Response(null, { status: 503 })
+let webPanelAssets: ExtensionAssets = () => new Response(null, { status: 404 })
 
 export function setProtocolReporter(reporter: ProtocolReport) {
   report = reporter
@@ -21,6 +23,10 @@ export function setProtocolReporter(reporter: ProtocolReport) {
 
 export function setExtensionAssets(provider: ExtensionAssets) {
   extensionAssets = provider
+}
+
+export function setWebPanelAssets(provider: ExtensionAssets) {
+  webPanelAssets = provider
 }
 
 // Requests in flight and when the last one arrived. The entry module holds the main bundle back
@@ -74,6 +80,16 @@ async function serve(request: Request, rendererRoot: string) {
       .then(() => extensionAssets(request, url))
       .catch((error: unknown) => {
         report("error", "extension asset error", { url: request.url, error })
+
+        return new Response(null, { status: 500 })
+      })
+  }
+
+  if (url.host === WEB_PANEL_HOST) {
+    return Promise.resolve()
+      .then(() => webPanelAssets(request, url))
+      .catch((error: unknown) => {
+        report("error", "web panel asset error", { url: request.url, error })
 
         return new Response(null, { status: 500 })
       })
