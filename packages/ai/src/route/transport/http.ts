@@ -8,6 +8,7 @@ import * as ProviderShared from "../../protocols/shared.js"
 import {
   AIError,
   DEFAULT_HTTP_TIMEOUT_MS,
+  mergeHeaderRecords,
   mergeJsonRecords,
   TransportError,
   type HttpContext,
@@ -53,10 +54,9 @@ export const jsonRequestParts = <Body>(input: JsonRequestInput<Body>) =>
       method: "POST",
       url,
       body: body.bodyText,
-      headers: Headers.fromInput({
-        ...input.headers?.({ request: input.request }),
-        ...input.request.http?.headers,
-      }),
+      headers: Headers.fromInput(
+        mergeHeaderRecords(input.headers?.({ request: input.request }), input.request.http?.headers) ?? {},
+      ),
     })
     return { url, jsonBody: body.jsonBody, bodyText: body.bodyText, headers }
   })

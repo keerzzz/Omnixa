@@ -232,6 +232,82 @@ describe("ProviderDefinition", () => {
     }),
   )
 
+  it.live("replaces, merges and clears inherited variants through save patches", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const globalDirectory = path.join(tmp.path, "global")
+      yield* withConfigured(
+        tmp.path,
+        globalDirectory,
+        Effect.gen(function* () {
+          const global = yield* target("global")
+          const base = yield* ProviderDefinition.save(
+            decode({
+              providerID,
+              submissionID: "variants-base",
+              target: global,
+              expectedDigest: global.digest,
+              patch: {
+                set: {
+                  package: "@omnixa/ai/providers/openai-compatible",
+                  settings: { baseURL: "http://127.0.0.1:8899/v1" },
+                  models: {
+                    chat: {
+                      modelID: Model.ID.make("api-chat"),
+                      variants: [
+                        { id: Model.VariantID.make("fast"), settings: { reasoningEffort: "low" } },
+                        { id: Model.VariantID.make("slow"), settings: { reasoningEffort: "high" } },
+                      ],
+                    },
+                  },
+                },
+              },
+              credential: { type: "keep" },
+            }),
+          )
+          expect(base.definition.status).toBe("saved")
+          const replaced = yield* ProviderDefinition.save(
+            decode({
+              providerID,
+              submissionID: "variants-replace",
+              target: global,
+              expectedDigest: base.definition.target!.digest,
+              patch: {
+                set: {
+                  models: {
+                    chat: {
+                      variants: [{ id: Model.VariantID.make("only"), settings: { reasoningEffort: "medium" } }],
+                      variantsMode: "replace",
+                    },
+                  },
+                },
+              },
+              credential: { type: "keep" },
+            }),
+          )
+          expect(replaced.definition.status).toBe("saved")
+          const cleared = yield* ProviderDefinition.save(
+            decode({
+              providerID,
+              submissionID: "variants-clear",
+              target: global,
+              expectedDigest: replaced.definition.target!.digest,
+              patch: {
+                set: { models: { chat: { variants: [], variantsMode: "replace" } } },
+                unset: [["models", "chat", "variantsMode"]],
+              },
+              credential: { type: "keep" },
+            }),
+          )
+          expect(cleared.definition.status).toBe("saved")
+          const saved = parse(yield* (yield* FSUtil.Service).readFileString(global.path)).providers.manual.models.chat
+          expect(saved.variants).toEqual([])
+          expect(saved).not.toHaveProperty("variantsMode")
+        }),
+      )
+    }),
+  )
+
   it.live("uses a shared file lock for two Location graphs and rejects stale expected absence", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()

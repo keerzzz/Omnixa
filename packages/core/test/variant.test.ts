@@ -14,6 +14,45 @@ const model = (packageName: string, modelID: string, output?: number, providerID
 const resolve = (input: Model.Info, supports: readonly Variant.Support[]) =>
   Variant.resolve(input, supports).map((item) => ({ ...item, id: String(item.id) }))
 
+test("spells custom Responses and Anthropic-compatible variants", () => {
+  expect(
+    resolve(model("@omnixa/ai/providers/openai-compatible/responses", "gpt-5"), [
+      { type: "effort", values: ["none", "high"] },
+    ]),
+  ).toEqual([
+    {
+      id: "none",
+      settings: { reasoningEffort: "none", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+    },
+    {
+      id: "high",
+      settings: { reasoningEffort: "high", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+    },
+  ])
+  expect(
+    resolve(model("@omnixa/ai/providers/openai-compatible-responses", "gpt-5"), [
+      { type: "effort", values: ["low", "xhigh"] },
+    ]),
+  ).toEqual([
+    {
+      id: "low",
+      settings: { reasoningEffort: "low", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+    },
+    {
+      id: "xhigh",
+      settings: { reasoningEffort: "xhigh", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+    },
+  ])
+  expect(
+    resolve(model("@omnixa/ai/providers/anthropic-compatible", "claude-opus-4-8"), [
+      { type: "effort", values: ["low", "max"] },
+    ]),
+  ).toEqual([
+    { id: "low", settings: { effort: "low", thinking: { type: "adaptive", display: "summarized" } } },
+    { id: "max", settings: { effort: "max", thinking: { type: "adaptive", display: "summarized" } } },
+  ])
+})
+
 test("spells Messages variants for each provider", () => {
   expect(
     resolve(model("@omnixa/ai/providers/anthropic", "claude-opus-4-5"), [

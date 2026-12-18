@@ -513,7 +513,7 @@ export type GenerateTextResponse = { data: { text: string } }
 
 export type IntegrationID = string
 
-export type ModelSourceProtocol = "openai" | "anthropic"
+export type ModelSourceProtocol = "openai" | "anthropic" | "google"
 
 export type ConfigModelCapabilities = { tools?: boolean; input?: Array<string>; output?: Array<string> }
 
@@ -525,6 +525,18 @@ export type ProviderDefinitionCatalogResult = {
   status: "ready" | "pending" | "unavailable" | "failed"
   message?: string
 }
+
+export type ProviderDiscoveryProbeErrorKind =
+  | "auth"
+  | "forbidden"
+  | "invalid"
+  | "rate-limit"
+  | "not-found"
+  | "provider"
+  | "timeout"
+  | "transport"
+  | "configuration"
+  | "unknown"
 
 export type IntegrationMethodID = string
 
@@ -2503,6 +2515,15 @@ export type ConnectionCredentialInfo = {
 }
 
 export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
+
+export type ProviderDiscoveryProbeResult = {
+  ok: boolean
+  latencyMs: number
+  httpStatus?: number
+  endpoint?: string
+  errorKind?: ProviderDiscoveryProbeErrorKind
+  message?: string
+}
 
 export type IntegrationCommandMethod = {
   id: IntegrationMethodID
@@ -9831,6 +9852,7 @@ export type ConfigModel = {
     headers?: { [x: string]: string }
     body?: { [x: string]: JsonValue }
   }>
+  variantsMode?: "merge" | "replace"
   cost?: ConfigModelCost | Array<ConfigModelCost>
   quote?: ModelSourceQuote
   disabled?: boolean
@@ -11166,6 +11188,10 @@ export type FormAlreadySettledError = {
 export const isFormAlreadySettledError = (value: unknown): value is FormAlreadySettledError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "FormAlreadySettledError"
 
+export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
+export const isForbiddenError = (value: unknown): value is ForbiddenError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
+
 export type ProviderNotFoundError = {
   readonly _tag: "ProviderNotFoundError"
   readonly providerID: string
@@ -11241,10 +11267,6 @@ export const isRpcInternalError = (value: unknown): value is RpcInternalError =>
 export type PtyNotFoundError = { readonly _tag: "PtyNotFoundError"; readonly ptyID: string; readonly message: string }
 export const isPtyNotFoundError = (value: unknown): value is PtyNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "PtyNotFoundError"
-
-export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
-export const isForbiddenError = (value: unknown): value is ForbiddenError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
 
 export type ShellNotFoundError = { readonly _tag: "ShellNotFoundError"; readonly id: string; readonly message: string }
 export const isShellNotFoundError = (value: unknown): value is ShellNotFoundError =>
@@ -14501,7 +14523,7 @@ export type ProviderDiscoveryPreviewInput = {
             readonly enabled?: boolean
             readonly autoSync?: boolean
             readonly intervalMs?: number
-            readonly list?: { readonly protocol?: "openai" | "anthropic"; readonly url?: string }
+            readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
           }
           readonly settings?: {
             readonly timeout?: number | false
@@ -14546,6 +14568,7 @@ export type ProviderDiscoveryPreviewInput = {
                 readonly headers?: { readonly [x: string]: string }
                 readonly body?: { readonly [x: string]: JsonValue }
               }>
+              readonly variantsMode?: "merge" | "replace"
               readonly cost?:
                 | {
                     readonly tier?: { readonly type: "context"; readonly size: number }
@@ -14583,7 +14606,7 @@ export type ProviderDiscoveryPreviewInput = {
                     | { readonly type: "credential"; readonly id: string }
                     | { readonly type: "env"; readonly name: string }
                   readonly listURL: string
-                  readonly protocol: "openai" | "anthropic"
+                  readonly protocol: "openai" | "anthropic" | "google"
                   readonly auth: "none" | "bearer" | "api-key"
                   readonly configurationDigest: string
                 }
@@ -14675,7 +14698,7 @@ export type ProviderDiscoveryPreviewInput = {
               readonly enabled?: boolean
               readonly autoSync?: boolean
               readonly intervalMs?: number
-              readonly list?: { readonly protocol?: "openai" | "anthropic"; readonly url?: string }
+              readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
             }
             readonly settings?: {
               readonly timeout?: number | false
@@ -14720,6 +14743,7 @@ export type ProviderDiscoveryPreviewInput = {
                   readonly headers?: { readonly [x: string]: string }
                   readonly body?: { readonly [x: string]: JsonValue }
                 }>
+                readonly variantsMode?: "merge" | "replace"
                 readonly cost?:
                   | {
                       readonly tier?: { readonly type: "context"; readonly size: number }
@@ -14757,7 +14781,7 @@ export type ProviderDiscoveryPreviewInput = {
                       | { readonly type: "credential"; readonly id: string }
                       | { readonly type: "env"; readonly name: string }
                     readonly listURL: string
-                    readonly protocol: "openai" | "anthropic"
+                    readonly protocol: "openai" | "anthropic" | "google"
                     readonly auth: "none" | "bearer" | "api-key"
                     readonly configurationDigest: string
                   }
@@ -14863,6 +14887,7 @@ export type ProviderDiscoveryPreviewInput = {
                   | "body"
                   | "capabilities"
                   | "variants"
+                  | "variantsMode"
                   | "cost"
                   | "quote"
                   | "disabled"
@@ -14890,7 +14915,7 @@ export type ProviderDiscoveryPreviewInput = {
           | { readonly type: "env"; readonly name: string }
       }
     | { readonly type: "active" }
-  readonly list?: { readonly protocol?: "openai" | "anthropic"; readonly url?: string } | undefined
+  readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string } | undefined
 }
 
 export type ProviderDiscoveryPreviewOutput = { location: LocationPublicRef; data: ProviderDiscoveryRead }
@@ -14930,7 +14955,7 @@ export type ProviderDefinitionSaveInput = {
         readonly enabled?: boolean
         readonly autoSync?: boolean
         readonly intervalMs?: number
-        readonly list?: { readonly protocol?: "openai" | "anthropic"; readonly url?: string }
+        readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
       }
       readonly settings?: {
         readonly timeout?: number | false
@@ -14975,6 +15000,7 @@ export type ProviderDefinitionSaveInput = {
             readonly headers?: { readonly [x: string]: string }
             readonly body?: { readonly [x: string]: JsonValue }
           }>
+          readonly variantsMode?: "merge" | "replace"
           readonly cost?:
             | {
                 readonly tier?: { readonly type: "context"; readonly size: number }
@@ -15012,7 +15038,7 @@ export type ProviderDefinitionSaveInput = {
                 | { readonly type: "credential"; readonly id: string }
                 | { readonly type: "env"; readonly name: string }
               readonly listURL: string
-              readonly protocol: "openai" | "anthropic"
+              readonly protocol: "openai" | "anthropic" | "google"
               readonly auth: "none" | "bearer" | "api-key"
               readonly configurationDigest: string
             }
@@ -15118,6 +15144,7 @@ export type ProviderDefinitionSaveInput = {
             | "body"
             | "capabilities"
             | "variants"
+            | "variantsMode"
             | "cost"
             | "quote"
             | "disabled"
@@ -15150,6 +15177,420 @@ export type ProviderDefinitionRemoveInput = {
 }
 
 export type ProviderDefinitionRemoveOutput = { location: LocationPublicRef; data: ProviderDefinitionRemoveResult }
+
+export type ProviderDefinitionProbeInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly providerID: string
+  readonly definition:
+    | {
+        readonly type: "new"
+        readonly definition: {
+          readonly canonical?: string
+          readonly name?: string
+          readonly env?: ReadonlyArray<string>
+          readonly package?: string
+          readonly disabled?: boolean
+          readonly discovery?: {
+            readonly enabled?: boolean
+            readonly autoSync?: boolean
+            readonly intervalMs?: number
+            readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
+          }
+          readonly settings?: {
+            readonly timeout?: number | false
+            readonly headerTimeout?: number | false
+            readonly chunkTimeout?: number | false
+            readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+            readonly transport?: "http" | "websocket"
+          } & { readonly [x: string]: JsonValue | null }
+          readonly headers?: { readonly [x: string]: string }
+          readonly body?: { readonly [x: string]: JsonValue }
+          readonly models?: {
+            readonly [x: string]: {
+              readonly modelID?: string
+              readonly family?: string
+              readonly name?: string
+              readonly compatibility?: {
+                readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                readonly requireReasoning?: boolean
+                readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                readonly requireFinishReason?: boolean
+                readonly requireAssistantAfterTool?: boolean
+                readonly supportsPromptCacheKey?: boolean
+                readonly supportsThinkingBlockBinding?: boolean
+                readonly supportsEffortUpdates?: boolean
+              }
+              readonly package?: string
+              readonly settings?: {
+                readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+              } & { readonly [x: string]: JsonValue | null }
+              readonly headers?: { readonly [x: string]: string }
+              readonly body?: { readonly [x: string]: JsonValue }
+              readonly capabilities?: {
+                readonly tools?: boolean
+                readonly input?: ReadonlyArray<string>
+                readonly output?: ReadonlyArray<string>
+              }
+              readonly variants?: ReadonlyArray<{
+                readonly id: string
+                readonly settings?: {
+                  readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                } & { readonly [x: string]: JsonValue | null }
+                readonly headers?: { readonly [x: string]: string }
+                readonly body?: { readonly [x: string]: JsonValue }
+              }>
+              readonly variantsMode?: "merge" | "replace"
+              readonly cost?:
+                | {
+                    readonly tier?: { readonly type: "context"; readonly size: number }
+                    readonly input: number
+                    readonly output: number
+                    readonly cache?: { readonly read?: number; readonly write?: number }
+                  }
+                | ReadonlyArray<{
+                    readonly tier?: { readonly type: "context"; readonly size: number }
+                    readonly input: number
+                    readonly output: number
+                    readonly cache?: { readonly read?: number; readonly write?: number }
+                  }>
+              readonly quote?:
+                | { readonly status: "unknown" }
+                | {
+                    readonly status: "known" | "free"
+                    readonly prices: ReadonlyArray<{
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache: { readonly read: number; readonly write: number }
+                    }>
+                    readonly observedAt?: number
+                    readonly source?: string
+                    readonly validFrom?: number
+                    readonly validUntil?: number
+                  }
+              readonly disabled?: boolean
+              readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+              readonly seed?: {
+                readonly identity: {
+                  readonly providerID: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                  readonly listURL: string
+                  readonly protocol: "openai" | "anthropic" | "google"
+                  readonly auth: "none" | "bearer" | "api-key"
+                  readonly configurationDigest: string
+                }
+                readonly inventoryDigest: string
+                readonly observedAt: number
+                readonly metadata: {
+                  readonly name?: string
+                  readonly family?: string
+                  readonly compatibility?: {
+                    readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                    readonly requireReasoning?: boolean
+                    readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                    readonly requireFinishReason?: boolean
+                    readonly requireAssistantAfterTool?: boolean
+                    readonly supportsPromptCacheKey?: boolean
+                    readonly supportsThinkingBlockBinding?: boolean
+                    readonly supportsEffortUpdates?: boolean
+                  }
+                  readonly capabilities?: {
+                    readonly tools?: boolean
+                    readonly input?: ReadonlyArray<string>
+                    readonly output?: ReadonlyArray<string>
+                  }
+                  readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                  readonly quote?:
+                    | { readonly status: "unknown" }
+                    | {
+                        readonly status: "known" | "free"
+                        readonly prices: ReadonlyArray<{
+                          readonly tier?: { readonly type: "context"; readonly size: number }
+                          readonly input: number
+                          readonly output: number
+                          readonly cache: { readonly read: number; readonly write: number }
+                        }>
+                        readonly observedAt?: number
+                        readonly source?: string
+                        readonly validFrom?: number
+                        readonly validUntil?: number
+                      }
+                  readonly quota?: {
+                    readonly status: "known" | "unknown" | "unsupported" | "error"
+                    readonly source: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                    readonly observedAt?: number
+                    readonly freshUntil?: number
+                    readonly reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+                    readonly plan?: string
+                    readonly allowed?: boolean
+                    readonly freeModel?: boolean
+                    readonly freePlan?: boolean
+                    readonly credits?: {
+                      readonly balance?: number
+                      readonly unlimited?: boolean
+                      readonly expiresAt?: number
+                    }
+                    readonly windows: ReadonlyArray<{
+                      readonly id: string
+                      readonly unit: string
+                      readonly scope: "account" | "model"
+                      readonly modelIDs?: ReadonlyArray<string>
+                      readonly usedRatio?: number
+                      readonly total?: number
+                      readonly remaining?: number
+                      readonly unlimited?: boolean
+                      readonly resetAt?: number
+                      readonly spanMs?: number
+                    }>
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    | {
+        readonly type: "stored"
+        readonly target: { readonly scope: "global" | "project" | "explicit"; readonly path: string }
+        readonly expectedDigest: string | null
+        readonly patch: {
+          readonly set?: {
+            readonly canonical?: string
+            readonly name?: string
+            readonly env?: ReadonlyArray<string>
+            readonly package?: string
+            readonly disabled?: boolean
+            readonly discovery?: {
+              readonly enabled?: boolean
+              readonly autoSync?: boolean
+              readonly intervalMs?: number
+              readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
+            }
+            readonly settings?: {
+              readonly timeout?: number | false
+              readonly headerTimeout?: number | false
+              readonly chunkTimeout?: number | false
+              readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+              readonly transport?: "http" | "websocket"
+            } & { readonly [x: string]: JsonValue | null }
+            readonly headers?: { readonly [x: string]: string }
+            readonly body?: { readonly [x: string]: JsonValue }
+            readonly models?: {
+              readonly [x: string]: {
+                readonly modelID?: string
+                readonly family?: string
+                readonly name?: string
+                readonly compatibility?: {
+                  readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                  readonly requireReasoning?: boolean
+                  readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                  readonly requireFinishReason?: boolean
+                  readonly requireAssistantAfterTool?: boolean
+                  readonly supportsPromptCacheKey?: boolean
+                  readonly supportsThinkingBlockBinding?: boolean
+                  readonly supportsEffortUpdates?: boolean
+                }
+                readonly package?: string
+                readonly settings?: {
+                  readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                } & { readonly [x: string]: JsonValue | null }
+                readonly headers?: { readonly [x: string]: string }
+                readonly body?: { readonly [x: string]: JsonValue }
+                readonly capabilities?: {
+                  readonly tools?: boolean
+                  readonly input?: ReadonlyArray<string>
+                  readonly output?: ReadonlyArray<string>
+                }
+                readonly variants?: ReadonlyArray<{
+                  readonly id: string
+                  readonly settings?: {
+                    readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                  } & { readonly [x: string]: JsonValue | null }
+                  readonly headers?: { readonly [x: string]: string }
+                  readonly body?: { readonly [x: string]: JsonValue }
+                }>
+                readonly variantsMode?: "merge" | "replace"
+                readonly cost?:
+                  | {
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }
+                  | ReadonlyArray<{
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }>
+                readonly quote?:
+                  | { readonly status: "unknown" }
+                  | {
+                      readonly status: "known" | "free"
+                      readonly prices: ReadonlyArray<{
+                        readonly tier?: { readonly type: "context"; readonly size: number }
+                        readonly input: number
+                        readonly output: number
+                        readonly cache: { readonly read: number; readonly write: number }
+                      }>
+                      readonly observedAt?: number
+                      readonly source?: string
+                      readonly validFrom?: number
+                      readonly validUntil?: number
+                    }
+                readonly disabled?: boolean
+                readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                readonly seed?: {
+                  readonly identity: {
+                    readonly providerID: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                    readonly listURL: string
+                    readonly protocol: "openai" | "anthropic" | "google"
+                    readonly auth: "none" | "bearer" | "api-key"
+                    readonly configurationDigest: string
+                  }
+                  readonly inventoryDigest: string
+                  readonly observedAt: number
+                  readonly metadata: {
+                    readonly name?: string
+                    readonly family?: string
+                    readonly compatibility?: {
+                      readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                      readonly requireReasoning?: boolean
+                      readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                      readonly requireFinishReason?: boolean
+                      readonly requireAssistantAfterTool?: boolean
+                      readonly supportsPromptCacheKey?: boolean
+                      readonly supportsThinkingBlockBinding?: boolean
+                      readonly supportsEffortUpdates?: boolean
+                    }
+                    readonly capabilities?: {
+                      readonly tools?: boolean
+                      readonly input?: ReadonlyArray<string>
+                      readonly output?: ReadonlyArray<string>
+                    }
+                    readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                    readonly quote?:
+                      | { readonly status: "unknown" }
+                      | {
+                          readonly status: "known" | "free"
+                          readonly prices: ReadonlyArray<{
+                            readonly tier?: { readonly type: "context"; readonly size: number }
+                            readonly input: number
+                            readonly output: number
+                            readonly cache: { readonly read: number; readonly write: number }
+                          }>
+                          readonly observedAt?: number
+                          readonly source?: string
+                          readonly validFrom?: number
+                          readonly validUntil?: number
+                        }
+                    readonly quota?: {
+                      readonly status: "known" | "unknown" | "unsupported" | "error"
+                      readonly source: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                      readonly observedAt?: number
+                      readonly freshUntil?: number
+                      readonly reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+                      readonly plan?: string
+                      readonly allowed?: boolean
+                      readonly freeModel?: boolean
+                      readonly freePlan?: boolean
+                      readonly credits?: {
+                        readonly balance?: number
+                        readonly unlimited?: boolean
+                        readonly expiresAt?: number
+                      }
+                      readonly windows: ReadonlyArray<{
+                        readonly id: string
+                        readonly unit: string
+                        readonly scope: "account" | "model"
+                        readonly modelIDs?: ReadonlyArray<string>
+                        readonly usedRatio?: number
+                        readonly total?: number
+                        readonly remaining?: number
+                        readonly unlimited?: boolean
+                        readonly resetAt?: number
+                        readonly spanMs?: number
+                      }>
+                    }
+                  }
+                }
+              }
+            }
+          }
+          readonly unset?: ReadonlyArray<
+            | readonly [
+                | "canonical"
+                | "name"
+                | "env"
+                | "package"
+                | "disabled"
+                | "settings"
+                | "headers"
+                | "body"
+                | "models"
+                | "discovery",
+              ]
+            | readonly ["settings" | "headers" | "body" | "discovery", string]
+            | readonly ["discovery", "list", "protocol" | "url"]
+            | readonly ["models", string]
+            | readonly [
+                "models",
+                string,
+                (
+                  | "modelID"
+                  | "family"
+                  | "name"
+                  | "compatibility"
+                  | "package"
+                  | "settings"
+                  | "headers"
+                  | "body"
+                  | "capabilities"
+                  | "variants"
+                  | "variantsMode"
+                  | "cost"
+                  | "quote"
+                  | "disabled"
+                  | "limit"
+                  | "seed"
+                ),
+              ]
+            | readonly ["models", string, "quote", "validFrom" | "validUntil" | "source" | "observedAt"]
+            | readonly [
+                "models",
+                string,
+                "settings" | "headers" | "body" | "capabilities" | "limit" | "compatibility",
+                string,
+              ]
+          >
+        }
+      }
+  readonly credential:
+    | { readonly type: "none" }
+    | { readonly type: "key"; readonly key: string }
+    | {
+        readonly type: "connection"
+        readonly connection:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+      }
+    | { readonly type: "active" }
+  readonly modelID: string
+  readonly variant?: string | undefined
+}
+
+export type ProviderDefinitionProbeOutput = { location: LocationPublicRef; data: ProviderDiscoveryProbeResult }
 
 export type ProviderGetInput = {
   readonly providerID: string

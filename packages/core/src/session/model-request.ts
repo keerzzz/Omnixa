@@ -392,22 +392,26 @@ export const layer = Layer.effect(
       const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
       const affinity = SessionAffinity.get(session)
+      const defaultClientHeaders = {
+        "x-omnixa-session-id": session.id,
+        ...(session.parentID ? { "x-omnixa-parent-session-id": session.parentID } : {}),
+        "x-session-affinity": affinity,
+        "X-Session-Id": affinity,
+        ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
+        "User-Agent": App.useragent(app),
+        "x-omnixa-project": session.projectID,
+        "x-omnixa-session": affinity,
+        "x-omnixa-client": app.name,
+      }
       const base = LLM.request({
         model: model.model,
         http: {
           body: input.request?.body,
           headers: Provider.mergeHeaders(
-            {
-              "x-omnixa-session-id": session.id,
-              ...(session.parentID ? { "x-omnixa-parent-session-id": session.parentID } : {}),
-              "x-session-affinity": affinity,
-              "X-Session-Id": affinity,
-              ...(session.parentID ? { "x-parent-session-id": session.parentID } : {}),
-              "User-Agent": App.useragent(app),
-              "x-omnixa-project": session.projectID,
-              "x-omnixa-session": affinity,
-              "x-omnixa-client": app.name,
-            },
+            Provider.mergeHeaders(
+              Provider.mergeHeaders(defaultClientHeaders, model.model.route.defaults.http?.headers),
+              model.model.defaults?.http?.headers,
+            ),
             input.request?.headers,
           ),
         },

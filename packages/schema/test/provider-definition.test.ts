@@ -18,6 +18,30 @@ describe("ProviderDefinition", () => {
     expect(decode({ ...input, patch: { unset: [["models", "chat", "quote", "validUntil"]] } }).patch.unset).toEqual([
       ["models", "chat", "quote", "validUntil"],
     ])
+    expect(
+      decode({
+        ...input,
+        patch: { unset: [["models", "chat", "variantsMode"]], set: { models: { chat: { variantsMode: "replace" } } } },
+      }).patch,
+    ).toEqual({
+      set: { models: { chat: { variantsMode: "replace" } } },
+      unset: [["models", "chat", "variantsMode"]],
+    })
+    expect(() => decode({ ...input, patch: { set: { models: { chat: { variantsMode: "unknown" } } } } })).toThrow()
+    expect(() => decode({ ...input, patch: { unset: [["models", "chat", "notAField"]] } })).toThrow()
+    expect(
+      Schema.encodeSync(ConfigProvider.Model)(
+        Schema.decodeUnknownSync(ConfigProvider.Model)({
+          variants: [],
+          variantsMode: "replace",
+        }),
+      ),
+    ).toEqual({ variants: [], variantsMode: "replace" })
+    expect(
+      Schema.encodeSync(ConfigProvider.Model)(Schema.decodeUnknownSync(ConfigProvider.Model)({ name: "x" })),
+    ).toEqual({
+      name: "x",
+    })
     expect(() => decode({ ...input, patch: { set: { adoption: {} } } })).toThrow()
     expect(() => decode({ ...input, patch: { unset: [["adoption"]] } })).toThrow()
     expect(() => decode({ ...input, patch: { set: { models: { chat: { limit: { context: "long" } } } } } })).toThrow()

@@ -80,6 +80,7 @@ export const DialogManageModels: Component = () => {
         modelID={item.id}
         modelName={item.name}
         targetPath={definition.target?.path}
+        runtimePackage={item.api.npm}
         directory={directory()}
       />
     ))
