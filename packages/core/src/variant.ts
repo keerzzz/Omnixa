@@ -586,6 +586,8 @@ const PROTOCOLS: Readonly<Record<string, Protocol>> = {
   "@omnixa/ai/providers/zai-coding-plan/responses": openaiResponses,
 
   "@omnixa/ai/providers/openai-compatible": openaiCompatible,
+  "@omnixa/ai/providers/openai-compatible/responses": openaiResponses,
+  "@omnixa/ai/providers/openai-compatible-responses": openaiResponses,
   "@omnixa/ai/providers/azure/chat": openaiChat,
   "@omnixa/ai/providers/google-vertex/chat": vertexChat,
   "@omnixa/ai/providers/alibaba/chat": alibabaChat,
@@ -609,6 +611,7 @@ const PROTOCOLS: Readonly<Record<string, Protocol>> = {
   "@omnixa/ai/providers/zai-coding-plan/chat": zaiChat,
 
   "@omnixa/ai/providers/anthropic": anthropicMessages,
+  "@omnixa/ai/providers/anthropic-compatible": anthropicMessages,
   "@omnixa/ai/providers/google-vertex/messages": anthropicMessages,
   "@omnixa/ai/providers/google-vertex/mistral": openaiChat,
   "@omnixa/ai/providers/alibaba/messages": alibabaMessages,

@@ -1447,6 +1447,22 @@ export type ProviderDefinitionRemoveOperation<E = never> = (
   input: ProviderDefinitionRemoveInput,
 ) => Effect.Effect<ProviderDefinitionRemoveOutput, E>
 
+export type ProviderDefinitionProbeInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly providerID: Provider.ID
+  readonly definition: ProviderDiscovery.PreviewDefinition
+  readonly credential: ProviderDiscovery.PreviewCredential
+  readonly modelID: Model.ID
+  readonly variant?: string | undefined
+}
+export type ProviderDefinitionProbeOutput = {
+  readonly location: Location.PublicRef
+  readonly data: ProviderDiscovery.ProbeResult
+}
+export type ProviderDefinitionProbeOperation<E = never> = (
+  input: ProviderDefinitionProbeInput,
+) => Effect.Effect<ProviderDefinitionProbeOutput, E>
+
 export type ProviderGetInput = {
   readonly providerID: Provider.ID
   readonly location?: { readonly directory?: string | undefined } | undefined
@@ -1465,6 +1481,7 @@ export interface ProviderApi<E = never> {
     readonly get: ProviderDefinitionGetOperation<E>
     readonly save: ProviderDefinitionSaveOperation<E>
     readonly remove: ProviderDefinitionRemoveOperation<E>
+    readonly probe: ProviderDefinitionProbeOperation<E>
   }
   readonly get: ProviderGetOperation<E>
 }

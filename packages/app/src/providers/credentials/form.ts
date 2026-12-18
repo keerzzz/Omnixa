@@ -4,19 +4,51 @@ import { Option, Schema } from "effect"
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-_]*$/
 
-export const providerProtocols = ["chat", "responses", "messages"] as const
+export const providerProtocols = ["chat", "responses", "messages", "google"] as const
 
-type ProviderProtocol = (typeof providerProtocols)[number]
+export type ProviderProtocol = (typeof providerProtocols)[number]
 
 export const providerPackages = {
   chat: "@omnixa/ai/providers/openai-compatible",
   responses: "@omnixa/ai/providers/openai-compatible/responses",
   messages: "@omnixa/ai/providers/anthropic-compatible",
+  google: "@omnixa/ai/providers/google",
 } as const
+
+const editableProviderPackages: ReadonlySet<string> = new Set([
+  ...Object.values(providerPackages),
+  "@omnixa/ai/providers/openai-compatible-responses",
+])
+
+const packageProtocols: Readonly<Record<string, ProviderProtocol>> = {
+  "@omnixa/ai/providers/openai-compatible": "chat",
+  "@omnixa/ai/providers/openai-compatible/responses": "responses",
+  "@omnixa/ai/providers/openai-compatible-responses": "responses",
+  "@omnixa/ai/providers/anthropic-compatible": "messages",
+  "@omnixa/ai/providers/google": "google",
+  "@omnixa/ai/providers/openai": "responses",
+  "@omnixa/ai/providers/openai/chat": "chat",
+  "@omnixa/ai/providers/openai/responses": "responses",
+  "@omnixa/ai/providers/anthropic": "messages",
+  "@omnixa/ai/providers/google/interactions": "google",
+}
+
+/** Maps a built-in provider package to the protocol template it uses, when one of the four editable protocols applies. */
+export function protocolFromPackage(packageName: string | undefined): ProviderProtocol | undefined {
+  if (!packageName) return undefined
+  return packageProtocols[packageName]
+}
+
+/** Maps only the packages a custom provider dialog can author and edit. */
+export function editableProtocolFromPackage(packageName: string | undefined): ProviderProtocol | undefined {
+  if (!packageName || !editableProviderPackages.has(packageName)) return undefined
+  return packageProtocols[packageName]
+}
 
 export type BaseURLSuggestion = {
   readonly suggested: string
-  readonly reason: "endpoint-suffix" | "trailing-slash" | "missing-v1"
+  readonly reason: "endpoint-suffix" | "trailing-slash" | "missing-v1" | "protocol-switch"
+  readonly inferredProtocol?: ProviderProtocol
 }
 
 export type BuiltinProviderMatch = {
@@ -28,6 +60,7 @@ const protocolEndpointSuffixes: Record<ProviderProtocol, readonly string[]> = {
   chat: ["/chat/completions", "/models"],
   responses: ["/responses", "/chat/completions", "/models"],
   messages: ["/messages", "/models"],
+  google: ["/models"],
 }
 
 const builtinProviderHosts: Readonly<Record<string, string>> = {
@@ -49,6 +82,29 @@ const builtinProviderHosts: Readonly<Record<string, string>> = {
   "open.bigmodel.cn": "zhipuai",
 }
 
+function inferProtocolFromPath(pathname: string): ProviderProtocol | undefined {
+  const lower = pathname.toLowerCase()
+  if (
+    lower.includes("/v1beta") ||
+    lower.includes(":streamgeneratecontent") ||
+    lower.includes(":generatecontent") ||
+    lower.endsWith("/gemini") ||
+    lower.includes("/gemini/")
+  )
+    return "google"
+  const trimmed = lower.replace(/\/+$/, "")
+  if (trimmed.endsWith("/responses")) return "responses"
+  if (trimmed.endsWith("/chat/completions")) return "chat"
+  if (trimmed.endsWith("/messages") || trimmed.endsWith("/anthropic")) return "messages"
+  return undefined
+}
+
+const protocolSwitch = (
+  protocol: ProviderProtocol | undefined,
+  inferred: ProviderProtocol | undefined,
+): { readonly inferredProtocol?: ProviderProtocol } =>
+  inferred !== undefined && inferred !== protocol ? { inferredProtocol: inferred } : {}
+
 /** Suggests a cleaner Base URL without mutating user input automatically. */
 export function suggestBaseURLNormalization(
   rawURL: string,
@@ -61,24 +117,42 @@ export function suggestBaseURLNormalization(
 
   const pathname = parsed.pathname
   const withoutTrailing = pathname.replace(/\/+$/, "")
-  const suffixes = protocol
-    ? protocolEndpointSuffixes[protocol]
-    : ["/chat/completions", "/responses", "/messages", "/models"]
-  const matchedSuffix = suffixes.find((suffix) => withoutTrailing.toLowerCase().endsWith(suffix))
+  const inferred = inferProtocolFromPath(pathname)
+  const googleModelEndpoint = withoutTrailing.match(/^(.*?)\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/i)
+  if (googleModelEndpoint) {
+    const base = googleModelEndpoint[1] || "/v1beta"
+    const suggested = parsed.origin + base
+    if (suggested !== trimmed)
+      return { suggested, reason: "endpoint-suffix", ...protocolSwitch(protocol, inferred ?? "google") }
+  }
+  const allSuffixes = ["/chat/completions", "/responses", "/messages", "/models"]
+  const suffixes = inferred
+    ? [...protocolEndpointSuffixes[inferred], ...allSuffixes]
+    : protocol
+      ? [...protocolEndpointSuffixes[protocol], ...allSuffixes]
+      : allSuffixes
+  const uniqueSuffixes = Array.from(new Set(suffixes)).toSorted((left, right) => right.length - left.length)
+  const matchedSuffix = uniqueSuffixes.find((suffix) => withoutTrailing.toLowerCase().endsWith(suffix))
   if (matchedSuffix) {
     const stripped = withoutTrailing.slice(0, withoutTrailing.length - matchedSuffix.length) || "/v1"
     const suggested = parsed.origin + stripped
-    return suggested !== trimmed ? { suggested, reason: "endpoint-suffix" } : undefined
+    if (suggested !== trimmed) return { suggested, reason: "endpoint-suffix", ...protocolSwitch(protocol, inferred) }
   }
 
   if (pathname === "" || pathname === "/") {
-    return { suggested: parsed.origin + "/v1", reason: "missing-v1" }
+    const base = protocol === "google" ? "/v1beta" : "/v1"
+    return { suggested: parsed.origin + base, reason: "missing-v1", ...protocolSwitch(protocol, inferred) }
   }
 
   if (pathname.endsWith("/")) {
     const suggested = parsed.origin + withoutTrailing
-    return suggested !== trimmed ? { suggested, reason: "trailing-slash" } : undefined
+    return suggested !== trimmed
+      ? { suggested, reason: "trailing-slash", ...protocolSwitch(protocol, inferred) }
+      : undefined
   }
+
+  if (inferred !== undefined && inferred !== protocol)
+    return { suggested: parsed.origin + withoutTrailing, reason: "protocol-switch", inferredProtocol: inferred }
 
   return undefined
 }
@@ -125,6 +199,60 @@ export type ModelOverrides = {
   quoteValidFrom?: string
   quoteValidUntil?: string
   quoteReset?: boolean
+  thinkingMode?: "auto" | "preserve" | "custom" | "hidden"
+  thinkingLevels?: readonly string[]
+  preservedVariantCount?: number
+}
+
+export const thinkingLevelsByProtocol: Record<ProviderProtocol, readonly string[]> = {
+  chat: ["none", "low", "medium", "high", "xhigh", "max"],
+  responses: ["none", "minimal", "low", "medium", "high", "xhigh"],
+  messages: ["none", "low", "medium", "high", "xhigh", "max"],
+  google: ["none", "minimal", "low", "medium", "high"],
+}
+
+export const defaultThinkingLevelsByProtocol: Record<ProviderProtocol, readonly string[]> = {
+  chat: ["low", "medium", "high"],
+  responses: ["none", "minimal", "low", "medium", "high", "xhigh"],
+  messages: ["low", "medium", "high", "xhigh", "max"],
+  google: ["low", "medium", "high"],
+}
+
+type ProtocolVariantSettings = NonNullable<
+  NonNullable<NonNullable<ProviderDefinitionSaveInput["patch"]["set"]>["models"]>[string]["variants"]
+>[number]["settings"]
+
+export type ProtocolVariant = {
+  readonly id: string
+  readonly settings: ProtocolVariantSettings
+}
+
+/** Builds protocol-template variants in low-to-high effort order; unknown levels are dropped. */
+export function buildProtocolVariants(
+  protocol: ProviderProtocol | undefined,
+  levels: readonly string[],
+): readonly ProtocolVariant[] {
+  if (!protocol) return []
+  const ordered = thinkingLevelsByProtocol[protocol].filter((level) => levels.includes(level))
+  return ordered.map((id): ProtocolVariant => {
+    if (protocol === "chat") return { id, settings: { reasoningEffort: id } }
+    if (protocol === "responses")
+      return {
+        id,
+        settings: {
+          reasoningEffort: id,
+          reasoningSummary: "auto",
+          include: ["reasoning.encrypted_content"],
+        },
+      }
+    if (protocol === "messages")
+      return id === "none"
+        ? { id, settings: { thinking: { type: "disabled" } } }
+        : { id, settings: { thinking: { type: "adaptive", display: "summarized" }, effort: id } }
+    return id === "none"
+      ? { id, settings: { thinkingConfig: { includeThoughts: false, thinkingBudget: 0 } } }
+      : { id, settings: { thinkingConfig: { includeThoughts: true, thinkingLevel: id } } }
+  })
 }
 
 type HeaderErr = {
@@ -169,7 +297,7 @@ export type FormState = {
     enabled: boolean
     autoSync: boolean
     listURL: string
-    listProtocol: "auto" | "openai" | "anthropic"
+    listProtocol: "auto" | "openai" | "anthropic" | "google"
   }
   err: {
     providerID?: string
@@ -183,6 +311,7 @@ export type FormState = {
 type ValidateArgs = {
   intent?: "preview"
   form: FormState
+  protocol?: ProviderProtocol
   t: Translator
   existingProviderIDs: Set<string>
   editingProviderID?: string
@@ -218,9 +347,12 @@ export function suggestProviderID(name: string, url: string, used: ReadonlySet<s
 }
 
 export function validateCustomProvider(input: ValidateArgs) {
-  const providerID = input.form.providerID.trim()
-  const name = input.form.name.trim()
   const baseURL = input.form.baseURL.trim()
+  const derivedName =
+    !input.form.name.trim() && !input.editingProviderID && URL.canParse(baseURL) ? new URL(baseURL).hostname : ""
+  const name = input.form.name.trim() || derivedName
+  const providerID =
+    input.form.providerID.trim() || (derivedName ? suggestProviderID(name, baseURL, input.existingProviderIDs) : "")
   const apiKey = input.form.apiKey.trim()
 
   const env = apiKey.match(/^\{env:([^}]+)\}$/)?.[1]?.trim()
@@ -451,7 +583,28 @@ export function validateCustomProvider(input: ValidateArgs) {
       if (removedCostSubfield) definition.cost = [nextCost]
     }
 
+    const thinkingMode = overrides?.thinkingMode
+    if (thinkingMode === "hidden") {
+      definition.variants = []
+      definition.variantsMode = "replace"
+    } else if (thinkingMode === "custom" && overrides?.thinkingLevels?.length) {
+      const variants = buildProtocolVariants(input.protocol ?? input.form.protocol, overrides.thinkingLevels)
+      if (variants.length) {
+        definition.variants = variants.map((variant) => ({ id: variant.id, settings: variant.settings }))
+        definition.variantsMode = "replace"
+      }
+    }
+
+    const clearThinking =
+      thinkingMode === "auto" && (original?.variants !== undefined || original?.variantsMode !== undefined)
+
     const unset: NonNullable<ProviderDefinitionSaveInput["patch"]["unset"]> = [
+      ...(clearThinking
+        ? ([
+            ["models", catalogID, "variants"],
+            ["models", catalogID, "variantsMode"],
+          ] as const)
+        : []),
       ...(!m.name.trim() && original?.name !== undefined ? [["models", catalogID, "name"] as const] : []),
       ...(overrides?.family !== undefined && !overrides.family.trim() && original?.family !== undefined
         ? [["models", catalogID, "family"] as const]
@@ -605,7 +758,12 @@ export function validateCustomProvider(input: ValidateArgs) {
 
   if (input.intent !== "preview") definition.models = modelConfig
 
-  if (input.form.protocol) definition.package = providerPackages[input.form.protocol]
+  if (input.form.protocol) {
+    const protocolPackage = providerPackages[input.form.protocol]
+    const originalPackage = input.definition?.package
+    const keepOriginal = originalPackage !== undefined && protocolFromPackage(originalPackage) === input.form.protocol
+    definition.package = keepOriginal ? originalPackage : protocolPackage
+  }
 
   if (env) definition.env = [env]
 

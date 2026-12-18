@@ -20,7 +20,13 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
 import { showToast } from "@/shell/notifications/toast"
-import type { ModelOverrides } from "./form"
+import {
+  type ModelOverrides,
+  type ProviderProtocol,
+  defaultThinkingLevelsByProtocol,
+  protocolFromPackage,
+  thinkingLevelsByProtocol,
+} from "./form"
 import {
   buildSingleModelOverridePatch,
   commonModalities,
@@ -47,6 +53,7 @@ type Origins = ProviderDiscoveryRead["managed"][number]["origins"]
 export type ModelOverrideDialogProps =
   | {
       readonly mode: "draft"
+      readonly protocol?: ProviderProtocol
       readonly modelID: string
       readonly name: string
       readonly overrides?: ModelOverrides
@@ -61,6 +68,8 @@ export type ModelOverrideDialogProps =
       readonly providerID: string
       readonly modelID: string
       readonly modelName: string
+      readonly protocol?: ProviderProtocol
+      readonly runtimePackage?: string
       readonly targetPath?: string
       readonly directory?: string
       readonly defaultLocation?: boolean
@@ -142,6 +151,14 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
     })
   }
 
+  const protocol = (): ProviderProtocol | undefined => {
+    if (props.mode === "draft") return props.protocol
+    const source = state.source
+    return protocolFromPackage(
+      source?.definition.models?.[props.modelID]?.package ?? source?.definition.package ?? props.runtimePackage,
+    )
+  }
+
   const loadPersisted = async (api = sdk.api, options?: { reloadBase?: boolean }) => {
     if (props.mode !== "persisted") return
     const generation = ++lifetime.readGeneration
@@ -182,7 +199,14 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
       if (!state.initialized || options?.reloadBase) {
         const modelDef = info?.definition.models?.[props.modelID]
         setState({ source: info, target, initialized: true, conflict: false })
-        setDraft(reconcile(createModelOverrideDraft(modelDef?.name ?? "", modelOverridesFromDefinition(modelDef))))
+        const effectiveProtocol = protocolFromPackage(
+          modelDef?.package ?? info?.definition.package ?? props.runtimePackage,
+        )
+        setDraft(
+          reconcile(
+            createModelOverrideDraft(modelDef?.name ?? "", modelOverridesFromDefinition(modelDef, effectiveProtocol)),
+          ),
+        )
       }
       void discovery.sync(props.providerID, undefined, scope.location).catch(() => undefined)
     } catch (error) {
@@ -217,6 +241,19 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
     setState({ fieldErrors: {}, priceErrors: [], error: undefined })
   }
 
+  const thinkingModes = (): readonly ("auto" | "preserve" | "custom" | "hidden")[] =>
+    protocol() ? ["auto", "preserve", "custom", "hidden"] : ["auto", "preserve", "hidden"]
+
+  const setThinkingMode = (mode: "auto" | "preserve" | "custom" | "hidden") => {
+    if (draft.thinkingMode === mode) return
+    setDraft("thinkingMode", mode)
+    if (mode === "custom") {
+      const current = protocol()
+      if (current && draft.thinkingLevels.length === 0)
+        setDraft("thinkingLevels", [...defaultThinkingLevelsByProtocol[current]])
+    }
+  }
+
   const submit = async (event: SubmitEvent) => {
     event.preventDefault()
 
@@ -227,6 +264,7 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
         draft,
         original: props.original,
         seed: props.seed,
+        protocol: props.protocol,
         t: language.t,
       })
       setState({ fieldErrors: check.fieldErrors, priceErrors: check.priceErrors, error: undefined })
@@ -262,6 +300,7 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
         info,
         modelID: props.modelID,
         draft,
+        protocol: protocol(),
         t: language.t,
       })
       setState({ fieldErrors: built.fieldErrors, priceErrors: built.priceErrors, error: undefined, conflict: false })
@@ -496,6 +535,123 @@ export function ModelOverrideDialog(props: ModelOverrideDialogProps) {
                   )
                 }}
               </For>
+            </section>
+
+            <section
+              class="flex flex-col gap-3 border-t border-border-weak-base pt-4"
+              aria-label={language.t("provider.thinking.label")}
+            >
+              <h3 class="text-14-medium text-text-strong">{language.t("provider.thinking.label")}</h3>
+              <div class="flex flex-wrap gap-2" role="radiogroup" aria-label={language.t("provider.thinking.mode")}>
+                <For each={thinkingModes()}>
+                  {(mode) => {
+                    const selected = () => draft.thinkingMode === mode
+                    return (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selected()}
+                        disabled={disabled()}
+                        onClick={() => setThinkingMode(mode)}
+                        class="min-w-0 rounded-md border px-2.5 py-1.5 text-12-regular transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none focus-visible:[box-shadow:inset_0_0_0_1px_var(--v2-border-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+                        classList={{
+                          "border-v2-border-border-focus bg-v2-background-bg-layer-02 text-text-strong": selected(),
+                          "border-v2-border-border-base bg-transparent text-text-base hover:bg-v2-overlay-simple-overlay-hover":
+                            !selected(),
+                        }}
+                      >
+                        {language.t("provider.thinking.mode." + mode)}
+                      </button>
+                    )
+                  }}
+                </For>
+              </div>
+              <Show when={draft.thinkingMode === "preserve"}>
+                <div class="flex flex-col gap-2 rounded-md border border-v2-border-border-base bg-v2-background-bg-layer-02 p-3 text-12-regular text-text-base">
+                  <p>{language.t("provider.thinking.preserve.description")}</p>
+                  <div class="flex flex-wrap gap-2">
+                    <Show when={protocol()}>
+                      {(current) => (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="neutral"
+                          disabled={disabled()}
+                          onClick={() => {
+                            setDraft("thinkingMode", "custom")
+                            setDraft("thinkingLevels", [...defaultThinkingLevelsByProtocol[current()]])
+                          }}
+                        >
+                          {language.t("provider.thinking.preserve.override")}
+                        </Button>
+                      )}
+                    </Show>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      disabled={disabled()}
+                      onClick={() => setDraft("thinkingMode", "auto")}
+                    >
+                      {language.t("provider.thinking.preserve.auto")}
+                    </Button>
+                  </div>
+                </div>
+              </Show>
+              <Show when={draft.thinkingMode === "auto"}>
+                <p class="text-12-regular text-text-weak">{language.t("provider.thinking.auto.description")}</p>
+              </Show>
+              <Show when={draft.thinkingMode === "hidden"}>
+                <p class="text-12-regular text-text-weak">{language.t("provider.thinking.hidden.description")}</p>
+              </Show>
+              <Show when={draft.thinkingMode === "custom" && protocol()}>
+                {(current) => (
+                  <div class="flex flex-col gap-2">
+                    <div
+                      class="flex flex-wrap gap-1.5"
+                      role="group"
+                      aria-label={language.t("provider.thinking.levels")}
+                    >
+                      <For each={thinkingLevelsByProtocol[current()]}>
+                        {(level) => {
+                          const selected = () => draft.thinkingLevels.includes(level)
+                          return (
+                            <button
+                              type="button"
+                              disabled={disabled()}
+                              aria-pressed={selected()}
+                              onClick={() =>
+                                setDraft("thinkingLevels", (levels) =>
+                                  selected() ? levels.filter((item) => item !== level) : [...levels, level],
+                                )
+                              }
+                              class="inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-12-regular transition-colors focus-visible:border-v2-border-border-focus focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                              classList={{
+                                "border-v2-border-border-focus bg-v2-background-bg-layer-02 text-text-strong":
+                                  selected(),
+                                "border-v2-border-border-base bg-transparent text-text-base hover:bg-v2-overlay-simple-overlay-hover":
+                                  !selected(),
+                              }}
+                            >
+                              <Icon name={selected() ? "check" : "plus-small"} size="small" class="shrink-0" />
+                              <span>{level}</span>
+                            </button>
+                          )
+                        }}
+                      </For>
+                    </div>
+                    <Show when={current() === "google"}>
+                      <p class="text-12-regular text-text-weak">{language.t("provider.thinking.google.note")}</p>
+                    </Show>
+                    <Show when={draft.thinkingLevels.length === 0}>
+                      <p class="text-12-regular text-text-weak">{language.t("provider.thinking.levels.empty")}</p>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+              <Show when={!protocol() && draft.thinkingMode === "custom"}>
+                <p class="text-12-regular text-text-weak">{language.t("provider.thinking.protocol.unsupported")}</p>
+              </Show>
             </section>
 
             <section

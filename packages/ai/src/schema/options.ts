@@ -36,6 +36,22 @@ const mergeStringRecords = (
   return Object.keys(result).length === 0 ? undefined : result
 }
 
+/** Merges header records by case-insensitive name; the later value wins with its own spelling. */
+export const mergeHeaderRecords = (
+  ...items: ReadonlyArray<Record<string, string> | undefined>
+): Record<string, string> | undefined => {
+  const defined = items.filter((item): item is Record<string, string> => item !== undefined)
+  if (defined.length === 0) return undefined
+  const result = new Map<string, [string, string]>()
+  for (const item of defined) {
+    for (const [key, value] of Object.entries(item)) {
+      if (value === undefined) continue
+      result.set(key.toLowerCase(), [key, value])
+    }
+  }
+  return result.size === 0 ? undefined : Object.fromEntries(result.values())
+}
+
 export const ProviderOptions = Schema.Record(Schema.String, Schema.Unknown)
 export type ProviderOptions = Schema.Schema.Type<typeof ProviderOptions>
 
@@ -81,7 +97,7 @@ export namespace HttpOptions {
 
 export const mergeHttpOptions = (...items: ReadonlyArray<HttpOptions | undefined>): HttpOptions | undefined => {
   const body = mergeJsonRecords(...items.map((item) => item?.body))
-  const headers = mergeStringRecords(...items.map((item) => item?.headers))
+  const headers = mergeHeaderRecords(...items.map((item) => item?.headers))
   const query = mergeStringRecords(...items.map((item) => item?.query))
   const timeout = items.findLast((item) => item?.timeout !== undefined)?.timeout
   const headerTimeout = items.findLast((item) => item?.headerTimeout !== undefined)?.headerTimeout

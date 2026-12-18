@@ -11088,6 +11088,139 @@
         }
       }
     },
+    "/api/provider/definition/probe": {
+      "post": {
+        "tags": ["provider"],
+        "operationId": "provider.definition.probe",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "directory": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProviderDiscovery.ProbeResult"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailableError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one minimal upstream request (maxTokens: 1) using a draft or stored provider definition without saving configuration, refreshing or mutating credentials, or writing session state.",
+        "summary": "Probe a single model using a provider draft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderDiscovery.ProbeInput"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/provider/{providerID}": {
       "get": {
         "tags": ["provider"],
@@ -52532,6 +52665,10 @@
               "additionalProperties": false
             }
           },
+          "variantsMode": {
+            "type": "string",
+            "enum": ["merge", "replace"]
+          },
           "cost": {
             "anyOf": [
               {
@@ -65850,7 +65987,7 @@
       },
       "ModelSource.Protocol": {
         "type": "string",
-        "enum": ["openai", "anthropic"]
+        "enum": ["openai", "anthropic", "google"]
       },
       "ModelSource.Quota": {
         "type": "object",
@@ -70372,6 +70509,7 @@
                   "body",
                   "capabilities",
                   "variants",
+                  "variantsMode",
                   "cost",
                   "quote",
                   "disabled",
@@ -70707,6 +70845,69 @@
           }
         },
         "required": ["providerID", "definition", "credential"],
+        "additionalProperties": false
+      },
+      "ProviderDiscovery.ProbeErrorKind": {
+        "type": "string",
+        "enum": [
+          "auth",
+          "forbidden",
+          "invalid",
+          "rate-limit",
+          "not-found",
+          "provider",
+          "timeout",
+          "transport",
+          "configuration",
+          "unknown"
+        ]
+      },
+      "ProviderDiscovery.ProbeInput": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "$ref": "#/components/schemas/Provider.ID"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/ProviderDiscovery.PreviewDefinition"
+          },
+          "credential": {
+            "$ref": "#/components/schemas/ProviderDiscovery.PreviewCredential"
+          },
+          "modelID": {
+            "$ref": "#/components/schemas/Model.ID"
+          },
+          "variant": {
+            "type": "string"
+          }
+        },
+        "required": ["providerID", "definition", "credential", "modelID"],
+        "additionalProperties": false
+      },
+      "ProviderDiscovery.ProbeResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "httpStatus": {
+            "type": "integer"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "errorKind": {
+            "$ref": "#/components/schemas/ProviderDiscovery.ProbeErrorKind"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["ok", "latencyMs"],
         "additionalProperties": false
       },
       "ProviderDiscovery.Read": {

@@ -526,6 +526,8 @@ function usesAPIKeyAuth(packageName: string | undefined) {
     name === "@omnixa/ai/providers/deepseek" ||
     name === "@omnixa/ai/providers/fireworks" ||
     name === "@omnixa/ai/providers/openai-compatible" ||
+    name === "@omnixa/ai/providers/openai-compatible/responses" ||
+    name === "@omnixa/ai/providers/openai-compatible-responses" ||
     name === "@omnixa/ai/providers/google" ||
     name === "@omnixa/ai/providers/google/interactions" ||
     name === "@omnixa/ai/providers/groq" ||

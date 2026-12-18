@@ -286,6 +286,7 @@ export const noProviders: Plugin.Context["provider"] = {
     get: () => Effect.die("unused provider.definition.get"),
     save: () => Effect.die("unused provider.definition.save"),
     remove: () => Effect.die("unused provider.definition.remove"),
+    probe: () => Effect.die("unused provider.definition.probe"),
   },
   transform: () => Effect.die("unused provider.transform"),
   reload: () => Effect.die("unused provider.reload"),

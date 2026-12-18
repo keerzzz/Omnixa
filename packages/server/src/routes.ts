@@ -4,6 +4,8 @@ import { App } from "@omnixa/core/app"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Node } from "@omnixa/util/effect/app-node"
 import { httpClient } from "@omnixa/util/effect/app-node-platform"
+import { llmClient } from "@omnixa/core/effect/app-node-platform"
+import { ManagedPolicy } from "@omnixa/core/managed-policy"
 import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { Bus } from "@omnixa/core/bus"
 import { KV } from "@omnixa/core/kv"
@@ -84,6 +86,8 @@ const applicationServiceNodes = [
   MetaAgentService.node,
   EventLogger.node,
   httpClient,
+  llmClient,
+  ManagedPolicy.node,
   Job.node,
   Project.node,
   Worktree.node,

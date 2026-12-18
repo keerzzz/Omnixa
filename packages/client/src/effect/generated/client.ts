@@ -198,6 +198,8 @@ import type {
   ProviderDefinitionSaveOutput,
   ProviderDefinitionRemoveInput,
   ProviderDefinitionRemoveOutput,
+  ProviderDefinitionProbeInput,
+  ProviderDefinitionProbeOutput,
   ProviderGetInput,
   ProviderGetOutput,
   IntegrationListInput,
@@ -2391,6 +2393,41 @@ const EndpointProviderDefinitionRemove =
       }).pipe(Effect.mapError(mapClientError)),
     )
 
+type ProviderDefinitionProbeRequest = Parameters<RawClient["server.provider"]["provider.definition.probe"]>[0]
+const EndpointProviderDefinitionProbePayload = SchemaParser.makeEffect(
+  Schema.make<Schema.ConstraintDecoder<ProviderDefinitionProbeRequest["payload"]>>(
+    Schema.Union(
+      Array.from(ClientApi.groups["server.provider"].endpoints["provider.definition.probe"].payload.values()).flatMap(
+        (entry) => entry.schemas,
+      ),
+    ).ast,
+  ),
+)
+const EndpointProviderDefinitionProbe = (raw: RawClient["server.provider"]) => (input: ProviderDefinitionProbeInput) =>
+  preserveEffect<ProviderDefinitionProbeOutput>()(
+    Effect.gen(function* () {
+      const payload = yield* EndpointProviderDefinitionProbePayload(
+        {
+          providerID: input["providerID"],
+          definition: input["definition"],
+          credential: input["credential"],
+          modelID: input["modelID"],
+          variant: input["variant"],
+        },
+        {
+          parseOptions: Context.getOrElse(
+            ClientApi.groups["server.provider"].endpoints["provider.definition.probe"].annotations,
+            HttpApi.PayloadParseOptions,
+            () => ({}),
+          ),
+        },
+      ).pipe(Effect.mapError((issue) => new ClientError({ cause: issue })))
+      return yield* raw["provider.definition.probe"]({ query: { location: input["location"] }, payload }).pipe(
+        Effect.mapError(mapClientError),
+      )
+    }),
+  )
+
 const EndpointProviderGet = (raw: RawClient["server.provider"]) => (input: ProviderGetInput) =>
   preserveEffect<ProviderGetOutput>()(
     raw["provider.get"]({ params: { providerID: input["providerID"] }, query: { location: input["location"] } }).pipe(
@@ -2409,6 +2446,7 @@ const adaptGroupProvider = (raw: RawClient["server.provider"]) => ({
     get: EndpointProviderDefinitionGet(raw),
     save: EndpointProviderDefinitionSave(raw),
     remove: EndpointProviderDefinitionRemove(raw),
+    probe: EndpointProviderDefinitionProbe(raw),
   },
   get: EndpointProviderGet(raw),
 })

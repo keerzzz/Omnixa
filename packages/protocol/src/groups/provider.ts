@@ -4,7 +4,13 @@ import { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import { Location } from "@omnixa/schema/location"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
-import { InvalidRequestError, ProviderNotFoundError, ServiceUnavailableError } from "../errors.js"
+import {
+  ConflictError,
+  ForbiddenError,
+  InvalidRequestError,
+  ProviderNotFoundError,
+  ServiceUnavailableError,
+} from "../errors.js"
 import { LocationQuery, locationQueryOpenApi } from "./location.js"
 
 export const ProviderGroup = HttpApiGroup.make("server.provider")
@@ -133,6 +139,24 @@ export const ProviderGroup = HttpApiGroup.make("server.provider")
           summary: "Remove an authored provider layer",
           description:
             "Remove only the chosen configuration layer. Inherited definitions and stored credentials remain owned by their sources.",
+        }),
+      ),
+  )
+  .add(
+    HttpApiEndpoint.post("provider.definition.probe", "/api/provider/definition/probe", {
+      query: LocationQuery,
+      payload: ProviderDiscovery.ProbeInput,
+      success: Location.response(ProviderDiscovery.ProbeResult),
+      error: [InvalidRequestError, ForbiddenError, ConflictError, ServiceUnavailableError],
+    })
+      .annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error", errors: "all" })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "provider.definition.probe",
+          summary: "Probe a single model using a provider draft",
+          description:
+            "Send one minimal upstream request (maxTokens: 1) using a draft or stored provider definition without saving configuration, refreshing or mutating credentials, or writing session state.",
         }),
       ),
   )
