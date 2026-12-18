@@ -442,8 +442,10 @@ if (stage === "acp") {
 
       const opencodeCmd = await makeFakeCli("opencode", "opencode v2.5.1", "fixture/model-a")
       const agyCmd = await makeFakeCli("agy", "1.5.30", "Available models:\nagy-model  Agy Model")
-      const opencode = AcpExecutionSource.contribution("opencode", { command: opencodeCmd })
-      const agy = AcpExecutionSource.contribution("agy", { command: agyCmd })
+      const opencodeDiscover = AcpExecutionSource.contribution("opencode", { command: opencodeCmd })
+      const opencodeRun = AcpExecutionSource.contribution("opencode", { command: opencodeCmd })
+      const agyDiscover = AcpExecutionSource.contribution("agy", { command: agyCmd })
+      const agyRun = AcpExecutionSource.contribution("agy", { command: agyCmd })
 
       await Effect.runPromise(
         withEnv(
@@ -461,15 +463,15 @@ if (stage === "acp") {
           },
           () =>
             Effect.gen(function* () {
-              const ocInstance = (yield* opencode.inspect()).instances[0]
-              const agyInstance = (yield* agy.inspect()).instances[0]
-              yield* opencode.discover!({ cwd: directory.path, instance: ocInstance })
-              const ocRun = yield* Effect.scoped(opencode.startRun!(runInput(directory.path)))
+              const ocInstance = (yield* opencodeDiscover.inspect()).instances[0]
+              const agyInstance = (yield* agyDiscover.inspect()).instances[0]
+              yield* opencodeDiscover.discover!({ cwd: directory.path, instance: ocInstance })
+              const ocRun = yield* Effect.scoped(opencodeRun.startRun!(runInput(directory.path)))
               expect(ocRun.status).toBe("completed")
 
-              yield* agy.discover!({ cwd: directory.path, instance: agyInstance })
-              const agyRun = yield* Effect.scoped(
-                agy.startRun!({
+              yield* agyDiscover.discover!({ cwd: directory.path, instance: agyInstance })
+              const agyResult = yield* Effect.scoped(
+                agyRun.startRun!({
                   ...runInput(directory.path),
                   selection: {
                     ...runInput(directory.path).selection,
@@ -477,7 +479,7 @@ if (stage === "acp") {
                   },
                 }),
               )
-              expect(agyRun.status).toBe("completed")
+              expect(agyResult.status).toBe("completed")
             }).pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node))),
         ),
       )
@@ -983,6 +985,106 @@ printf '%s\\n' "$*" >> ${JSON.stringify(callsFile)}
       expect(emptyEnd.promptCalls).toBe(1)
       expect(emptyEnd.cancelCalls).toBe(0)
       expect(emptyEnd.result).toMatchObject({ status: "failed", phase: "settled", errorCode: "empty_response" })
+    },
+  )
+
+  posixTest(
+    "caches verified --version probes by binary stat, cwd, and env snapshot while always probing on discover and invalidating on change or TTL",
+    async () => {
+      await using directory = await tmpdir("omnixa-acp-ver-cache-")
+      await using otherDirectory = await tmpdir("omnixa-acp-ver-cache-other-")
+      const callsFile = path.join(directory.path, "version-calls")
+      const command = path.join(directory.path, "opencode")
+      const writeCli = async (version: string, comment = "") => {
+        await Bun.write(
+          command,
+          `#!/bin/sh
+# ${comment}
+printf '%s\\n' "$*" >> ${JSON.stringify(callsFile)}
+case "$1" in
+  --version) printf '%s\\n' ${JSON.stringify(version)} ;;
+  models) printf '%s\\n' 'fixture/model-a' ;;
+  *) exit 64 ;;
+esac
+`,
+        )
+        await chmod(command, 0o755)
+      }
+      await writeCli("opencode v2.5.1", "v1")
+
+      const factory = () =>
+        Effect.succeed({
+          initialize: async () => ({ protocolVersion: 1 }),
+          newSession: async () => "ses_cache",
+          openSession: async () => ({ sessionID: "ses_cache" }),
+          loadSession: async () => {},
+          prompt: async (sessionID: string) => ({ stopReason: "end_turn", sessionID, requestID: 1 }),
+          cancel: async () => {},
+          close: async () => {},
+        })
+
+      const contribution = AcpExecutionSource.contribution("opencode", {
+        command,
+        connectionFactory: factory,
+        versionCacheTtlMs: 150,
+      })
+
+      const readCalls = async () =>
+        (await Bun.file(callsFile).exists())
+          ? (await Bun.file(callsFile).text()).trim().split("\n").filter(Boolean)
+          : []
+
+      await Effect.runPromise(
+        withEnv({ OMNIXA_CACHE_MARKER: "alpha" }, () =>
+          Effect.gen(function* () {
+            const first = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(first.status).toBe("failed") // empty text, but version check passed and bridge ran
+            expect(first.errorCode).toBe("empty_response")
+
+            // 1. Same binary, cwd, and env hits the cache -> no second --version probe.
+            const second = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(second.errorCode).toBe("empty_response")
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(1)
+
+            // 2. Changing an env var invalidates the cache key -> probes --version again.
+            process.env.OMNIXA_CACHE_MARKER = "beta"
+            const third = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(third.errorCode).toBe("empty_response")
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(2)
+
+            // 3. Changing cwd invalidates the cache key -> probes --version again.
+            const fourth = yield* Effect.scoped(contribution.startRun!(runInput(otherDirectory.path)))
+            expect(fourth.errorCode).toBe("empty_response")
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(3)
+
+            // 4. Updating the binary file (size/mtime/ctime) invalidates immediately -> probes and rejects mismatched version.
+            yield* Effect.promise(() => writeCli("opencode v2.5.2", "upgraded-binary-payload"))
+            const mismatched = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(mismatched).toMatchObject({ status: "failed", phase: "not_sent", errorCode: "unsupported" })
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(4)
+
+            // 5. Mismatched version is never cached -> subsequent call probes again.
+            const mismatchedAgain = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(mismatchedAgain).toMatchObject({ status: "failed", phase: "not_sent", errorCode: "unsupported" })
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(5)
+
+            // 6. Restore supported version; discover() always probes live and warms the cache for startRun().
+            yield* Effect.promise(() => writeCli("opencode v2.5.1", "restored-v1-with-longer-comment"))
+            const instance = (yield* contribution.inspect()).instances[0]
+            yield* contribution.discover!({ cwd: directory.path, instance })
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(6)
+            const afterDiscover = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(afterDiscover.errorCode).toBe("empty_response")
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(6)
+
+            // 7. After TTL expires, startRun() probes --version again.
+            yield* Effect.sleep("200 millis")
+            const afterTtl = yield* Effect.scoped(contribution.startRun!(runInput(directory.path)))
+            expect(afterTtl.errorCode).toBe("empty_response")
+            expect((yield* Effect.promise(readCalls)).filter((line) => line === "--version")).toHaveLength(7)
+          }),
+        ),
+      )
     },
   )
 })

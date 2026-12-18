@@ -1,7 +1,8 @@
 export * as AcpExecutionSource from "./acp.js"
 
+import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
-import { realpathSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { Effect, Schema } from "effect"
@@ -167,12 +168,64 @@ function modelsOf(id: Source, output: string) {
   return models.length ? models : undefined
 }
 
+const VERSION_CACHE_TTL_MS = 60_000
+const VERSION_CACHE_MAX_ENTRIES = 16
+
+type CachedVersion = {
+  readonly version: string
+  readonly expiresAt: number
+}
+
+function normalizeVersion(raw: string) {
+  return raw.replace(/^(?:opencode )?v/, "")
+}
+
+function versionCacheKey(command: string, cwd: string, env: Readonly<Record<string, string>>): string | undefined {
+  try {
+    const resolved = realpathSync(command)
+    const stat = statSync(resolved)
+    const envHash = createHash("sha256")
+    const sortedKeys = Object.keys(env).toSorted()
+    for (const key of sortedKeys) {
+      envHash.update(key)
+      envHash.update("=")
+      envHash.update(env[key])
+      envHash.update("\0")
+    }
+    return `${resolved}\0${cwd}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\0${envHash.digest("hex")}`
+  } catch {
+    return undefined
+  }
+}
+
 export function contribution(
   id: Source,
-  options?: { command?: string; connectionFactory?: AcpConnectionFactory },
+  options?: { command?: string; connectionFactory?: AcpConnectionFactory; versionCacheTtlMs?: number },
 ): ExecutionSourceContribution {
   const name = id === "agy" ? "Antigravity CLI" : "OpenCode"
   const command = () => options?.command ?? executable(id)
+  const versionCacheTtlMs = options?.versionCacheTtlMs ?? VERSION_CACHE_TTL_MS
+  const versionCache = new Map<string, CachedVersion>()
+
+  const getCachedVersion = (key: string | undefined): string | undefined => {
+    if (!key || versionCacheTtlMs <= 0) return undefined
+    const entry = versionCache.get(key)
+    if (!entry) return undefined
+    if (Date.now() >= entry.expiresAt) {
+      versionCache.delete(key)
+      return undefined
+    }
+    return entry.version
+  }
+
+  const setCachedVersion = (key: string | undefined, version: string) => {
+    if (!key || versionCacheTtlMs <= 0) return
+    if (versionCache.size >= VERSION_CACHE_MAX_ENTRIES && !versionCache.has(key)) {
+      const oldest = versionCache.keys().next().value
+      if (oldest !== undefined) versionCache.delete(oldest)
+    }
+    versionCache.set(key, { version, expiresAt: Date.now() + versionCacheTtlMs })
+  }
   return {
     id,
     localID: id,
@@ -230,8 +283,14 @@ export function contribution(
         const binary = command()
         if (!binary) return yield* Effect.fail("not_installed" as const)
         const env = probeEnv(id)
-        const cliVersion = (yield* read(binary, ["--version"], cwd, env)).replace(/^(?:opencode )?v/, "")
-        if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) return yield* Effect.fail("incompatible" as const)
+        const key = versionCacheKey(binary, cwd, env)
+        const cliVersion = normalizeVersion(yield* read(binary, ["--version"], cwd, env))
+        if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(cliVersion)) {
+          if (key) versionCache.delete(key)
+          return yield* Effect.fail("incompatible" as const)
+        }
+        if (cliVersion === versions[id]) setCachedVersion(key, cliVersion)
+        if (cliVersion !== versions[id] && key) versionCache.delete(key)
         const models = modelsOf(
           id,
           yield* read(binary, id === "opencode" ? ["models", "--standalone"] : ["models"], cwd, env),
@@ -259,8 +318,17 @@ export function contribution(
         const baseEnv = ExecutionSourceProcessEnv.buildExecutionSourceEnv()
         const versionEnv = probeEnv(id, baseEnv)
         const bridgeEnv = id === "opencode" ? versionEnv : baseEnv
-        const version = yield* read(binary, ["--version"], input.cwd, versionEnv).pipe(Effect.orElseSucceed(() => ""))
-        if (version.replace(/^(?:opencode )?v/, "") !== versions[id]) return failed(`${name} requires ${versions[id]}`)
+        const cacheKey = versionCacheKey(binary, input.cwd, versionEnv)
+        const cachedVersion = getCachedVersion(cacheKey)
+        const version =
+          cachedVersion ??
+          normalizeVersion(
+            yield* read(binary, ["--version"], input.cwd, versionEnv).pipe(Effect.orElseSucceed(() => "")),
+          )
+        if (cachedVersion === undefined && version === versions[id]) {
+          setCachedVersion(cacheKey, version)
+        }
+        if (version !== versions[id]) return failed(`${name} requires ${versions[id]}`)
         const factory =
           options?.connectionFactory ??
           AcpProcessConnection.makeBridgeConnectionFactory({ command: binary, args: ["acp"], env: bridgeEnv })
