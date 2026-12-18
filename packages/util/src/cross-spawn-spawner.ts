@@ -2,7 +2,7 @@ import { isArrayNonEmpty } from "effect/Array"
 import { fromWritable } from "@effect/platform-node/NodeSink"
 import { fromReadable } from "@effect/platform-node/NodeStream"
 import { Deferred, Effect, Exit, FileSystem, Layer, Path, PlatformError, Predicate, Sink, Stream } from "effect"
-import type { Scope } from "effect"
+import type { Duration, Scope } from "effect"
 import { ChildProcess } from "effect/process"
 import {
   ChildProcessSpawner,
@@ -12,6 +12,7 @@ import {
   ProcessId,
   type ChildProcessHandle,
 } from "effect/process/ChildProcessSpawner"
+import { readdirSync, readFileSync } from "node:fs"
 // ast-grep-ignore: no-star-import
 import * as NodeChildProcess from "node:child_process"
 import { PassThrough } from "node:stream"
@@ -104,6 +105,356 @@ export class KilledBySignal extends Error {
     this.signal = signal
   }
 }
+
+export type PosixProcessRow = {
+  readonly pid: number
+  readonly ppid: number
+  readonly pgid: number
+  readonly startTime?: string
+  readonly dead: boolean
+}
+
+export type TrackedEscaped = {
+  readonly pgid: number
+  readonly startTime: string
+}
+
+export type PosixTreeSignalOps = {
+  readonly readProcessTable?: () => ReadonlyArray<PosixProcessRow>
+  readonly readTrackedMap?: (
+    trackedEscaped: ReadonlyMap<number, TrackedEscaped>,
+  ) => ReadonlyMap<number, PosixProcessRow>
+  readonly signalTarget?: (target: number, signal: NodeJS.Signals) => boolean
+  readonly ownPid?: number
+}
+
+// Strict C-locale ctime(3) timestamp shape emitted by POSIX/BSD/GNU `ps -o lstart=`
+// under `LC_ALL=C TZ=UTC`, e.g. "Fri Dec 18 01:32:23 2026".
+const PS_LSTART_PATTERN = /^[A-Za-z]{3} [A-Za-z]{3} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/
+
+const isDeadPosixState = (state: string) => {
+  const first = state[0]
+  return first === "Z" || first === "X" || first === "x"
+}
+
+// Parse Linux /proc/<pid>/stat safely even when comm contains spaces or ')'.
+const parseLinuxProcStat = (pid: number, stat: string): PosixProcessRow | undefined => {
+  const closeParen = stat.lastIndexOf(")")
+  if (closeParen < 0) return undefined
+  const fields = stat
+    .slice(closeParen + 2)
+    .trim()
+    .split(/\s+/)
+  // fields[0]=state, fields[1]=ppid, fields[2]=pgrp, fields[19]=starttime
+  const state = fields[0] ?? ""
+  const ppid = Number(fields[1])
+  const pgid = Number(fields[2])
+  const rawStart = fields[19]
+  if (!Number.isInteger(ppid) || !Number.isInteger(pgid)) return undefined
+  return {
+    pid,
+    ppid,
+    pgid,
+    startTime: rawStart && /^\d+$/.test(rawStart) ? `proc:${rawStart}` : undefined,
+    dead: isDeadPosixState(state),
+  }
+}
+
+const readLinuxProcStat = (pid: number): PosixProcessRow | undefined => {
+  try {
+    return parseLinuxProcStat(pid, readFileSync(`/proc/${pid}/stat`, "utf8"))
+  } catch {
+    return undefined
+  }
+}
+
+const readLinuxProcessTable = (): Array<PosixProcessRow> | undefined => {
+  try {
+    const entries = readdirSync("/proc")
+    const rows: Array<PosixProcessRow> = []
+    for (const entry of entries) {
+      if (!/^\d+$/.test(entry)) continue
+      const row = readLinuxProcStat(Number(entry))
+      if (row) rows.push(row)
+    }
+    return rows
+  } catch {
+    return undefined
+  }
+}
+
+export const parsePsProcessTable = (stdout: string): Array<PosixProcessRow> => {
+  const rows: Array<PosixProcessRow> = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/)
+    // pid ppid pgid state [Day Mon DD HH:MM:SS YYYY]
+    if (parts.length < 4) continue
+    const pid = Number(parts[0])
+    const ppid = Number(parts[1])
+    const pgid = Number(parts[2])
+    const state = parts[3]
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid) || !Number.isInteger(pgid) || !state) continue
+    const lstart = parts.length === 9 ? parts.slice(4).join(" ") : ""
+    rows.push({
+      pid,
+      ppid,
+      pgid,
+      startTime: PS_LSTART_PATTERN.test(lstart) ? `ps:${lstart}` : undefined,
+      dead: isDeadPosixState(state),
+    })
+  }
+  return rows
+}
+
+const psEnv = () => ({ ...globalThis.process.env, LC_ALL: "C", TZ: "UTC" })
+
+export const readPsProcessTable = (): Array<PosixProcessRow> => {
+  const out = NodeChildProcess.spawnSync("ps", ["-eo", "pid=,ppid=,pgid=,state=,lstart="], {
+    encoding: "utf8",
+    env: psEnv(),
+    timeout: 1_000,
+  })
+  if (out.error || out.status !== 0 || !out.stdout) return []
+  return parsePsProcessTable(out.stdout)
+}
+
+export const readPsProcessMap = (pids: ReadonlyArray<number>): Map<number, PosixProcessRow> => {
+  const result = new Map<number, PosixProcessRow>()
+  if (pids.length === 0) return result
+  const out = NodeChildProcess.spawnSync("ps", ["-p", pids.join(","), "-o", "pid=,ppid=,pgid=,state=,lstart="], {
+    encoding: "utf8",
+    env: psEnv(),
+    timeout: 1_000,
+  })
+  if (out.error || out.status !== 0 || !out.stdout) return result
+  for (const row of parsePsProcessTable(out.stdout)) {
+    result.set(row.pid, row)
+  }
+  return result
+}
+
+const readPosixProcessRow = (pid: number): PosixProcessRow | undefined => {
+  if (globalThis.process.platform === "linux") {
+    const row = readLinuxProcStat(pid)
+    if (row) return row
+    if (readLinuxProcStat(globalThis.process.pid)) return undefined
+  }
+  return readPsProcessMap([pid]).get(pid)
+}
+
+export const readPosixProcessStartTime = (pid: number): string | undefined => {
+  if (globalThis.process.platform === "win32" || !Number.isInteger(pid) || pid <= 1) return undefined
+  const row = readPosixProcessRow(pid)
+  if (!row || row.dead || row.ppid !== globalThis.process.pid) return undefined
+  return row.startTime
+}
+
+const readPosixProcessTable = (): Array<PosixProcessRow> =>
+  globalThis.process.platform === "linux" ? (readLinuxProcessTable() ?? readPsProcessTable()) : readPsProcessTable()
+
+const readTrackedProcessMap = (trackedEscaped: ReadonlyMap<number, TrackedEscaped>): Map<number, PosixProcessRow> => {
+  const result = new Map<number, PosixProcessRow>()
+  const psPids: Array<number> = []
+  for (const [pid, entry] of trackedEscaped) {
+    if (entry.startTime.startsWith("proc:")) {
+      const row = readLinuxProcStat(pid)
+      if (row) result.set(pid, row)
+      continue
+    }
+    if (entry.startTime.startsWith("ps:")) {
+      psPids.push(pid)
+    }
+  }
+  if (psPids.length > 0) {
+    for (const [pid, row] of readPsProcessMap(psPids)) {
+      result.set(pid, row)
+    }
+  }
+  return result
+}
+
+const isTrackedEscapedAlive = (entry: TrackedEscaped, current: PosixProcessRow | undefined): boolean =>
+  current !== undefined && !current.dead && current.startTime === entry.startTime
+
+const collectPosixDescendants = (
+  rows: ReadonlyArray<PosixProcessRow>,
+  roots: ReadonlyArray<number>,
+  ownPid: number,
+) => {
+  const ownPgid = rows.find((row) => row.pid === ownPid)?.pgid ?? ownPid
+  const childrenByParent = new Map<number, Array<PosixProcessRow>>()
+  for (const row of rows) {
+    const list = childrenByParent.get(row.ppid)
+    if (list) {
+      list.push(row)
+      continue
+    }
+    childrenByParent.set(row.ppid, [row])
+  }
+  const ordered: Array<PosixProcessRow> = []
+  const seen = new Set<number>(roots)
+  const queue = [...roots]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const child of childrenByParent.get(current) ?? []) {
+      if (seen.has(child.pid)) continue
+      seen.add(child.pid)
+      ordered.push(child)
+      queue.push(child.pid)
+    }
+  }
+  return { descendants: ordered, ownPgid }
+}
+
+const signalPosixTarget = (target: number, signal: NodeJS.Signals) => {
+  try {
+    globalThis.process.kill(target, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const pruneExitedEscaped = (
+  trackedEscaped: Map<number, TrackedEscaped>,
+  readTrackedMap: (
+    trackedEscaped: ReadonlyMap<number, TrackedEscaped>,
+  ) => ReadonlyMap<number, PosixProcessRow> = readTrackedProcessMap,
+): Array<number> => {
+  if (trackedEscaped.size === 0) return []
+  const currentMap = readTrackedMap(trackedEscaped)
+  const alive: Array<number> = []
+  for (const [pid, entry] of trackedEscaped) {
+    if (isTrackedEscapedAlive(entry, currentMap.get(pid))) {
+      alive.push(pid)
+      continue
+    }
+    trackedEscaped.delete(pid)
+  }
+  return alive
+}
+
+// Opt-in POSIX teardown helper for managed long-lived bridges (such as ACP
+// adapters) whose child servers/MCP workers call setsid/setpgid to escape the
+// spawned PGID. General CrossSpawnSpawner callers intentionally keep detached
+// background descendants alive, so this cleanup is invoked explicitly by the
+// owning bridge finalizer.
+export const reapEscapedPosixDescendants = (
+  rootPid: number,
+  options: {
+    readonly terminateRoot: () => Effect.Effect<void, unknown>
+    readonly killSignal?: NodeJS.Signals
+    readonly forceKillAfter?: Duration.Input
+    readonly rootStartTime?: string | null
+    readonly ops?: PosixTreeSignalOps
+  },
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const runTerminateRoot = Effect.ignore(options.terminateRoot())
+    if (globalThis.process.platform === "win32" || !Number.isInteger(rootPid) || rootPid <= 1) {
+      yield* runTerminateRoot
+      return
+    }
+    const readTable = options.ops?.readProcessTable ?? readPosixProcessTable
+    const readTracked = options.ops?.readTrackedMap ?? readTrackedProcessMap
+    const signalTarget = options.ops?.signalTarget ?? signalPosixTarget
+    const ownPid = options.ops?.ownPid ?? globalThis.process.pid
+    const killSignal = options.killSignal ?? "SIGTERM"
+    const trackedEscaped = new Map<number, TrackedEscaped>()
+    const hasExplicitRootStartTime = options.rootStartTime !== undefined
+    let trackedRootStartTime =
+      typeof options.rootStartTime === "string" && options.rootStartTime.length > 0 ? options.rootStartTime : undefined
+    let rootEligible = !hasExplicitRootStartTime || trackedRootStartTime !== undefined
+
+    const snapshotEscaped = () => {
+      // Drop exited or PID-reused entries before snapshotting descendants so an
+      // unrelated replacement process can never be seeded into BFS roots.
+      const aliveTracked = pruneExitedEscaped(trackedEscaped, readTracked)
+      const rows = readTable()
+      const ownPgid = rows.find((row) => row.pid === ownPid)?.pgid ?? ownPid
+      // Only traverse rootPid's children when rootPid is still our own direct
+      // child with a verifiable, unchanging startTime generation. Once rootPid
+      // exits, loses a verifiable generation, or is reused (even by ownPid),
+      // stop traversing rootPid permanently and only act on already-tracked
+      // escaped descendants with their own verified generations.
+      const rootRow = rootEligible ? rows.find((row) => row.pid === rootPid) : undefined
+      const rootStartTime = rootRow && !rootRow.dead && rootRow.ppid === ownPid ? rootRow.startTime : undefined
+      const rootMatches =
+        rootEligible &&
+        rootStartTime !== undefined &&
+        rootStartTime.length > 0 &&
+        (trackedRootStartTime === undefined || rootStartTime === trackedRootStartTime)
+      if (rootMatches) {
+        trackedRootStartTime = rootStartTime
+      }
+      if (!rootMatches) {
+        rootEligible = false
+      }
+      const roots = rootMatches ? [rootPid, ...aliveTracked] : aliveTracked
+      if (roots.length === 0) return { ownPgid }
+      const snapshot = collectPosixDescendants(rows, roots, ownPid)
+      for (const desc of snapshot.descendants) {
+        if (desc.pid === ownPid || desc.dead || !desc.startTime) continue
+        if (desc.pgid !== rootPid && !trackedEscaped.has(desc.pid)) {
+          trackedEscaped.set(desc.pid, { pgid: desc.pgid, startTime: desc.startTime })
+        }
+      }
+      return { ownPgid: snapshot.ownPgid }
+    }
+
+    const signalTracked = (signal: NodeJS.Signals, ownPgid: number) => {
+      if (trackedEscaped.size === 0) return
+      // Re-verify process generation right before signaling escaped descendants
+      // (leaf-first). Never fall back to bare kill(pid, 0).
+      const currentMap = readTracked(trackedEscaped)
+      for (const [pid, entry] of [...trackedEscaped.entries()].toReversed()) {
+        if (pid === ownPid) continue
+        const current = currentMap.get(pid)
+        if (!isTrackedEscapedAlive(entry, current)) {
+          trackedEscaped.delete(pid)
+          continue
+        }
+        if (
+          entry.pgid === pid &&
+          current !== undefined &&
+          current.pgid === entry.pgid &&
+          entry.pgid !== rootPid &&
+          entry.pgid !== ownPgid
+        ) {
+          signalTarget(-entry.pgid, signal)
+        }
+        signalTarget(pid, signal)
+      }
+    }
+
+    const waitTracked = Effect.gen(function* () {
+      while (trackedEscaped.size > 0) {
+        pruneExitedEscaped(trackedEscaped, readTracked)
+        if (trackedEscaped.size === 0) return
+        yield* Effect.sleep("25 millis")
+      }
+    })
+
+    // Snapshot escaped descendants before terminating rootPid so detached
+    // children that reparent to PID 1 on parent death remain captured.
+    const initial = snapshotEscaped()
+
+    const waitEscaped = Effect.gen(function* () {
+      if (trackedEscaped.size === 0) return
+      signalTracked(killSignal, initial.ownPgid)
+      if (options.forceKillAfter === undefined) {
+        yield* waitTracked
+        return
+      }
+      const completed = yield* Effect.timeoutOption(waitTracked, options.forceKillAfter)
+      if (completed._tag === "Some") return
+      const escalated = snapshotEscaped()
+      signalTracked("SIGKILL", escalated.ownPgid)
+      yield* Effect.timeoutOption(waitTracked, "2 seconds")
+    })
+
+    yield* Effect.all([runTerminateRoot, waitEscaped], { concurrency: "unbounded" })
+  })
 
 type ExitSignal = Deferred.Deferred<readonly [code: number | null, signal: NodeJS.Signals | null]>
 type Spawned = readonly [process: NodeChildProcess.ChildProcess, closed: ExitSignal, exited: ExitSignal]

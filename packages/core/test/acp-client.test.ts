@@ -920,3 +920,123 @@ processFx.live(
         }),
     ),
 )
+
+if (process.platform !== "win32")
+  processFx.live("ACP process bridge teardown reaps detached PGID-escaped child and grandchild processes", () =>
+    Effect.gen(function* () {
+      const isAlive = (pid: number) => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch (error) {
+          return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM"
+        }
+      }
+      const childCode = `
+          import { spawn } from "node:child_process"
+          const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n")
+          let escapedPids = []
+          const grandCode = "setInterval(() => {}, 10000)"
+          const detachedCode = [
+            'import { spawn } from "node:child_process"',
+            'const grand = spawn(process.execPath, ["-e", ' + JSON.stringify(grandCode) + '], { stdio: "ignore" })',
+            'process.stdout.write(String(process.pid) + "," + String(grand.pid) + String.fromCharCode(10))',
+            'setInterval(() => {}, 10000)',
+          ].join(String.fromCharCode(10))
+          const detached = spawn(process.execPath, ["-e", detachedCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] })
+          const ready = new Promise((resolve, reject) => {
+            let out = ""
+            detached.stdout.setEncoding("utf8")
+            detached.stdout.on("data", (chunk) => {
+              out += chunk
+              if (out.includes("\\n")) {
+                escapedPids = out.trim().split(",").map(Number)
+                detached.stdout.destroy()
+                detached.unref()
+                resolve()
+              }
+            })
+            detached.once("exit", (code) => {
+              if (!escapedPids.length) reject(new Error("detached child exited early: " + code))
+            })
+          })
+          let buffer = ""
+          process.stdin.setEncoding("utf8")
+          process.stdin.on("data", async (chunk) => {
+            buffer += chunk
+            for (;;) {
+              const index = buffer.indexOf("\\n")
+              if (index < 0) break
+              const line = buffer.slice(0, index)
+              buffer = buffer.slice(index + 1)
+              if (!line.trim()) continue
+              const message = JSON.parse(line)
+              if (message.method === "initialize") {
+                await ready
+                send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } })
+              } else if (message.method === "session/new") {
+                send({ jsonrpc: "2.0", id: message.id, result: { sessionId: "ses_detached" } })
+              } else if (message.method === "session/prompt") {
+                send({
+                  jsonrpc: "2.0",
+                  method: "session/update",
+                  params: {
+                    sessionId: message.params.sessionId,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: JSON.stringify(escapedPids) },
+                    },
+                  },
+                })
+                send({ jsonrpc: "2.0", id: message.id, result: { stopReason: "end_turn" } })
+              }
+            }
+          })
+        `
+      let escapedPids: number[] = []
+      try {
+        const chunks: string[] = []
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const connection = yield* makeBridgeConnectionFactory({
+              command: process.execPath,
+              args: ["-e", childCode],
+            })({
+              cwd: process.cwd(),
+              onUpdate: (notification) => {
+                if (
+                  notification.update.sessionUpdate === "agent_message_chunk" &&
+                  notification.update.content.type === "text"
+                ) {
+                  chunks.push(notification.update.content.text)
+                }
+              },
+              requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+            })
+            yield* Effect.addFinalizer(() => Effect.promise(() => connection.close()))
+            yield* Effect.promise(() => connection.initialize())
+            const sessionID = yield* Effect.promise(() => connection.newSession(process.cwd()))
+            yield* Effect.promise(() => connection.prompt(sessionID, "spawn detached"))
+            const parsePids = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Number)))
+            escapedPids = [...parsePids(chunks.join(""))]
+            expect(escapedPids).toHaveLength(2)
+            expect(escapedPids.every((pid) => isAlive(pid))).toBe(true)
+          }),
+        )
+
+        const deadline = Date.now() + 3_000
+        while (Date.now() < deadline && escapedPids.some((pid) => isAlive(pid))) {
+          yield* Effect.sleep("25 millis")
+        }
+        expect(escapedPids.every((pid) => !isAlive(pid))).toBe(true)
+      } finally {
+        for (const pid of escapedPids) {
+          try {
+            process.kill(pid, "SIGKILL")
+          } catch {
+            // Already exited.
+          }
+        }
+      }
+    }),
+  )

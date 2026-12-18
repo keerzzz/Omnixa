@@ -4,6 +4,7 @@ import { Effect, Queue, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import { ndJsonStream } from "@agentclientprotocol/sdk"
+import { CrossSpawnSpawner } from "@omnixa/util/cross-spawn-spawner"
 import type { AcpConnectionFactory } from "../tool/acp"
 import { makeClientConnection } from "./connection.js"
 
@@ -43,6 +44,22 @@ export function makeBridgeConnectionFactory(input: {
           stdout: "pipe",
           stderr: "ignore",
           forceKillAfter: "3 seconds",
+        }),
+      )
+      // Capture rootPid's POSIX startTime right after spawn so teardown refuses
+      // to traverse a reused PID even if the bridge exited before the finalizer.
+      const rootStartTime = CrossSpawnSpawner.readPosixProcessStartTime(Number(handle.pid))
+      // Reap detached/setsid POSIX descendants (e.g. OpenCode standalone server +
+      // MCP children) before the spawner finalizer terminates the bridge PGID.
+      yield* Effect.addFinalizer(() =>
+        CrossSpawnSpawner.reapEscapedPosixDescendants(Number(handle.pid), {
+          terminateRoot: () =>
+            Effect.gen(function* () {
+              if (!(yield* handle.isRunning)) return
+              yield* handle.kill({ killSignal: "SIGTERM", forceKillAfter: "3 seconds" })
+            }),
+          forceKillAfter: "3 seconds",
+          rootStartTime: rootStartTime ?? null,
         }),
       )
       // Keep one stdin sink operation for the whole ACP session. Running the
