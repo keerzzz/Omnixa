@@ -6,7 +6,8 @@ import { PersistentPty } from "@omnixa/core/persistent-pty"
 import { UnauthorizedError } from "@omnixa/protocol/errors"
 import { Api } from "../api"
 import { PackageAuthority } from "../package-grant"
-import { handleLocalPackage } from "./local-package"
+import { ManagementRead } from "../management-read"
+import { handleLocalPackage, handleLocalPackageBinding } from "./local-package"
 import { ServerAuth } from "../auth"
 import { ServerInfo } from "../server-info"
 import { ServerPairing } from "../pairing"
@@ -15,12 +16,18 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
   Effect.gen(function* () {
     const locations = yield* LocationServiceMap.Service
     const packages = yield* PackageAuthority
+    const management = yield* ManagementRead
     const pairing = yield* ServerPairing.Service
     const auth = yield* ServerAuth.Config
 
     return handlers
       .handle("server.localPackage", ({ payload }) =>
         handleLocalPackage(packages, payload).pipe(Effect.provideService(LocationServiceMap.Service, locations)),
+      )
+      .handle("server.localPackageBinding", ({ payload }) =>
+        handleLocalPackageBinding(management, payload).pipe(
+          Effect.provideService(LocationServiceMap.Service, locations),
+        ),
       )
       .handle("server.info", () =>
         Effect.gen(function* () {

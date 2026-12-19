@@ -151,7 +151,10 @@ export const apply = Effect.fnUntraced(function* (
         entryPath: serverEntryPath,
         activationNonce: randomUUID(),
         ...(localManifest.management
-          ? { managementRpc: localManifest.management.rpc, managementPage: localManifest.management.page }
+          ? {
+              managementRpc: localManifest.management.rpc,
+              ...(localManifest.management.page === undefined ? {} : { managementPage: localManifest.management.page }),
+            }
           : {}),
         current,
       })

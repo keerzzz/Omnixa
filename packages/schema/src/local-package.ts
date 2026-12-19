@@ -9,7 +9,7 @@ const identity = { id: text(128), version: text(128), digest: Schema.String.chec
 const commitOid = Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))
 export const Verb = Schema.Literals(["install", "enable", "disable", "switch", "restore", "remove"])
 export type Verb = typeof Verb.Type
-export const Management = Schema.Struct({ page: text(256), rpc: text(256) })
+export const Management = Schema.Struct({ rpc: text(256), page: optional(text(256)) })
 export type Management = typeof Management.Type
 /** Recorded installation provenance kept separate from distributable archive bytes and machine-local paths. */
 export const Origin = Schema.Union([
@@ -63,11 +63,19 @@ export const Request = Schema.Struct({
   source: optional(text(139810136)),
 })
 export type Request = typeof Request.Type
+export const BindingRequest = Schema.Struct({
+  directory: text(16384),
+  instance: text(64),
+})
+export type BindingRequest = typeof BindingRequest.Type
 export const ServerPackageState = Schema.Struct({
   id: text(128),
   serverID: text(256),
   digest: identity.digest,
   activationGeneration: optional(text(128)),
+  registrationID: optional(text(128)),
+  managementRpc: optional(text(256)),
+  methods: optional(Schema.Array(text(128))),
   status: Schema.Literals(["active", "failed", "policy_blocked"]),
   error: optional(text(4096)),
 })
@@ -134,7 +142,7 @@ export const Window = Schema.Struct({
   imports: optional(Schema.Array(text(256))),
   capabilities: optional(Schema.Array(text(256))),
   serverID: optional(text(256)),
-  management: optional(Schema.Struct({ page: text(256), rpc: text(256) })),
+  management: optional(Management),
   activationGeneration: optional(text(128)),
   operation: optional(text(64)),
   attempt: optional(text(64)),

@@ -2672,7 +2672,6 @@ export const dict = {
   "settings.webPanel.title": "隔离 Web Panel 扩展（v2）",
   "settings.webPanel.description":
     "沙箱化侧边栏扩展，不包含主进程执行代码；安装、能力授权与数据变更均须通过本机原生确认。",
-  "settings.webPanel.packagedBlocked": "正式打包版本目前继续拦截第三方隔离 Web Panel，等待 G01-c 发布授权。",
   "settings.webPanel.targetDirectory": "确认绑定的目标目录",
   "settings.webPanel.targetDirectoryPlaceholder": "选择或输入本机项目目录路径",
   "settings.webPanel.fileLabel": "Web Panel 扩展包（.ocdx / .zip）",
@@ -2707,6 +2706,20 @@ export const dict = {
   "settings.webPanel.proposal.title": "扩展 {{extension}} 建议将以下内容填入输入框",
   "settings.webPanel.proposal.apply": "填入输入框",
   "settings.webPanel.proposal.dismiss": "忽略",
+  "settings.webPanel.management.target": "管理目标",
+  "settings.webPanel.management.targetOption": "{{server}} · {{directory}}",
+  "settings.webPanel.management.open": "管理",
+  "settings.webPanel.management.checking": "正在检查管理绑定…",
+  "settings.webPanel.management.unavailable": "管理入口不可用（{{reason}}）。",
+  "settings.webPanel.management.noTarget": "请先连接具有工作区目录的服务器，再打开管理页。",
+  "settings.webPanel.management.mountFailed": "无法打开管理页。",
+  "settings.webPanel.management.loadFailed": "管理页加载失败。",
+  "settings.webPanel.management.portHandoffRejected": "管理页连接被拒绝。",
+  "settings.webPanel.management.invalidated": "管理页已断开连接（{{reason}}）。",
+  "settings.webPanel.management.title": "管理",
+  "settings.webPanel.management.loading": "正在启动管理页…",
+  "settings.webPanel.management.close": "关闭",
+  "settings.webPanel.management.retry": "重试",
 } satisfies Partial<Record<Keys, string>>
 
 export default dict

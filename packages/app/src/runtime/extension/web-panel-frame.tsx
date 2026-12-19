@@ -75,12 +75,9 @@ export function WebPanelFrame(props: {
   if (bridge) {
     const stopPort = bridge.onPort((transfer) => {
       const active = currentMount
-      if (
-        !active ||
-        transfer.mountID !== active.mountID ||
-        transfer.epoch !== active.epoch ||
-        transfer.entryUrl !== active.entryUrl
-      ) {
+      // The host fans out one transferable port to all listeners in the window. Only its owner may close it.
+      if (!active || transfer.mountID !== active.mountID) return
+      if (transfer.epoch !== active.epoch || transfer.entryUrl !== active.entryUrl) {
         transfer.port.close()
         return
       }

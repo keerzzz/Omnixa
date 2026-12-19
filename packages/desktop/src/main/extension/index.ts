@@ -142,6 +142,7 @@ export const layer = Layer.effect(
         // Re-inserting keeps the most recent window last, which resolution prefers.
         servers.delete(window)
         servers.set(window, list)
+        webPanels.endpointsChanged(window)
       },
     })
   }),

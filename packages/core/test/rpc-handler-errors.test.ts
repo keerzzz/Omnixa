@@ -45,16 +45,14 @@ for (const method of ["dies", "throws", "raw", "undeclared", "invalidError"] as 
         invalidError: (_input, context) => Effect.fail(context.error("known", "Invalid count", { count: 1.5 })),
       })
       const logged: unknown[] = []
-      const result = yield* rpc
-        .client(Broken)
-        [method]()
-        .pipe(
-          Effect.catchIf(
-            (error) => "type" in error && error.type === "rpc.internal",
-            (error) => Effect.succeed(error),
-          ),
-          Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((entry) => logged.push(entry.message))])),
-        )
+      const client = rpc.client(Broken)
+      const result = yield* client[method]().pipe(
+        Effect.catchIf(
+          (error) => "type" in error && error.type === "rpc.internal",
+          (error) => Effect.succeed(error),
+        ),
+        Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((entry) => logged.push(entry.message))])),
+      )
       expect(result).toEqual({ type: "rpc.internal", message: "RPC call failed" })
       expect(logged).toHaveLength(1)
     }),
@@ -158,5 +156,137 @@ it.effect("rejects stale managed RPC dispatch without invoking the handler", () 
       .pipe(Effect.flip)
     expect(deactivated.type).toBe("rpc.stale_target")
     expect(calls).toBe(1)
+  }),
+)
+
+const managementOwner = {
+  pluginID: "demo.server",
+  activationGeneration: "gen-1",
+  managedPackage: { id: "demo", digest: "digest-1", current: () => true },
+  active: () => true,
+}
+const managementGuard = {
+  packageID: "demo",
+  digest: "digest-1",
+  pluginID: "demo.server",
+  activationGeneration: "gen-1",
+}
+
+it.effect("binds managed registration identity and rejects same-generation re-registration", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    let calls = 0
+    const owner = managementOwner
+    const guard = managementGuard
+    const first = yield* rpc.registerOwned(
+      Encoded,
+      {
+        encodedError: () => Effect.succeed("unused"),
+        guarded: () =>
+          Effect.sync(() => {
+            calls += 1
+            return "ok"
+          }),
+      },
+      owner,
+    )
+    yield* rpc.recordManagedRegistration(Encoded.id, guard)
+    const snapshot = yield* rpc.managedRegistration(Encoded.id, guard)
+    expect(snapshot).toBeDefined()
+    expect(snapshot?.registrationID).toMatch(/^reg_/)
+    expect(snapshot?.rpcID).toBe(Encoded.id)
+    expect(snapshot?.methods).toEqual(["encodedError", "guarded"])
+    expect(snapshot?.registrationID).not.toBe(owner.activationGeneration)
+
+    // Binding the captured registration identity keeps the call valid while that exact entry is current.
+    expect(yield* rpc.call(Encoded.id, "guarded", undefined, guard)).toBe("ok")
+    expect(calls).toBe(1)
+
+    // Same activationGeneration dispose + re-register yields a new registrationID; old binding fails closed.
+    yield* first.dispose
+    const second = yield* rpc.registerOwned(
+      Encoded,
+      {
+        encodedError: () => Effect.succeed("unused"),
+        guarded: () =>
+          Effect.sync(() => {
+            calls += 1
+            return "second"
+          }),
+      },
+      owner,
+    )
+    expect(yield* rpc.managedRegistration(Encoded.id, guard)).toBeUndefined()
+    const afterReregister = yield* rpc.call(Encoded.id, "guarded", undefined, guard).pipe(Effect.flip)
+    expect(afterReregister.type).toBe("rpc.stale_target")
+    expect(calls).toBe(1)
+    expect(yield* rpc.recordManagedRegistration(Encoded.id, guard)).toBe("changed")
+    expect((yield* rpc.call(Encoded.id, "guarded", undefined, guard).pipe(Effect.flip)).type).toBe("rpc.stale_target")
+    expect(calls).toBe(1)
+    yield* second.dispose
+    expect(yield* rpc.managedRegistration(Encoded.id, guard)).toBeUndefined()
+    expect(yield* rpc.hasManagedRegistration(Encoded.id, guard)).toBe(false)
+  }),
+)
+
+for (const change of ["transient registration", "method set"] as const) {
+  it.effect("keeps a changed management binding stale until a new generation: " + change, () =>
+    Effect.gen(function* () {
+      const rpc = yield* Rpc.Service
+      const methods = { read: { input: Schema.Undefined, output: Schema.String } }
+      const mutableMethods: Record<string, typeof methods.read> = methods
+      const definition = Rpc.define({ id: "managed", methods, events: {} })
+      const calls: string[] = []
+      const handlers = {
+        read: () =>
+          Effect.sync(() => {
+            calls.push("read")
+            return "ok"
+          }),
+      }
+      yield* rpc.registerOwned(definition, handlers, managementOwner)
+      yield* rpc.recordManagedRegistration(definition.id, managementGuard)
+      if (change === "transient registration") {
+        const shadow = yield* rpc.registerOwned(definition, handlers, managementOwner)
+        yield* shadow.dispose
+      } else {
+        mutableMethods.extra = methods.read
+      }
+      const rejected = yield* rpc.call(definition.id, "read", undefined, managementGuard).pipe(Effect.flip)
+      expect(rejected.type).toBe("rpc.stale_target")
+      delete mutableMethods.extra
+      expect((yield* rpc.call(definition.id, "read", undefined, managementGuard).pipe(Effect.flip)).type).toBe(
+        "rpc.stale_target",
+      )
+      expect(calls).toEqual([])
+      const next = { ...managementGuard, activationGeneration: "gen-2" }
+      yield* rpc.registerOwned(definition, handlers, {
+        ...managementOwner,
+        activationGeneration: next.activationGeneration,
+      })
+      yield* rpc.recordManagedRegistration(definition.id, next)
+      expect(yield* rpc.call(definition.id, "read", undefined, next)).toBe("ok")
+      expect(calls).toEqual(["read"])
+    }),
+  )
+}
+
+it.effect("rejects undeclared management DTO fields instead of silently dropping them", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    const definition = Rpc.define({
+      id: "managed.dto",
+      methods: { read: { input: Schema.Undefined, output: Schema.Struct({ count: Schema.Int }) } },
+      events: {},
+    })
+    yield* rpc.registerOwned(
+      definition,
+      { read: () => Effect.succeed({ count: 1, internal: "private" }) },
+      managementOwner,
+    )
+    yield* rpc.recordManagedRegistration(definition.id, managementGuard)
+    expect((yield* rpc.call(definition.id, "read", undefined, managementGuard).pipe(Effect.flip)).type).toBe(
+      "rpc.invalid_output",
+    )
   }),
 )

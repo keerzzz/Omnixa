@@ -10,11 +10,121 @@ import type {
   SessionRef,
   SessionScreen,
 } from "@omnixa/gui-extensions/sdk"
-import type { Bridge, BridgeMessage, EnableState, Installed } from "@omnixa/gui-extensions/sdk/bridge"
+import type {
+  Bridge,
+  BridgeMessage,
+  EnableState,
+  Installed,
+  WebPanelPortTransfer,
+} from "@omnixa/gui-extensions/sdk/bridge"
 import type { ToolProps } from "@omnixa/session-ui/tool-renderer"
 import { expect, sourceURL, story } from "../../storybook/playwright/story"
 
 const fixture = sourceURL(new URL("./extension-host.fixture.tsx", import.meta.url))
+
+story("isolated management pages drop obsolete targets, release failed mounts and share a window", async ({ page }) => {
+  const host = await page.evaluateHandle(async (fixture) => {
+    const { render, createComponent, createSignal, LanguageProvider, WebPanelManagementEntry } = await import(fixture)
+    const node = document.body.appendChild(document.createElement("div"))
+    const target = (attempt: number) => ({
+      key: String(attempt),
+      serverID: "sidecar",
+      serverAttempt: attempt,
+      locationDirectory: "/repo",
+    })
+    const [targets, setTargets] = createSignal([target(1)])
+    const pending = Promise.withResolvers<{ available: boolean }>()
+    const listeners = new Set<(transfer: WebPanelPortTransfer) => void>()
+    const events: string[] = []
+    const entryUrl =
+      "data:text/html," + encodeURIComponent("<script>onmessage=e=>e.ports[0].postMessage(e.data.mountID)</script>")
+    const bridge = {
+      managementStatus: (id: string, t: { serverAttempt: number }) => {
+        events.push("check:" + id)
+        return t.serverAttempt === 1 ? pending.promise : Promise.resolve({ available: true })
+      },
+      managementMount: async (id: string) => {
+        events.push("mount:" + id)
+        return { mountID: id, epoch: 1, entryUrl, title: id }
+      },
+      handoffPort: async (mountID: string, epoch: number) => {
+        if (mountID === "first" && !events.includes("close:first")) return { granted: false }
+        const channel = new MessageChannel()
+        channel.port1.onmessage = (event) => {
+          events.push("received:" + event.data)
+          channel.port1.close()
+        }
+        for (const listener of listeners)
+          listener({ mountID, epoch, entryUrl, frameToken: mountID, port: channel.port2 })
+        return { granted: true }
+      },
+      onPort: (listener: (transfer: WebPanelPortTransfer) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      onMountInvalidated: () => () => {},
+      unmount: async (id: string) => {
+        events.push("close:" + id)
+      },
+    }
+    const dispose = render(
+      () =>
+        createComponent(LanguageProvider, {
+          locale: "en",
+          get children() {
+            return ["first", "second"].map((id) =>
+              createComponent(WebPanelManagementEntry, {
+                bridge,
+                panel: {
+                  id,
+                  title: id,
+                  slot: "management_page",
+                  activeDigest: "a".repeat(64),
+                  enabled: true,
+                  revision: 1,
+                },
+                get targets() {
+                  return targets()
+                },
+              }),
+            )
+          },
+        }),
+      node,
+    )
+    return {
+      events,
+      reconnect(attempt: number) {
+        setTargets([target(attempt)])
+        pending.resolve({ available: true })
+      },
+      close() {
+        dispose()
+        node.remove()
+      },
+    }
+  }, fixture)
+  const manage = page.getByRole("button", { name: "Manage", exact: true })
+  const events = () => host.evaluate((state) => state.events)
+  try {
+    await manage.first().click()
+    await host.evaluate((state) => state.reconnect(2))
+    await expect(manage.first()).toBeEnabled()
+    expect(await events()).toEqual(["check:first"])
+    await manage.first().click()
+    await expect.poll(events).toContain("close:first")
+    await page.getByRole("button", { name: "Retry", exact: true }).click()
+    await expect.poll(events).toContain("received:first")
+    await manage.last().click()
+    await expect.poll(events).toContain("received:second")
+    await expect(page.locator('iframe[title="second"]')).toHaveAttribute("sandbox", "allow-scripts")
+    await host.evaluate((state) => state.reconnect(3))
+    await expect.poll(events).toContain("close:second")
+    await expect(page.locator('iframe[title="first"],iframe[title="second"]')).toHaveCount(0)
+  } finally {
+    await host.evaluate((state) => state.close())
+  }
+})
 
 story("Management pages stay out of ordinary settings and withdraw with their owner", async ({ page }) => {
   const host = await page.evaluateHandle(async (fixture) => {

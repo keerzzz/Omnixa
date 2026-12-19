@@ -97,7 +97,8 @@ my-plugin/
 - **显式入口，不做猜测**：不要依赖根目录 `server.ts` 文件名碰巧匹配；如果源码仓库同时保留面向旧终端脚本的 `server.ts` 与面向扩展中心的 `managed-server.ts`，务必通过 `source.server: "managed-server.ts"` 显式指向受管入口。
 - **窗口产物可跟踪**：若窗口界面依赖 JSX/TSX 专有编译流水线，请将构建出的 `renderer/index.cjs` 纳入 Git 跟踪（不要放在被 `.gitignore` 忽略的 `dist/`），确保本地目录与干净 Git 检出预览一致。
 - **静态导入审计**：宿主在预览和打包/转译后会扫描所有 `import`、`export ... from`、`require` 以及字面量 `import("...")` 的裸包名，凡未在 `imports.renderer`（窗口）或 `server.imports`（服务端）声明、或不在宿主允许列表中的导入都会被拒绝。
-- **ID 显式关联**：GUI `id`、`server.id`、`management.page`、`management.rpc` 允许各不相同，宿主按清单显式校验注册归属；代码中 `Rpc.define({ id })` 必须与 `management.rpc` 一致，`SettingsPage` 的 `id` 必须与 `management.page` 一致。注意 `server.id` 与 GUI `id` 避免使用宿主保留内置前缀 `omnixa`。
+- **`/1` 窗口管理页的 ID 显式关联**：GUI `id`、`server.id`、`management.page`、`management.rpc` 允许各不相同，宿主按清单显式校验注册归属；代码中 `Rpc.define({ id })` 必须与 `management.rpc` 一致，`SettingsPage` 的 `id` 必须与 `management.page` 一致。注意 `server.id` 与 GUI `id` 避免使用宿主保留内置前缀 `omnixa`。
+- **管理声明解耦（按 G01-e 修订草案实现，待批准）**：`LocalPackage.management = { rpc, page? }`，`rpc` 必需、`page` 可选。仅声明 `management.rpc` 的 server-only 包（`server` + `server.rpc`，无 `renderer`/`window.settings`）通过清单校验后不注册 `/1` `SettingsPage`，安装和启用仍受 pilot 逐包摘要准入限制；声明 `management.page` 时仍要求 `renderer`、`server`、`window.settings`、`server.rpc` 能力与 `/1` 渲染层注册的 `pluginOnly` `SettingsPage`（`id === management.page`）。`/2` 管理页的清单与绑定见第 4 节。
 
 ## 3. 编写受管后台入口（原生连接与路由）
 
@@ -218,7 +219,7 @@ export default Plugin.define({
 
 ## 4. 编写受管窗口管理页
 
-窗口入口通过 `@omnixa/gui-extensions/sdk` 注册 `SettingsPage`（宿主对第三方包强制标记 `pluginOnly: true`，不进入普通设置侧栏与搜索列表）和可选 `Style`：
+`/1` 窗口入口通过 `@omnixa/gui-extensions/sdk` 注册 `SettingsPage`（宿主对第三方包强制标记 `pluginOnly: true`，不进入普通设置侧栏与搜索列表）和可选 `Style`：
 
 ```tsx
 import { Extension, SettingsPage, Style, type Setup } from "@omnixa/gui-extensions/sdk"
@@ -250,6 +251,39 @@ export default setup
 - 使用 `@omnixa/theme` 语义 Token，不要硬编码原色或借用无关语义 Token。
 - 管理页只做本目标本地数据展示与用户显式触发的操作；切目标、停用或关闭页面时通过 `onCleanup` / `ctx.signal` 取消未完成读取，丢弃迟到响应。
 - 严禁假设存在 Electron `main.ts` 或直接访问宿主本地文件系统。
+
+### `/2` 隔离管理页（按 G01-e 修订草案实现，待批准）
+
+`omnixa.gui-extension/2` 的 `management_page` 槽位提供隔离管理页，与 `/1` 的 `pluginOnly` `SettingsPage` 是两条独立路径：
+
+```json
+{
+  "schema": "omnixa.gui-extension/2",
+  "runtime": "web_panel",
+  "id": "acme.pool.panel",
+  "name": "Acme Pool",
+  "version": "1.0.0",
+  "webPanel": {
+    "entry": "panel/index.html",
+    "slot": "management_page",
+    "title": "Acme Pool"
+  },
+  "management": {
+    "server": { "id": "acme.pool.server", "packageID": "acme.pool" },
+    "page": "acme.pool.page",
+    "rpc": { "id": "acme.pool.rpc", "methods": ["listAccounts", "refreshBalance"] }
+  },
+  "capabilities": ["panel.storage", "management.rpc"]
+}
+```
+
+- **候选实现的运行范围**：普通 `serve --service` 未签发管理读取授权，显示 `management_read_unavailable`，不会挂载管理页。pilot 仅对已批准的后端摘要和授权目录生效，普通登录与安装前端均不授予后端权限。
+- **槽位与清单**：`webPanel.slot = "management_page"` 与 `side_panel` 互斥，`side_panel` 不得声明 `management`。`management_page` 必须声明 `management` 块 `{ server: { id, packageID }, page, rpc: { id, methods } }` 与能力 `management.rpc`。`management.page` 是逻辑页面标识，不是路径、URL 或 `SettingsPage.id`；一个扩展至多登记一个管理页。`management.server`/`management.rpc` 显式指向后端 `/1` LocalPackage 的 `id`/`server.id`/`management.rpc`，宿主不以 `/2` `id` 与后端 `id` 相等推断绑定。
+- **入口与呈现**：`/2` 管理页不注册 `SettingsPage`，不进入 `createSettingsPages()`、普通设置侧栏、设置搜索、全局命令面板或侧栏启动器；唯一入口是扩展中心已安装项详情中的「管理」按钮。宿主在扩展详情专用管理视图内渲染 `<iframe sandbox="allow-scripts">`（无 preload、无 `window.electron`、CSP `connect-src 'none'`），由宿主发起挂载（`WebPanelManagementMount`），加载 `oc://ext-panel/<nonce>/<entry>` 后完成 `handoffPort` 与 `host.ready`。
+- **入口可用状态与挂载状态分离**：入口可用不依赖页面是否已挂载；宿主从目标 Location 权威只读绑定视图（`POST /api/local-package-binding`，独立管理读取授权，普通登录不等于管理读取授权）读取 `LocalPackage.Inventory` 与 `ServerPackageState`（含 `registrationID`、`managementRpc`、`methods`），校验活动选择、`ServerPackageState.status === "active"`、摘要、代次、注册身份与方法集合完全一致后才开放入口。挂载失败或失效时显示错误与重试入口，不自动重挂或重放；换版、停用、撤销、卸载、同版重启、后端包变化、同代次注册变化、目标切换、隐藏/关闭或 nonce 过期均使旧 epoch/旧页面写入在分派前被拒绝（零管理 `Rpc.call`/handler 分派）。
+- **受限管理桥**：唯一管理桥方法为 `management.rpc.call`，参数 `{ method, input? }`，成功 `{ output? }`。方法必须在 `/2` `management.rpc.methods` 白名单且在当前权威快照内；请求/响应受 256 KiB、在途 8、30 请求/秒、请求 ID ≤128 限制，输出 ≤256 KiB；30 秒超时，不自动重试；输出须为有界 JSON，出现已知凭据字段名（`authorization`、`password`、`token`、`secret`、`cookie`、`apiKey`、`set-cookie` 等，大小写不敏感）时整次拒绝；错误映射见 G01-e 合同 §6.4。每方法输入/输出 Schema 仍由 Core 的 `Rpc.define` 拥有，`/2` 清单只声明方法白名单。
+- **身份链与 `ManagedGuard`**：`/2` `contentDigest` 不进入 `ManagedGuard.digest`；后端 guard 使用 `packageID`、`digest`（即 `packageDigest`）、`pluginID`、`activationGeneration`，另以 `registrationID` 绑定同代次注册身份。`management.rpc.id` 是 RPC ID，不是 `pluginID`；`target.serverID` 是应用侧连接 ID，不是 `pluginID`。
+- **当前限制**：普通 `serve --service` 尚未创建持久化 `PackageStore` 与管理读取授权，因此对非 pilot sidecar 目标的管理读取授权不可用，入口按不可用关闭；具名 workspace 目标首批保持关闭；真实打包环境的管理面 journey 证据尚未补齐。
 
 ## 5. 纯声明式包（Skill / Custom Agent）
 

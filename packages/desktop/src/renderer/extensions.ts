@@ -64,6 +64,8 @@ function createWebPanelBridgeClient(): NonNullable<Bridge["webPanels"]> {
       manage(invoke("WebPanelPurgePreview", { extensionId, contentDigest })),
     purgeStorage: (input) => manage(invoke("WebPanelPurgeStorage", input)),
     mount: (extensionId, target) => manage(invoke("WebPanelMount", { extensionId, target })),
+    managementStatus: (extensionId, target) => manage(invoke("WebPanelManagementStatus", { extensionId, target })),
+    managementMount: (extensionId, target) => manage(invoke("WebPanelManagementMount", { extensionId, target })),
     updateTarget: (mountID, target) => manage(invoke("WebPanelUpdateTarget", { mountID, target })),
     setHidden: (mountID, hidden) => manage(invoke("WebPanelSetHidden", { mountID, hidden })),
     reportMountFailure: (input) => manage(invoke("WebPanelReportMountFailure", input)),

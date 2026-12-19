@@ -8,7 +8,18 @@ import { SidecarCredentials } from "./sidecar-credentials"
 
 const secret = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{43}$/))
 const decode = Schema.decodeUnknownSync(
-  Schema.Struct({ ...LocalPackage.Connection.fields, key: secret, password: secret }),
+  Schema.Struct({
+    ...LocalPackage.Connection.fields,
+    key: secret,
+    password: secret,
+    managementRead: Schema.optional(
+      Schema.Struct({
+        instance: Schema.String,
+        key: secret,
+        directories: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
 )
 const inventory = Schema.decodeUnknownSync(LocalPackage.Inventory)
 
@@ -39,7 +50,25 @@ export function openPackageChannel(
     !isDeepStrictEqual(grant.directories, directories)
   )
     throw new Error("wrongTarget")
-  const sidecar = { url: grant.server, password: grant.password }
+  if (
+    grant.managementRead &&
+    (grant.managementRead.instance !== grant.instance ||
+      !isDeepStrictEqual(grant.managementRead.directories, directories))
+  )
+    throw new Error("wrongTarget")
+  const sidecar = {
+    url: grant.server,
+    password: grant.password,
+    ...(grant.managementRead
+      ? {
+          managementRead: {
+            instance: grant.managementRead.instance,
+            key: grant.managementRead.key,
+            directories: [...grant.managementRead.directories],
+          },
+        }
+      : {}),
+  }
   const authorization = SidecarCredentials.authorization(sidecar, grant.server)
   if (!authorization) throw new Error("unavailable")
   const client = Omnixa.make({

@@ -161,7 +161,8 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       ExtensionInstall: ({ source }) => manage((host) => host.install(source)),
       ExtensionRemove: ({ id }) => manage((host) => host.remove(id)),
       ExtensionSource: ({ id }) => manage((host) => host.source(id)),
-      // Isolated Web Panel (omnixa.gui-extension/2) handlers: packaged builds stay fail-closed inside webPanels.
+      // Isolated Web Panel (omnixa.gui-extension/2) handlers: admitted in packaged builds after native confirmation;
+      // legacy `/1` manager and any Electron `main` path remain blocked by their own hosts.
       WebPanelPreview: ({ source }, context) =>
         Effect.tryPromise({
           try: () => {
@@ -235,6 +236,16 @@ export const extensionHandlers = ExtensionRpcs.toLayer(
       WebPanelMount: ({ extensionId, target }, context) =>
         Effect.try({
           try: () => extensions.webPanels.mount(caller(context), extensionId, target),
+          catch: extensionFailure,
+        }),
+      WebPanelManagementStatus: ({ extensionId, target }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.managementStatus(caller(context), extensionId, target),
+          catch: extensionFailure,
+        }),
+      WebPanelManagementMount: ({ extensionId, target }, context) =>
+        Effect.tryPromise({
+          try: () => extensions.webPanels.mountManagement(caller(context), extensionId, target),
           catch: extensionFailure,
         }),
       WebPanelUpdateTarget: ({ mountID, target }, context) =>

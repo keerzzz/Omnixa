@@ -128,7 +128,14 @@ export async function buildDirectoryArchive(
           },
         }
       : {}),
-    ...(spec.management ? { management: { page: spec.management.page, rpc: spec.management.rpc } } : {}),
+    ...(spec.management
+      ? {
+          management: {
+            rpc: spec.management.rpc,
+            ...(spec.management.page !== undefined ? { page: spec.management.page } : {}),
+          },
+        }
+      : {}),
   }
 
   for (const asset of spec.assets) {

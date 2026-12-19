@@ -2,6 +2,8 @@ import type {
   ServerInfoOutput,
   ServerLocalPackageInput,
   ServerLocalPackageOutput,
+  ServerLocalPackageBindingInput,
+  ServerLocalPackageBindingOutput,
   ServerPairOutput,
   ServerConnectInput,
   ServerConnectOutput,
@@ -12676,6 +12678,18 @@ export function make(options: ClientOptions) {
               command: input["command"],
               source: input["source"],
             },
+            successStatus: 200,
+            declaredStatuses: [400, 401],
+            empty: false,
+          },
+          requestOptions,
+        ),
+      localPackageBinding: (input: ServerLocalPackageBindingInput, requestOptions?: RequestOptions) =>
+        request<ServerLocalPackageBindingOutput>(
+          {
+            method: "POST",
+            path: `/api/local-package-binding`,
+            body: { directory: input["directory"], instance: input["instance"] },
             successStatus: 200,
             declaredStatuses: [400, 401],
             empty: false,

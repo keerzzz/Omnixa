@@ -77,6 +77,8 @@ export const workspaceViewDefinitions: readonly Definition[] = builtins.filter((
 )
 
 export { Schema }
+export { LanguageProvider }
+export { WebPanelManagementEntry } from "../src/runtime/extension/web-panel-management"
 
 type ExtensionHost = ReturnType<typeof useExtensionHost>
 

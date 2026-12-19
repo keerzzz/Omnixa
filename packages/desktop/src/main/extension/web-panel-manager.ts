@@ -11,7 +11,6 @@ import {
   webPanelStorage,
 } from "../storage/schema"
 import { ExtensionError } from "./error"
-import { PACKAGED_EXTENSION_BLOCKED } from "./manager"
 import { inspectWebPanelArchive } from "./web-panel-archive"
 import {
   buildWebPanelConfirmDialog,
@@ -81,8 +80,17 @@ export type WebPanelPurgePreview = {
   readonly snapshotDigest: string
 }
 
+/** Immutable metadata of one installed `management_page` artifact, keyed by `(extensionID, management.page)`. */
+export type WebPanelManagementSurface = {
+  readonly extensionId: string
+  readonly contentDigest: string
+  readonly version: string
+  readonly page: string
+  readonly server: GuiExtension.WebPanelManagement["server"]
+  readonly rpc: GuiExtension.WebPanelManagement["rpc"]
+}
+
 export type WebPanelManagerOptions = {
-  readonly packaged?: boolean
   readonly reserved?: (id: string) => boolean
   readonly confirm: WebPanelConfirmFn
 }
@@ -112,10 +120,10 @@ const decodeCapabilities = Schema.decodeUnknownOption(
 
 /**
  * G01-a isolated Web Panel lifecycle, trust-confirmation, rollback state machine, and digest-isolated storage owner.
- * Packaged builds remain fail-closed (`PACKAGED_EXTENSION_BLOCKED`) until G01-c security review.
+ * `omnixa.gui-extension/2` is admitted in packaged builds after explicit capability authorization; manifests are
+ * strictly parsed without a `main` field and legacy `/1`/Electron-main gating stays outside this track.
  */
 export function createWebPanelManager(db: Database, options: WebPanelManagerOptions) {
-  const packaged = options.packaged === true
   const queues = new Map<string, Promise<unknown>>()
   const revocationEpochs = new Map<string, number>()
 
@@ -144,12 +152,36 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     }
   }
 
-  const assertUnpackaged = () => {
-    if (packaged) throw new ExtensionError("unavailable", { message: PACKAGED_EXTENSION_BLOCKED })
-  }
-
   const assertAllowedId = (id: string) => {
     if (GuiExtension.isReservedWebPanelId(id) || options.reserved?.(id)) throw new ExtensionError("reserved")
+  }
+
+  /**
+   * One extension may register at most one management page, and its slot cannot flip between
+   * `side_panel` and `management_page` across installed versions.
+   */
+  const assertSurfaceCompatible = (
+    extensionId: string,
+    contentDigest: string,
+    manifest: GuiExtension.WebPanelManifest,
+  ) => {
+    const rows = db.select().from(webPanelArtifact).where(eq(webPanelArtifact.extension_id, extensionId)).all()
+    for (const row of rows) {
+      if (row.content_digest === contentDigest) continue
+      const decoded = decodeStoredManifest(row.manifest_json)
+      if (Option.isNone(decoded)) continue
+      const other = decoded.value
+      if ((other.webPanel.slot === "management_page") !== (manifest.webPanel.slot === "management_page")) {
+        throw new ExtensionError("invalidManifest", {
+          message: "An extension cannot mix side_panel and management_page slots across versions.",
+        })
+      }
+      if (manifest.webPanel.slot === "management_page" && other.management?.page !== manifest.management?.page) {
+        throw new ExtensionError("invalidManifest", {
+          message: "An extension may register at most one management.page across versions.",
+        })
+      }
+    }
   }
 
   const enqueue = <A>(extensionId: string, run: () => Promise<A> | A): Promise<A> => {
@@ -326,7 +358,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       const { manifest } = verifyArtifactIntegrity(extensionId, digest)
       const requiredCaps = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
       if (!hasValidGrant(extensionId, digest, requiredCaps)) return undefined
-      return { digest, requiredCaps }
+      return { digest, requiredCaps, manifest }
     } catch {
       return undefined
     }
@@ -400,7 +432,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
   }
 
   const previewPurgeStorage = (extensionId: string, contentDigest: string): WebPanelPurgePreview => {
-    assertUnpackaged()
     const snapshot = computeStorageSnapshot(extensionId, contentDigest)
     return {
       extensionId,
@@ -578,13 +609,13 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     mode: "enable" | "authorize_and_enable",
     hooks?: WebPanelMountHooks,
   ): Promise<WebPanelEnableResult> => {
-    assertUnpackaged()
     assertAllowedId(extensionId)
 
     const { manifest, canonicalManifestJson: capturedManifestJson } = verifyArtifactIntegrity(
       extensionId,
       contentDigest,
     )
+    assertSurfaceCompatible(extensionId, contentDigest, manifest)
     const capabilities = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
     const capturedCapabilitiesJson = JSON.stringify(capabilities)
     if (mode === "enable" && !hasValidGrant(extensionId, contentDigest, capabilities)) {
@@ -771,7 +802,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
   return {
     /** Step 1: Read-only preview of local archive bytes. Zero DB writes, zero code execution. */
     async preview(source: unknown): Promise<GuiExtension.WebPanelPreview> {
-      assertUnpackaged()
       const archive = await inspectWebPanelArchive(source)
       assertAllowedId(archive.manifest.id)
       return {
@@ -787,10 +817,10 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Step 2 + 3: Re-parse frozen bytes, run native install confirmation, and register immutable disabled candidate. */
     async install(source: unknown, target: WebPanelConfirmTarget) {
-      assertUnpackaged()
       const archive = await inspectWebPanelArchive(source)
       const id = archive.manifest.id
       assertAllowedId(id)
+      assertSurfaceCompatible(id, archive.contentDigest, archive.manifest)
 
       await requireConfirmation({
         action: "install",
@@ -813,6 +843,7 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
             alreadyInstalled: true,
           }
         }
+        assertSurfaceCompatible(id, archive.contentDigest, archive.manifest)
 
         const timestamp = Date.now()
         db.transaction((tx) => {
@@ -865,12 +896,12 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Step 4: Exact content-bound capability grant. Rejects stale confirmation if activation, grant, or manifest changed. */
     async authorize(extensionId: string, contentDigest: string, target: WebPanelConfirmTarget) {
-      assertUnpackaged()
       assertAllowedId(extensionId)
       const { manifest, canonicalManifestJson: capturedManifestJson } = verifyArtifactIntegrity(
         extensionId,
         contentDigest,
       )
+      assertSurfaceCompatible(extensionId, contentDigest, manifest)
       const capabilities = GuiExtension.normalizeWebPanelCapabilities(manifest.capabilities)
       const capturedCapabilitiesJson = JSON.stringify(capabilities)
       const capturedActivation = captureActivation(extensionId)
@@ -956,7 +987,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Per-digest revocation: revoking candidate B never stops running A or bumps A's revision. */
     async revoke(extensionId: string, contentDigest: string, hooks?: WebPanelMountHooks) {
-      assertUnpackaged()
       return enqueue(extensionId, async () => {
         bumpRevocationEpoch(extensionId, contentDigest)
         const timestamp = Date.now()
@@ -994,7 +1024,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Disables the active panel while retaining artifacts, grants, and web_panel_storage. */
     async disable(extensionId: string, hooks?: WebPanelMountHooks) {
-      assertUnpackaged()
       return enqueue(extensionId, async () => {
         const current = getActivation(extensionId)
         if (!current) return { revision: 0 }
@@ -1022,7 +1051,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Removes unreferenced artifacts and grants while strictly retaining web_panel_storage. */
     async remove(extensionId: string, contentDigest?: string, hooks?: WebPanelMountHooks) {
-      assertUnpackaged()
       return enqueue(extensionId, async () => {
         const current = getActivation(extensionId)
         const stopsActive =
@@ -1100,7 +1128,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Cold-start recovery: reconstructs pending mount descriptors from persisted activation + valid grants only. */
     restoreOnStartup() {
-      assertUnpackaged()
       const rows = db.select().from(webPanelActivation).where(eq(webPanelActivation.enabled, 1)).all()
       const pending: WebPanelMountDescriptor[] = []
       const blocked: {
@@ -1141,14 +1168,38 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       errorMessage: string,
       hooks?: WebPanelMountHooks,
     ): Promise<WebPanelEnableResult> {
-      assertUnpackaged()
       return settleMountFailure(extensionId, failedDigest, expectedRevision, undefined, errorMessage, target, hooks)
     },
 
     getActivation,
 
+    /** Installed `management_page` artifacts derived from immutable artifact rows. */
+    managementSurfaces(): readonly WebPanelManagementSurface[] {
+      const rows = db.select().from(webPanelArtifact).all()
+      const surfaces: WebPanelManagementSurface[] = []
+      for (const row of rows) {
+        const decoded = decodeStoredManifest(row.manifest_json)
+        if (Option.isNone(decoded)) continue
+        const manifest = decoded.value
+        if (manifest.webPanel.slot !== "management_page" || !manifest.management) continue
+        surfaces.push({
+          extensionId: row.extension_id,
+          contentDigest: row.content_digest,
+          version: manifest.version,
+          page: manifest.management.page,
+          server: manifest.management.server,
+          rpc: manifest.management.rpc,
+        })
+      }
+      return surfaces
+    },
+
+    /** Only the requested, integrity-checked and granted version may supply a live binding. */
+    managementSurface(extensionId: string, contentDigest: string) {
+      return inspectRecoverableDigest(extensionId, contentDigest)?.manifest.management
+    },
+
     storageGet(extensionId: string, contentDigest: string, key: string): unknown {
-      assertUnpackaged()
       assertStorageCapability(extensionId, contentDigest)
       assertStorageKey(key)
       const row = db
@@ -1167,7 +1218,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     },
 
     storageSet(extensionId: string, contentDigest: string, key: string, value: unknown) {
-      assertUnpackaged()
       assertStorageCapability(extensionId, contentDigest)
       assertStorageKey(key)
       const valueJson = JSON.stringify(value)
@@ -1222,7 +1272,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
     },
 
     storageDelete(extensionId: string, contentDigest: string, key: string) {
-      assertUnpackaged()
       assertStorageCapability(extensionId, contentDigest)
       assertStorageKey(key)
       db.delete(webPanelStorage)
@@ -1244,7 +1293,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
       target: WebPanelConfirmTarget,
       keys?: readonly string[],
     ) {
-      assertUnpackaged()
       if (fromDigest === toDigest)
         throw new ExtensionError("input", { message: "Source and target digests must differ." })
       assertStorageCapability(extensionId, toDigest)
@@ -1327,7 +1375,6 @@ export function createWebPanelManager(db: Database, options: WebPanelManagerOpti
 
     /** Independent explicit purge bound to the exact previewed dataset snapshot digest. */
     async purgeStorage(extensionId: string, contentDigest: string, target: WebPanelConfirmTarget) {
-      assertUnpackaged()
       const preview = previewPurgeStorage(extensionId, contentDigest)
 
       await requireConfirmation({

@@ -131,14 +131,24 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               const { DatabaseSync } = await import("node:sqlite")
               const { PackageStore } = await import("@omnixa/plugin/package-store")
               const { grantPackages } = await import("@omnixa/server/package-grant")
+              const { grantManagementRead } = await import("@omnixa/server/management-read")
               const db = new DatabaseSync(path.join(pilot.root, "data", "packages.sqlite"))
               const approved = pilot.approvedDigests ?? pilot.approvedDigest
-              const grant = grantPackages(pilot.directories, new PackageStore(db, OMNIXA_VERSION, approved))
-              return { db, grant, approvedDigest: pilot.approvedDigest, approvedDigests: pilot.approvedDigests }
+              const store = new PackageStore(db, OMNIXA_VERSION, approved)
+              const grant = grantPackages(pilot.directories, store)
+              const management = grantManagementRead(grant.handoff, store)
+              return {
+                db,
+                grant,
+                management,
+                approvedDigest: pilot.approvedDigest,
+                approvedDigests: pilot.approvedDigests,
+              }
             }),
             (owner) =>
               Effect.sync(() => {
                 owner.grant.revoke()
+                owner.management.revoke()
                 owner.db.close()
               }),
           )
@@ -205,6 +215,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           transform,
           () => remote.urls,
           packages?.grant,
+          packages?.management,
         )
       const launchImplicitService = Effect.gen(function* () {
         const base = preferredPort ?? ServiceConfig.defaultPort()
@@ -279,6 +290,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             ...packages.grant.handoff,
             ...(packages.approvedDigest ? { approvedDigest: packages.approvedDigest } : {}),
             ...(packages.approvedDigests ? { approvedDigests: packages.approvedDigests } : {}),
+            managementRead: packages.management.handoff,
             server: new URL(url).origin,
             password,
           }) + "\n",

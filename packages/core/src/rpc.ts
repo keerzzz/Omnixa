@@ -8,7 +8,19 @@ import { Event } from "@omnixa/schema/event"
 import type { Tool } from "@omnixa/schema/tool"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
-import { Context, Deferred, Effect, JsonSchema, Layer, Schema, SchemaRepresentation, Scope, Stream } from "effect"
+import { randomUUID } from "node:crypto"
+import {
+  Context,
+  Deferred,
+  Effect,
+  JsonSchema,
+  Layer,
+  PubSub,
+  Schema,
+  SchemaRepresentation,
+  Scope,
+  Stream,
+} from "effect"
 import { Bus } from "./bus.js"
 import { Location } from "./location.js"
 import { optional, statics } from "./schema.js"
@@ -31,6 +43,20 @@ export interface Owner {
   readonly active: () => boolean
 }
 
+/** Host-issued identity of one active RPC registration. Never chosen by the plugin and never reused. */
+export interface ManagedRegistration {
+  readonly registrationID: string
+  readonly rpcID: string
+  readonly methods: readonly string[]
+}
+
+export type RegistrationChange = {
+  readonly rpcID: string
+  readonly registrationID: string
+  readonly kind: "registered" | "disposed" | "changed"
+  readonly owner?: Owner
+}
+
 export interface Interface {
   readonly register: RpcDomain["register"]
   readonly registerOwned: <const D extends Rpc.Definition>(
@@ -46,6 +72,13 @@ export interface Interface {
     guard?: ManagedGuard,
   ) => Effect.Effect<unknown, Rpc.Failure>
   readonly hasManagedRegistration: (rpcID: string, guard: ManagedGuard) => Effect.Effect<boolean>
+  readonly managedRegistration: (rpcID: string, guard: ManagedGuard) => Effect.Effect<ManagedRegistration | undefined>
+  /** Capture once per activation. An invalidated binding cannot be replaced within that activation. */
+  readonly recordManagedRegistration: (
+    rpcID: string,
+    guard: ManagedGuard,
+  ) => Effect.Effect<ManagedRegistration | "changed" | "missing">
+  readonly changes: Stream.Stream<RegistrationChange>
   readonly close: Effect.Effect<void>
 }
 
@@ -68,18 +101,39 @@ const layer = Layer.effect(
     const location = yield* Location.Service
     const ref = Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID })
     const closed = yield* Deferred.make<void>()
+    const registrationChanges = yield* PubSub.unbounded<RegistrationChange>()
+    const publishRegistrationChange = (change: RegistrationChange) => PubSub.publishUnsafe(registrationChanges, change)
     const callContext = {
       error: (type: string, message: string, data?: unknown) => new DeclaredError(type, message, data),
     }
-    const registrations = new Map<
+    type Entry = {
+      readonly definition: Rpc.Definition
+      readonly handlers: Readonly<Record<string, Function>>
+      readonly owner?: Owner
+      readonly registrationID: string
+      disposed: boolean
+    }
+    const registrations = new Map<string, Entry[]>()
+    // Each managed package declares at most one management RPC in a Location.
+    const managedBindings = new Map<
       string,
-      Array<{
-        readonly definition: Rpc.Definition
-        readonly handlers: Readonly<Record<string, Function>>
-        readonly owner?: Owner
-        disposed: boolean
-      }>
+      ManagedRegistration & {
+        readonly activationGeneration: string
+        readonly pluginID: string
+        readonly digest: string
+        changed: boolean
+      }
     >()
+    const bindingFor = (rpcID: string, owner?: Owner) => {
+      if (!owner?.managedPackage) return undefined
+      const bound = managedBindings.get(owner.managedPackage.id)
+      return bound?.rpcID === rpcID && bound.activationGeneration === owner.activationGeneration ? bound : undefined
+    }
+    // Record the transition synchronously, even if a temporary override disappears before supervisor refresh.
+    const invalidate = (rpcID: string, entry?: Entry) => {
+      const bound = bindingFor(rpcID, entry?.owner)
+      if (bound && bound.registrationID === entry?.registrationID) bound.changed = true
+    }
     const definitions = new WeakMap<
       Rpc.Definition,
       ReadonlyMap<string, { readonly event: Rpc.EventDefinition; readonly definition: Event.Definition }>
@@ -102,18 +156,36 @@ const layer = Layer.effect(
       handlers: RpcHandlers<NoInfer<D>>,
       owner?: Owner,
     ) {
-      const entry = { definition, handlers, owner, disposed: false }
+      const registrationID = `reg_${randomUUID()}`
+      const entry = { definition, handlers, owner, registrationID, disposed: false }
       const dispose = Effect.sync(() => {
+        if (entry.disposed) return
         entry.disposed = true
+        invalidate(definition.id, entry)
         const remaining = (registrations.get(definition.id) ?? []).filter((candidate) => candidate !== entry)
         if (remaining.length === 0) {
           registrations.delete(definition.id)
-          return
+        } else {
+          registrations.set(definition.id, remaining)
         }
-        registrations.set(definition.id, remaining)
+        publishRegistrationChange({
+          rpcID: definition.id,
+          registrationID,
+          kind: "disposed",
+          ...(owner === undefined ? {} : { owner }),
+        })
       })
       yield* Effect.acquireRelease(
-        Effect.sync(() => registrations.set(definition.id, [...(registrations.get(definition.id) ?? []), entry])),
+        Effect.sync(() => {
+          invalidate(definition.id, registrations.get(definition.id)?.at(-1))
+          registrations.set(definition.id, [...(registrations.get(definition.id) ?? []), entry])
+          publishRegistrationChange({
+            rpcID: definition.id,
+            registrationID,
+            kind: "registered",
+            ...(owner === undefined ? {} : { owner }),
+          })
+        }),
         () => dispose,
       )
 
@@ -142,12 +214,8 @@ const layer = Layer.effect(
     const registerOwned: Interface["registerOwned"] = (definition, handlers, owner) =>
       registerInternal(definition, handlers, owner)
 
-    const verifyEntry = (
-      rpcID: string,
-      entry: { readonly owner?: Owner; readonly disposed: boolean },
-      guard?: ManagedGuard,
-    ): Rpc.Failure | undefined => {
-      if (entry.disposed) {
+    const verifyEntry = (rpcID: string, entry: Entry, guard?: ManagedGuard): Rpc.Failure | undefined => {
+      if (entry.disposed || registrations.get(rpcID)?.at(-1) !== entry) {
         return failure(guard ? "rpc.stale_target" : "rpc.unavailable", `RPC is unavailable: ${rpcID}`)
       }
       const owner = entry.owner
@@ -167,11 +235,25 @@ const layer = Layer.effect(
             `RPC registration no longer matches the confirmed package activation: ${rpcID}`,
           )
         }
-        return undefined
+      } else if (owner?.managedPackage && !owner.active()) {
+        return failure("rpc.unavailable", "RPC is unavailable: " + rpcID)
       }
-      if (owner?.managedPackage && !owner.active()) {
-        return failure("rpc.unavailable", `Managed RPC is unavailable: ${rpcID}`)
+      const bound = bindingFor(rpcID, owner)
+      if (!bound) return undefined
+      if (!bound.changed) {
+        const names = Object.keys(entry.definition.methods).sort()
+        if (
+          bound.registrationID !== entry.registrationID ||
+          bound.pluginID !== owner?.pluginID ||
+          bound.digest !== owner.managedPackage?.digest ||
+          names.length !== bound.methods.length ||
+          names.some((name, index) => name !== bound.methods[index])
+        ) {
+          bound.changed = true
+          publishRegistrationChange({ rpcID, registrationID: entry.registrationID, kind: "changed" })
+        }
       }
+      if (bound.changed) return failure("rpc.stale_target", "Management RPC registration changed")
       return undefined
     }
 
@@ -217,8 +299,14 @@ const layer = Layer.effect(
           ),
         ),
       )
-      return yield* encode(method.output, result).pipe(
-        Effect.mapError((error) => failure("rpc.invalid_output", errorMessage(error, "Invalid RPC output"))),
+      const management = bindingFor(rpcID, entry.owner) !== undefined
+      return yield* encode(method.output, result, management).pipe(
+        Effect.mapError((error) =>
+          failure(
+            "rpc.invalid_output",
+            management ? "Invalid management RPC output" : errorMessage(error, "Invalid RPC output"),
+          ),
+        ),
       )
     })
 
@@ -251,11 +339,44 @@ const layer = Layer.effect(
       } as RpcClient<D, Rpc.SystemError, never, unknown>
     }
 
+    const managedRegistration: Interface["managedRegistration"] = (rpcID, guard) =>
+      Effect.sync(() => {
+        const entry = registrations.get(rpcID)?.at(-1)
+        if (!entry || verifyEntry(rpcID, entry, guard)) return undefined
+        const bound = bindingFor(rpcID, entry.owner)
+        if (!bound) return undefined
+        return { registrationID: bound.registrationID, rpcID, methods: bound.methods }
+      })
+
     const hasManagedRegistration: Interface["hasManagedRegistration"] = (rpcID, guard) =>
       Effect.sync(() => {
         const entry = registrations.get(rpcID)?.at(-1)
-        if (!entry) return false
-        return verifyEntry(rpcID, entry, guard) === undefined
+        return entry !== undefined && !verifyEntry(rpcID, entry, guard)
+      })
+
+    const recordManagedRegistration: Interface["recordManagedRegistration"] = (rpcID, guard) =>
+      Effect.sync(() => {
+        const entry = registrations.get(rpcID)?.at(-1)
+        const prior = managedBindings.get(guard.packageID)
+        if (!entry?.owner || verifyEntry(rpcID, entry, guard)) {
+          return prior?.activationGeneration === guard.activationGeneration ? "changed" : "missing"
+        }
+        if (prior?.activationGeneration === guard.activationGeneration && prior.rpcID !== rpcID) return "changed"
+        const snapshot = {
+          rpcID,
+          registrationID: entry.registrationID,
+          methods: Object.freeze(Object.keys(entry.definition.methods).sort()),
+        }
+        if (prior?.activationGeneration !== guard.activationGeneration) {
+          managedBindings.set(guard.packageID, {
+            ...snapshot,
+            digest: guard.digest,
+            pluginID: entry.owner.pluginID,
+            activationGeneration: guard.activationGeneration,
+            changed: false,
+          })
+        }
+        return snapshot
       })
 
     return Service.of({
@@ -263,6 +384,9 @@ const layer = Layer.effect(
       registerOwned,
       call,
       hasManagedRegistration,
+      managedRegistration,
+      recordManagedRegistration,
+      changes: Stream.fromPubSub(registrationChanges),
       client,
       close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
     })
@@ -295,7 +419,7 @@ function eventDefinition(definition: Rpc.Definition, name: string): Event.Defini
   ) satisfies Event.EphemeralDefinition<string, typeof data>
 }
 
-function parse(schema: Tool.ValueSchema, value: unknown): Effect.Effect<unknown, unknown> {
+function parse(schema: Tool.ValueSchema, value: unknown, strict = false): Effect.Effect<unknown, unknown> {
   if (Schema.isSchema(schema)) return Schema.decodeUnknownEffect(schema)(value)
   if (isStandardSchema(schema)) {
     return Effect.gen(function* () {
@@ -317,11 +441,17 @@ function parse(schema: Tool.ValueSchema, value: unknown): Effect.Effect<unknown,
       return codec
     },
     catch: (cause) => cause,
-  }).pipe(Effect.flatMap((codec) => Schema.decodeUnknownEffect(codec)(value)))
+  }).pipe(
+    Effect.flatMap((codec) =>
+      Schema.decodeUnknownEffect(codec, strict ? { onExcessProperty: "error" } : undefined)(value),
+    ),
+  )
 }
 
-function encode(schema: Tool.ValueSchema, value: unknown): Effect.Effect<unknown, unknown> {
-  return Schema.isSchema(schema) ? Schema.encodeUnknownEffect(schema)(value) : parse(schema, value)
+function encode(schema: Tool.ValueSchema, value: unknown, strict = false): Effect.Effect<unknown, unknown> {
+  return Schema.isSchema(schema)
+    ? Schema.encodeUnknownEffect(schema, strict ? { onExcessProperty: "error" } : undefined)(value)
+    : parse(schema, value, strict)
 }
 
 function encodeError(method: Rpc.Method, error: unknown): Effect.Effect<never, Rpc.Failure> {

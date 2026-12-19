@@ -76,7 +76,7 @@ export function createWebPanelRuntime(input: {
 
   const activeSidePanels = createMemo(() => {
     const current = state()
-    if (!current || current.packaged) return []
+    if (!current) return []
     return current.panels.filter(
       (panel) => panel.enabled && !!panel.activeDigest && !panel.blockedReason && panel.slot === "side_panel",
     )

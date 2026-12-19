@@ -1,3 +1,10 @@
+import { spawn } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
+import { Readable } from "node:stream"
+import { text } from "node:stream/consumers"
+import { openPackageChannel } from "../service/package-channel"
+import { SidecarCredentials } from "../service/sidecar-credentials"
+import { createWebPanelService } from "./web-panel-service"
 import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
@@ -370,6 +377,210 @@ async function waitUntil(label: string, predicate: () => Promise<boolean> | bool
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
   throw new Error(`Timed out waiting for condition: ${label}`)
+}
+
+function managementFiles(id: string, origin: string) {
+  return {
+    "manifest.json": JSON.stringify({
+      schema: "omnixa.gui-extension/2",
+      runtime: "web_panel",
+      id,
+      name: "Controls",
+      version: "1",
+      webPanel: { entry: "index.html", slot: "management_page", title: "Controls" },
+      capabilities: ["management.rpc"],
+      management: {
+        page: "controls",
+        server: { id: "acme.server", packageID: "acme.backend" },
+        rpc: { id: "acme.control", methods: ["read", "increment"] },
+      },
+    }),
+    "index.html": '<!doctype html><script src="./controls.js"></script>',
+    "controls.js": `
+      window.addEventListener("message", async (event) => {
+        if (event.source !== parent || event.data?.type !== "omnixa:panel:init") return
+        const port = event.ports[0]
+        const {mountID, epoch} = event.data
+        const isolated = !window.electron && !window.omnixaHostBridge && !window.require && !window.process && !document.referrer
+        const blocked = await fetch(${JSON.stringify(origin + "/management")}).then(() => false, () => true)
+        port.onmessage = ({data}) => {
+          if (data.id === "ready" && data.ok) parent.postMessage({ready: true, isolated, blocked, fields: Object.keys(data.result).sort()}, "*")
+          if (data.id === "call") parent.postMessage({reply: data.ok ? data.result.output : data.error.code}, "*")
+        }
+        window.addEventListener("message", e => {
+          if (e.source === parent && e.data?.call) port.postMessage({mountID, epoch, id: "call", method: "management.rpc.call", params: {method: e.data.call, input: {}}})
+        })
+        port.postMessage({mountID, epoch, id: "ready", method: "host.ready"})
+      })
+    `,
+  }
+}
+
+const managementHost = `<!doctype html><body><script>
+  let panel
+  let resolveCall
+  window.addEventListener("message", event => {
+    if (event.source === window && event.data?.type === "omnixa:preload:panel-port" && panel.src === event.data.meta.entryUrl) {
+      const {mountID,epoch} = event.data.meta
+      panel.contentWindow.postMessage({type:"omnixa:panel:init",mountID,epoch}, "*", [event.ports[0]])
+    }
+    if (event.source !== panel?.contentWindow) return
+    if (event.data.ready) {
+      window.handshake = event.data
+      window.ready = true
+    }
+    if ("reply" in event.data) resolveCall(event.data.reply)
+  })
+  window.openPanel = mount => {
+    window.ready = false
+    panel?.remove()
+    panel = document.createElement("iframe")
+    panel.sandbox = "allow-scripts"
+    panel.referrerPolicy = "no-referrer"
+    panel.src = mount.entryUrl
+    panel.onload = () => window.omnixaHostBridge.requestHandoff(mount.mountID, mount.epoch)
+    document.body.appendChild(panel)
+  }
+  window.call = call => new Promise(resolve => {
+    resolveCall = resolve
+    panel.contentWindow.postMessage({call}, "*")
+  })
+</script></body>`
+
+// The test backend uses the production Server, Core and PackageStore with an isolated archive grant.
+async function managementJourney(preload: string, probeOrigin: string) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "omnixa-g01e-")))
+  const directory = path.join(root, "project")
+  const child = spawn(process.env.FIXTURE_BUN!, [path.resolve("../server/test/fixture/web-panel-management.ts")], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      OMNIXA_TEST_HOME: root,
+      HOME: root,
+      XDG_CONFIG_HOME: path.join(root, "config"),
+      XDG_DATA_HOME: path.join(root, "data"),
+      XDG_CACHE_HOME: path.join(root, "cache"),
+      XDG_STATE_HOME: path.join(root, "state"),
+      TMPDIR: root,
+      OMNIXA_DISABLE_MODELS_FETCH: "true",
+    },
+    stdio: ["pipe", "ignore", "inherit", "pipe"],
+    timeout: 25_000,
+  })
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()))
+  const { db, close } = openDatabase(":memory:")
+  const win = new BrowserWindow({
+    show: false,
+    webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  let channel: ReturnType<typeof openPackageChannel> | undefined
+  let service: ReturnType<typeof createWebPanelService> | undefined
+  try {
+    const pipe = child.stdio[3]
+    if (!(pipe instanceof Readable)) throw new Error("No fixture pipe")
+    const handoff: unknown = JSON.parse(await text(pipe))
+    const archive = fs.readFileSync(path.join(root, "backend.zip"))
+    const digest = createHash("sha256").update(archive).digest("hex")
+    const backend = openPackageChannel(handoff, [directory], fetch, digest)
+    channel = backend
+    const connection = backend.connection()
+    if (!connection) throw new Error("Missing test grant")
+    SidecarCredentials.set(backend.sidecar)
+    const base = { directory, instance: connection.instance }
+    const apply = async (action: "install" | "enable" | "disable") => {
+      const view = await backend.request(base)
+      return backend.request({
+        ...base,
+        command: {
+          action,
+          operation: randomUUID(),
+          confirmed: Date.now(),
+          window: win.id,
+          port: 1,
+          before: view.packages[0] ?? null,
+          location: view.location,
+          id: "acme.backend",
+          version: "1",
+          digest,
+        },
+        ...(action === "install" ? { source: archive.toString("base64") } : {}),
+      })
+    }
+    const target = { serverID: "sidecar", serverAttempt: 1, locationDirectory: directory }
+    const panels = createWebPanelService({
+      db,
+      packaged: app.isPackaged,
+      confirm: () => true,
+      servers: new Map([[win.id, [{ id: "sidecar", attempt: 1, url: connection.server }]]]),
+      windows: {
+        listMainWindows: () => [win],
+        getWindowById: (id) => BrowserWindow.fromId(id),
+        onMainWindow: () => () => {},
+        wireWindowSecurity: (_, registry, options) => wireWebPanelWindowSecurity(win, registry, options),
+        handoffPort: (input) => handoffWebPanelPort({ ...input, win, portChannel: "fixture:panel-port" }),
+      },
+    })
+    service = panels
+    const extension = "acme.controls"
+    const front = await panels.install(win.id, directory, await packZip(managementFiles(extension, probeOrigin)))
+    await panels.enable(win.id, directory, extension, front.contentDigest, true)
+    await apply("install")
+    const beforeEnable = await panels.managementStatus(win.id, extension, target)
+    const first = await apply("enable")
+    const state = first.serverPackages?.[0]
+    if (state?.status !== "active") throw new Error("Management backend did not activate: " + state?.error)
+    ipcMain.handle("fixture:handoff", (_event, payload) => panels.handoffPort(win.id, payload.mountID, payload.epoch))
+    const open = async () => {
+      const mount = await panels.mountManagement(win.id, extension, target)
+      await win.webContents.executeJavaScript("window.openPanel(" + JSON.stringify(mount) + ")")
+      await waitUntil("management handshake", () => win.webContents.executeJavaScript("window.ready === true"))
+      return mount
+    }
+    session.defaultSession.protocol.handle("oc", (request) => {
+      const url = new URL(request.url)
+      if (url.href === "oc://renderer/management.html")
+        return new Response(managementHost, { headers: { "Content-Type": "text/html" } })
+      return panels.serveAsset(request, url)
+    })
+    await win.loadURL("oc://renderer/management.html")
+    const old = await open()
+    const handshake = await win.webContents.executeJavaScript("window.handshake")
+    const increment = await win.webContents.executeJavaScript('window.call("increment")')
+    const read = await win.webContents.executeJavaScript('window.call("read")')
+    const denied = await win.webContents.executeJavaScript('window.call("other")')
+    await apply("disable")
+    const next = (await apply("enable")).serverPackages?.[0]
+    const stale = await win.webContents.executeJavaScript('window.call("increment")')
+    const revoked = panels.serveAsset(new Request(old.entryUrl), new URL(old.entryUrl)).status
+    const fresh = await open()
+    const afterRestart = await win.webContents.executeJavaScript('window.call("read")')
+    await panels.disable(extension)
+    const disabled = panels.serveAsset(new Request(fresh.entryUrl), new URL(fresh.entryUrl)).status
+    await apply("disable")
+    return {
+      beforeEnable: beforeEnable.available,
+      handshake,
+      increment,
+      read,
+      denied,
+      stale,
+      revoked,
+      afterRestart,
+      disabled,
+      newGeneration:
+        next?.status === "active" &&
+        next.activationGeneration !== state.activationGeneration &&
+        next.registrationID !== state.registrationID,
+    }
+  } finally {
+    service?.dispose()
+    channel?.close()
+    win.destroy()
+    close()
+    child.stdin?.end()
+    await closed
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 }
 
 async function run() {
@@ -1024,10 +1235,14 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
     winCoexist.destroy()
     activeWin = undefined
 
+    ipcMain.removeHandler("fixture:handoff")
+    session.defaultSession.protocol.unhandle("oc")
+    const management = await managementJourney(preloadPath, probeOrigin)
     console.log(
       "ELECTRON_ISOLATION_EVIDENCE=" +
         JSON.stringify({
           electronVersion: process.versions.electron,
+          isPackaged: app.isPackaged,
           osSandboxEnabled: !process.argv.includes("--no-sandbox"),
           mainPort: {
             readyOk: mainReady.ok,
@@ -1050,6 +1265,7 @@ contextBridge.exposeInMainWorld("omnixaHostBridge", {
           n1Evidence,
           n2Evidence,
           coexistEvidence,
+          management,
         }),
     )
   } finally {

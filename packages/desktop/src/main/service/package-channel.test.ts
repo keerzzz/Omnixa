@@ -31,6 +31,22 @@ test("private handoff never exposes either credential or accepts a different tar
   )
 })
 
+test("management read handoff stays host-only, validates its target, and is dropped by connection()", async () => {
+  const managementRead = { instance: handoff.instance, key: randomBytes(32).toString("base64url"), directories }
+  const channel = openPackageChannel({ ...handoff, managementRead }, directories)
+  expect(channel.connection()).toEqual({ server, directories, instance: handoff.instance })
+  expect(JSON.stringify(channel.connection())).not.toContain(managementRead.key)
+  expect(channel.sidecar.managementRead).toEqual(managementRead)
+  for (const management of [
+    { ...managementRead, instance: randomUUID() },
+    { ...managementRead, directories: ["/another"] },
+  ])
+    expect(() => openPackageChannel({ ...handoff, managementRead: management }, directories)).toThrow("wrongTarget")
+  channel.close()
+  expect(channel.connection()).toBeUndefined()
+  expect(SidecarCredentials.get()).toBeUndefined()
+})
+
 test("an opt-in launch requires an isolated home, state and synthetic projects; regular startup does nothing", async () => {
   expect(packagePilot({})).toBeUndefined()
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "omnixa-pilot-")))

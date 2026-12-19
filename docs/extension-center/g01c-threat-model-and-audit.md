@@ -1,6 +1,6 @@
 # G01-c 威胁模型、隔离接线审计与正式包门禁评审
 
-**状态：G01-c 宿主接线、安全边界收敛与自动化回归已完成；`app.isPackaged` 正式包门禁按批准方案继续保持关闭（`PACKAGED_EXTENSION_BLOCKED`），等待独立安全签发后另行评估放行 `omnixa.gui-extension/2`。**
+**状态：G01-c 宿主接线、安全边界收敛与自动化回归已完成；G01-d 为候选实现，真实打包应用的生命周期与面板挂载/桥证据已补充，正式包放行仍待另行签发。仅无 `main` 的 `omnixa.gui-extension/2` 可申请正式包放行；`omnixa.gui-extension/1` 与任何第三方 Electron `main` 永久阻断。**
 
 ---
 
@@ -10,7 +10,7 @@ G01-c 将 G01-a（不可变存储、分层原生确认、回退状态机与摘�
 
 1. **宿主与扩展中心接线**：
    - [web-panel-service.ts](../../packages/desktop/src/main/extension/web-panel-service.ts)：统一托管 `/2` `WebPanelManager`、`WebPanelRegistry`、`attachWebPanelBridge`、主题/语言事件广播及基于权威 `Omnixa` HTTP 客户端（经主进程独占持有的 [server-endpoint.ts](../../packages/desktop/src/main/extension/server-endpoint.ts) 凭据）的有界 `session.context.read`。
-   - [extension/index.ts](../../packages/desktop/src/main/extension/index.ts)、[ipc-handlers/extensions.ts](../../packages/desktop/src/main/ipc-handlers/extensions.ts) 与 [shared/ipc-rpc/extensions.ts](../../packages/desktop/src/shared/ipc-rpc/extensions.ts)：注册 `setWebPanelAssets`，将 `/2` `WebPanel*` RPC 与旧 `/1` `manage()` 及 `main` 执行路径严格隔离；`app.isPackaged === true` 时在服务层与协议层继续 fail-closed。
+   - [extension/index.ts](../../packages/desktop/src/main/extension/index.ts)、[ipc-handlers/extensions.ts](../../packages/desktop/src/main/ipc-handlers/extensions.ts) 与 [shared/ipc-rpc/extensions.ts](../../packages/desktop/src/shared/ipc-rpc/extensions.ts)：注册 `setWebPanelAssets`，将 `/2` `WebPanel*` RPC 与旧 `/1` `manage()` 及 `main` 执行路径严格隔离；G01-d 候选实现仅对无 `main` 的 `/2` 移除正式包拦截，`/1` 与第三方 Electron `main` 仍永久阻断。正式包放行尚未签发；下方打包应用回执是候选证据，签发需另行评审。
    - [preload/index.ts](../../packages/desktop/src/preload/index.ts) 与 [renderer/extensions.ts](../../packages/desktop/src/renderer/extensions.ts)：仅在宿主顶层渲染窗口通过专用 `desktop-web-panel-port` 通道转发 `MessagePortMain`，隔离 `<iframe sandbox="allow-scripts">` 无 preload、无 `window.electron`、无管理 IPC 入口。
    - [web-panel-host.tsx](../../packages/app/src/runtime/extension/web-panel-host.tsx)、[web-panel-frame.tsx](../../packages/app/src/runtime/extension/web-panel-frame.tsx)、[web-panel-controls.tsx](../../packages/app/src/runtime/extension/web-panel-controls.tsx)、[panels.tsx](../../packages/app/src/runtime/extension/panels.tsx) 与 [settings-page-dev.tsx](../../packages/app/src/runtime/extension/settings-page-dev.tsx)：提供扩展中心 `/2` 预览/安装/授权/启用/撤销/卸载/迁移/清空界面、侧边栏 `sandbox="allow-scripts"` 容器及宿主自持的 `session.intent.propose` 确认横幅。
 2. **宿主共存安全边界收敛**：
@@ -41,9 +41,34 @@ G01-c 将 G01-a（不可变存储、分层原生确认、回退状态机与摘�
 - **状态机、消息桥、Service 与 App 运行时单测**：
   - [web-panel-manager.test.ts](../../packages/desktop/src/main/extension/web-panel-manager.test.ts)（含延迟 `reportMountFailure` `r1 -> r2` 回退及旧代际失败上报不误撤销同摘要新挂载）；
   - [web-panel-bridge.test.ts](../../packages/desktop/src/main/extension/web-panel-bridge.test.ts)（含 `onProposalPending` 通知）；
-  - [web-panel-service.test.ts](../../packages/desktop/src/main/extension/web-panel-service.test.ts)（含内置 ID 保留校验、`packaged: true` 拒绝、服务桥 `session.context.read` `serverAttempt` 预检/后检/跨窗口隔离、旧代际失败上报保活及 `web_panel_storage` 聚合列表）；
+  - [web-panel-service.test.ts](../../packages/desktop/src/main/extension/web-panel-service.test.ts)（含内置 ID 保留校验、`packaged: true` 下 `/2` 预览/安装/启用/挂载与资源服务、服务桥 `session.context.read` `serverAttempt` 预检/后检/跨窗口隔离、旧代际失败上报保活及 `web_panel_storage` 聚合列表）；
   - [security.test.ts](../../packages/desktop/src/main/windows/security.test.ts)（弹窗守卫与外链协同）；
-  - [web-panel-runtime.test.ts](../../packages/app/test-browser/web-panel-runtime.test.ts)（App 侧启用列表、`packaged` 门禁与确认预填路由）。
-- **正式包分级门禁现状**：
-  - 本次改动严格遵守 G01-c 第一步授权边界：`app.isPackaged` 在 [web-panel-service.ts](../../packages/desktop/src/main/extension/web-panel-service.ts)、[web-panel-manager.ts](../../packages/desktop/src/main/extension/web-panel-manager.ts) 与 [web-panel-protocol.ts](../../packages/desktop/src/main/extension/web-panel-protocol.ts) 均保持 `packaged: app.isPackaged` fail-closed（即正式包继续拦截所有 `/2` 与 `/1` 第三方扩展），第三方 `main` 保持永久拦截。
-  - 若后续需要仅针对无 `main` 的 `omnixa.gui-extension/2` 放行正式包，须在独立 PR 中经明确人类授权后切换 `web-panel-service` 的 `packaged` 策略并完成正式打包实机 E2E 验收。
+  - [web-panel-runtime.test.ts](../../packages/app/test-browser/web-panel-runtime.test.ts)（App 侧启用列表、`packaged` 状态下的 `/2` 放行与确认预填路由）。
+- **正式包候选实现与证据边界（G01-d 尚未签发）**：
+  - 候选实现：仅对无 `main` 的 `omnixa.gui-extension/2` 移除 `web-panel-manager.ts`、`web-panel-protocol.ts` 与 `web-panel-service.ts` 的 `packaged` fail-closed 拦截；清单仍由 `WebPanelManifest` 严格解析并显式拒绝 `main` 与多余字段，每次资源请求继续实时复核激活指针、授权与逐文件 SHA-256。
+  - 永久阻断：旧 `omnixa.gui-extension/1` 仍由 [manager.ts](../../packages/desktop/src/main/extension/manager.ts) 在 `packaged` 下永久阻断；第三方 Electron `main` 无任何放行路径。
+  - **打包态 Electron 隔离原语证据（补充证据，不是全链路签发证据）**：[web-panel-isolation-packaged.electron.test.ts](../../packages/desktop/src/main/extension/web-panel-isolation-packaged.electron.test.ts) 在合成 `resources/app` 的独立 Electron 44.4.5 进程中以 `app.isPackaged === true` 直接构造 `createWebPanelManager`、`createWebPanelRegistry`、`attachWebPanelBridge`、`handoffWebPanelPort`，验证资源加载、外联/弹窗/下载/子框架逃逸阻断、主应用下载与 `blob:` 预览共存、`MessageChannel` 端口移交与撤回后 404。管理页测试另行调用 `createWebPanelService`，相关范围见第 4 节。
+  - **历史回执 v9（早于 G01-e，不作为本批构建依据）**：
+    - 产物与构建来源：由 `packages/desktop/scripts/build-web-panel-packaged-linux.cjs` 从冻结输入重建到独立输出目录（`/tmp/omnixa-webpanel-build-v9`），不写入仓库的 `dist`；构建记录 `build-receipt.json` 绑定冻结源码指纹、依赖锁与关键构建输入、构建前后输入一致性、构建命令与工具版本、以及输出产物哈希；冻结证据包含 `frozen.patch`（`git diff HEAD`，SHA-256 `1d1004e56ed8a4046e1958142371d13a1f7017ff789f3296f2613abe17a1068a`）、`frozen-untracked/` 下两个未跟踪候选测试文件、`frozen-harness/` 下六个旅程/构建脚本、`bun.lock`（SHA-256 `486efe869ffb2526d805e8b2a9950d5117aa20f7de5eea1b23c87c24968a6739`）与构建开始时的 `git status --porcelain` 快照。本次构建 `inputsUnchanged=true`、`cliBinaryMatchesPackagedCli=true`；产物 `app.asar` SHA-256 `a52a0698ba3b47b66c55d0868d33b17dce40fa8447ad88b2f7b097516d51efe2`、`omnixa-cli` `9e97f8a4635862465ec4816024b7dd85d3d2cadc24304d3bd60a13803193bd7a`、二进制 `ee9faf5bb9fe78a750cc5099863c85c4459e7f04c387fd1f111c83e4e8c57c97`；同一产物随后用于 journey，回执 `provenance.verified=true`。构建证据文件：`build-receipt.json` SHA-256 `01ad1c47b2100107885eee72837cbc514cfb3f97b5cd4eb43876084e26f41ed8`、`source-identity.json` `bc2ee3f48c9969ba6e132574f528f255edeca5f5778560c8e21a5d4ab404debb`；journey 回执 SHA-256 `ee9a826bb28963b1718830f9b3c29dfc1d51960f9b9b2dc3bd7d70d13f611a94`，其内嵌 `build` 与 `source` 分别与上述记录逐字段相等，`artifact` 中 `app.asar` 哈希与构建输出一致。
+    - 执行：`packages/desktop/scripts/web-panel-packaged-linux.cjs` 由 `test-web-panel-packaged-direct-linux.sh`（本机直连回退）或 `test-web-panel-packaged-linux.sh`（`bwrap` wrapper，供支持的主机/CI）驱动；每次运行使用隔离的 `HOME`、`XDG_*`、`TMPDIR` 与 `userData`。两个 wrapper 与 journey 都要求有效的 `host-source-identity.json` 与 `build-receipt.json`，缺失、无效或与候选/源码不匹配即失败，不再有静默回退。
+    - 已验证范围：
+      - 扩展中心真实 UI 流程：`Extension center → Isolated web panels (v2)` 预览、安装（保持停用）、授权并启用、停用，以及 SQLite `web_panel_*` 表状态变化；
+      - 真实会话挂载：经打包内置 `omnixa-cli` 启动的 sidecar HTTP API 创建会话，在桌面 UI 进入该会话并打开侧栏 `Packaged closure` 面板，验证 `<iframe sandbox="allow-scripts">`、`referrerPolicy="no-referrer"`、`oc://ext-panel/<nonce>/index.html` 加载；
+      - 桥往返：宿主渲染层经 `window.electron`/preload（`desktop-web-panel-port`）触发 `WebPanelHandoffPort` 并把 `MessagePort` 转交 iframe 后，面板发出 `host.ready`、`panel.storage.set`、`panel.storage.get`，回执记录请求/响应与 `web_panel_storage` 行（`extension_id`、`content_digest` 等于归档 SHA-256、`key`、`value_json`、`byte_length`）；
+      - 停用与复开：停用状态写入数据库（`enabled=0`、`revision=3`）、artifact/grant/storage 保留、旧 nonce 返回 404；停用后重新进入会话不再出现面板标签或 iframe。journey 在停用前先返回 Home，因此“停用瞬间已挂载容器的实时卸载”不由本回执证明，只证明停用状态、nonce 失效与复开不挂载；
+      - 网络观测：面板子框架未发起 HTTP 请求、无外部主机请求、`pageErrors=[]`；宿主渲染器的写请求仅为其自身 `/api/worktree/refresh`。
+    - 回执：`/tmp/omnixa-webpanel-packaged-results-v9/receipt.json`（`passed: true`，对应上述重建产物）；安装后 `artifacts=1`、`grants=0`、`enabled=0`、`revision=1`；授权启用后 `grants=1`、`enabled=1`、`revision=2`、`active_digest` 与归档 SHA-256 一致；挂载后 `storage=1` 且桥往返值一致；停用后 `storage=1`、`enabled=0`、`revision=3`、旧 nonce 404。
+    - 负向对照：旧 `/1` 在正式包仍显示 `Third-party extensions are blocked in packaged builds.`，`oc://extensions/legacy-main-ext/renderer.js` 返回 404 且 sentinel 未生成；含 `main.js` 的 `/2` 归档预览被拒绝且其 `main.js` 未执行。
+    - 限制：本机 `bwrap` 用户命名空间被内核策略拒绝（实测 `bwrap --unshare-user --unshare-net --ro-bind /usr /usr --proc /proc --dev /dev -- /bin/true` 退出码 1，`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`；去掉 `--unshare-net` 后为 `bwrap: setting up uid map: Permission denied`；且 `kernel.apparmor_restrict_unprivileged_userns=1`），本次回执由 `test-web-panel-packaged-direct-linux.sh` 直接运行。本次运行显式设置了 `OMNIXA_ELECTRON_ALLOW_UNSANDBOXED_DEV=1`，故 `launch.electronArgs` 含 `--no-sandbox`、`launch.osSandbox=false`（未设置时脚本不传）；本机 `chrome-sandbox` 为 755/1000:1000，非 SUID root。因此该回执证明打包应用生命周期、真实 UI 挂载与桥/存储链路，**不构成 OS 沙箱证据**；支持 `bwrap` 的主机/CI 需运行同名 wrapper 复验。
+    - v9 范围不含管理页、S01、非 Linux 平台与真实 OS 沙箱。
+
+## 4. 证据边界
+
+### 本批候选 v11（Linux，Electron 44.4.5）
+
+- **实际打包应用**：`build-web-panel-packaged-linux.cjs` 从 `7ea0614f7f` 加工作树候选构建。构建使用独立 Electron 目录，排除旧测试应用。运行时核对 `app.getAppPath()` 指向本次 `resources/app.asar`，确认未设置 pilot。`inputsUnchanged`、`cliBinaryMatchesPackagedCli`、`passed`、`provenance.verified` 均为 true。冻结与运行时的源码身份仅采集时间不同；5 项产物逐项核对通过。
+- **侧栏与管理入口**：完成侧栏包预览、安装、授权、启用、真实会话挂载、桥握手和存储读写；停用后旧 nonce 返回 404，复开无挂载。旧 `/1` 与携带 `main` 的 `/2` 仍拒绝。另安装并启用 `closure.management`，从扩展详情对实际项目点击管理，普通服务显示 `management_read_unavailable`，管理 iframe 数为 0；停用后入口消失、存储未变化。面板 HTTP 请求、外联和页面异常均为 0。原生确认框由测试驱动代答。
+- **可复核记录**：构建目录 `/tmp/omnixa-webpanel-build-v11`，`evidence/build-receipt.json` SHA-256 `7d9e849eb0c71391fb947c10dc21964964da0a0829b44e6be3ec35e76babfe8b`；`/tmp/omnixa-webpanel-packaged-results-v11/receipt.json` SHA-256 `711e0dccc239f0e5f77c8185530c178e0fb10e68a7890d8fddb9f29be4f56c3d`。`app.asar` SHA-256 `ed2be3a282b7cf63aaf5fbbe35f776bf32e88e7ef12aaeac3e34ddde3b79d689`；`omnixa-cli` SHA-256 `f827b4dba986855a37f88f51ab0cd6484ee900fafd9a552f6af6b20d29c8cf67`。记录为本机临时产物，重建须另存新目录与回执。
+- **真实 Electron 夹具**：开发态和合成打包态使用独立资源目录，真实 `MessagePort`、Desktop Service、生成客户端、HTTP Server 与 Core 对接仅测试准入的后端。管理页写后读为 1，未授权方法拒绝；后端同版重启后旧请求失效、旧 URL 404，新页面读为 0，无重放。此夹具不运行完整 Desktop bootstrap 或产品管理页 UI，不能代替实际打包应用的授权读写。
+- **组件与单元测试**：浏览器组件测试以模拟 IPC 验证目标变更、端口归属、失效及手动重试；Service、桥、Core 和 Server 测试分别验证各自边界。
+- **未签发范围**：本机 direct runner 和 Electron 夹具显式使用 `--no-sandbox`，不构成 OS 沙箱证据。G01-d 正式放行待另行签发；G01-e 为待批准的候选实现，普通服务授权后的正向管理流程未覆盖。S01 仍是草案；`/1` 管理面全流程及非 Linux 平台未验证。

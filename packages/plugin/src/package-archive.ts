@@ -111,7 +111,7 @@ async function read(
       entrypoints.includes("manifest.json") ||
       !!local.renderer !== !!local.imports ||
       (local.style && !local.renderer) ||
-      (local.management && (!local.renderer || !local.server)))
+      (local.management && (!local.server || (local.management.page !== undefined && !local.renderer))))
   )
     throw new ArchiveError("invalidManifest")
   if (

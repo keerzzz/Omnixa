@@ -135,7 +135,7 @@ export const WebPanelInstalledSummarySchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   version: Schema.String,
-  slot: Schema.Literal("side_panel"),
+  slot: Schema.Literals(["side_panel", "management_page"]),
   title: Schema.String,
   activeDigest: Schema.optionalKey(Schema.String),
   previousDigest: Schema.optionalKey(Schema.String),
@@ -173,6 +173,16 @@ export const WebPanelMountInfoSchema = Schema.Struct({
 })
 
 export type WebPanelMountInfo = typeof WebPanelMountInfoSchema.Type
+
+/** Availability of the management entry for one extension and one host-captured target. */
+export const WebPanelManagementStatusSchema = Schema.Struct({
+  available: Schema.Boolean,
+  reason: Schema.optionalKey(Schema.String),
+  managementPage: Schema.optionalKey(Schema.String),
+  rpcID: Schema.optionalKey(Schema.String),
+})
+
+export type WebPanelManagementStatus = typeof WebPanelManagementStatusSchema.Type
 
 export const WebPanelEnableResultSchema = Schema.Union([
   Schema.Struct({
@@ -327,6 +337,16 @@ export const ExtensionRpcs = RpcGroup.make(
     error: ExtensionFailure,
   }),
   Rpc.make("WebPanelMount", {
+    payload: { extensionId: id, target: WebPanelMountTargetSchema },
+    success: WebPanelMountInfoSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelManagementStatus", {
+    payload: { extensionId: id, target: WebPanelMountTargetSchema },
+    success: WebPanelManagementStatusSchema,
+    error: ExtensionFailure,
+  }),
+  Rpc.make("WebPanelManagementMount", {
     payload: { extensionId: id, target: WebPanelMountTargetSchema },
     success: WebPanelMountInfoSchema,
     error: ExtensionFailure,

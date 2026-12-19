@@ -47,7 +47,8 @@
 ### 2. 启用、管理与多目标规则
 
 - **显式选目标与分端授权**：Desktop 核验本机窗口管理权，所选本地 Server 核验自身管理权与实际 Location。普通登录、`localhost`、包签名或 UI 复选框都不等于管理授权。
-- **打开「管理」入口**：扩展包清单显式声明 `management.page`、`management.rpc`、`server.id` 与 GUI `id` 的关联（允许各 ID 不同）。只有当前窗口已挂载对应 `pluginOnly` 管理页、且当前目标 Server 上对应插件已激活并具有有效激活代次时，「管理」按钮才开放。普通设置侧栏与搜索列表不暴露 `pluginOnly` 页面。
+- **打开 `/1` 的「管理」入口**：扩展包清单显式声明 `management.page`、`management.rpc`、`server.id` 与 GUI `id` 的关联（允许各 ID 不同）。只有当前窗口已挂载对应 `pluginOnly` 管理页、且当前目标 Server 上对应插件已激活并具有有效激活代次时，「管理」按钮才开放。普通设置侧栏与搜索列表不暴露 `pluginOnly` 页面。
+- **`/2` 隔离管理页**：`omnixa.gui-extension/2` 的 `management_page` 槽位不注册 `SettingsPage`，入口、身份绑定、挂载与受限 RPC 见下文「4. 管理页的 `/1` 与 `/2` 边界」。
 - **同窗单版（R1）**：同一窗口内同一 GUI ID 同时只挂载一个版本。两个项目共用同一版本时共享一套窗口贡献、各自独立读写数据；若两项目启用不同版本，切换时会提示切换或重载，取消后留在原状态。
 - **版本更新与恢复（R3）**：暂存候选版 B 不影响正在运行的 A。若 B 导入、装配、重放或窗口挂载失败，仅在 A 仍获准、兼容且数据可读时恢复 A；否则明确阻断并展示恢复操作。
 
@@ -62,6 +63,18 @@
 | 会话、快照、产物与历史                   | Omnixa Core 会话存储                     | 保留，历史由内置通用视图可读                   | 保留，不级联删除                                                                     |
 
 停用只撤回该目标的新能力（管理页、样式、搜索项、Provider、RPC、钩子、计时器）；已接收的在途请求流按原作用域收尾，新请求不再进入旧实例。
+
+### 4. 管理页的 `/1` 与 `/2` 边界
+
+以下 `/2` 管理面按 [G01-e 修订草案](./g01e-management-surface-contract.md) 实现，待批准；`/1` 现有行为保持不变。
+
+- **`/1` 管理页（Track 1）**：`LocalPackage.management = { rpc, page? }`，`rpc` 必需、`page` 可选。仅声明 `management.rpc` 的 server-only 包（`server` + `server.rpc`，无 `renderer`/`window.settings`）通过清单校验后不注册 `/1` `SettingsPage`，安装和启用仍受 pilot 逐包摘要准入限制；声明 `management.page` 时仍要求 `renderer`、`server`、`window.settings`、`server.rpc` 能力，以及 `/1` 渲染层注册的 `pluginOnly` `SettingsPage`（`id === management.page`）。`/1` 管理页仍从扩展详情进入，由共享 renderer 的 `SettingsPage` 承载；`createSettingsPages()` 过滤 `pluginOnly`，因此不进入普通设置侧栏与搜索。
+- **候选实现的运行范围**：普通 `serve --service` 未签发管理读取授权，显示 `management_read_unavailable`，不会挂载管理页。pilot 仅对已批准的后端摘要和授权目录生效，普通登录与安装前端均不授予后端权限。
+- **`/2` 管理页（Track 2）**：`webPanel.slot = "management_page"`，与 `side_panel` 互斥，`side_panel` 不得声明 `management`。`management_page` 必须声明 `management` 块 `{ server: { id, packageID }, page, rpc: { id, methods } }` 与能力 `management.rpc`。`management.page` 是逻辑页面标识，不是路径、URL 或 `SettingsPage.id`；一个扩展至多登记一个管理页。`/2` 管理页不注册 `SettingsPage`，不进入 `createSettingsPages()`、普通设置侧栏、设置搜索、全局命令面板或侧栏启动器；唯一入口是扩展中心已安装项详情中的「管理」按钮。
+- **两条独立身份链**：`/2` 管理页与后端 `/1` LocalPackage 由 `/2` 清单的 `management.server`/`management.rpc` 显式关联，互不替代。`/2` `contentDigest` 不进入 `ManagedGuard.digest`；后端 guard 使用 `packageID`、`digest`（即 `packageDigest`）、`pluginID`、`activationGeneration`，另以 `registrationID` 绑定同代次注册身份。宿主从目标 Location 权威只读绑定视图（`POST /api/local-package-binding`，独立管理读取授权，普通登录不等于管理读取授权）读取 `LocalPackage.Inventory` 与 `ServerPackageState`（含 `registrationID`、`managementRpc`、`methods`），校验活动选择、`ServerPackageState.status === "active"`、摘要、代次、注册身份与方法集合完全一致后才开放入口。
+- **入口可用状态与挂载状态分离**：入口可用不依赖页面是否已挂载。宿主在扩展详情专用管理视图内渲染 `<iframe sandbox="allow-scripts">`（无 preload、无 `window.electron`、CSP `connect-src 'none'`），由宿主发起挂载（`WebPanelManagementMount`），加载 `oc://ext-panel/<nonce>/<entry>` 后完成 `handoffPort` 与 `host.ready`。挂载失败或失效时显示错误与重试入口，不自动重挂或重放；换版、停用、撤销、卸载、同版重启、后端包变化、同代次注册变化、目标切换、隐藏/关闭或 nonce 过期均使旧 epoch/旧页面写入在分派前被拒绝（零管理 `Rpc.call`/handler 分派）。
+- **受限管理桥**：新增唯一方法 `management.rpc.call`，参数 `{ method, input? }`，成功 `{ output? }`。方法必须在 `/2` `management.rpc.methods` 白名单且在当前权威快照内；请求/响应受 256 KiB、在途 8、30 请求/秒、请求 ID ≤128 限制，输出 ≤256 KiB；30 秒超时，不自动重试；输出须为有界 JSON，出现已知凭据字段名（`authorization`、`password`、`token`、`secret`、`cookie`、`apiKey`、`set-cookie` 等，大小写不敏感）时整次拒绝；错误映射见合同 §6.4。
+- **当前限制**：普通 `serve --service` 尚未创建持久化 `PackageStore` 与管理读取授权，因此对非 pilot sidecar 目标的管理读取授权不可用，入口按不可用关闭；具名 workspace 目标首批保持关闭；真实打包环境的管理面 journey 证据尚未补齐。
 
 ## 常见错误与恢复方式
 

@@ -480,7 +480,11 @@ function previewRows(preview: GuiExtension.Preview, t: ReturnType<typeof useLang
     ["settings.extensionCenter.renderer", manifest.renderer],
     ["settings.extensionCenter.main", manifest.main],
     ["settings.extensionCenter.serverEntry", server && `${server.id} · ${server.entry}`],
-    ["settings.extensionCenter.management", local?.management && `${local.management.page} · ${local.management.rpc}`],
+    [
+      "settings.extensionCenter.management",
+      local?.management &&
+        (local.management.page ? `${local.management.page} · ${local.management.rpc}` : local.management.rpc),
+    ],
     [
       "settings.extensionCenter.assets",
       local?.assets.map((asset) => `${asset.kind} · ${asset.path}`).join(" / ") || undefined,

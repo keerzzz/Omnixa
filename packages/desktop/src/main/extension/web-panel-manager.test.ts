@@ -14,7 +14,6 @@ import {
   webPanelStorage,
 } from "../storage/schema"
 import { ExtensionError } from "./error"
-import { PACKAGED_EXTENSION_BLOCKED } from "./manager"
 import {
   buildWebPanelConfirmDialog,
   createNativeWebPanelConfirm,
@@ -184,19 +183,36 @@ describe("G01-a WebPanel native confirmation adapter", () => {
 })
 
 describe("G01-a WebPanelManager contract", () => {
-  test("packaged builds stay fail-closed across all operations", async () => {
+  test("admits /2 panels without a packaged-only block and still rejects /1 and main-bearing archives", async () => {
     const { db, close } = openDatabase(":memory:")
     try {
       const archive = await packZip(makePanelFiles())
-      const manager = createWebPanelManager(db, {
-        packaged: true,
-        confirm: () => true,
-      })
+      const manager = createWebPanelManager(db, { confirm: () => true })
 
-      await expect(manager.preview(archive)).rejects.toThrow(PACKAGED_EXTENSION_BLOCKED)
-      await expect(manager.install(archive, makeTarget())).rejects.toThrow(PACKAGED_EXTENSION_BLOCKED)
-      expect(() => manager.restoreOnStartup()).toThrow(PACKAGED_EXTENSION_BLOCKED)
-      expect(() => manager.previewPurgeStorage("acme.notes", "a".repeat(64))).toThrow(PACKAGED_EXTENSION_BLOCKED)
+      const preview = await manager.preview(archive)
+      expect(preview.manifest.schema).toBe("omnixa.gui-extension/2")
+      const installed = await manager.install(archive, makeTarget())
+      expect(installed.extensionId).toBe("acme.notes")
+      const enabled = await manager.authorizeAndEnable("acme.notes", installed.contentDigest, makeTarget(), {
+        mount: () => undefined,
+      })
+      expect(enabled.status).toBe("ready")
+      expect(manager.restoreOnStartup().pending.length).toBe(1)
+
+      const legacy = await packZip({
+        "manifest.json": JSON.stringify({
+          schema: "omnixa.gui-extension/1",
+          id: "acme.legacy",
+          name: "Legacy",
+          version: "1.0.0",
+          renderer: "renderer.js",
+        }),
+        "renderer.js": "throw new Error('legacy')",
+      })
+      await expect(manager.preview(legacy)).rejects.toMatchObject({ code: "invalidManifest" })
+
+      const withMain = await packZip(makePanelFiles({ extraManifest: { main: "main.js" } }))
+      await expect(manager.preview(withMain)).rejects.toMatchObject({ code: "invalidManifest" })
     } finally {
       close()
     }
@@ -1177,6 +1193,95 @@ describe("G01-a WebPanelManager contract", () => {
       // Revision-scoped revokeDigest also preserves mounts on newer revisions with the same digest
       registry.revokeDigest("acme.rej", installA.contentDigest, revOld.revision)
       expect(registry.isLive(currentMount.mountID, currentMount.epoch)).toBe(true)
+    } finally {
+      close()
+    }
+  })
+})
+
+describe("G01-e Management Surface registration", () => {
+  const managementFiles = (overrides?: {
+    readonly page?: string
+    readonly version?: string
+    readonly slot?: string
+    readonly id?: string
+  }) => ({
+    "manifest.json": JSON.stringify({
+      schema: "omnixa.gui-extension/2",
+      runtime: "web_panel",
+      id: overrides?.id ?? "acme.mgmt",
+      name: "Acme Mgmt",
+      version: overrides?.version ?? "1.0.0",
+      webPanel: { entry: "index.html", slot: overrides?.slot ?? "management_page", title: "Acme Mgmt" },
+      ...(overrides?.slot === "side_panel"
+        ? {}
+        : {
+            management: {
+              server: { id: "acme.backend.server", packageID: "acme.backend" },
+              page: overrides?.page ?? "acme.mgmt.page",
+              rpc: { id: "acme.backend.rpc", methods: ["listAccounts"] },
+            },
+          }),
+      capabilities: overrides?.slot === "side_panel" ? ["panel.storage"] : ["management.rpc"],
+    }),
+    "index.html": "<!doctype html><html><body>mgmt</body></html>",
+  })
+
+  test("derives one immutable surface per installed management page and rejects slot or page drift across versions", async () => {
+    const { db, close } = openDatabase(":memory:")
+    try {
+      const manager = createWebPanelManager(db, { confirm: () => true })
+      const target = makeTarget()
+      const first = await manager.install(await packZip(managementFiles()), target)
+      expect(manager.managementSurfaces()).toEqual([
+        {
+          extensionId: "acme.mgmt",
+          contentDigest: first.contentDigest,
+          version: "1.0.0",
+          page: "acme.mgmt.page",
+          server: { id: "acme.backend.server", packageID: "acme.backend" },
+          rpc: { id: "acme.backend.rpc", methods: ["listAccounts"] },
+        },
+      ])
+      expect(manager.managementSurface("acme.mgmt", first.contentDigest)).toBeUndefined()
+      await manager.authorize("acme.mgmt", first.contentDigest, target)
+      expect(manager.managementSurface("acme.mgmt", first.contentDigest)?.page).toBe("acme.mgmt.page")
+      expect(manager.managementSurface("acme.other", first.contentDigest)).toBeUndefined()
+
+      // A second version of the same management page is allowed.
+      const second = await manager.install(await packZip(managementFiles({ version: "2.0.0" })), target)
+      expect(manager.managementSurfaces()).toHaveLength(2)
+
+      // A different page id or a side_panel slot for the same extension is rejected before install.
+      await expect(
+        manager.install(await packZip(managementFiles({ version: "3.0.0", page: "acme.mgmt.other" })), target),
+      ).rejects.toMatchObject({ code: "invalidManifest" })
+      await expect(
+        manager.install(await packZip(managementFiles({ version: "3.0.0", slot: "side_panel" })), target),
+      ).rejects.toMatchObject({ code: "invalidManifest" })
+
+      // Side-panel extensions never appear as management surfaces.
+      const side = await manager.install(
+        await packZip(makePanelFiles({ id: "acme.side", capabilities: ["panel.storage"] })),
+        target,
+      )
+      expect(manager.managementSurface("acme.side", side.contentDigest)).toBeUndefined()
+      expect(manager.managementSurfaces().every((surface) => surface.extensionId !== "acme.side")).toBe(true)
+      expect(second.contentDigest).not.toBe(first.contentDigest)
+    } finally {
+      close()
+    }
+  })
+
+  test("a side_panel extension cannot later install a management_page version", async () => {
+    const { db, close } = openDatabase(":memory:")
+    try {
+      const manager = createWebPanelManager(db, { confirm: () => true })
+      const target = makeTarget()
+      await manager.install(await packZip(makePanelFiles({ id: "acme.slot" })), target)
+      await expect(manager.install(await packZip(managementFiles({ id: "acme.slot" })), target)).rejects.toMatchObject({
+        code: "invalidManifest",
+      })
     } finally {
       close()
     }

@@ -7,7 +7,6 @@ import type { Database } from "../storage/database"
 import { webPanelActivation, webPanelArtifact, webPanelArtifactFile, webPanelGrant } from "../storage/schema"
 import { rendererHost, rendererProtocol } from "../windows/scheme-url"
 import { ExtensionError } from "./error"
-import { PACKAGED_EXTENSION_BLOCKED } from "./manager"
 
 export const WEB_PANEL_HOST = "ext-panel"
 export const WEB_PANEL_NONCE_TTL_MS = 60 * 60 * 1000
@@ -55,6 +54,18 @@ export type PanelMountTarget = {
   readonly sessionID?: string
 }
 
+/** Authoritative backend binding captured for a `management_page` mount. */
+export type PanelManagement = {
+  readonly page: string
+  readonly packageID: string
+  readonly pluginID: string
+  readonly packageDigest: string
+  readonly activationGeneration: string
+  readonly registrationID: string
+  readonly rpcID: string
+  readonly methods: readonly string[]
+}
+
 export type PanelMount = {
   readonly mountID: string
   readonly nonce: string
@@ -73,6 +84,7 @@ export type PanelMount = {
   readonly expiresAt: number
   readonly hidden: boolean
   readonly portHandedOff: boolean
+  readonly management?: PanelManagement
 }
 
 export type CreatePanelMountInput = {
@@ -81,10 +93,10 @@ export type CreatePanelMountInput = {
   readonly revision: number
   readonly windowID: number
   readonly target: PanelMountTarget
+  readonly management?: PanelManagement
 }
 
 export type WebPanelRegistryOptions = {
-  readonly packaged?: boolean
   readonly isWindowAlive?: (windowID: number) => boolean
   readonly rendererDevOrigin?: string
 }
@@ -107,6 +119,7 @@ type InternalMount = {
   expiresAt: number
   hidden: boolean
   portHandedOff: boolean
+  readonly management?: PanelManagement
   readonly invalidationListeners: Set<(reason: string) => void>
 }
 
@@ -146,6 +159,46 @@ function sameTarget(a: PanelMountTarget, b: PanelMountTarget) {
   )
 }
 
+function sameMethodSet(a: readonly string[], b: readonly string[]) {
+  if (a.length !== b.length) return false
+  const left = [...a].sort()
+  const right = [...b].sort()
+  return left.every((method, index) => method === right[index])
+}
+
+export function samePanelManagement(a: PanelManagement | undefined, b: PanelManagement | undefined): boolean {
+  if (!a || !b) return a === b
+  return (
+    a.page === b.page &&
+    a.packageID === b.packageID &&
+    a.pluginID === b.pluginID &&
+    a.packageDigest === b.packageDigest &&
+    a.activationGeneration === b.activationGeneration &&
+    a.registrationID === b.registrationID &&
+    a.rpcID === b.rpcID &&
+    sameMethodSet(a.methods, b.methods)
+  )
+}
+
+function matchesManagement(
+  manifest: {
+    readonly webPanel: { readonly slot: "side_panel" | "management_page" }
+    readonly management?: GuiExtension.WebPanelManagement
+  },
+  management: PanelManagement,
+) {
+  if (manifest.webPanel.slot !== "management_page") return false
+  const declared = manifest.management
+  if (!declared) return false
+  return (
+    management.page === declared.page &&
+    management.packageID === declared.server.packageID &&
+    management.pluginID === declared.server.id &&
+    management.rpcID === declared.rpc.id &&
+    sameMethodSet(management.methods, declared.rpc.methods)
+  )
+}
+
 function toPublicMount(mount: InternalMount): PanelMount {
   return {
     mountID: mount.mountID,
@@ -165,15 +218,15 @@ function toPublicMount(mount: InternalMount): PanelMount {
     expiresAt: mount.expiresAt,
     hidden: mount.hidden,
     portHandedOff: mount.portHandedOff,
+    ...(mount.management ? { management: { ...mount.management, methods: [...mount.management.methods] } } : {}),
   }
 }
 
 /**
  * Host-owned registry for isolated Web Panel mounts and the timed `oc://ext-panel/<nonce>/` asset handler.
- * Packaged builds stay fail-closed (`404` / `unavailable`) until G01-c security review.
+ * Applies identically in development and packaged builds; every request re-checks live activation, grant, and bytes.
  */
 export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOptions = {}) {
-  const packaged = options.packaged === true
   const isWindowAlive = options.isWindowAlive ?? (() => true)
   const mountsById = new Map<string, InternalMount>()
   const mountsByNonce = new Map<string, InternalMount>()
@@ -232,6 +285,7 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
     return {
       entryPath: archivePath(manifest.webPanel.entry),
       grantedCapabilities: requiredCaps,
+      manifest,
     }
   }
 
@@ -249,17 +303,18 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
   }
 
   const isMountUsable = (mount: InternalMount) => {
-    if (packaged) return false
     if (mount.hidden) return false
     if (Date.now() >= mount.expiresAt) return false
     if (!isWindowAlive(mount.windowID)) return false
-    return verifyLiveActivationAndGrant(mount.extensionID, mount.contentDigest, mount.revision) !== undefined
+    const live = verifyLiveActivationAndGrant(mount.extensionID, mount.contentDigest, mount.revision)
+    if (!live) return false
+    if (mount.management) return matchesManagement(live.manifest, mount.management)
+    return live.manifest.webPanel.slot !== "management_page"
   }
 
   return {
     /** Creates a new PanelMount bound to an already-committed activation revision and live grant. */
     createMount(input: CreatePanelMountInput): PanelMount {
-      if (packaged) throw new ExtensionError("unavailable", { message: PACKAGED_EXTENSION_BLOCKED })
       if (!isWindowAlive(input.windowID))
         throw new ExtensionError("aborted", { message: "Target window is unavailable." })
 
@@ -268,6 +323,22 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
         throw new ExtensionError("unavailable", {
           message: "Extension digest is not actively enabled with a valid grant at the requested revision.",
         })
+      }
+      if (live.manifest.webPanel.slot === "management_page") {
+        if (
+          !input.management ||
+          !matchesManagement(live.manifest, input.management) ||
+          !live.grantedCapabilities.includes("management.rpc")
+        ) {
+          throw new ExtensionError("unavailable", {
+            message: "Management mount requires a matching authoritative binding and management.rpc capability.",
+          })
+        }
+        if (input.target.sessionID !== undefined) {
+          throw new ExtensionError("input", { message: "Management mounts cannot bind a session." })
+        }
+      } else if (input.management) {
+        throw new ExtensionError("unavailable", { message: "Side panels cannot carry a management binding." })
       }
 
       const mountID = randomUUID()
@@ -289,6 +360,7 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
         expiresAt: Date.now() + WEB_PANEL_NONCE_TTL_MS,
         hidden: false,
         portHandedOff: false,
+        ...(input.management ? { management: { ...input.management, methods: [...input.management.methods] } } : {}),
         invalidationListeners: new Set(),
       }
       mountsById.set(mountID, mount)
@@ -303,6 +375,10 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
 
     listWindowMounts(windowID: number): readonly PanelMount[] {
       return [...mountsById.values()].filter((mount) => mount.windowID === windowID).map(toPublicMount)
+    },
+
+    listMountsByExtension(extensionID: string): readonly PanelMount[] {
+      return [...mountsById.values()].filter((mount) => mount.extensionID === extensionID).map(toPublicMount)
     },
 
     isLive(mountID: string, expectedEpoch?: number): boolean {
@@ -420,7 +496,12 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
         return undefined
       }
       const live = verifyLiveActivationAndGrant(mount.extensionID, mount.contentDigest, mount.revision)
-      if (!live) {
+      if (
+        !live ||
+        (mount.management
+          ? !matchesManagement(live.manifest, mount.management)
+          : live.manifest.webPanel.slot === "management_page")
+      ) {
         removeMount(mount, "revoked")
         return undefined
       }
@@ -450,7 +531,12 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
         return toPublicMount(mount)
       }
       const live = verifyLiveActivationAndGrant(mount.extensionID, mount.contentDigest, mount.revision)
-      if (!live) {
+      if (
+        !live ||
+        (mount.management
+          ? !matchesManagement(live.manifest, mount.management)
+          : live.manifest.webPanel.slot === "management_page")
+      ) {
         removeMount(mount, "revoked")
         return undefined
       }
@@ -516,7 +602,7 @@ export function createWebPanelRegistry(db: Database, options: WebPanelRegistryOp
         "X-Content-Type-Options": "nosniff",
       })
 
-      if (packaged || url.host !== WEB_PANEL_HOST) return new Response(null, { status: 404, headers: baseHeaders })
+      if (url.host !== WEB_PANEL_HOST) return new Response(null, { status: 404, headers: baseHeaders })
       if (request.method !== "GET" && request.method !== "HEAD")
         return new Response(null, { status: 405, headers: baseHeaders })
 

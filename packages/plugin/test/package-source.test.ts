@@ -222,6 +222,40 @@ describe("package-source: directory, pure-source build, and Git sources", () => 
     }
   })
 
+  it("builds a server-only source package with management.rpc and omits an undeclared management.page", async () => {
+    const dir = await tempDir("omnixa-src-management-")
+    try {
+      await mkdir(path.join(dir, "src"), { recursive: true })
+      await writeFile(
+        path.join(dir, "src/managed-server.ts"),
+        `import { Plugin } from "@omnixa/plugin"\nexport default Plugin.define({ id: "acme.pool.server", setup() {} })\n`,
+      )
+      await writeFile(
+        path.join(dir, "omnixa.package.json"),
+        JSON.stringify({
+          schema: "omnixa.local-package/1",
+          id: "acme.pool",
+          name: "Acme Pool",
+          version: "0.1.0",
+          hostVersion,
+          capabilities: ["server.rpc"],
+          assets: [],
+          management: { rpc: "acme.pool.rpc" },
+          server: { id: "acme.pool.server", entry: "server/managed-server.js", imports: ["@omnixa/plugin"] },
+          source: { server: "src/managed-server.ts" },
+        }),
+      )
+      const built = await buildDirectoryArchive(dir, { hostVersion })
+      assert.equal(built.preview.manifest.schema, "omnixa.local-package/1")
+      assert.deepEqual(built.preview.manifest.management, { rpc: "acme.pool.rpc" })
+      assert.equal(built.preview.manifest.management && "page" in built.preview.manifest.management, false)
+      assert.deepEqual(built.preview.issues, ["executable"])
+      assert.equal(GuiExtension.installable(built.preview, built.preview.contentDigest), true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it("fetches pure-source Git repositories, pins full commit OID, detects branch movement, and supports cancellation", async () => {
     const repoDir = await tempDir("omnixa-git-repo-")
     try {

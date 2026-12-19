@@ -2700,8 +2700,6 @@ const dict = {
   "settings.webPanel.title": "Isolated web panels (v2)",
   "settings.webPanel.description":
     "Sandboxed side panels without main-process execution. Installs, capability grants, and storage changes require native confirmation.",
-  "settings.webPanel.packagedBlocked":
-    "Third-party isolated web panels remain blocked in packaged builds pending G01-c release authorization.",
   "settings.webPanel.targetDirectory": "Confirmation target directory",
   "settings.webPanel.targetDirectoryPlaceholder": "Select or enter a local project path",
   "settings.webPanel.fileLabel": "Web panel archive (.ocdx / .zip)",
@@ -2736,6 +2734,20 @@ const dict = {
   "settings.webPanel.proposal.title": "{{extension}} suggests inserting into composer",
   "settings.webPanel.proposal.apply": "Apply to composer",
   "settings.webPanel.proposal.dismiss": "Dismiss",
+  "settings.webPanel.management.target": "Management target",
+  "settings.webPanel.management.targetOption": "{{server}} · {{directory}}",
+  "settings.webPanel.management.open": "Manage",
+  "settings.webPanel.management.checking": "Checking management binding…",
+  "settings.webPanel.management.unavailable": "Management entry is unavailable ({{reason}}).",
+  "settings.webPanel.management.noTarget": "Connect a server with a workspace directory to open the management page.",
+  "settings.webPanel.management.mountFailed": "Could not open the management page.",
+  "settings.webPanel.management.loadFailed": "The management page failed to load.",
+  "settings.webPanel.management.portHandoffRejected": "The management page connection was rejected.",
+  "settings.webPanel.management.invalidated": "The management page was disconnected ({{reason}}).",
+  "settings.webPanel.management.title": "Management",
+  "settings.webPanel.management.loading": "Starting management page…",
+  "settings.webPanel.management.close": "Close",
+  "settings.webPanel.management.retry": "Retry",
 }
 
 export default dict

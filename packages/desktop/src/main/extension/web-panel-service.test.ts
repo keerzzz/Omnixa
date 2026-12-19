@@ -1,15 +1,15 @@
 import http from "node:http"
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { describe, expect, test } from "bun:test"
 import { Option, Schema } from "effect"
 import { Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js"
 import { openDatabase } from "../storage/database"
 import { webPanelActivation, webPanelArtifact, webPanelGrant, webPanelStorage } from "../storage/schema"
 import type { ExtensionEndpoint } from "../../shared/ipc-rpc/extensions"
-import { PACKAGED_EXTENSION_BLOCKED } from "./manager"
 import { attachWebPanelBridge } from "./web-panel-bridge"
 import { createWebPanelService } from "./web-panel-service"
 import type { WebPanelHostWindow, WebPanelServiceWindows } from "./web-panel-windows"
+import { SidecarCredentials } from "../service/sidecar-credentials"
 
 function createBridgeTestHarness(windowID: number) {
   const hostWindow: WebPanelHostWindow = {
@@ -46,7 +46,7 @@ function sendBridgeRequest(
     readonly epoch: number
     readonly id: string
     readonly method: string
-    readonly params?: Record<string, string | number | boolean>
+    readonly params?: unknown
   },
 ) {
   return new Promise<Record<string, unknown>>((resolve) => {
@@ -80,10 +80,17 @@ async function packZip(files: Record<string, string>) {
 }
 
 describe("G01-c createWebPanelService", () => {
-  test("list reports packaged fail-closed state and denies packaged preview/mount", async () => {
+  test("list reports packaged state while admitting /2 preview, install, enable, and mount in packaged builds", async () => {
     const { db, close } = openDatabase(":memory:")
     const servers = new Map<number, readonly ExtensionEndpoint[]>()
-    const service = createWebPanelService({ db, servers, packaged: true })
+    const harness = createBridgeTestHarness(1)
+    const service = createWebPanelService({
+      db,
+      servers,
+      packaged: true,
+      windows: harness.windows,
+      confirm: () => true,
+    })
     try {
       const list = service.list()
       expect(list).toEqual({ packaged: true, panels: [], startupBlocked: [] })
@@ -96,11 +103,23 @@ describe("G01-c createWebPanelService", () => {
           name: "Acme Panel",
           version: "1.0.0",
           webPanel: { entry: "index.html", slot: "side_panel", title: "Acme" },
-          capabilities: [],
+          capabilities: ["panel.storage"],
         }),
         "index.html": "<html><body>hi</body></html>",
       })
-      await expect(service.preview(archive)).rejects.toThrow(PACKAGED_EXTENSION_BLOCKED)
+      const preview = await service.preview(archive)
+      expect(preview.manifest.id).toBe("acme.pkg")
+      const installed = await service.install(1, "/repo/app", archive)
+      const enabled = await service.enable(1, "/repo/app", "acme.pkg", installed.contentDigest, true)
+      expect(enabled.status).toBe("pending_mount")
+      const mount = service.mount(1, "acme.pkg", {
+        serverID: "srv-test",
+        serverAttempt: 1,
+        locationDirectory: "/repo/app",
+      })
+      expect(service.serveAsset(new Request(mount.entryUrl), new URL(mount.entryUrl)).status).toBe(200)
+      expect(service.list().packaged).toBe(true)
+      expect(service.list().panels.find((p) => p.id === "acme.pkg")).toMatchObject({ enabled: true })
     } finally {
       service.dispose()
       close()
@@ -560,6 +579,649 @@ describe("G01-c createWebPanelService", () => {
     } finally {
       service.dispose()
       close()
+    }
+  })
+})
+
+const backendDigest = "b".repeat(64)
+const packageID = "acme.pool"
+const serverID = "acme.pool.server"
+const rpcID = "acme.pool.rpc"
+const page = "acme.pool.page"
+const directory = "/repo/app"
+
+const managementManifest = {
+  schema: "omnixa.gui-extension/2",
+  runtime: "web_panel",
+  id: "acme.pool.panel",
+  name: "Acme Pool",
+  version: "1.0.0",
+  webPanel: { entry: "index.html", slot: "management_page", title: "Acme Pool" },
+  management: {
+    server: { id: serverID, packageID },
+    page,
+    rpc: { id: rpcID, methods: ["listAccounts", "addAccount"] },
+  },
+  capabilities: ["management.rpc"],
+}
+
+const inventory = (overrides?: {
+  readonly status?: "active" | "failed" | "policy_blocked"
+  readonly registrationID?: string | null
+  readonly methods?: readonly string[]
+  readonly digest?: string
+  readonly serverID?: string
+  readonly packageID?: string
+  readonly rpc?: string
+  readonly generation?: string
+  readonly error?: string
+  readonly instance?: string
+  readonly locationDirectory?: string
+}) => ({
+  instance: overrides?.instance ?? "instance-1",
+  location: {
+    directory: overrides?.locationDirectory ?? directory,
+    project: { id: "proj-1", directory, canonical: directory },
+  },
+  packages: [
+    {
+      selected: {
+        id: overrides?.packageID ?? packageID,
+        version: "1.0.0",
+        digest: overrides?.digest ?? backendDigest,
+        name: "Acme Pool Backend",
+        capabilities: ["server.rpc"],
+        management: { rpc: overrides?.rpc ?? rpcID },
+      },
+      enabled: true,
+    },
+  ],
+  active: [overrides?.digest ?? backendDigest],
+  serverPackages: [
+    {
+      id: overrides?.packageID ?? packageID,
+      serverID: overrides?.serverID ?? serverID,
+      digest: overrides?.digest ?? backendDigest,
+      activationGeneration: overrides?.generation ?? "gen-1",
+      ...(overrides?.registrationID === undefined
+        ? { registrationID: "reg_1" }
+        : overrides.registrationID === null
+          ? {}
+          : { registrationID: overrides.registrationID }),
+      managementRpc: overrides?.rpc ?? rpcID,
+      methods: overrides?.methods ?? ["listAccounts", "addAccount"],
+      status: overrides?.status ?? "active",
+      ...(overrides?.error ? { error: overrides.error } : {}),
+    },
+  ],
+})
+
+async function openManagementService(options: {
+  readonly read?: (
+    body: unknown,
+    headers: http.IncomingHttpHeaders,
+  ) => { readonly status: number; readonly body: unknown }
+  readonly rpc?: (
+    body: { readonly input?: unknown; readonly managed?: unknown },
+    url: string,
+  ) => { readonly status: number; readonly body: unknown }
+}) {
+  const { db, close } = openDatabase(":memory:")
+  const bindingBodies: unknown[] = []
+  const proofHeaders: (string | undefined)[] = []
+  const rpcRequests: { readonly url: string; readonly body: unknown }[] = []
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8")
+      const body: unknown = raw ? JSON.parse(raw) : undefined
+      if (req.url === "/api/local-package-binding") {
+        bindingBodies.push(body)
+        proofHeaders.push(
+          typeof req.headers["x-omnixa-management-proof"] === "string"
+            ? req.headers["x-omnixa-management-proof"]
+            : undefined,
+        )
+        const request = (body ?? {}) as { readonly directory?: string }
+        const reply = options.read?.(body, req.headers) ?? {
+          status: 200,
+          body: inventory({ locationDirectory: request.directory ?? directory }),
+        }
+        res.writeHead(reply.status, { "Content-Type": "application/json" })
+        res.end(JSON.stringify(reply.body))
+        return
+      }
+      if (req.url?.startsWith("/api/rpc/")) {
+        rpcRequests.push({ url: req.url, body })
+        const reply = options.rpc?.(
+          (body ?? {}) as { readonly input?: unknown; readonly managed?: unknown },
+          req.url,
+        ) ?? { status: 200, body: { output: { accounts: ["a"] } } }
+        res.writeHead(reply.status, { "Content-Type": "application/json" })
+        res.end(JSON.stringify(reply.body))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const address = server.address()
+  const port = typeof address === "object" && address ? address.port : 0
+  const url = `http://127.0.0.1:${port}`
+  const instance = "instance-1"
+  const key = randomBytes(32).toString("base64url")
+  const harness = createBridgeTestHarness(1)
+  const servers = new Map<number, readonly ExtensionEndpoint[]>([[1, [{ id: "sidecar", url, attempt: 1 }]]])
+  const service = createWebPanelService({
+    db,
+    servers,
+    packaged: false,
+    windows: harness.windows,
+    confirm: () => true,
+  })
+  const archive = await packZip({
+    "manifest.json": JSON.stringify(managementManifest),
+    "index.html": "<!doctype html><html><body>mgmt</body></html>",
+  })
+  const installed = await service.install(1, directory, archive)
+  await service.enable(1, directory, "acme.pool.panel", installed.contentDigest, true)
+  const target = { serverID: "sidecar", serverAttempt: 1, locationDirectory: directory }
+  const closeAll = () => {
+    service.dispose()
+    server.close()
+    close()
+  }
+  return {
+    db,
+    service,
+    servers,
+    harness,
+    target,
+    url,
+    instance,
+    key,
+    installed,
+    bindingBodies,
+    proofHeaders,
+    rpcRequests,
+    closeAll,
+  }
+}
+
+describe("G01-e management surface", () => {
+  test("uses the enabled digest across upgrades and rollbacks, without disrupting another window", async () => {
+    const fixture = await openManagementService({})
+    const previous = SidecarCredentials.get()
+    const sidecar = {
+      url: fixture.url,
+      password: "pw",
+      managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+    }
+    SidecarCredentials.set(sidecar)
+    try {
+      const id = managementManifest.id
+      const next = await fixture.service.install(
+        1,
+        directory,
+        await packZip({
+          "manifest.json": JSON.stringify({ ...managementManifest, version: "2.0.0" }),
+          "index.html": "<!doctype html><html><body>v2</body></html>",
+        }),
+      )
+      for (const digest of [next.contentDigest, fixture.installed.contentDigest]) {
+        await fixture.service.enable(1, directory, id, digest, true)
+        expect((await fixture.service.managementStatus(1, id, fixture.target)).available).toBe(true)
+        const mount = await fixture.service.mountManagement(1, id, fixture.target)
+        expect(mount.contentDigest).toBe(digest)
+        expect((await fixture.service.managementStatus(2, id, fixture.target)).available).toBe(false)
+        expect((await fixture.service.mountManagement(1, id, fixture.target)).mountID).toBe(mount.mountID)
+      }
+    } finally {
+      SidecarCredentials.clear(sidecar)
+      if (previous) SidecarCredentials.set(previous)
+      fixture.closeAll()
+    }
+  })
+
+  test("drops a binding response when the server reconnects before management dispatch", async () => {
+    let reconnect: (() => void) | undefined
+    const fixture = await openManagementService({
+      read: () => {
+        reconnect?.()
+        return { status: 200, body: inventory() }
+      },
+    })
+    const previous = SidecarCredentials.get()
+    const sidecar = {
+      url: fixture.url,
+      password: "pw",
+      managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+    }
+    SidecarCredentials.set(sidecar)
+    try {
+      const mount = await fixture.service.mountManagement(1, managementManifest.id, fixture.target)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch).granted).toBe(true)
+      const port = fixture.harness.portFor(mount.mountID, mount.epoch)
+      if (!port) throw new Error("missing port")
+      const identity = { mountID: mount.mountID, epoch: mount.epoch }
+      await sendBridgeRequest(port, { ...identity, id: "ready", method: "host.ready" })
+      reconnect = () => fixture.servers.set(1, [{ id: "sidecar", url: fixture.url, attempt: 2 }])
+      const reply = await sendBridgeRequest(port, {
+        ...identity,
+        id: "write",
+        method: "management.rpc.call",
+        params: { method: "addAccount" },
+      })
+      expect(reply).toMatchObject({ ok: false, error: { code: "unavailable" } })
+      expect(fixture.rpcRequests).toHaveLength(0)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch).granted).toBe(false)
+    } finally {
+      SidecarCredentials.clear(sidecar)
+      if (previous) SidecarCredentials.set(previous)
+      fixture.closeAll()
+    }
+  })
+
+  test("opens a management mount only after the authoritative binding matches and forwards one guarded RPC call", async () => {
+    const fixture = await openManagementService({})
+    const previous = SidecarCredentials.get()
+    try {
+      SidecarCredentials.set({
+        url: fixture.url,
+        password: "pw",
+        managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+      })
+      const status = await fixture.service.managementStatus(1, "acme.pool.panel", fixture.target)
+      expect(status).toEqual({ available: true, managementPage: page, rpcID })
+      expect(fixture.proofHeaders[0]).toMatch(/^[0-9a-f]{64}$/)
+      expect(fixture.bindingBodies[0]).toEqual({ instance: fixture.instance, directory })
+
+      const mount = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      expect(mount.extensionID).toBe("acme.pool.panel")
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch)).toEqual({ granted: true })
+      const port = fixture.harness.portFor(mount.mountID, mount.epoch)
+      if (!port) throw new Error("Expected management port")
+      await sendBridgeRequest(port, { mountID: mount.mountID, epoch: mount.epoch, id: "ready", method: "host.ready" })
+
+      const reply = await sendBridgeRequest(port, {
+        mountID: mount.mountID,
+        epoch: mount.epoch,
+        id: "mgmt-1",
+        method: "management.rpc.call",
+        params: { method: "listAccounts", input: { filter: "active" } },
+      })
+      expect(reply).toMatchObject({ ok: true, result: { output: { accounts: ["a"] } } })
+      expect(fixture.rpcRequests).toHaveLength(1)
+      expect(fixture.rpcRequests[0]?.url).toBe(
+        `/api/rpc/${encodeURIComponent(rpcID)}/listAccounts?location%5Bdirectory%5D=${encodeURIComponent(directory)}`,
+      )
+      expect(fixture.rpcRequests[0]?.body).toEqual({
+        input: { filter: "active" },
+        managed: {
+          packageID,
+          digest: backendDigest,
+          pluginID: serverID,
+          activationGeneration: "gen-1",
+        },
+      })
+      // status, mount, and one binding read before and after the RPC call.
+      expect(fixture.bindingBodies).toHaveLength(4)
+      fixture.servers.set(1, [{ id: "sidecar", url: fixture.url, attempt: 2 }])
+      fixture.service.endpointsChanged(1)
+      expect(fixture.service.serveAsset(new Request(mount.entryUrl), new URL(mount.entryUrl)).status).toBe(404)
+    } finally {
+      if (previous) SidecarCredentials.set(previous)
+      else {
+        const current = SidecarCredentials.get()
+        if (current) SidecarCredentials.clear(current)
+      }
+      fixture.closeAll()
+    }
+  })
+
+  test("drops a late RPC error after the backend activation changes", async () => {
+    let generation = "gen-1"
+    const fixture = await openManagementService({
+      read: () => ({ status: 200, body: inventory({ generation }) }),
+      rpc: () => {
+        generation = "gen-2"
+        return { status: 400, body: { _tag: "RpcError", type: "rpc.invalid_input", message: "old input" } }
+      },
+    })
+    const previous = SidecarCredentials.get()
+    const sidecar = {
+      url: fixture.url,
+      password: "pw",
+      managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+    }
+    SidecarCredentials.set(sidecar)
+    try {
+      const mount = await fixture.service.mountManagement(1, managementManifest.id, fixture.target)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch).granted).toBe(true)
+      const port = fixture.harness.portFor(mount.mountID, mount.epoch)
+      if (!port) throw new Error("missing port")
+      const identity = { mountID: mount.mountID, epoch: mount.epoch }
+      await sendBridgeRequest(port, { ...identity, id: "ready", method: "host.ready" })
+      const reply = await sendBridgeRequest(port, {
+        ...identity,
+        id: "write",
+        method: "management.rpc.call",
+        params: { method: "addAccount" },
+      })
+      expect(reply).toMatchObject({ ok: false, error: { code: "unavailable" } })
+      expect(JSON.stringify(reply)).not.toContain("old input")
+      expect(fixture.rpcRequests).toHaveLength(1)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch).granted).toBe(false)
+    } finally {
+      SidecarCredentials.clear(sidecar)
+      if (previous) SidecarCredentials.set(previous)
+      fixture.closeAll()
+    }
+  })
+
+  test("closes the entry and rejects management mounts for every mismatched binding field", async () => {
+    const cases: readonly {
+      readonly name: string
+      readonly inventory: unknown
+      readonly status?: number
+      readonly reason: string
+    }[] = [
+      {
+        name: "missing active snapshot",
+        inventory: { ...inventory(), active: undefined },
+        reason: "backend_package_not_active",
+      },
+      {
+        name: "non-active backend status",
+        inventory: inventory({ status: "policy_blocked" }),
+        reason: "backend_package_not_active",
+      },
+      {
+        name: "registration changed",
+        inventory: inventory({ status: "failed", error: "management_registration_changed: acme.pool.rpc" }),
+        reason: "management_registration_changed",
+      },
+      {
+        name: "missing registration id",
+        inventory: inventory({ registrationID: null }),
+        reason: "management_registration_changed",
+      },
+      {
+        name: "method set mismatch",
+        inventory: inventory({ methods: ["listAccounts"] }),
+        reason: "management_methods_mismatch",
+      },
+      {
+        name: "duplicate method",
+        inventory: inventory({ methods: ["listAccounts", "listAccounts"] }),
+        reason: "management_methods_mismatch",
+      },
+      {
+        name: "backend rpc mismatch",
+        inventory: inventory({ rpc: "acme.pool.other" }),
+        reason: "backend_management_rpc_mismatch",
+      },
+      {
+        name: "server id mismatch",
+        inventory: inventory({ serverID: "other.server" }),
+        reason: "backend_package_unavailable",
+      },
+      {
+        name: "package id mismatch",
+        inventory: inventory({ packageID: "other.pkg" }),
+        reason: "backend_package_unavailable",
+      },
+      {
+        name: "digest mismatch",
+        inventory: {
+          ...inventory(),
+          packages: [
+            { ...inventory().packages[0], selected: { ...inventory().packages[0].selected, digest: "c".repeat(64) } },
+          ],
+        },
+        reason: "backend_package_unavailable",
+      },
+      {
+        name: "missing activation generation",
+        inventory: {
+          ...inventory(),
+          serverPackages: [{ ...inventory().serverPackages[0], activationGeneration: undefined }],
+        },
+        reason: "activation_generation_missing",
+      },
+      {
+        name: "location mismatch",
+        inventory: inventory({ locationDirectory: "/repo/other" }),
+        reason: "binding_location_mismatch",
+      },
+      { name: "unauthorized binding read", inventory: {}, status: 401, reason: "binding_query_failed" },
+      { name: "missing management read credential", inventory: inventory(), reason: "management_read_unavailable" },
+    ]
+
+    for (const entry of cases) {
+      const omitCredential = entry.reason === "management_read_unavailable"
+      const fixture = await openManagementService({
+        read: () => ({ status: entry.status ?? 200, body: entry.inventory }),
+      })
+      const previous = SidecarCredentials.get()
+      try {
+        SidecarCredentials.set({
+          url: fixture.url,
+          password: "pw",
+          ...(omitCredential
+            ? {}
+            : { managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] } }),
+        })
+        const status = await fixture.service.managementStatus(1, "acme.pool.panel", fixture.target)
+        expect(status.available, entry.name).toBe(false)
+        expect(status.reason, entry.name).toBe(entry.reason)
+        await expect(
+          fixture.service.mountManagement(1, "acme.pool.panel", fixture.target),
+          entry.name,
+        ).rejects.toMatchObject({
+          code: "unavailable",
+        })
+        expect(fixture.rpcRequests, entry.name).toHaveLength(0)
+      } finally {
+        if (previous) SidecarCredentials.set(previous)
+        else {
+          const current = SidecarCredentials.get()
+          if (current) SidecarCredentials.clear(current)
+        }
+        fixture.closeAll()
+      }
+    }
+  })
+
+  test("rejects workspace and session targets before any binding read", async () => {
+    const fixture = await openManagementService({})
+    const previous = SidecarCredentials.get()
+    try {
+      SidecarCredentials.set({
+        url: fixture.url,
+        password: "pw",
+        managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+      })
+      const workspace = await fixture.service.managementStatus(1, "acme.pool.panel", {
+        ...fixture.target,
+        locationWorkspaceID: "ws-1",
+      })
+      expect(workspace).toEqual({ available: false, reason: "workspace_not_supported" })
+      const session = await fixture.service.managementStatus(1, "acme.pool.panel", {
+        ...fixture.target,
+        sessionID: "sess-1",
+      })
+      expect(session).toEqual({ available: false, reason: "session_target_not_supported" })
+      expect(fixture.bindingBodies).toHaveLength(0)
+    } finally {
+      if (previous) SidecarCredentials.set(previous)
+      else {
+        const current = SidecarCredentials.get()
+        if (current) SidecarCredentials.clear(current)
+      }
+      fixture.closeAll()
+    }
+  })
+
+  test("rejects management RPC methods outside the manifest whitelist and output with credential fields", async () => {
+    let output: unknown = { accounts: ["a"] }
+    const fixture = await openManagementService({
+      rpc: () => ({ status: 200, body: { output } }),
+    })
+    const previous = SidecarCredentials.get()
+    try {
+      SidecarCredentials.set({
+        url: fixture.url,
+        password: "pw",
+        managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+      })
+      const mount = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch)).toEqual({ granted: true })
+      const port = fixture.harness.portFor(mount.mountID, mount.epoch)
+      if (!port) throw new Error("Expected management port")
+      await sendBridgeRequest(port, { mountID: mount.mountID, epoch: mount.epoch, id: "ready", method: "host.ready" })
+
+      const undeclared = await sendBridgeRequest(port, {
+        mountID: mount.mountID,
+        epoch: mount.epoch,
+        id: "mgmt-undeclared",
+        method: "management.rpc.call",
+        params: { method: "deleteEverything" },
+      })
+      expect(undeclared).toMatchObject({ ok: false, error: { code: "unauthorized" } })
+      expect(fixture.rpcRequests).toHaveLength(0)
+
+      output = { accounts: ["a"], nested: { apiKey: "leaked" } }
+      const leaked = await sendBridgeRequest(port, {
+        mountID: mount.mountID,
+        epoch: mount.epoch,
+        id: "mgmt-leaked",
+        method: "management.rpc.call",
+        params: { method: "listAccounts" },
+      })
+      expect(leaked).toMatchObject({ ok: false, error: { code: "invalid_output" } })
+      expect(leaked).not.toHaveProperty("result")
+      expect(fixture.rpcRequests).toHaveLength(1)
+    } finally {
+      if (previous) SidecarCredentials.set(previous)
+      else {
+        const current = SidecarCredentials.get()
+        if (current) SidecarCredentials.clear(current)
+      }
+      fixture.closeAll()
+    }
+  })
+
+  test("discards a result when the binding changes during the call and fails closed when it changes before", async () => {
+    let reads = 0
+    let mode: "after" | "before" = "after"
+    const fixture = await openManagementService({
+      read: () => {
+        reads += 1
+        if (mode === "before" && reads >= 1) return { status: 200, body: inventory({ generation: "gen-2" }) }
+        if (mode === "after" && reads >= 2) return { status: 200, body: inventory({ generation: "gen-2" }) }
+        return { status: 200, body: inventory() }
+      },
+    })
+    const previous = SidecarCredentials.get()
+    try {
+      SidecarCredentials.set({
+        url: fixture.url,
+        password: "pw",
+        managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+      })
+      const mount = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch)).toEqual({ granted: true })
+      const port = fixture.harness.portFor(mount.mountID, mount.epoch)
+      if (!port) throw new Error("Expected management port")
+      await sendBridgeRequest(port, { mountID: mount.mountID, epoch: mount.epoch, id: "ready", method: "host.ready" })
+
+      // Binding changes before the call: zero management Rpc.call dispatch and the stale mount is revoked.
+      mode = "before"
+      reads = 0
+      const before = await sendBridgeRequest(port, {
+        mountID: mount.mountID,
+        epoch: mount.epoch,
+        id: "mgmt-before",
+        method: "management.rpc.call",
+        params: { method: "listAccounts" },
+      })
+      expect(before).toMatchObject({ ok: false, error: { code: "unavailable" } })
+      expect(fixture.rpcRequests).toHaveLength(0)
+      expect(fixture.service.handoffPort(1, mount.mountID, mount.epoch)).toEqual({ granted: false })
+
+      // Re-mount, then change the binding during the call: late result is discarded and the mount invalidated.
+      mode = "after"
+      reads = 0
+      const fresh = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      expect(fixture.service.handoffPort(1, fresh.mountID, fresh.epoch)).toEqual({ granted: true })
+      const freshPort = fixture.harness.portFor(fresh.mountID, fresh.epoch)
+      if (!freshPort) throw new Error("Expected fresh management port")
+      await sendBridgeRequest(freshPort, {
+        mountID: fresh.mountID,
+        epoch: fresh.epoch,
+        id: "ready",
+        method: "host.ready",
+      })
+      reads = 0
+      const late = await sendBridgeRequest(freshPort, {
+        mountID: fresh.mountID,
+        epoch: fresh.epoch,
+        id: "mgmt-after",
+        method: "management.rpc.call",
+        params: { method: "listAccounts" },
+      })
+      expect(late).toMatchObject({ ok: false, error: { code: "unavailable" } })
+      expect(late).not.toHaveProperty("result")
+      expect(fixture.rpcRequests).toHaveLength(1)
+      expect(fixture.service.handoffPort(1, fresh.mountID, fresh.epoch)).toEqual({ granted: false })
+    } finally {
+      if (previous) SidecarCredentials.set(previous)
+      else {
+        const current = SidecarCredentials.get()
+        if (current) SidecarCredentials.clear(current)
+      }
+      fixture.closeAll()
+    }
+  })
+
+  test("revokes management mounts on disable, and a superseded target replaces the old mount", async () => {
+    const fixture = await openManagementService({})
+    const previous = SidecarCredentials.get()
+    try {
+      SidecarCredentials.set({
+        url: fixture.url,
+        password: "pw",
+        managementRead: { instance: fixture.instance, key: fixture.key, directories: [directory] },
+      })
+      const first = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      const reused = await fixture.service.mountManagement(1, "acme.pool.panel", fixture.target)
+      expect(reused.mountID).toBe(first.mountID)
+      const other = await fixture.service.mountManagement(1, "acme.pool.panel", {
+        ...fixture.target,
+        locationDirectory: "/repo/other",
+      })
+      expect(other.mountID).not.toBe(first.mountID)
+      expect(fixture.service.handoffPort(1, first.mountID, first.epoch)).toEqual({ granted: false })
+
+      // Management pages cannot use the side-panel mount or target/hide entry points.
+      expect(() => fixture.service.mount(1, "acme.pool.panel", fixture.target)).toThrow()
+      expect(fixture.service.updateTarget(1, other.mountID, fixture.target)).toBeNull()
+      expect(fixture.service.setHidden(1, other.mountID, true)).toBeNull()
+
+      await fixture.service.disable("acme.pool.panel")
+      expect(fixture.service.handoffPort(1, other.mountID, other.epoch)).toEqual({ granted: false })
+      const status = await fixture.service.managementStatus(1, "acme.pool.panel", fixture.target)
+      expect(status).toEqual({ available: false, reason: "management_not_enabled" })
+    } finally {
+      if (previous) SidecarCredentials.set(previous)
+      else {
+        const current = SidecarCredentials.get()
+        if (current) SidecarCredentials.clear(current)
+      }
+      fixture.closeAll()
     }
   })
 })

@@ -32,3 +32,10 @@ export function packageProof(key: string, request: LocalPackage.Request) {
     )
     .digest("hex")
 }
+
+/** Independent read-only management binding proof. Never derived from ordinary login or the write grant. */
+export function managementReadProof(key: string, request: LocalPackage.BindingRequest) {
+  return createHmac("sha256", key)
+    .update(JSON.stringify(["management-read", request.instance, request.directory]))
+    .digest("hex")
+}

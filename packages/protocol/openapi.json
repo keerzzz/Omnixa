@@ -107,18 +107,18 @@
                               "management": {
                                 "type": "object",
                                 "properties": {
-                                  "page": {
+                                  "rpc": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   },
-                                  "rpc": {
+                                  "page": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   }
                                 },
-                                "required": ["page", "rpc"],
+                                "required": ["rpc"],
                                 "additionalProperties": false
                               },
                               "origin": {
@@ -217,18 +217,18 @@
                               "management": {
                                 "type": "object",
                                 "properties": {
-                                  "page": {
+                                  "rpc": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   },
-                                  "rpc": {
+                                  "page": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   }
                                 },
-                                "required": ["page", "rpc"],
+                                "required": ["rpc"],
                                 "additionalProperties": false
                               },
                               "origin": {
@@ -327,18 +327,18 @@
                               "management": {
                                 "type": "object",
                                 "properties": {
-                                  "page": {
+                                  "rpc": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   },
-                                  "rpc": {
+                                  "page": {
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 256
                                   }
                                 },
-                                "required": ["page", "rpc"],
+                                "required": ["rpc"],
                                 "additionalProperties": false
                               },
                               "origin": {
@@ -441,6 +441,24 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 128
+                          },
+                          "registrationID": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "managementRpc": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "methods": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            }
                           },
                           "status": {
                             "type": "string",
@@ -576,18 +594,18 @@
                                   "management": {
                                     "type": "object",
                                     "properties": {
-                                      "page": {
+                                      "rpc": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       },
-                                      "rpc": {
+                                      "page": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       }
                                     },
-                                    "required": ["page", "rpc"],
+                                    "required": ["rpc"],
                                     "additionalProperties": false
                                   },
                                   "origin": {
@@ -686,18 +704,18 @@
                                   "management": {
                                     "type": "object",
                                     "properties": {
-                                      "page": {
+                                      "rpc": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       },
-                                      "rpc": {
+                                      "page": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       }
                                     },
-                                    "required": ["page", "rpc"],
+                                    "required": ["rpc"],
                                     "additionalProperties": false
                                   },
                                   "origin": {
@@ -796,18 +814,18 @@
                                   "management": {
                                     "type": "object",
                                     "properties": {
-                                      "page": {
+                                      "rpc": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       },
-                                      "rpc": {
+                                      "page": {
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 256
                                       }
                                     },
-                                    "required": ["page", "rpc"],
+                                    "required": ["rpc"],
                                     "additionalProperties": false
                                   },
                                   "origin": {
@@ -974,6 +992,488 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 139810136
+                  }
+                },
+                "required": ["directory", "instance"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/local-package-binding": {
+      "post": {
+        "tags": ["server"],
+        "operationId": "server.localPackageBinding",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "instance": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicInfo"
+                    },
+                    "packages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "selected": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "version": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "digest": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "capabilities": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "management": {
+                                "type": "object",
+                                "properties": {
+                                  "rpc": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "page": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": ["rpc"],
+                                "additionalProperties": false
+                              },
+                              "origin": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["archive"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["directory"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "builtFromSource"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["git"]
+                                      },
+                                      "repository": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 4096
+                                      },
+                                      "ref": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1024
+                                      },
+                                      "commit": {
+                                        "type": "string"
+                                      },
+                                      "objectFormat": {
+                                        "type": "string",
+                                        "enum": ["sha1", "sha256"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "repository", "ref", "commit", "builtFromSource"],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["id", "version", "digest", "name", "capabilities"],
+                            "additionalProperties": false
+                          },
+                          "candidate": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "version": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "digest": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "capabilities": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "management": {
+                                "type": "object",
+                                "properties": {
+                                  "rpc": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "page": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": ["rpc"],
+                                "additionalProperties": false
+                              },
+                              "origin": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["archive"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["directory"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "builtFromSource"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["git"]
+                                      },
+                                      "repository": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 4096
+                                      },
+                                      "ref": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1024
+                                      },
+                                      "commit": {
+                                        "type": "string"
+                                      },
+                                      "objectFormat": {
+                                        "type": "string",
+                                        "enum": ["sha1", "sha256"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "repository", "ref", "commit", "builtFromSource"],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["id", "version", "digest", "name", "capabilities"],
+                            "additionalProperties": false
+                          },
+                          "recovery": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "version": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "digest": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "capabilities": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "management": {
+                                "type": "object",
+                                "properties": {
+                                  "rpc": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "page": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": ["rpc"],
+                                "additionalProperties": false
+                              },
+                              "origin": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["archive"]
+                                      }
+                                    },
+                                    "required": ["kind"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["directory"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "builtFromSource"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["git"]
+                                      },
+                                      "repository": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 4096
+                                      },
+                                      "ref": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1024
+                                      },
+                                      "commit": {
+                                        "type": "string"
+                                      },
+                                      "objectFormat": {
+                                        "type": "string",
+                                        "enum": ["sha1", "sha256"]
+                                      },
+                                      "builtFromSource": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": ["kind", "repository", "ref", "commit", "builtFromSource"],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["id", "version", "digest", "name", "capabilities"],
+                            "additionalProperties": false
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": ["selected", "enabled"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "active": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "serverPackages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "serverID": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "activationGeneration": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "registrationID": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "managementRpc": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "methods": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            }
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["active", "failed", "policy_blocked"]
+                          },
+                          "error": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096
+                          }
+                        },
+                        "required": ["id", "serverID", "digest", "status"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["instance", "location", "packages"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires an independent management read proof and an explicit local directory. Returns the selected packages and active server package activation snapshots without ordinary login.",
+        "summary": "Read the active local package backend binding",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "directory": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "instance": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 },
                 "required": ["directory", "instance"],

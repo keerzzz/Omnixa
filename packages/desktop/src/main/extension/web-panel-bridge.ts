@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
+import type { JsonValue } from "@omnixa/client/promise"
 import type { GuiExtension } from "@omnixa/schema/gui-extension"
 import { ExtensionError } from "./error"
 import type { WebPanelManager } from "./web-panel-manager"
-import type { PanelMount, PanelMountTarget, WebPanelRegistry } from "./web-panel-protocol"
+import {
+  samePanelManagement,
+  type PanelMount,
+  type PanelMountTarget,
+  type WebPanelRegistry,
+} from "./web-panel-protocol"
 
 export const WEB_PANEL_BRIDGE_LIMITS = {
   maxFrameBytes: 256 * 1024,
@@ -20,9 +26,18 @@ export const WEB_PANEL_BRIDGE_LIMITS = {
   maxLocaleChars: 64,
   maxProposalChars: 8_000,
   maxResizeHeight: 10_000,
+  maxManagementOutputBytes: 256 * 1024,
+  maxManagementJsonDepth: 64,
+  managementTimeoutMs: 30_000,
 } as const
 
-export type BridgeErrorCode = "unauthorized" | "invalid_input" | "payload_too_large" | "rate_limited" | "unavailable"
+export type BridgeErrorCode =
+  | "unauthorized"
+  | "invalid_input"
+  | "invalid_output"
+  | "payload_too_large"
+  | "rate_limited"
+  | "unavailable"
 
 export type BridgeMethod =
   | "host.ready"
@@ -32,6 +47,7 @@ export type BridgeMethod =
   | "panel.storage.get"
   | "panel.storage.set"
   | "panel.storage.delete"
+  | "management.rpc.call"
 
 export type BridgeResponse =
   | {
@@ -115,6 +131,91 @@ export type WebPanelBridgeHost = {
     maxMessages: number,
   ) => Promise<RawSessionContext | undefined> | RawSessionContext | undefined
   readonly applyPrefillProposal?: (proposal: PendingPanelProposal) => Promise<void> | void
+  /**
+   * Authoritative host-side `management.rpc.call` execution for a bound management mount.
+   * Returns the raw RPC output; the bridge validates it as bounded JSON without credential fields.
+   */
+  readonly callManagementRpc?: (input: {
+    readonly mount: PanelMount
+    readonly method: string
+    readonly input?: JsonValue
+    readonly signal: AbortSignal
+  }) => Promise<ManagementRpcCallResult>
+}
+
+export type ManagementRpcCallResult =
+  | { readonly ok: true; readonly output?: unknown }
+  | {
+      readonly ok: false
+      readonly code: BridgeErrorCode
+      readonly message: string
+      /** True when the authoritative binding changed and the host must revoke this mount after replying. */
+      readonly invalidate?: boolean
+    }
+
+const normalizedCredentialKeys = new Set([
+  "authorization",
+  "proxyauthorization",
+  "password",
+  "passwd",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "secret",
+  "clientsecret",
+  "cookie",
+  "setcookie",
+  "apikey",
+  "privatekey",
+])
+
+function isPlainJsonObject(value: object) {
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+function isJsonValue(value: unknown, depth: number, active: Set<object>, output = false): value is JsonValue {
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (depth > WEB_PANEL_BRIDGE_LIMITS.maxManagementJsonDepth || typeof value !== "object") return false
+  if (active.has(value)) return false
+  active.add(value)
+  const ok = Array.isArray(value)
+    ? value.every((item) => isJsonValue(item, depth + 1, active, output))
+    : isPlainJsonObject(value) &&
+      Object.entries(value).every(
+        ([key, item]) =>
+          !(output && normalizedCredentialKeys.has(key.toLowerCase().replaceAll(/[-_]/g, ""))) &&
+          isJsonValue(item, depth + 1, active, output),
+      )
+  active.delete(value)
+  return ok
+}
+
+/** Validates an untrusted `management.rpc.call` input as bounded JSON before host dispatch. */
+export function inspectManagementInput(
+  value: unknown,
+):
+  | { readonly ok: true; readonly value: JsonValue | undefined }
+  | { readonly ok: false; readonly code: "invalid_input" | "payload_too_large" } {
+  if (value === undefined) return { ok: true, value: undefined }
+  if (!isJsonValue(value, 0, new Set())) return { ok: false, code: "invalid_input" }
+  const bytes = Buffer.byteLength(JSON.stringify(value) ?? "", "utf8")
+  if (bytes > WEB_PANEL_BRIDGE_LIMITS.maxFrameBytes) return { ok: false, code: "payload_too_large" }
+  return { ok: true, value }
+}
+
+/** Validates an RPC output as bounded JSON with no known credential field names, before it reaches the iframe. */
+export function inspectManagementOutput(
+  value: unknown,
+): { readonly ok: true } | { readonly ok: false; readonly code: "invalid_output" | "payload_too_large" } {
+  if (value === undefined) return { ok: true }
+  if (!isJsonValue(value, 0, new Set(), true)) return { ok: false, code: "invalid_output" }
+  if (Buffer.byteLength(JSON.stringify(value), "utf8") > WEB_PANEL_BRIDGE_LIMITS.maxManagementOutputBytes) {
+    return { ok: false, code: "payload_too_large" }
+  }
+  return { ok: true }
 }
 
 const BridgeMethodSchema = Schema.Literals([
@@ -125,6 +226,7 @@ const BridgeMethodSchema = Schema.Literals([
   "panel.storage.get",
   "panel.storage.set",
   "panel.storage.delete",
+  "management.rpc.call",
 ])
 
 const BridgeRequestSchema = Schema.Struct({
@@ -134,8 +236,6 @@ const BridgeRequestSchema = Schema.Struct({
   method: BridgeMethodSchema,
   params: Schema.optional(Schema.Unknown),
 })
-
-const EmptyObjectSchema = Schema.Struct({})
 
 const ResizeParamsSchema = Schema.Struct({
   height: Schema.Number.check(
@@ -169,6 +269,17 @@ const StorageSetParamsSchema = Schema.Struct({
   value: Schema.Unknown,
 })
 
+const ManagementRpcCallParamsSchema = Schema.Struct({
+  method: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(128),
+    Schema.makeFilter<string>((value) => !/[\u0000-\u001f\u007f]/.test(value), {
+      message: "management.rpc.call method must not contain control characters",
+    }),
+  ),
+  input: Schema.optional(Schema.Unknown),
+})
+
 const RawSessionContextSchema = Schema.Struct({
   sessionID: Schema.String,
   title: Schema.String,
@@ -193,12 +304,14 @@ const LocalePayloadSchema = Schema.String.check(
 )
 
 const decodeRequest = Schema.decodeUnknownOption(BridgeRequestSchema, { onExcessProperty: "error" })
-const decodeEmpty = Schema.decodeUnknownOption(EmptyObjectSchema, { onExcessProperty: "error" })
 const decodeResize = Schema.decodeUnknownOption(ResizeParamsSchema, { onExcessProperty: "error" })
 const decodeContextRead = Schema.decodeUnknownOption(ContextReadParamsSchema, { onExcessProperty: "error" })
 const decodeIntentPropose = Schema.decodeUnknownOption(IntentProposeParamsSchema, { onExcessProperty: "error" })
 const decodeStorageKey = Schema.decodeUnknownOption(StorageKeyParamsSchema, { onExcessProperty: "error" })
 const decodeStorageSet = Schema.decodeUnknownOption(StorageSetParamsSchema, { onExcessProperty: "error" })
+const decodeManagementRpcCall = Schema.decodeUnknownOption(ManagementRpcCallParamsSchema, {
+  onExcessProperty: "error",
+})
 const decodeRawSessionContext = Schema.decodeUnknownOption(RawSessionContextSchema, { onExcessProperty: "error" })
 const decodeThemePayload = Schema.decodeUnknownOption(ThemePayloadSchema)
 const decodeLocalePayload = Schema.decodeUnknownOption(LocalePayloadSchema)
@@ -287,9 +400,11 @@ export function attachWebPanelBridge(
   },
 ) {
   let closed = false
+  let ready = false
   let inFlight = 0
   const requestTimestamps: number[] = []
   const proposals = new Map<string, PendingPanelProposal>()
+  const managementControllers = new Set<AbortController>()
 
   const safePost = (frame: BridgeResponse | BridgeEvent): boolean => {
     if (closed) return false
@@ -334,7 +449,7 @@ export function attachWebPanelBridge(
   }
 
   const sendOk = (id: string, result: unknown) => {
-    safePost({
+    return safePost({
       mountID,
       epoch,
       id,
@@ -421,16 +536,21 @@ export function attachWebPanelBridge(
     mount: PanelMount,
   ) => {
     if (request.method === "host.ready") {
-      const parsed = decodeEmpty(request.params ?? {})
-      if (Option.isNone(parsed)) {
+      const params = request.params
+      if (
+        params !== undefined &&
+        (!params || typeof params !== "object" || !isPlainJsonObject(params) || Object.keys(params).length !== 0)
+      ) {
         sendError(request.id, "invalid_input", "host.ready takes no parameters.")
+        if (mount.management) deps.registry.revokeMount(mountID, "handshake_failed")
         return
       }
-      sendOk(request.id, {
+      ready = sendOk(request.id, {
         theme: deps.host.getTheme(),
         locale: deps.host.getLocale(),
         capabilities: mount.grantedCapabilities,
       })
+      if (!ready && mount.management) deps.registry.revokeMount(mountID, "handshake_failed")
       return
     }
 
@@ -509,6 +629,114 @@ export function attachWebPanelBridge(
         proposalID,
         status: "pending_user_confirmation",
       })
+      return
+    }
+
+    if (request.method === "management.rpc.call") {
+      const management = mount.management
+      if (!management) {
+        sendError(request.id, "unauthorized", "This mount is not a management page.")
+        return
+      }
+      if (!hasCapability(mount, "management.rpc")) {
+        sendError(request.id, "unauthorized", "Missing management.rpc capability.")
+        return
+      }
+      if (!ready) {
+        sendError(request.id, "unavailable", "Management page handshake is incomplete.")
+        return
+      }
+      const parsed = decodeManagementRpcCall(request.params)
+      if (Option.isNone(parsed)) {
+        sendError(request.id, "invalid_input", "Invalid management.rpc.call parameters.")
+        return
+      }
+      const method = parsed.value.method
+      if (!management.methods.includes(method)) {
+        sendError(request.id, "unauthorized", "Method is not declared in management.rpc.methods.")
+        return
+      }
+      const input = parsed.value.input
+      const checkedInput = inspectManagementInput(input)
+      if (!checkedInput.ok) {
+        sendError(
+          request.id,
+          checkedInput.code,
+          checkedInput.code === "payload_too_large"
+            ? "Management RPC input exceeds the size limit."
+            : "Management RPC input must be bounded JSON.",
+        )
+        return
+      }
+      if (!deps.host.callManagementRpc) {
+        sendError(request.id, "unavailable", "Management RPC provider is unavailable.")
+        return
+      }
+
+      const captured = {
+        mountID: mount.mountID,
+        epoch: mount.epoch,
+        extensionID: mount.extensionID,
+        contentDigest: mount.contentDigest,
+        revision: mount.revision,
+        target: { ...mount.target },
+        management: { ...management, methods: [...management.methods] },
+      }
+      const controller = new AbortController()
+      managementControllers.add(controller)
+      const timeout = setTimeout(() => controller.abort(), WEB_PANEL_BRIDGE_LIMITS.managementTimeoutMs)
+      try {
+        const result = await deps.host.callManagementRpc({
+          mount,
+          method,
+          input: checkedInput.value,
+          signal: controller.signal,
+        })
+
+        const latest = getLiveMount()
+        if (
+          !latest ||
+          latest.mountID !== captured.mountID ||
+          latest.epoch !== captured.epoch ||
+          latest.extensionID !== captured.extensionID ||
+          latest.contentDigest !== captured.contentDigest ||
+          latest.revision !== captured.revision ||
+          !sameTarget(latest.target, captured.target) ||
+          !latest.management ||
+          !samePanelManagement(latest.management, captured.management) ||
+          !hasCapability(latest, "management.rpc") ||
+          !latest.management.methods.includes(method)
+        ) {
+          sendError(request.id, "unavailable", "Management binding changed during the call; result discarded.")
+          dispose("binding_changed")
+          return
+        }
+        if (!result.ok) {
+          sendError(request.id, result.code, result.message)
+          if (result.invalidate) {
+            dispose("binding_changed")
+            deps.registry.revokeMount(mount.mountID, "management_binding_changed")
+          }
+          return
+        }
+        const checkedOutput = inspectManagementOutput(result.output)
+        if (!checkedOutput.ok) {
+          sendError(
+            request.id,
+            checkedOutput.code,
+            checkedOutput.code === "payload_too_large"
+              ? "Management RPC output exceeds the size limit."
+              : "Management RPC output was rejected.",
+          )
+          return
+        }
+        sendOk(request.id, result.output === undefined ? {} : { output: result.output })
+      } catch {
+        sendError(request.id, "unavailable", "Management RPC call failed.")
+      } finally {
+        clearTimeout(timeout)
+        managementControllers.delete(controller)
+      }
       return
     }
 
@@ -596,6 +824,8 @@ export function attachWebPanelBridge(
     })
     closed = true
     proposals.clear()
+    for (const controller of managementControllers) controller.abort()
+    managementControllers.clear()
     unsubscribeInvalidation()
     if (port.removeEventListener) port.removeEventListener("message", domListener)
     if (port.off) port.off("message", nodeListener)
@@ -611,6 +841,10 @@ export function attachWebPanelBridge(
   })
 
   return {
+    get ready() {
+      return ready && !closed
+    },
+
     get closed() {
       return closed
     },

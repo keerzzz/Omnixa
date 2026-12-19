@@ -4,7 +4,7 @@ import type { WebPanelBridgeClient, WebPanelListResult, WebPanelPrefillEvent } f
 import { createWebPanelRuntime } from "../src/runtime/extension/web-panel-host"
 
 describe("G01-c createWebPanelRuntime", () => {
-  test("filters enabled non-blocked side_panel extensions, syncs theme updates, stays closed when packaged, and routes confirmed prefills", async () => {
+  test("filters enabled non-blocked side_panel extensions, syncs theme updates, admits packaged builds, and routes confirmed prefills", async () => {
     let listResult: WebPanelListResult = {
       packaged: false,
       startupBlocked: [],
@@ -42,6 +42,17 @@ describe("G01-c createWebPanelRuntime", () => {
           revision: 1,
           versions: [],
         },
+        {
+          id: "acme.mgmt",
+          name: "Management Panel",
+          version: "1.0.0",
+          slot: "management_page",
+          title: "Management Panel",
+          activeDigest: "c".repeat(64),
+          enabled: true,
+          revision: 1,
+          versions: [],
+        },
       ],
     }
 
@@ -76,6 +87,10 @@ describe("G01-c createWebPanelRuntime", () => {
         throw new Error("unused")
       },
       mount: async () => {
+        throw new Error("unused")
+      },
+      managementStatus: async () => ({ available: false, reason: "unused" }),
+      managementMount: async () => {
         throw new Error("unused")
       },
       updateTarget: async () => null,
@@ -119,17 +134,19 @@ describe("G01-c createWebPanelRuntime", () => {
       await Promise.resolve()
 
       expect(root.runtime.activeSidePanels().map((p) => p.id)).toEqual(["acme.active"])
+      // Management pages never enter the side-panel launcher.
+      expect(root.runtime.state()?.panels.map((p) => [p.id, p.slot])).toContainEqual(["acme.mgmt", "management_page"])
       expect(themeNotifications).toEqual([{ theme: "dark" }])
 
       setThemeMode("light")
       expect(themeNotifications).toEqual([{ theme: "dark" }, { theme: "light" }])
 
-      // Packaged fail-closed: hides all side panels immediately when packaged=true
+      // Packaged builds admit /2 side panels once enabled and unblocked (G01-d); blocked/disabled stay filtered
       listResult = { ...listResult, packaged: true }
       changedListeners.forEach((fn) => fn())
       await Promise.resolve()
       await Promise.resolve()
-      expect(root.runtime.activeSidePanels()).toEqual([])
+      expect(root.runtime.activeSidePanels().map((p) => p.id)).toEqual(["acme.active"])
 
       // Confirmed prefill routing delivers only explicit host-forwarded prefill events
       const prefill: WebPanelPrefillEvent = {

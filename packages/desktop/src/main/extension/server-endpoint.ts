@@ -49,6 +49,8 @@ export function resolveServerEndpoint(
 
 export type AttemptBoundServerEndpoint = ServerEndpoint & {
   readonly attempt: number
+  /** Host-only management read credential; only present for the pilot sidecar origin. */
+  readonly managementRead?: { readonly instance: string; readonly key: string }
 }
 
 function sameOrigin(a: string, b: string): boolean {
@@ -81,6 +83,7 @@ export function resolveAttemptBoundServerEndpoint(
   if (input.serverID === "sidecar") {
     if (!sidecar || !sameOrigin(endpoint.url, sidecar.url)) return undefined
     const authorization = SidecarCredentials.authorization(sidecar, sidecar.url)
+    const managementRead = SidecarCredentials.managementRead(sidecar, sidecar.url)
 
     return {
       id: input.serverID,
@@ -88,6 +91,7 @@ export function resolveAttemptBoundServerEndpoint(
       headers: authorization ? { authorization } : {},
       local: true,
       attempt: endpoint.attempt,
+      ...(managementRead ? { managementRead } : {}),
     }
   }
 

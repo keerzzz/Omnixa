@@ -284,30 +284,39 @@ const layer = Layer.effectDiscard(
           origin.current() &&
           entry.current()
         if (matchesOrigin) {
-          const rpcReady = entry.managementRpc
-            ? yield* rpc.hasManagedRegistration(entry.managementRpc, {
-                packageID: entry.id,
-                digest: entry.digest,
-                pluginID: entry.serverID,
-                activationGeneration: activeInfo.generation,
-              })
-            : true
-          if (rpcReady) {
+          const state = {
+            id: entry.id,
+            serverID: entry.serverID,
+            digest: entry.digest,
+            activationGeneration: activeInfo.generation,
+          }
+          if (!entry.managementRpc) {
+            nextManagedStates.push({ ...state, status: "active" })
+            continue
+          }
+          const snapshot = yield* rpc.recordManagedRegistration(entry.managementRpc, {
+            packageID: entry.id,
+            digest: entry.digest,
+            pluginID: entry.serverID,
+            activationGeneration: activeInfo.generation,
+          })
+          if (snapshot === "changed" || snapshot === "missing") {
             nextManagedStates.push({
-              id: entry.id,
-              serverID: entry.serverID,
-              digest: entry.digest,
-              activationGeneration: activeInfo.generation,
-              status: "active",
+              ...state,
+              status: "failed",
+              error:
+                snapshot === "changed"
+                  ? "management_registration_changed: " + entry.managementRpc
+                  : "Declared management RPC is not registered by active managed plugin: " + entry.managementRpc,
             })
             continue
           }
           nextManagedStates.push({
-            id: entry.id,
-            serverID: entry.serverID,
-            digest: entry.digest,
-            status: "failed",
-            error: `Declared management RPC is not registered by active managed plugin: ${entry.managementRpc}`,
+            ...state,
+            status: "active",
+            managementRpc: snapshot.rpcID,
+            registrationID: snapshot.registrationID,
+            methods: snapshot.methods,
           })
           continue
         }
@@ -368,6 +377,12 @@ const layer = Layer.effectDiscard(
     yield* watch(managedPackages.changes())
     yield* watch(modules.changes())
     yield* watch(managed.changes())
+    // A managed package's declared management RPC registration changing in place must be re-evaluated.
+    yield* watch(
+      rpc.changes.pipe(
+        Stream.filter((change) => managedPackages.list().some((entry) => entry.managementRpc === change.rpcID)),
+      ),
+    )
     yield* watch(Stream.fromEffectRepeat(Effect.sleep("24 hours")))
     yield* watch(bus.subscribe([Event.Updated, SdkPlugins.Updated]))
     yield* watch(

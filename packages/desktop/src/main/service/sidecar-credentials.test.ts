@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { authorization, ready } from "./sidecar-credentials"
+import { authorization, managementRead, ready } from "./sidecar-credentials"
 
 const sidecar = { url: "http://127.0.0.1:4096", password: "secret" }
 
@@ -18,5 +18,15 @@ describe("sidecar authorization", () => {
 
   test("hands the renderer the origin only", () => {
     expect(ready(sidecar)).toEqual({ url: sidecar.url })
+  })
+
+  test("keeps the management read credential host-only and origin-bound", () => {
+    const read = { instance: "instance-1", key: "management-key" }
+    const withRead = { ...sidecar, managementRead: read }
+    expect(managementRead(withRead, "http://127.0.0.1:4096/api/local-package-binding")).toEqual(read)
+    expect(managementRead(withRead, "http://127.0.0.1:4097/api/local-package-binding")).toBeUndefined()
+    expect(managementRead(withRead, "not a url")).toBeUndefined()
+    expect(managementRead(sidecar, "http://127.0.0.1:4096/api/local-package-binding")).toBeUndefined()
+    expect(ready(withRead)).toEqual({ url: sidecar.url })
   })
 })

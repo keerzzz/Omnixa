@@ -257,3 +257,39 @@ test("selection, recovery, and target checks remain scoped to the requested loca
   ).rejects.toThrow("staleSelection")
   expect(store.list(other)).toEqual([])
 })
+
+test("server-only packages declaring management.rpc install and enable while management.page still requires renderer and server", async () => {
+  const server = {
+    ...documents,
+    id: "acme.pool",
+    name: "Acme Pool",
+    assets: [],
+    capabilities: ["server.rpc"],
+    server: { id: "acme.pool.server", entry: "server/index.js", imports: ["@omnixa/plugin"] },
+    management: { rpc: "acme.pool.rpc" },
+  } satisfies GuiExtension.LocalPackage
+  const serverFiles = { "server/index.js": "export default {}\n" }
+  const rpcOnly = await pack(server, serverFiles)
+  const store = new PackageStore(db, "test", rpcOnly.key.digest)
+  const install = await prepare(store, rpcOnly, "install")
+  install.commit()
+  const enable = await prepare(store, rpcOnly, "enable")
+  enable.commit()
+  expect(store.enabled(location, "acme.pool", rpcOnly.key.digest)).toBe(true)
+  expect(store.list(location)[0]?.selected.management).toEqual({ rpc: "acme.pool.rpc" })
+
+  const pageWithoutRenderer = await pack(
+    { ...server, management: { rpc: "acme.pool.rpc", page: "acme.pool.page" } },
+    serverFiles,
+  )
+  const pageStore = new PackageStore(db, "test", pageWithoutRenderer.key.digest)
+  await expect(prepare(pageStore, pageWithoutRenderer, "install")).rejects.toMatchObject({ code: "invalidManifest" })
+  const pageWithoutServer = await pack(
+    { ...server, management: { rpc: "acme.pool.rpc", page: "acme.pool.page" }, server: undefined },
+    serverFiles,
+  )
+  const serverlessStore = new PackageStore(db, "test", pageWithoutServer.key.digest)
+  await expect(prepare(serverlessStore, pageWithoutServer, "install")).rejects.toMatchObject({
+    code: "invalidManifest",
+  })
+})

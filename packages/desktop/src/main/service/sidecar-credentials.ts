@@ -2,7 +2,13 @@ export * as SidecarCredentials from "./sidecar-credentials"
 
 import type { ServerReadyData } from "../../shared/ipc-contract"
 
-export type Data = ServerReadyData & { password: string | null }
+export type ManagementRead = {
+  readonly instance: string
+  readonly key: string
+  readonly directories?: readonly string[]
+}
+
+export type Data = ServerReadyData & { password: string | null; managementRead?: ManagementRead }
 
 // The renderer talks to the sidecar without an Authorization header; the main process adds it from
 // here so GET requests stay CORS-simple and skip the preflight round trip. Both the initial connection
@@ -33,4 +39,11 @@ export function authorization(sidecar: Data | undefined, url: string) {
   if (new URL(url).origin !== sidecar.url) return undefined
 
   return `Basic ${Buffer.from(`omnixa:${sidecar.password}`).toString("base64")}`
+}
+
+/** The host-only management binding read credential for the sidecar origin, never the renderer. */
+export function managementRead(sidecar: Data | undefined, url: string): ManagementRead | undefined {
+  if (!sidecar?.managementRead || !URL.canParse(url)) return undefined
+  if (new URL(url).origin !== sidecar.url) return undefined
+  return sidecar.managementRead
 }

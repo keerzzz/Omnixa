@@ -7,13 +7,14 @@ import { ScheduleExecution } from "@omnixa/core/session/schedule-execution"
 import { InstallationEvent } from "@omnixa/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@omnixa/protocol/groups/pty"
 import { hasPersistentPtyConnectTicketURL } from "@omnixa/protocol/groups/persistent-pty"
-import { isPairingConnectURL } from "@omnixa/protocol/groups/server"
+import { isLocalPackageBindingURL, isPairingConnectURL } from "@omnixa/protocol/groups/server"
 import { Global } from "@omnixa/util/global"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
 import type { PackageAuthority } from "./package-grant"
+import type { ManagementRead } from "./management-read"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
@@ -52,6 +53,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   transform?: Transform,
   remoteURLs?: () => ReadonlyArray<string>,
   packages?: PackageAuthority["Service"],
+  management?: ManagementRead["Service"],
 ) {
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
@@ -106,6 +108,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
         urls,
         [],
         packages,
+        management,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),
       applicationScope,
     )
@@ -203,6 +206,7 @@ function dispatch(
     }
     if (
       !isPairingConnectURL(url) &&
+      !isLocalPackageBindingURL(url) &&
       (!ready || (!hasPtyConnectTicketURL(url) && !hasPersistentPtyConnectTicketURL(url))) &&
       !(yield* authorizedRequest(request, auth))
     )
