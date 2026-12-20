@@ -1,8 +1,15 @@
 import { Provider } from "@omnixa/core/provider"
 import { ProviderDefinition } from "@omnixa/core/provider/definition"
 import { ProviderDiscovery } from "@omnixa/core/provider/discovery"
+import { ProviderProbe } from "@omnixa/core/provider/probe"
 import { ModelSource } from "@omnixa/schema/model-source"
-import { InvalidRequestError, ProviderNotFoundError, ServiceUnavailableError } from "@omnixa/protocol/errors"
+import {
+  ConflictError,
+  ForbiddenError,
+  InvalidRequestError,
+  ProviderNotFoundError,
+  ServiceUnavailableError,
+} from "@omnixa/protocol/errors"
 import { Effect, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
@@ -134,6 +141,34 @@ export const ProviderHandler = HttpApiBuilder.group(Api, "server.provider", (han
                   ? new InvalidRequestError({ message: error.message, kind: error._tag })
                   : new ServiceUnavailableError({ message: error.message, service: "provider.definition" }),
               ),
+            ),
+          )
+        }),
+      )
+      .handle(
+        "provider.definition.probe",
+        Effect.fn(function* (ctx) {
+          yield* awaitPlugins
+          return yield* response(
+            ProviderProbe.probe(ctx.payload).pipe(
+              Effect.mapError((error) => {
+                switch (error._tag) {
+                  case "ProviderProbe.Invalid":
+                  case "ConfigProviderFile.InvalidTarget":
+                    return new InvalidRequestError({ message: error.message, kind: error._tag })
+                  case "ProviderProbe.PolicyDenied":
+                    return new ForbiddenError({ message: error.message })
+                  case "ProviderProbe.Conflict":
+                  case "ConfigProviderFile.Conflict":
+                    return new ConflictError({ message: error.message })
+                  case "ProviderProbe.Unavailable":
+                  case "ConfigProviderFile.Read":
+                  case "ConfigProviderFile.InvalidDocument":
+                    return new ServiceUnavailableError({ message: error.message, service: "provider.probe" })
+                  default:
+                    return new ServiceUnavailableError({ message: "Provider probe failed", service: "provider.probe" })
+                }
+              }),
             ),
           )
         }),

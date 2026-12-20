@@ -1120,3 +1120,89 @@ it.live(
     }),
   30_000,
 )
+
+it.live(
+  "probes a model with an expiring OAuth connection without refreshing or writing back credentials or configuration",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped("omnixa-provider-probe-oauth-")
+      const fixture = yield* recorder
+      const host = yield* boot(tmp.path)
+      yield* host.save(
+        chat.id,
+        "save-probe-oauth",
+        {
+          set: {
+            canonical: Provider.ID.make("openai"),
+            package: chat.package,
+            settings: { baseURL: new URL(chat.prefix, fixture.server.url).href },
+            models: { manual: { modelID: chat.apiModelID } },
+          },
+        },
+        { type: "keep" },
+      )
+      const methodID = Integration.MethodID.make("fixture-probe-oauth")
+      const original = Credential.OAuth.make({
+        type: "oauth",
+        methodID,
+        refresh: "fixture-probe-refresh",
+        access: chat.key,
+        expires: 0,
+      })
+      const refreshes: Credential.OAuth[] = []
+      const services = yield* Context.get(host.context, LocationServiceMap.Service).contextEffect(host.location)
+      const integration = Context.get(services, Integration.Service)
+      yield* integration.transform((editor) =>
+        editor.method.update({
+          integrationID: Integration.ID.make(chat.id),
+          method: { id: methodID, type: "oauth", label: "Probe OAuth" },
+          authorize: () =>
+            Effect.succeed({
+              mode: "auto" as const,
+              url: fixture.server.url.href,
+              instructions: "Loopback probe OAuth fixture",
+              callback: Effect.succeed(original),
+            }),
+          refresh: (credential) =>
+            Effect.sync(() => {
+              refreshes.push(credential)
+              return credential
+            }),
+        }),
+      )
+      const account = yield* host.client.credential.create({
+        integrationID: Integration.ID.make(chat.id),
+        label: "Expiring probe OAuth",
+        value: original,
+      })
+      const connection = { type: "credential" as const, id: account.id }
+      const before = yield* host.snapshot()
+      const sessionsBefore = yield* host.client.session.list({ directory: host.location.directory })
+      const requestsBefore = fixture.requests.length
+      const result = (yield* host.client.provider.definition.probe({
+        location: host.location,
+        providerID: chat.id,
+        definition: {
+          type: "new",
+          definition: {
+            package: chat.package,
+            settings: { baseURL: new URL(chat.prefix, fixture.server.url).href },
+            models: { manual: { modelID: chat.apiModelID } },
+          },
+        },
+        credential: { type: "connection", connection },
+        modelID: Model.ID.make("manual"),
+      })).data
+      expect(result).toMatchObject({ ok: true, httpStatus: 200 })
+      expect(refreshes).toEqual([])
+      expect(fixture.requests).toHaveLength(requestsBefore + 1)
+      expect(fixture.requests.at(-1)?.method).toBe("POST")
+      expect(fixture.requests.at(-1)?.headers.get("authorization")).toBe("Bearer " + original.access)
+      expect(yield* host.snapshot()).toEqual(before)
+      expect(yield* host.client.session.list({ directory: host.location.directory })).toEqual(sessionsBefore)
+      const stored = (yield* host.client.credential.list()).find((credential) => credential.id === account.id)
+      expect(stored?.value).toEqual(original)
+      return undefined
+    }),
+  30_000,
+)

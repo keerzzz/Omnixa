@@ -87,6 +87,7 @@ export class Model extends Schema.Class<Model>("Config.Model")({
     id: VariantID,
     ...ModelOverlays,
   }).pipe(Schema.Array, optional),
+  variantsMode: Schema.Literals(["merge", "replace"]).pipe(optional),
   cost: Schema.Union([Cost, Cost.pipe(Schema.Array)]).pipe(optional),
   quote: ModelSource.Quote.pipe(optional),
   disabled: Schema.Boolean.pipe(optional),

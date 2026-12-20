@@ -375,6 +375,7 @@ export function fromPromise(plugin: Plugin) {
               get: adaptApiMethod(ProviderEndpoints["provider.definition.get"], host.provider.definition.get),
               save: adaptApiMethod(ProviderEndpoints["provider.definition.save"], host.provider.definition.save),
               remove: adaptApiMethod(ProviderEndpoints["provider.definition.remove"], host.provider.definition.remove),
+              probe: adaptApiMethod(ProviderEndpoints["provider.definition.probe"], host.provider.definition.probe),
             },
             transform: transform(host.provider),
             reload: () => run(host.provider.reload()),

@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { AIError, LLMClient, LanguageModel, Message, TransportError } from "@omnixa/ai"
+import { AIError, HttpOptions, LLMClient, LanguageModel, Message, TransportError } from "@omnixa/ai"
 import { OpenAIChat, OpenAIResponses } from "@omnixa/ai/protocols"
 import { RequestExecutor } from "@omnixa/ai/route"
 import type { ChannelObservation, WebSocketChannelExchange, WebSocketConnector } from "@omnixa/ai/route"
@@ -821,6 +821,63 @@ describe("SessionModelRequest HTTP hooks", () => {
       )
       expect(seen).toEqual(KINDS.map((kind) => ({ kind, agent, sessionID: session.id })))
       expect(request).toEqual(original)
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("lets route and model headers override the default User-Agent before hooks and Agent overlays", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      const seen: Array<Record<string, string>> = []
+      yield* hooks.register("session", "model.request", (event) =>
+        Effect.sync(() => {
+          seen.push({ ...event.headers })
+          event.headers["X-Hooked"] = "yes"
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const routeModel = model.model.route.with({
+        http: { headers: { "user-agent": "provider-ua", "X-Route": "route" } },
+      })
+      const withRoute = {
+        ...model,
+        model: LanguageModel.update(model.model, {
+          route: routeModel,
+          defaults: { http: new HttpOptions({ headers: { "User-Agent": "model-ua", "X-Model": "model" } }) },
+        }),
+      }
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model: withRoute,
+        system: [],
+        messages: [],
+      })
+      expect(seen).toHaveLength(1)
+      const uaKeys = Object.keys(seen[0]).filter((key) => key.toLowerCase() === "user-agent")
+      expect(uaKeys).toEqual(["User-Agent"])
+      expect(seen[0]["User-Agent"]).toBe("model-ua")
+      expect(seen[0]["X-Route"]).toBe("route")
+      expect(seen[0]["X-Model"]).toBe("model")
+      expect(prepared.request.http?.headers).toMatchObject({
+        "User-Agent": "model-ua",
+        "X-Route": "route",
+        "X-Model": "model",
+        "X-Hooked": "yes",
+      })
+
+      const agentOverlay = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model: withRoute,
+        request: { settings: {}, headers: { "user-agent": "agent-ua", "X-Agent": "configured" }, body: {} },
+        system: [],
+        messages: [],
+      })
+      const agentUaKeys = Object.keys(agentOverlay.request.http?.headers ?? {}).filter(
+        (key) => key.toLowerCase() === "user-agent",
+      )
+      expect(agentUaKeys).toEqual(["user-agent"])
+      expect(agentOverlay.request.http?.headers?.["user-agent"]).toBe("agent-ua")
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 

@@ -86,6 +86,7 @@ export const SettingsModels: Component<{
         modelID={item.id}
         modelName={item.name}
         targetPath={definition.target?.path}
+        runtimePackage={item.api.npm}
         defaultLocation
       />
     ))

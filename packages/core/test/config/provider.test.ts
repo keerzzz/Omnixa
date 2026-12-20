@@ -775,6 +775,106 @@ describe("ConfigProviderPlugin.Plugin", () => {
     ),
   )
 
+  it.effect("replaces or clears inherited variants when a layer sets variantsMode replace", () =>
+    Effect.gen(function* () {
+      const providers = yield* Provider.Service
+      const models = yield* Model.Service
+      const providerID = Provider.ID.make("relay")
+      const modelID = Model.ID.make("chat")
+      yield* addPlugin([
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              relay: {
+                package: "@omnixa/ai/providers/openai-compatible",
+                settings: { baseURL: "https://relay.example.com/v1" },
+                models: {
+                  chat: {
+                    variants: [
+                      { id: "fast", settings: { reasoningEffort: "low" } },
+                      { id: "slow", settings: { reasoningEffort: "high" } },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        }),
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              relay: {
+                models: {
+                  chat: {
+                    variants: [{ id: "only", settings: { reasoningEffort: "medium" } }],
+                    variantsMode: "replace",
+                  },
+                },
+              },
+            },
+          }),
+        }),
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              relay: {
+                models: {
+                  chat: {
+                    variants: [{ id: "added", settings: { reasoningEffort: "minimal" } }],
+                    variantsMode: "merge",
+                  },
+                },
+              },
+            },
+          }),
+        }),
+      ])
+      expect(required(yield* providers.get(providerID)).package).toBe("@omnixa/ai/providers/openai-compatible")
+      const merged = required(yield* models.get(providerID, modelID))
+      expect(merged.variants.map((variant) => variant.id)).toEqual([
+        Model.VariantID.make("only"),
+        Model.VariantID.make("added"),
+      ])
+      expect(merged.variants[0]?.settings).toEqual({ reasoningEffort: "medium" })
+
+      yield* addPlugin([
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              relay: {
+                package: "@omnixa/ai/providers/openai-compatible",
+                settings: { baseURL: "https://relay.example.com/v1" },
+                models: {
+                  chat: {
+                    variants: [{ id: "fast", settings: { reasoningEffort: "low" } }],
+                  },
+                },
+              },
+            },
+          }),
+        }),
+        new Document({
+          type: "document",
+          info: decode({
+            providers: {
+              relay: {
+                models: {
+                  chat: { variants: [], variantsMode: "replace" },
+                },
+              },
+            },
+          }),
+        }),
+      ])
+      const cleared = required(yield* models.get(providerID, modelID))
+      expect(cleared.variants).toEqual([])
+    }),
+  )
+
   it.effect(
     "keeps credential-backed custom providers in auto activation until a credential exists in the active store",
     () =>

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import type { ProviderDefinitionInfo } from "@omnixa/client/promise"
 import {
+  buildProtocolVariants,
+  editableProtocolFromPackage,
+  protocolFromPackage,
   detectBuiltinProviderMatch,
   suggestBaseURLNormalization,
   suggestProviderID,
@@ -873,5 +877,340 @@ describe("structured zero-JSON model overrides", () => {
 
     expect(result.models[0]?.name).toBe("provider.custom.error.modelName.url")
     expect(result.result).toBeUndefined()
+  })
+})
+
+describe("custom provider thinking variants and URL protocol inference", () => {
+  test("suggests cross-protocol switches and Google /v1beta without rewriting non-root custom paths", () => {
+    expect(suggestBaseURLNormalization("https://relay.example.com/v1/chat/completions", "responses")).toEqual({
+      suggested: "https://relay.example.com/v1",
+      reason: "endpoint-suffix",
+      inferredProtocol: "chat",
+    })
+    expect(suggestBaseURLNormalization("https://relay.example.com/v1/responses", "chat")).toEqual({
+      suggested: "https://relay.example.com/v1",
+      reason: "endpoint-suffix",
+      inferredProtocol: "responses",
+    })
+    expect(suggestBaseURLNormalization("https://relay.example.com/anthropic", "chat")).toEqual({
+      suggested: "https://relay.example.com/anthropic",
+      reason: "protocol-switch",
+      inferredProtocol: "messages",
+    })
+    expect(
+      suggestBaseURLNormalization(
+        "https://relay.example.com/v1beta/models/gemini-2.5-flash:streamGenerateContent",
+        "chat",
+      ),
+    ).toEqual({
+      suggested: "https://relay.example.com/v1beta",
+      reason: "endpoint-suffix",
+      inferredProtocol: "google",
+    })
+    expect(suggestBaseURLNormalization("https://relay.example.com", "google")).toEqual({
+      suggested: "https://relay.example.com/v1beta",
+      reason: "missing-v1",
+    })
+    expect(suggestBaseURLNormalization("https://relay.example.com/anthropic", "messages")).toBeUndefined()
+    expect(suggestBaseURLNormalization("https://relay.example.com/v1beta", "google")).toBeUndefined()
+  })
+
+  test("maps four provider packages including both Responses aliases and built-in packages", () => {
+    expect(protocolFromPackage("@omnixa/ai/providers/openai-compatible")).toBe("chat")
+    expect(protocolFromPackage("@omnixa/ai/providers/openai-compatible/responses")).toBe("responses")
+    expect(protocolFromPackage("@omnixa/ai/providers/openai-compatible-responses")).toBe("responses")
+    expect(protocolFromPackage("@omnixa/ai/providers/anthropic-compatible")).toBe("messages")
+    expect(protocolFromPackage("@omnixa/ai/providers/google")).toBe("google")
+    expect(protocolFromPackage("@omnixa/ai/providers/openai")).toBe("responses")
+    expect(protocolFromPackage("@omnixa/ai/providers/openai/responses")).toBe("responses")
+    expect(protocolFromPackage("@omnixa/ai/providers/anthropic")).toBe("messages")
+    expect(protocolFromPackage("@omnixa/ai/providers/deepseek")).toBeUndefined()
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/openai-compatible")).toBe("chat")
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/openai-compatible-responses")).toBe("responses")
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/anthropic-compatible")).toBe("messages")
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/google")).toBe("google")
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/openai")).toBeUndefined()
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/openai/responses")).toBeUndefined()
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/anthropic")).toBeUndefined()
+    expect(editableProtocolFromPackage("@omnixa/ai/providers/deepseek")).toBeUndefined()
+  })
+
+  test("keeps the authored alias package when its protocol stays selected and rewrites it on a protocol switch", () => {
+    const alias = validateCustomProvider({
+      form: baseForm({ protocol: "responses" }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+      definition: { package: "@omnixa/ai/providers/openai-compatible-responses" },
+    })
+    expect(alias.result?.definition.package).toBe("@omnixa/ai/providers/openai-compatible-responses")
+
+    const switched = validateCustomProvider({
+      form: baseForm({ protocol: "messages" }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+      definition: { package: "@omnixa/ai/providers/openai-compatible-responses" },
+    })
+    expect(switched.result?.definition.package).toBe("@omnixa/ai/providers/anthropic-compatible")
+  })
+
+  test("preserves non-editable and undeclared packages when editing an existing provider", () => {
+    for (const definition of [{ package: "@omnixa/ai/providers/deepseek" }, { name: "Relay" }]) {
+      const output = validateCustomProvider({
+        form: baseForm({ protocol: undefined, baseURL: "" }),
+        t,
+        existingProviderIDs: new Set(["relay"]),
+        editingProviderID: "relay",
+        definition,
+      })
+      expect(output.err.baseURL).toBeUndefined()
+      expect(output.result).toBeDefined()
+      expect(output.result!.definition).not.toHaveProperty("package")
+    }
+  })
+
+  test("builds low-to-high protocol variants with Responses alignment and Gemini budget zero", () => {
+    expect(buildProtocolVariants("chat", ["high", "low"])).toEqual([
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "high", settings: { reasoningEffort: "high" } },
+    ])
+    expect(buildProtocolVariants("responses", ["none", "high"])).toEqual([
+      {
+        id: "none",
+        settings: { reasoningEffort: "none", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+      },
+      {
+        id: "high",
+        settings: { reasoningEffort: "high", reasoningSummary: "auto", include: ["reasoning.encrypted_content"] },
+      },
+    ])
+    expect(buildProtocolVariants("messages", ["none", "max"])).toEqual([
+      { id: "none", settings: { thinking: { type: "disabled" } } },
+      { id: "max", settings: { thinking: { type: "adaptive", display: "summarized" }, effort: "max" } },
+    ])
+    expect(buildProtocolVariants("google", ["none", "minimal", "high"])).toEqual([
+      { id: "none", settings: { thinkingConfig: { includeThoughts: false, thinkingBudget: 0 } } },
+      { id: "minimal", settings: { thinkingConfig: { includeThoughts: true, thinkingLevel: "minimal" } } },
+      { id: "high", settings: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } } },
+    ])
+    expect(buildProtocolVariants(undefined, ["low"])).toEqual([])
+  })
+
+  const baseForm = (overrides: Record<string, unknown> = {}) => ({
+    providerID: "relay",
+    name: "Relay",
+    baseURL: "https://relay.example.com/v1",
+    protocol: "chat" as const,
+    credentialAction: "keep" as const,
+    credentialID: "",
+    apiKey: "",
+    models: [{ row: "m0", id: "chat", name: "Chat", err: {}, overrides: {} }],
+    headers: [],
+    err: {},
+    ...overrides,
+  })
+
+  test("serializes four thinking states and only unsets when switching back to auto", () => {
+    const custom = validateCustomProvider({
+      form: baseForm({
+        models: [
+          {
+            row: "m0",
+            id: "chat",
+            name: "Chat",
+            err: {},
+            overrides: { thinkingMode: "custom" as const, thinkingLevels: ["high", "low"] },
+          },
+        ],
+      }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+    })
+    expect(custom.result?.definition.models?.chat).toMatchObject({
+      variants: [
+        { id: "low", settings: { reasoningEffort: "low" } },
+        { id: "high", settings: { reasoningEffort: "high" } },
+      ],
+      variantsMode: "replace",
+    })
+
+    const hidden = validateCustomProvider({
+      form: baseForm({
+        models: [{ row: "m0", id: "chat", name: "Chat", err: {}, overrides: { thinkingMode: "hidden" as const } }],
+      }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+    })
+    expect(hidden.result?.definition.models?.chat).toMatchObject({ variants: [], variantsMode: "replace" })
+    expect(hidden.result?.unset).toEqual([])
+
+    const preserve = validateCustomProvider({
+      form: baseForm({
+        models: [
+          {
+            row: "m0",
+            id: "chat",
+            name: "Chat",
+            err: {},
+            overrides: { thinkingMode: "preserve" as const, preservedVariantCount: 2 },
+          },
+        ],
+      }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+      definition: {
+        models: {
+          chat: {
+            variants: [{ id: "fast", settings: { reasoningEffort: "low" } }],
+            variantsMode: "merge" as const,
+          },
+        },
+      },
+    })
+    expect(preserve.result?.definition.models?.chat).not.toHaveProperty("variants")
+    expect(preserve.result?.definition.models?.chat).not.toHaveProperty("variantsMode")
+    expect(preserve.result?.unset).toEqual([])
+
+    const auto = validateCustomProvider({
+      form: baseForm({
+        models: [{ row: "m0", id: "chat", name: "Chat", err: {}, overrides: { thinkingMode: "auto" as const } }],
+      }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+      definition: {
+        models: {
+          chat: {
+            variants: [{ id: "fast", settings: { reasoningEffort: "low" } }],
+            variantsMode: "replace" as const,
+          },
+        },
+      },
+    })
+    expect(auto.result?.unset).toEqual([
+      ["models", "chat", "variants"],
+      ["models", "chat", "variantsMode"],
+    ])
+    const autoClean = validateCustomProvider({
+      form: baseForm({
+        models: [{ row: "m0", id: "chat", name: "Chat", err: {}, overrides: { thinkingMode: "auto" as const } }],
+      }),
+      t,
+      existingProviderIDs: new Set(["relay"]),
+      editingProviderID: "relay",
+    })
+    expect(autoClean.result?.unset).toEqual([])
+  })
+
+  test("derives a display name and provider ID from the base URL host when left empty on creation", () => {
+    const result = validateCustomProvider({
+      form: baseForm({ providerID: "", name: "", baseURL: "https://gateway.example.test/v1" }),
+      t,
+      existingProviderIDs: new Set(["gateway-example-test"]),
+    })
+    expect(result.result?.name).toBe("gateway.example.test")
+    expect(result.result?.providerID).toBe("gateway-example-test-2")
+  })
+
+  test("protects legacy variants in preserve mode and only changes them on explicit switches", () => {
+    const legacyShape = {
+      variants: [{ id: "low", settings: { reasoningEffort: "low" } }],
+    }
+    expect(modelOverridesFromDefinition(legacyShape, "chat")).toMatchObject({
+      thinkingMode: "preserve",
+      preservedVariantCount: 1,
+    })
+    expect(modelOverridesFromDefinition({ variants: [] }, "chat")).toMatchObject({
+      thinkingMode: "preserve",
+      preservedVariantCount: 0,
+    })
+    expect(modelOverridesFromDefinition({ variantsMode: "merge", variants: [] }, "chat")).toMatchObject({
+      thinkingMode: "preserve",
+    })
+    expect(modelOverridesFromDefinition({ variantsMode: "replace", variants: [] }, "chat")).toMatchObject({
+      thinkingMode: "hidden",
+    })
+    expect(
+      modelOverridesFromDefinition(
+        { variantsMode: "replace", variants: [{ id: "low", settings: { reasoningEffort: "low" } }] },
+        "chat",
+      ),
+    ).toMatchObject({ thinkingMode: "custom", thinkingLevels: ["low"] })
+    expect(
+      modelOverridesFromDefinition(
+        { variantsMode: "replace", variants: [{ id: "low", settings: { reasoningEffort: "low" } }] },
+        undefined,
+      ),
+    ).toMatchObject({ thinkingMode: "preserve" })
+    expect(
+      modelOverridesFromDefinition(
+        {
+          variantsMode: "replace",
+          variants: [
+            {
+              id: "low",
+              settings: { reasoningEffort: "low", thinking: { type: "enabled", budgetTokens: 1024 } },
+            },
+          ],
+        },
+        "chat",
+      ),
+    ).toMatchObject({ thinkingMode: "preserve" })
+
+    const info: ProviderDefinitionInfo = {
+      providerID: "relay",
+      definition: { package: "@omnixa/ai/providers/openai-compatible", models: { chat: legacyShape } },
+      source: { scope: "global", path: "/tmp/omnixa.jsonc" },
+      redactedPaths: [],
+      inherited: [],
+      connections: [],
+    }
+    const draftFromLegacy = createModelOverrideDraft("Chat", modelOverridesFromDefinition(legacyShape, "chat"))
+    const keep = buildSingleModelOverridePatch({
+      info,
+      modelID: "chat",
+      draft: draftFromLegacy,
+      protocol: "chat",
+      t,
+    })
+    expect(keep.patch?.set?.models?.chat).not.toHaveProperty("variants")
+    expect(keep.patch?.set?.models?.chat).not.toHaveProperty("variantsMode")
+    expect(keep.patch?.unset).toBeUndefined()
+
+    const switchedAuto = buildSingleModelOverridePatch({
+      info,
+      modelID: "chat",
+      draft: { ...draftFromLegacy, thinkingMode: "auto" },
+      protocol: "chat",
+      t,
+    })
+    expect(switchedAuto.patch?.unset).toEqual([
+      ["models", "chat", "variants"],
+      ["models", "chat", "variantsMode"],
+    ])
+
+    const switchedCustom = buildSingleModelOverridePatch({
+      info,
+      modelID: "chat",
+      draft: { ...draftFromLegacy, thinkingMode: "custom", thinkingLevels: ["low", "high"] },
+      protocol: "chat",
+      t,
+    })
+    expect(switchedCustom.patch?.set?.models?.chat).toMatchObject({
+      variantsMode: "replace",
+      variants: [
+        { id: "low", settings: { reasoningEffort: "low" } },
+        { id: "high", settings: { reasoningEffort: "high" } },
+      ],
+    })
+  })
+
+  test("counts thinking mode overrides", () => {
+    expect(countModelOverrides("", { tools: "auto", thinkingMode: "hidden" })).toBe(1)
+    expect(countModelOverrides("", { tools: "auto", thinkingMode: "auto" })).toBe(0)
   })
 })

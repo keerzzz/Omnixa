@@ -88,6 +88,120 @@ const AnthropicPage = Schema.Struct({
   last_id: Schema.NullOr(Schema.String).pipe(optional),
 })
 
+const GooglePage = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      name: Schema.String.check(Schema.isMinLength(1)),
+      displayName: Schema.String.pipe(optional),
+      supportedGenerationMethods: Schema.Array(Schema.String).pipe(optional),
+      inputTokenLimit: Schema.NullOr(Schema.Int).pipe(optional),
+      outputTokenLimit: Schema.NullOr(Schema.Int).pipe(optional),
+      metadata: ModelSource.Metadata.pipe(optional),
+    }),
+  ).pipe(optional),
+  nextPageToken: Schema.NullOr(Schema.String).pipe(optional),
+})
+
+export const google = Effect.fn("ProviderDiscoveryHTTP.google")(
+  function* (input: Request) {
+    const http = yield* HttpClient.HttpClient
+    const models = new Map<string, Listing["models"][number]>()
+    const cursors = new Set<string>()
+    let cursor: string | undefined
+    let bytes = 0
+    for (let index = 0; index < (input.maxPages ?? 100); index++) {
+      const url = new URL(input.url)
+      if (cursor) url.searchParams.set("pageToken", cursor)
+      const response = yield* http
+        .execute(HttpClientRequest.get(url.href).pipe(HttpClientRequest.setHeaders(input.headers)))
+        .pipe(
+          Effect.mapError(
+            () => new FetchError({ kind: "network", message: "The model directory could not be reached" }),
+          ),
+        )
+      if (response.status === 401 || response.status === 403)
+        return yield* new FetchError({
+          kind: "auth",
+          message: "The selected connection was rejected by the model directory",
+          httpStatus: response.status,
+        })
+      if (response.status < 200 || response.status >= 300)
+        return yield* new FetchError({
+          kind: "network",
+          message: `The model directory returned HTTP ${response.status}`,
+          httpStatus: response.status,
+        })
+      const body = yield* response.stream.pipe(
+        Stream.mapError(
+          () => new FetchError({ kind: "network", message: "The model directory response could not be read" }),
+        ),
+        Stream.runFoldEffect(
+          () => ({ bytes, chunks: [] as Uint8Array[] }),
+          (state, chunk) => {
+            if (state.bytes + chunk.byteLength > (input.maxBytes ?? 8 * 1024 * 1024))
+              return Effect.fail(
+                new FetchError({ kind: "incomplete", message: "The model directory exceeded the response size limit" }),
+              )
+            state.chunks.push(chunk)
+            return Effect.succeed({ bytes: state.bytes + chunk.byteLength, chunks: state.chunks })
+          },
+        ),
+      )
+      const buffer = new Uint8Array(body.bytes - bytes)
+      let offset = 0
+      for (const chunk of body.chunks) {
+        buffer.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      bytes = body.bytes
+      const page = Schema.decodeUnknownOption(Schema.fromJsonString(GooglePage))(new TextDecoder().decode(buffer))
+      if (Option.isNone(page))
+        return yield* new FetchError({
+          kind: "invalid",
+          message: "The model directory returned an invalid Google listing",
+        })
+      for (const model of page.value.models ?? []) {
+        const methods = model.supportedGenerationMethods
+        if (methods !== undefined && !methods.includes("generateContent")) continue
+        const id = model.name.startsWith("models/") ? model.name.slice("models/".length) : model.name
+        if (!id) continue
+        models.set(id, {
+          id: Model.ID.make(id),
+          metadata: {
+            ...(model.displayName === undefined ? {} : { name: model.displayName }),
+            ...model.metadata,
+            ...(model.inputTokenLimit == null && model.outputTokenLimit == null && !model.metadata?.limit
+              ? {}
+              : {
+                  limit: {
+                    ...(model.inputTokenLimit == null ? {} : { context: model.inputTokenLimit }),
+                    ...(model.outputTokenLimit == null ? {} : { output: model.outputTokenLimit }),
+                    ...model.metadata?.limit,
+                  },
+                }),
+          },
+        })
+      }
+      const next = page.value.nextPageToken
+      if (!next) return { complete: true, models: [...models.values()] } satisfies Omit<Listing, "latencyMs">
+      if (cursors.has(next))
+        return {
+          complete: false,
+          models: [...models.values()],
+          error: { kind: "incomplete", message: "The model directory did not advance its pagination cursor" },
+        } satisfies Omit<Listing, "latencyMs">
+      cursor = next
+      cursors.add(next)
+    }
+    return {
+      complete: false,
+      models: [...models.values()],
+      error: { kind: "incomplete", message: "The model directory exceeded the page limit" },
+    } satisfies Omit<Listing, "latencyMs">
+  },
+  (effect, input) => timed(input.timeoutMs, effect),
+)
+
 export const openai = Effect.fn("ProviderDiscoveryHTTP.openai")(
   function* (input: Request) {
     const http = yield* HttpClient.HttpClient

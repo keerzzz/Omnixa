@@ -80,6 +80,38 @@ describe("ProviderDiscovery", () => {
     ).toThrow()
   })
 
+  test("accepts google as a discovery protocol and decodes probes strictly", () => {
+    expect(Schema.decodeUnknownSync(ModelSource.Protocol)("google")).toBe("google")
+    const probe = {
+      providerID: "relay",
+      definition: {
+        type: "new",
+        definition: { package: "@omnixa/ai/providers/google", settings: { baseURL: "https://relay.example/v1beta" } },
+      },
+      credential: { type: "key", key: "draft-key" },
+      modelID: "gemini-2.5-flash",
+      variant: "high",
+    } as const
+    expect(Schema.encodeSync(ProviderDiscovery.ProbeInput)(ProviderDiscovery.decodeProbe(probe))).toEqual(probe)
+    expect(() => ProviderDiscovery.decodeProbe({ ...probe, extra: true })).toThrow()
+    expect(() => ProviderDiscovery.decodeProbe({ ...probe, credential: { type: "unknown" } })).toThrow()
+    expect(() => ProviderDiscovery.decodeProbe({ ...probe, definition: probe.definition.definition })).toThrow()
+    const result = {
+      ok: false,
+      latencyMs: 12,
+      httpStatus: 403,
+      endpoint: "https://relay.example/[REDACTED]",
+      errorKind: "forbidden",
+      message: "Access forbidden (HTTP 403)",
+    } as const
+    expect(
+      Schema.encodeSync(ProviderDiscovery.ProbeResult)(Schema.decodeUnknownSync(ProviderDiscovery.ProbeResult)(result)),
+    ).toEqual(result)
+    expect(() =>
+      Schema.decodeUnknownSync(ProviderDiscovery.ProbeResult)({ ok: true, latencyMs: 1, errorKind: "not-real" }),
+    ).toThrow()
+  })
+
   test("preserves multiple managed aliases for one discovered API model", () => {
     const input = {
       status: { providerID: "relay", identity, phase: "ready", cachePersisted: true, generation: 2 },

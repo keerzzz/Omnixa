@@ -1,10 +1,10 @@
 import { describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber } from "effect"
 import * as TestClock from "effect/testing/TestClock"
-import { HttpOptions, LLM, mergeHttpOptions } from "../src/index.js"
+import { HttpOptions, LanguageModel, LLM, mergeHttpOptions } from "../src/index.js"
 import { LLMClient } from "../src/route.js"
 import { configure } from "../src/providers/openai.js"
-import { dynamicResponse } from "./lib/http.js"
+import { dynamicResponse, observe, type Call } from "./lib/http.js"
 import { deltaChunk, finishChunk } from "./lib/openai-chunks.js"
 import { sseEvents, sseRaw } from "./lib/sse.js"
 import { it } from "./lib/effect.js"
@@ -164,6 +164,49 @@ describe("HTTP transport timeouts", () => {
 
       expect(merged).toMatchObject({ headers: { a: "b" }, timeout: 5_000, headerTimeout: 1_000, chunkTimeout: false })
       expect(mergeHttpOptions(new HttpOptions({}), undefined)).toBeUndefined()
+    }),
+  )
+
+  it.effect("merges headers case-insensitively while keeping query keys case-sensitive", () =>
+    Effect.sync(() => {
+      const merged = mergeHttpOptions(
+        new HttpOptions({ headers: { "User-Agent": "default", Accept: "json" }, query: { Key: "one" } }),
+        new HttpOptions({ headers: { "user-agent": "provider" }, query: { key: "two" } }),
+      )
+      expect(merged?.headers).toEqual({ "user-agent": "provider", Accept: "json" })
+      expect(merged?.query).toEqual({ Key: "one", key: "two" })
+    }),
+  )
+
+  it.effect("sends one case-insensitive header across defaults, request and route headers", () =>
+    Effect.gen(function* () {
+      const calls: Array<Call> = []
+      const layer = dynamicResponse((input) =>
+        Effect.gen(function* () {
+          yield* observe(calls, input)
+          return input.respond(sseEvents(deltaChunk({ role: "assistant", content: "Hi" }), finishChunk("stop")), SSE)
+        }),
+      )
+      const routed = configure({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).chat("gpt-4.1-mini")
+      const withHeaders = LLM.request({
+        model: LanguageModel.update(routed, {
+          route: routed.route.with({ headers: { "X-Route": "route", "User-Agent": "route-ua" } }),
+          defaults: {
+            ...routed.defaults,
+            http: new HttpOptions({ headers: { "x-model": "model", "user-agent": "model-ua" } }),
+          },
+        }),
+        prompt: "Hello",
+        http: { headers: { "X-Request": "request" } },
+      })
+      yield* LLMClient.generate(withHeaders).pipe(Effect.provide(layer))
+      expect(calls).toHaveLength(1)
+      const keys = Array.from(calls[0].headers.keys()).filter((key) => key.toLowerCase() === "user-agent")
+      expect(keys).toEqual(["user-agent"])
+      expect(calls[0].headers.get("user-agent")).toBe("model-ua")
+      expect(calls[0].headers.get("x-model")).toBe("model")
+      expect(calls[0].headers.get("x-route")).toBe("route")
+      expect(calls[0].headers.get("x-request")).toBe("request")
     }),
   )
 })

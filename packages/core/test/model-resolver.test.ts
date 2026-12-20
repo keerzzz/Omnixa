@@ -349,6 +349,14 @@ describe("ModelResolver", () => {
           headers: { "cf-access-token": "access-token" },
         }),
       ),
+      ...["@omnixa/ai/providers/openai-compatible/responses", "@omnixa/ai/providers/openai-compatible-responses"].map(
+        (packageName) =>
+          model(packageName, {
+            providerID: Provider.ID.make("gateway"),
+            settings: { baseURL: "https://responses.example.com/v1" },
+            headers: { "cf-access-token": "access-token" },
+          }),
+      ),
     ]
     const provider = Provider.Info.make({
       ...Provider.Info.empty(selected.providerID),

@@ -187,7 +187,9 @@ export const layer = Layer.effect(
       const nativeOpenAI = packageName !== undefined && NativeOpenAI.has(packageName)
       const protocol = options?.list?.protocol ?? definition?.discovery?.list?.protocol ?? listingProtocol(packageName)
       if (!protocol)
-        return yield* new InvalidError({ message: "Select an OpenAI or Anthropic listing protocol for this provider" })
+        return yield* new InvalidError({
+          message: "Select an OpenAI, Anthropic, or Google listing protocol for this provider",
+        })
       const integrationID = base?.integrationID ?? provider?.integrationID ?? Integration.ID.make(input.providerID)
       const available = (yield* integration.get(integrationID))?.connections ?? []
       const previewCredential = options?.credential
@@ -230,7 +232,7 @@ export const layer = Layer.effect(
         return yield* new UnavailableError({ message: "The selected connection no longer has a credential" })
       if (credential?.type === "external")
         return yield* new InvalidError({
-          message: "This external connection has no OpenAI or Anthropic listing credential",
+          message: "This external connection has no listing credential",
         })
       const settings = {
         ...(source ? source.info.settings : undefined),
@@ -242,11 +244,13 @@ export const layer = Layer.effect(
       const baseURL =
         typeof settings.baseURL === "string"
           ? settings.baseURL.replace(/\$\{([^}]+)\}/g, (placeholder, name: string) => process.env[name] ?? placeholder)
-          : protocol === "anthropic" && packageName === "@omnixa/ai/providers/anthropic"
-            ? "https://api.anthropic.com/v1"
-            : nativeOpenAI
-              ? "https://api.openai.com/v1"
-              : undefined
+          : protocol === "google"
+            ? "https://generativelanguage.googleapis.com/v1beta"
+            : protocol === "anthropic" && packageName === "@omnixa/ai/providers/anthropic"
+              ? "https://api.anthropic.com/v1"
+              : nativeOpenAI
+                ? "https://api.openai.com/v1"
+                : undefined
       const rawURL =
         options?.list?.url ?? definition?.discovery?.list?.url ?? (baseURL && `${baseURL.replace(/\/+$/, "")}/models`)
       if (!rawURL || rawURL.includes("${"))
@@ -278,6 +282,7 @@ export const layer = Layer.effect(
       if (previewCredential?.type === "none") {
         delete headers.authorization
         delete headers["x-api-key"]
+        delete headers["x-goog-api-key"]
       }
       const token =
         credential?.type === "key"
@@ -294,18 +299,28 @@ export const layer = Layer.effect(
       if (credential || previewCredential?.type === "key") {
         delete headers.authorization
         delete headers["x-api-key"]
+        delete headers["x-goog-api-key"]
       }
       if (token) {
         delete headers.authorization
         delete headers["x-api-key"]
-        const bearer =
-          protocol !== "anthropic" ||
-          credential?.type === "oauth" ||
-          (!credential && typeof settings.authToken === "string" && typeof settings.apiKey !== "string")
-        headers[bearer ? "authorization" : "x-api-key"] = bearer ? `Bearer ${token}` : token
+        delete headers["x-goog-api-key"]
+        if (protocol === "google") {
+          headers["x-goog-api-key"] = token
+        } else {
+          const bearer =
+            protocol !== "anthropic" ||
+            credential?.type === "oauth" ||
+            (!credential && typeof settings.authToken === "string" && typeof settings.apiKey !== "string")
+          headers[bearer ? "authorization" : "x-api-key"] = bearer ? `Bearer ${token}` : token
+        }
       }
       if (protocol === "anthropic" && !headers["anthropic-version"]) headers["anthropic-version"] = "2023-06-01"
-      const auth = headers.authorization ? "bearer" : headers["x-api-key"] ? "api-key" : "none"
+      const auth = headers.authorization
+        ? "bearer"
+        : headers["x-api-key"] || headers["x-goog-api-key"]
+          ? "api-key"
+          : "none"
       const safeURL = new URL(url)
       let embeddedSecret = Boolean(safeURL.username || safeURL.password)
       safeURL.username = ""
@@ -409,7 +424,9 @@ export const layer = Layer.effect(
         yield* (
           request.identity.protocol === "anthropic"
             ? ProviderDiscoveryHTTP.anthropic(request)
-            : ProviderDiscoveryHTTP.openai(request)
+            : request.identity.protocol === "google"
+              ? ProviderDiscoveryHTTP.google(request)
+              : ProviderDiscoveryHTTP.openai(request)
         ).pipe(
           Effect.provideService(HttpClient.HttpClient, http),
           Effect.flatMap((listing) =>
@@ -894,7 +911,9 @@ export const layer = Layer.effect(
         const listing = yield* (
           request.identity.protocol === "anthropic"
             ? ProviderDiscoveryHTTP.anthropic(request)
-            : ProviderDiscoveryHTTP.openai(request)
+            : request.identity.protocol === "google"
+              ? ProviderDiscoveryHTTP.google(request)
+              : ProviderDiscoveryHTTP.openai(request)
         ).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.result)
         const observedAt = (yield* DateTime.nowAsDate).getTime()
         const inventory =
@@ -973,7 +992,7 @@ export function identityKey(identity: ModelSource.Identity) {
   )
 }
 
-function effectiveDefinition(
+export function effectiveDefinition(
   config: Config.Interface,
   providerID: Provider.ID,
   target: ProviderDefinition.Target,
@@ -1006,6 +1025,7 @@ const NativeOpenAI = new Set([
 ])
 
 function listingProtocol(packageName: string | undefined): ModelSource.Protocol | undefined {
+  if (packageName === "@omnixa/ai/providers/google") return "google"
   if (packageName === "@omnixa/ai/providers/anthropic" || packageName === "@omnixa/ai/providers/anthropic-compatible")
     return "anthropic"
   if (
@@ -1044,11 +1064,14 @@ function configured(entries: readonly Entry[]) {
               (modelID) => {
                 const previous = before?.models?.[modelID]
                 const next = definition.models?.[modelID]
+                const foldedVariants = foldConfiguredVariants(previous, next)
                 return [
                   modelID,
                   new ConfigProvider.Model({
                     ...previous,
                     ...next,
+                    variants: foldedVariants.variants,
+                    variantsMode: foldedVariants.variantsMode,
                     compatibility:
                       previous?.compatibility || next?.compatibility
                         ? { ...previous?.compatibility, ...next?.compatibility }
@@ -1068,6 +1091,35 @@ function configured(entries: readonly Entry[]) {
     }
   }
   return result
+}
+
+function foldConfiguredVariants(
+  previous: ConfigProvider.Model | undefined,
+  next: ConfigProvider.Model | undefined,
+): { variants: ConfigProvider.Model["variants"]; variantsMode: ConfigProvider.Model["variantsMode"] } {
+  if (next?.variants === undefined) return { variants: previous?.variants, variantsMode: previous?.variantsMode }
+  if (next.variantsMode === "replace") return { variants: next.variants, variantsMode: "replace" }
+  const merged = (previous?.variants ?? []).map((variant) => structuredClone(variant))
+  for (const variant of next.variants) {
+    const index = merged.findIndex((item) => item.id === variant.id)
+    const existing = index === -1 ? undefined : merged[index]
+    const combined = {
+      id: variant.id,
+      settings:
+        variant.settings === undefined
+          ? existing?.settings
+          : Provider.mergeOverlay(existing?.settings, variant.settings),
+      headers:
+        variant.headers === undefined ? existing?.headers : Provider.mergeHeaders(existing?.headers, variant.headers),
+      body: variant.body === undefined ? existing?.body : Provider.mergeOverlay(existing?.body, variant.body),
+    }
+    if (index === -1) merged.push(combined)
+    else merged[index] = combined
+  }
+  return {
+    variants: merged,
+    variantsMode: previous?.variantsMode === "replace" ? "replace" : next.variantsMode,
+  }
 }
 
 export function resolveMetadata(input: {

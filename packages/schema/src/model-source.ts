@@ -106,7 +106,9 @@ export const Quota = Schema.Struct({
   ),
 }).annotate({ identifier: "ModelSource.Quota" })
 
-export const Protocol = Schema.Literals(["openai", "anthropic"]).annotate({ identifier: "ModelSource.Protocol" })
+export const Protocol = Schema.Literals(["openai", "anthropic", "google"]).annotate({
+  identifier: "ModelSource.Protocol",
+})
 export type Protocol = Schema.Schema.Type<typeof Protocol>
 
 export interface Discovery extends Schema.Schema.Type<typeof Discovery> {}

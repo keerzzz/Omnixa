@@ -108,3 +108,38 @@ const Updated = ephemeral({
 export const Event = { Updated, Definitions: inventory(Updated) }
 
 export const decodePreview = Schema.decodeUnknownSync(PreviewInput, { onExcessProperty: "error", errors: "all" })
+
+export interface ProbeInput extends Schema.Schema.Type<typeof ProbeInput> {}
+export const ProbeInput = Schema.Struct({
+  providerID: Provider.ID,
+  definition: PreviewDefinition,
+  credential: PreviewCredential,
+  modelID: Model.ID,
+  variant: Model.VariantID.pipe(optional),
+}).annotate({ identifier: "ProviderDiscovery.ProbeInput" })
+
+export const ProbeErrorKind = Schema.Literals([
+  "auth",
+  "forbidden",
+  "invalid",
+  "rate-limit",
+  "not-found",
+  "provider",
+  "timeout",
+  "transport",
+  "configuration",
+  "unknown",
+]).annotate({ identifier: "ProviderDiscovery.ProbeErrorKind" })
+export type ProbeErrorKind = Schema.Schema.Type<typeof ProbeErrorKind>
+
+export interface ProbeResult extends Schema.Schema.Type<typeof ProbeResult> {}
+export const ProbeResult = Schema.Struct({
+  ok: Schema.Boolean,
+  latencyMs: NonNegativeInt,
+  httpStatus: Schema.Int.pipe(optional),
+  endpoint: Schema.String.pipe(optional),
+  errorKind: ProbeErrorKind.pipe(optional),
+  message: Schema.String.pipe(optional),
+}).annotate({ identifier: "ProviderDiscovery.ProbeResult" })
+
+export const decodeProbe = Schema.decodeUnknownSync(ProbeInput, { onExcessProperty: "error", errors: "all" })

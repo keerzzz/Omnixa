@@ -1,7 +1,7 @@
 import type { ModelSourceSeed, ProviderDefinitionInfo, ProviderDefinitionSaveInput } from "@omnixa/client/promise"
 import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { Option, Schema } from "effect"
-import { type ModelOverrides, validateCustomProvider } from "./form"
+import { type ModelOverrides, type ProviderProtocol, buildProtocolVariants, validateCustomProvider } from "./form"
 
 export const commonModalities = ["text", "image", "audio", "video", "pdf"] as const
 
@@ -77,6 +77,9 @@ export type ModelOverrideDraft = {
   quoteValidFrom: string
   quoteValidUntil: string
   quoteReset: boolean
+  thinkingMode: "auto" | "preserve" | "custom" | "hidden"
+  thinkingLevels: string[]
+  preservedVariantCount: number
 }
 
 export type DefinitionModel = NonNullable<ProviderDefinitionInfo["definition"]["models"]>[string]
@@ -267,9 +270,50 @@ export function toggleModality(current: string, modality: string): string {
   return next.join(", ")
 }
 
-export function modelOverridesFromDefinition(model: DefinitionModel | undefined): ModelOverrides {
+const matchesProtocolTemplate = (
+  protocol: ProviderProtocol | undefined,
+  variants: readonly NonNullable<DefinitionModel["variants"]>[number][],
+): readonly string[] | undefined => {
+  if (!protocol || variants.length === 0) return undefined
+  const ordered = buildProtocolVariants(
+    protocol,
+    variants.map((variant) => variant.id),
+  )
+  if (ordered.length !== variants.length) return undefined
+  const byID = new Map(ordered.map((item) => [item.id, item]))
+  for (const variant of variants) {
+    const template = byID.get(variant.id)
+    if (!template) return undefined
+    if (variant.headers !== undefined || variant.body !== undefined) return undefined
+    if (JSON.stringify(variant.settings ?? {}) !== JSON.stringify(template.settings)) return undefined
+  }
+  return variants.map((variant) => variant.id)
+}
+
+export function modelOverridesFromDefinition(
+  model: DefinitionModel | undefined,
+  protocol?: ProviderProtocol,
+): ModelOverrides {
   if (!model) return { tools: "auto" }
+  const thinking = (() => {
+    if (model.variants === undefined && model.variantsMode === undefined) return { thinkingMode: "auto" as const }
+    if (model.variants !== undefined && model.variantsMode !== "replace")
+      return { thinkingMode: "preserve" as const, preservedVariantCount: model.variants.length }
+    if (model.variantsMode === "replace" && model.variants !== undefined) {
+      if (model.variants.length === 0) return { thinkingMode: "hidden" as const }
+      const levels = matchesProtocolTemplate(protocol, model.variants)
+      if (levels)
+        return {
+          thinkingMode: "custom" as const,
+          thinkingLevels: [...levels],
+          preservedVariantCount: model.variants.length,
+        }
+      return { thinkingMode: "preserve" as const, preservedVariantCount: model.variants.length }
+    }
+    return { thinkingMode: "auto" as const }
+  })()
   return {
+    ...thinking,
     family: model.family ?? "",
     tools: model.capabilities?.tools === undefined ? "auto" : model.capabilities.tools ? "supported" : "unsupported",
     input: model.capabilities?.input?.join(", ") ?? "",
@@ -310,6 +354,9 @@ export function createModelOverrideDraft(name: string, overrides?: ModelOverride
     quoteValidFrom: overrides?.quoteValidFrom ?? "",
     quoteValidUntil: overrides?.quoteValidUntil ?? "",
     quoteReset: overrides?.quoteReset ?? false,
+    thinkingMode: overrides?.thinkingMode ?? "auto",
+    thinkingLevels: [...(overrides?.thinkingLevels ?? [])],
+    preservedVariantCount: overrides?.preservedVariantCount ?? 0,
   }
 }
 
@@ -329,6 +376,9 @@ export function toModelOverrides(draft: ModelOverrideDraft): { name: string; ove
       quoteValidFrom: draft.quoteValidFrom,
       quoteValidUntil: draft.quoteValidUntil,
       quoteReset: draft.quoteReset,
+      thinkingMode: draft.thinkingMode,
+      thinkingLevels: draft.thinkingLevels,
+      preservedVariantCount: draft.preservedVariantCount,
     },
   }
 }
@@ -348,6 +398,9 @@ export function emptyModelOverrideDraft(): ModelOverrideDraft {
     quoteValidFrom: "",
     quoteValidUntil: "",
     quoteReset: true,
+    thinkingMode: "auto",
+    thinkingLevels: [],
+    preservedVariantCount: 0,
   }
 }
 
@@ -366,6 +419,7 @@ export function countModelOverrides(name: string, overrides?: ModelOverrides): n
   if (overrides.cost?.trim()) count++
   if (overrides.quoteValidFrom?.trim()) count++
   if (overrides.quoteValidUntil?.trim()) count++
+  if (overrides.thinkingMode && overrides.thinkingMode !== "auto") count++
   return count
 }
 
@@ -383,6 +437,7 @@ export function validateModelOverrideDraft(input: {
   readonly draft: ModelOverrideDraft
   readonly original?: DefinitionModel
   readonly seed?: ModelSourceSeed
+  readonly protocol?: ProviderProtocol
   readonly t: (key: string) => string
 }): {
   readonly valid: boolean
@@ -417,6 +472,7 @@ export function validateModelOverrideDraft(input: {
       ],
       err: {},
     },
+    protocol: input.protocol,
     t: input.t,
     existingProviderIDs: new Set(["draft-provider"]),
     editingProviderID: "draft-provider",
@@ -445,6 +501,7 @@ export function buildSingleModelOverridePatch(input: {
   readonly info: ProviderDefinitionInfo
   readonly modelID: string
   readonly draft: ModelOverrideDraft
+  readonly protocol?: ProviderProtocol
   readonly t: (key: string) => string
 }): {
   readonly patch?: ProviderDefinitionSaveInput["patch"]
@@ -478,6 +535,7 @@ export function buildSingleModelOverridePatch(input: {
       ],
       err: {},
     },
+    protocol: input.protocol,
     t: input.t,
     existingProviderIDs: new Set([input.info.providerID]),
     editingProviderID: input.info.providerID,

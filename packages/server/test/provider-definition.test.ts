@@ -261,7 +261,14 @@ const boot = Effect.fnUntraced(function* (directory: string) {
       expect(assistant.tokens).toMatchObject({ input: 7, output: 3 })
       return session.id
     })
-    return { client, location, save, run, close: Scope.close(scope, Exit.void) }
+    return {
+      client,
+      location,
+      save,
+      run,
+      baseURL: HttpServer.formatAddress(server.address),
+      close: Scope.close(scope, Exit.void),
+    }
   }).pipe(Effect.provideService(Scope.Scope, scope))
 })
 
@@ -457,6 +464,337 @@ it.live(
       })
       expect(removed.data.definition.status).toBe("saved")
       expect(removed.data.readback?.effective[0]?.unavailable).toBe("missing")
+      return undefined
+    }),
+  30_000,
+)
+
+it.live(
+  "probes one model without saving configuration, credentials, discovery cache, or sessions and maps 400/403/409",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped("omnixa-provider-probe-")
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.makeDirectory(path.join(tmp.path, "config"), { recursive: true })
+      yield* fs.writeFileString(
+        path.join(tmp.path, "config", "omnixa.jsonc"),
+        '{\n// retained probe configuration\n"experimental": {"policies": [{"action": "provider.use", "resource": "denied-probe", "effect": "deny"}]}\n}\n',
+      )
+      const recorder = yield* generationServer
+      const host = yield* boot(tmp.path)
+      const http = yield* HttpClient.HttpClient
+      const post = (payload: unknown, directory = host.location.directory) =>
+        http.execute(
+          HttpClientRequest.post(host.baseURL + "/api/provider/definition/probe").pipe(
+            HttpClientRequest.setUrlParams({ "location[directory]": directory }),
+            HttpClientRequest.setHeader("authorization", "Basic " + btoa("omnixa:secret")),
+            HttpClientRequest.setHeader("content-type", "application/json"),
+            HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
+          ),
+        )
+      const definition = (baseURL: string, extra: Record<string, unknown> = {}) => ({
+        type: "new" as const,
+        definition: {
+          package: providers[0].package,
+          settings: { baseURL },
+          models: { [modelID]: { modelID: providers[0].apiModelID } },
+          ...extra,
+        },
+      })
+      const payload = {
+        providerID: providers[0].id,
+        definition: definition(new URL(providers[0].prefix, recorder.server.url).href),
+        credential: { type: "key", key: providers[0].key },
+        modelID,
+      }
+      const before = yield* host.client.provider.definition.get({ location: host.location })
+      const credentialsBefore = yield* host.client.credential.list()
+      const modelsBefore = yield* host.client.model.list({ location: host.location })
+      const sessionsBefore = yield* host.client.session.list({ directory: host.location.directory })
+      const ok = yield* post(payload)
+      expect(ok.status).toBe(200)
+      const result = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Record(Schema.String, Schema.Json) }))(
+        yield* ok.json,
+      ).data
+      expect(result).toMatchObject({ ok: true, httpStatus: 200 })
+      expect(Number.isInteger(result.latencyMs)).toBe(true)
+      expect(recorder.requests).toHaveLength(1)
+      expect(recorder.requests[0].body).toMatchObject({ model: providers[0].apiModelID, max_completion_tokens: 1 })
+      expect(recorder.requests[0].headers.get("authorization")).toBe("Bearer " + providers[0].key)
+      expect(yield* host.client.provider.definition.get({ location: host.location })).toEqual(before)
+      expect(yield* host.client.credential.list()).toEqual(credentialsBefore)
+      expect(yield* host.client.model.list({ location: host.location })).toEqual(modelsBefore)
+      expect(yield* host.client.session.list({ directory: host.location.directory })).toEqual(sessionsBefore)
+
+      const strict = yield* post({ ...payload, extra: true })
+      expect(strict.status).toBe(400)
+      expect(yield* strict.json).toMatchObject({ _tag: "InvalidRequestError" })
+
+      const injected = yield* post({
+        ...payload,
+        definition: definition("https://relay.example/\${OPENAI_API_KEY}/v1"),
+      })
+      expect(injected.status).toBe(400)
+      expect(yield* injected.json).toMatchObject({ _tag: "InvalidRequestError" })
+      expect(JSON.stringify(yield* injected.json)).not.toContain(providers[0].key)
+
+      const modelLevel = yield* post({
+        ...payload,
+        definition: definition(new URL(providers[0].prefix, recorder.server.url).href, {
+          models: { [modelID]: { modelID: providers[0].apiModelID, package: "file:///tmp/evil.js" } },
+        }),
+      })
+      expect(modelLevel.status).toBe(400)
+      expect(yield* modelLevel.json).toMatchObject({ _tag: "InvalidRequestError" })
+
+      const denied = yield* post({ ...payload, providerID: Provider.ID.make("denied-probe") })
+      expect(denied.status).toBe(403)
+      expect(yield* denied.json).toMatchObject({ _tag: "ForbiddenError" })
+
+      const disabled = yield* post({
+        ...payload,
+        definition: definition(new URL(providers[0].prefix, recorder.server.url).href, { disabled: true }),
+      })
+      expect(disabled.status).toBe(409)
+      expect(yield* disabled.json).toMatchObject({ _tag: "ConflictError" })
+
+      const pendingID = Provider.ID.make("pending-probe")
+      const pendingTarget = (yield* host.client.provider.definition.get({ location: host.location })).data.targets.find(
+        (target) => target.scope === "global" && target.preferred && target.writable,
+      )
+      if (!pendingTarget) return yield* Effect.die(new Error("Probe test omitted its global target"))
+      const pendingPath = pendingTarget.path
+      const pendingText = yield* fs.readFileString(pendingPath)
+      const pendingFile = Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.Struct({ providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }),
+        ),
+      )(
+        pendingText
+          .split("\n")
+          .filter((line) => !line.trimStart().startsWith("//"))
+          .join("\n"),
+      )
+      yield* fs.writeFileString(
+        pendingPath,
+        JSON.stringify({
+          ...pendingFile,
+          providers: {
+            ...(pendingFile.providers ?? {}),
+            [pendingID]: {
+              package: providers[0].package,
+              settings: { baseURL: new URL(providers[0].prefix, recorder.server.url).href },
+              adoption: {
+                phase: "applying",
+                submissionID: "sub",
+                targetDefinitionDigest: "digest",
+                stage: "credential",
+                credentialAction: "create",
+                activate: true,
+                addedModelIDs: [],
+              },
+              models: { [modelID]: { modelID: providers[0].apiModelID } },
+            },
+          },
+        }),
+      )
+      yield* host.client.location.reload()
+      const reloadedTarget = (yield* host.client.provider.definition.get({
+        location: host.location,
+      })).data.targets.find((target) => target.scope === "global" && target.preferred && target.writable)
+      if (!reloadedTarget) return yield* Effect.die(new Error("Probe test omitted its reloaded global target"))
+      const adoption = yield* post({
+        providerID: pendingID,
+        definition: {
+          type: "stored",
+          target: { scope: reloadedTarget.scope, path: reloadedTarget.path },
+          expectedDigest: reloadedTarget.digest,
+          patch: {},
+        },
+        credential: { type: "key", key: providers[0].key },
+        modelID,
+      })
+      expect(adoption.status).toBe(409)
+      expect(yield* adoption.json).toMatchObject({ _tag: "ConflictError" })
+
+      const beforeRejected = yield* host.client.provider.definition.get({ location: host.location })
+      const credentialsBeforeRejected = yield* host.client.credential.list()
+      const modelsBeforeRejected = yield* host.client.model.list({ location: host.location })
+      const sessionsBeforeRejected = yield* host.client.session.list({ directory: host.location.directory })
+      const fileBeforeRejected = yield* fs.readFileString(path.join(tmp.path, "config", "omnixa.jsonc"))
+      recorder.unauthorized.add(providers[0].id)
+      const rejected = yield* post(payload)
+      expect(rejected.status).toBe(200)
+      const failure = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Record(Schema.String, Schema.Json) }))(
+        yield* rejected.json,
+      ).data
+      expect(failure).toMatchObject({ ok: false, httpStatus: 401, errorKind: "auth" })
+      expect(JSON.stringify(failure)).not.toContain(providers[0].key)
+      expect(Object.keys(failure).toSorted()).toEqual([
+        "endpoint",
+        "errorKind",
+        "httpStatus",
+        "latencyMs",
+        "message",
+        "ok",
+      ])
+      expect(JSON.stringify(failure)).not.toContain("authentication_error")
+      expect(JSON.stringify(failure)).not.toContain("body")
+      expect(yield* host.client.provider.definition.get({ location: host.location })).toEqual(beforeRejected)
+      expect(yield* host.client.credential.list()).toEqual(credentialsBeforeRejected)
+      expect(yield* host.client.model.list({ location: host.location })).toEqual(modelsBeforeRejected)
+      expect(yield* host.client.session.list({ directory: host.location.directory })).toEqual(sessionsBeforeRejected)
+      expect(yield* fs.readFileString(path.join(tmp.path, "config", "omnixa.jsonc"))).toBe(fileBeforeRejected)
+      expect(fileBeforeRejected).not.toContain(providers[0].key)
+      return undefined
+    }),
+  30_000,
+)
+
+it.live(
+  "probes stored base URLs with environment interpolation and redacts the expanded host",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped("omnixa-provider-probe-env-")
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.makeDirectory(path.join(tmp.path, "config"), { recursive: true })
+      const recorder = yield* generationServer
+      const host = yield* boot(tmp.path)
+      const http = yield* HttpClient.HttpClient
+      const post = (payload: unknown) =>
+        http.execute(
+          HttpClientRequest.post(host.baseURL + "/api/provider/definition/probe").pipe(
+            HttpClientRequest.setUrlParams({ "location[directory]": host.location.directory }),
+            HttpClientRequest.setHeader("authorization", "Basic " + btoa("omnixa:secret")),
+            HttpClientRequest.setHeader("content-type", "application/json"),
+            HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
+          ),
+        )
+      const configured = "http://${PROBE_RELAY_HOST}/gateway-chat/v1"
+      const previousHost = process.env.PROBE_RELAY_HOST
+      process.env.PROBE_RELAY_HOST = recorder.server.url.host
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousHost === undefined) delete process.env.PROBE_RELAY_HOST
+          else process.env.PROBE_RELAY_HOST = previousHost
+        }),
+      )
+      yield* host.save(
+        providers[0].id,
+        "probe-env-submission",
+        {
+          set: {
+            package: providers[0].package,
+            settings: { baseURL: configured },
+            models: { [modelID]: { modelID: providers[0].apiModelID } },
+          },
+        },
+        { type: "keep" },
+      )
+      const target = (yield* host.client.provider.definition.get({ location: host.location })).data.targets.find(
+        (item) => item.scope === "global" && item.preferred && item.writable,
+      )
+      if (!target) return yield* Effect.die(new Error("Probe test omitted its global target"))
+      const result = yield* post({
+        providerID: providers[0].id,
+        definition: {
+          type: "stored",
+          target: { scope: target.scope, path: target.path },
+          expectedDigest: target.digest,
+          patch: { set: { headers: { "X-Probe": "stored" } } },
+        },
+        credential: { type: "none" },
+        modelID,
+      })
+      expect(result.status).toBe(200)
+      const data = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Record(Schema.String, Schema.Json) }))(
+        yield* result.json,
+      ).data
+      expect(data).toMatchObject({ ok: true, httpStatus: 200 })
+      const request = recorder.requests.at(-1)
+      expect(request).toBeDefined()
+      expect(request!.path).toBe("/gateway-chat/v1/chat/completions")
+      expect(request!.headers.get("x-probe")).toBe("stored")
+      expect(request!.headers.get("authorization")).toBeNull()
+      expect(JSON.stringify(data)).not.toContain("127.0.0.1")
+      expect(data.endpoint).toBe("http://[REDACTED]/[REDACTED]/v1/chat/completions")
+      return undefined
+    }),
+  30_000,
+)
+
+it.live(
+  "probes stored variant base URLs with environment interpolation and redacts the expanded host",
+  () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped("omnixa-provider-probe-variant-env-")
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.makeDirectory(path.join(tmp.path, "config"), { recursive: true })
+      const recorder = yield* generationServer
+      const host = yield* boot(tmp.path)
+      const http = yield* HttpClient.HttpClient
+      const post = (payload: unknown) =>
+        http.execute(
+          HttpClientRequest.post(host.baseURL + "/api/provider/definition/probe").pipe(
+            HttpClientRequest.setUrlParams({ "location[directory]": host.location.directory }),
+            HttpClientRequest.setHeader("authorization", "Basic " + btoa("omnixa:secret")),
+            HttpClientRequest.setHeader("content-type", "application/json"),
+            HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
+          ),
+        )
+      const configured = "http://${PROBE_RELAY_HOST}/gateway-chat/v1"
+      const previousHost = process.env.PROBE_RELAY_HOST
+      process.env.PROBE_RELAY_HOST = recorder.server.url.host
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousHost === undefined) delete process.env.PROBE_RELAY_HOST
+          else process.env.PROBE_RELAY_HOST = previousHost
+        }),
+      )
+      yield* host.save(
+        providers[0].id,
+        "probe-stored-variant-submission",
+        {
+          set: {
+            package: providers[0].package,
+            settings: { baseURL: "http://127.0.0.1:1/v1" },
+            models: {
+              [modelID]: {
+                modelID: providers[0].apiModelID,
+                variants: [{ id: "env", settings: { baseURL: configured } }],
+              },
+            },
+          },
+        },
+        { type: "keep" },
+      )
+      const target = (yield* host.client.provider.definition.get({ location: host.location })).data.targets.find(
+        (item) => item.scope === "global" && item.preferred && item.writable,
+      )
+      if (!target) return yield* Effect.die(new Error("Probe test omitted its global target"))
+      const result = yield* post({
+        providerID: providers[0].id,
+        definition: {
+          type: "stored",
+          target: { scope: target.scope, path: target.path },
+          expectedDigest: target.digest,
+          patch: {},
+        },
+        credential: { type: "none" },
+        modelID,
+        variant: "env",
+      })
+      expect(result.status).toBe(200)
+      const data = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Record(Schema.String, Schema.Json) }))(
+        yield* result.json,
+      ).data
+      expect(data).toMatchObject({ ok: true, httpStatus: 200 })
+      const request = recorder.requests.at(-1)
+      expect(request).toBeDefined()
+      expect(request!.path).toBe("/gateway-chat/v1/chat/completions")
+      expect(request!.headers.get("authorization")).toBeNull()
+      expect(JSON.stringify(data)).not.toContain("127.0.0.1")
+      expect(data.endpoint).toBe("http://[REDACTED]/[REDACTED]/v1/chat/completions")
       return undefined
     }),
   30_000,

@@ -273,6 +273,65 @@ describe("ProviderDiscovery HTTP adapters", () => {
     }),
   )
 
+  http.live("follows Google pageToken, strips models/ prefixes, filters non-generating models, and maps metadata", () =>
+    Effect.gen(function* () {
+      const requests: { url: string; headers: Headers }[] = []
+      const running = yield* server((request) => {
+        requests.push({ url: request.url, headers: new Headers(request.headers) })
+        const token = new URL(request.url).searchParams.get("pageToken")
+        return Response.json(
+          token
+            ? {
+                models: [
+                  {
+                    name: "models/gemini-2.5-pro",
+                    displayName: "Gemini 2.5 Pro",
+                    supportedGenerationMethods: ["generateContent", "countTokens"],
+                    inputTokenLimit: 1_048_576,
+                    outputTokenLimit: 65_536,
+                  },
+                ],
+              }
+            : {
+                models: [
+                  {
+                    name: "models/gemini-2.5-flash",
+                    displayName: "Gemini 2.5 Flash",
+                    supportedGenerationMethods: ["generateContent", "streamGenerateContent"],
+                    inputTokenLimit: 1_000_000,
+                    outputTokenLimit: 8_192,
+                  },
+                  {
+                    name: "models/text-embedding-004",
+                    supportedGenerationMethods: ["embedContent"],
+                  },
+                ],
+                nextPageToken: "page-two",
+              },
+        )
+      })
+      const input = {
+        url: `${running.url}v1beta/models`,
+        headers: { "x-goog-api-key": "google-fixture-key" },
+      }
+      const result = yield* ProviderDiscoveryHTTP.google(input)
+      expect(result.complete).toBe(true)
+      expect(Number.isInteger(result.latencyMs) && result.latencyMs >= 0).toBe(true)
+      expect(result.models.map((model) => model.id)).toEqual([
+        Model.ID.make("gemini-2.5-flash"),
+        Model.ID.make("gemini-2.5-pro"),
+      ])
+      expect(result.models[0].metadata).toEqual({
+        name: "Gemini 2.5 Flash",
+        limit: { context: 1_000_000, output: 8_192 },
+      })
+      expect(result.models[1].metadata.limit).toEqual({ context: 1_048_576, output: 65_536 })
+      expect(new URL(requests[0].url).pathname).toBe("/v1beta/models")
+      expect(new URL(requests[1].url).searchParams.get("pageToken")).toBe("page-two")
+      expect(requests.every((item) => item.headers.get("x-goog-api-key") === "google-fixture-key")).toBe(true)
+    }),
+  )
+
   http.live("times out a stalled external request at its declared boundary", () =>
     Effect.gen(function* () {
       const release = Promise.withResolvers<Response>()
@@ -722,6 +781,50 @@ describe("ProviderDiscovery connection ownership", () => {
       expect(empty.managed[0].membership).toBe("absent")
       expect(yield* (yield* Model.Service).get(providerID, modelID)).toBeDefined()
       phase = "ready"
+      const googleRequests: { url: string; headers: Headers }[] = []
+      const googleRunning = yield* server((request) => {
+        googleRequests.push({ url: request.url, headers: new Headers(request.headers) })
+        return Response.json({
+          models: [
+            {
+              name: "models/gemini-2.5-flash",
+              displayName: "Gemini 2.5 Flash",
+              supportedGenerationMethods: ["generateContent"],
+              inputTokenLimit: 1_000_000,
+              outputTokenLimit: 8_192,
+            },
+          ],
+        })
+      })
+      const googlePreview = yield* ctx.discovery.preview({
+        providerID,
+        definition: {
+          type: "new",
+          definition: definition(`${googleRunning.url}v1beta`, {
+            package: "@omnixa/ai/providers/google",
+            headers: { "x-goog-api-key": "stale-key" },
+          }),
+        },
+        credential: { type: "key", key: "google-key" },
+      })
+      expect(googlePreview.status.identity?.protocol).toBe("google")
+      expect(googlePreview.status.phase).toBe("ready")
+      expect(googlePreview.candidates.map((candidate) => candidate.id)).toEqual([Model.ID.make("gemini-2.5-flash")])
+      expect(googleRequests[0].headers.get("x-goog-api-key")).toBe("google-key")
+      expect(googleRequests[0].headers.get("authorization")).toBeNull()
+      const googleNoKey = yield* ctx.discovery.preview({
+        providerID,
+        definition: {
+          type: "new",
+          definition: definition(`${googleRunning.url}v1beta`, {
+            package: "@omnixa/ai/providers/google",
+            headers: { "x-goog-api-key": "stale-key" },
+          }),
+        },
+        credential: { type: "none" },
+      })
+      expect(googleNoKey.status.phase).toBe("ready")
+      expect(googleRequests[1].headers.get("x-goog-api-key")).toBeNull()
       for (const packageName of [
         "@omnixa/ai/providers/openai-compatible/responses",
         "@omnixa/ai/providers/openai-compatible-responses",

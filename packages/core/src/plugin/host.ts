@@ -25,6 +25,7 @@ import { PersistentPty } from "../persistent-pty.js"
 import { Provider } from "../provider.js"
 import { ProviderDefinition } from "../provider/definition.js"
 import { ProviderDiscovery } from "../provider/discovery.js"
+import { ProviderProbe } from "../provider/probe.js"
 import { Reference } from "../reference.js"
 import { Rpc } from "../rpc.js"
 import { AbsolutePath, type DeepMutable } from "../schema.js"
@@ -284,6 +285,24 @@ export const make = Effect.fn("PluginHost.make")(function* (
             return { location: current, data: yield* ProviderDefinition.remove(input) }
           })
           return remove.pipe(
+            Effect.provideService(Credential.Service, credentials),
+            Effect.provide(locations.get(ref ?? location)),
+            Effect.orDie,
+          )
+        },
+        probe: (input) => {
+          const ref = locationRef(input)
+          const probe = Effect.gen(function* () {
+            const current = yield* Location.Service
+            return {
+              location: current,
+              data: yield* ProviderProbe.probe({
+                ...input,
+                variant: input.variant === undefined ? undefined : Model.VariantID.make(input.variant),
+              }),
+            }
+          })
+          return probe.pipe(
             Effect.provideService(Credential.Service, credentials),
             Effect.provide(locations.get(ref ?? location)),
             Effect.orDie,

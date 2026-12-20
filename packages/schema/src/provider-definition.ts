@@ -81,6 +81,7 @@ const ModelField = Schema.Literals([
   "body",
   "capabilities",
   "variants",
+  "variantsMode",
   "cost",
   "quote",
   "disabled",
