@@ -325,6 +325,7 @@ test.describe("timeline history", () => {
       model: { providerID: "provider", id: ordinal === 0 ? "a" : "b" },
       apiModelID: `api-${id}`,
       connection: { type: "credential", id: `account-${id}` },
+      connectionAlias: ordinal === 0 ? "Account A" : "Account B",
       goalRefs: [],
       transition: ordinal === 0 ? "initial" : "fallback",
       reason: ordinal ? { reason: "Authentication" } : undefined,
@@ -486,7 +487,8 @@ test.describe("timeline history", () => {
     await expect(failure).toContainText(failed.id)
     await expect(failure).toContainText("api-failed-a")
     await expect(failure).toContainText("api-failed-b")
-    await expect(failure).toContainText("account-failed-b")
+    await expect(failure).toContainText("Account B")
+    await expect(failure).not.toContainText("account-failed-b")
     await expect(failure).toContainText("Price unknown")
     await expect(failure.getByText("Free", { exact: true })).toHaveCount(0)
     await expect(failure).toContainText("$0.005")
@@ -498,6 +500,8 @@ test.describe("timeline history", () => {
     await error.getByRole("button", { name: "2 model attempts", exact: true }).click()
     await expect(failure).toContainText(failed.id)
     await expect(failure).toContainText("request-failed-b")
+    await expect(failure).toContainText("Account B")
+    await expect(failure).not.toContainText("account-failed-b")
     await expect(failure).toContainText("$0.005")
     await page.keyboard.press("Escape")
     await expect(failure).toHaveCount(0)

@@ -9,7 +9,6 @@ import { LayerNodePlatform } from "@omnixa/core/effect/app-node-platform"
 import { Job } from "@omnixa/core/job"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { Model } from "@omnixa/core/model"
-import { Plugin } from "@omnixa/core/plugin"
 import { Provider } from "@omnixa/core/provider"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Session } from "@omnixa/core/session"
@@ -19,6 +18,7 @@ import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Global } from "@omnixa/util/global"
 import { tempGlobalLayer } from "./fixture/global"
 import { isolatedLocation } from "./fixture/isolated-location"
+import { useTestModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 import { executeTool, toolIdentity } from "./lib/tool"
@@ -89,8 +89,7 @@ describe("subagent observer lifetime", () => {
           expect((yield* sessions.get(child.id)).location.directory).toBe(AbsolutePath.make(childDir.path))
           const activate = (ref: typeof parent.location) =>
             Effect.gen(function* () {
-              const plugins = yield* Plugin.Service
-              yield* plugins.awaitActivation
+              yield* useTestModels("parent")
               const agents = yield* Agent.Service
               yield* agents.transform((editor) =>
                 editor.update(Agent.ID.make("reviewer"), (agent) => {

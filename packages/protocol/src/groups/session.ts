@@ -64,6 +64,14 @@ export const SessionLogItem = Schema.Union([SessionEvent.Durable, SessionTaskEve
 })
 export type SessionLogItem = typeof SessionLogItem.Type
 
+// Keep declaration emit from expanding the durable event union into the entire session group.
+type SessionLogStream = HttpApiSchema.StreamSse<
+  HttpApiSchema.SseEventFromData<typeof SessionLogItem>,
+  Schema.Never,
+  SessionLogItem
+>
+const SessionLogStream: SessionLogStream = HttpApiSchema.StreamSse({ data: SessionLogItem })
+
 const ParentIDFilter = Schema.Union([
   Session.ID,
   Schema.Null.pipe(
@@ -938,9 +946,7 @@ export const makeSessionExtraGroup = <
           after: Schema.NumberFromString.pipe(Schema.decodeTo(Event.Seq), Schema.optional),
           follow: BooleanFromString.pipe(Schema.optional),
         },
-        success: HttpApiSchema.StreamSse({
-          data: SessionLogItem,
-        }),
+        success: SessionLogStream,
         error: SessionNotFoundError,
       }).annotateMerge(
         OpenApi.annotations({

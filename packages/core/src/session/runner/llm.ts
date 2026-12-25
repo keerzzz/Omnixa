@@ -89,6 +89,7 @@ const layer = Layer.effect(
     const modelServices = yield* Effect.context<
       Model.Service | Provider.Service | ModelResolver.Service | Location.Service
     >()
+    const modelCatalog = yield* Model.Service.pipe(Effect.provideContext(modelServices))
     const goals = yield* SessionGoal.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
@@ -339,7 +340,9 @@ const layer = Layer.effect(
                   const selected = yield* prepareContext(sessionID)
                   yield* ProductModePolicy.assertRuntimeSupported(selected.session.mode)
                   const promoted = yield* SessionInbox.promote<
-                    CorrectionStore.InvalidEntryError | ModelResolver.ModelConfigurationError
+                  | CorrectionStore.InvalidEntryError
+                  | ModelResolver.ModelConfigurationError
+                  | SessionRunnerModel.ModelNotSelectedError
                   >(
                     db,
                     bus,
@@ -354,13 +357,17 @@ const layer = Layer.effect(
                       : undefined,
                     { anchorInputID: continuing ? anchorInputID : undefined },
                     (entry) =>
-                      entry.payload.selection
-                        ? ModelResolver.validateSource(entry.payload.selection).pipe(
+                      Effect.gen(function* () {
+                        if (entry.payload.selection)
+                          return yield* ModelResolver.validateSource(entry.payload.selection).pipe(
                             Effect.provideContext(modelServices),
                           )
-                        : SessionModelSelection.recoverLegacy(db, selected.session, entry.id).pipe(
-                            Effect.provideContext(modelServices),
-                          ),
+                        if (!selected.session.model && !(yield* modelCatalog.selection()))
+                          return yield* new SessionRunnerModel.ModelNotSelectedError({ sessionID })
+                        return yield* SessionModelSelection.recoverLegacy(db, selected.session, entry.id).pipe(
+                          Effect.provideContext(modelServices),
+                        )
+                      }),
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined

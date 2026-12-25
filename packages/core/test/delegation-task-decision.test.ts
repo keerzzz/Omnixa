@@ -16,7 +16,6 @@ import { KV } from "@omnixa/core/kv"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { Model } from "@omnixa/core/model"
-import { Plugin } from "@omnixa/core/plugin"
 import { Provider } from "@omnixa/core/provider"
 import { Project } from "@omnixa/core/project"
 import { AbsolutePath } from "@omnixa/core/schema"
@@ -37,7 +36,7 @@ import { inArray, sql } from "drizzle-orm"
 import { Context, Effect, Exit, Layer } from "effect"
 import { tempGlobalLayer } from "./fixture/global"
 import { isolatedLocation } from "./fixture/isolated-location"
-import { createLegacySession } from "./fixture/models"
+import { createLegacySession, useTestModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -92,7 +91,7 @@ const setup = Effect.fnUntraced(function* (background = true) {
   })
   const locations = yield* LocationServiceMap.Service
   const local = locations.get(parent.location)
-  yield* Plugin.awaitActivation.pipe(Effect.provide(local))
+  yield* useTestModels("decision").pipe(Effect.provide(local))
   const worker = Agent.ID.make("task-decision-worker")
   yield* Agent.Service.use((agents) =>
     agents.transform((editor) =>

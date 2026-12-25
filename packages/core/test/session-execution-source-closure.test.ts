@@ -705,10 +705,10 @@ describe("Main Session execution source persistence, handoff, admission, adoptio
     }),
   )
 
-  it.effect("A18 registers m72 at tail of migrations without renumbering m00-m71 and applies idempotently", () =>
+  it.effect("A18 keeps execution-source bindings at m72 and applies migrations idempotently", () =>
     Effect.gen(function* () {
       const { db } = yield* Database.Service
-      expect(migrations.at(-1)?.id).toBe("20261208030533_execution-source-bindings")
+      expect(migrations[72]?.id).toBe("20261208030533_execution-source-bindings")
       yield* DatabaseMigration.applyOnly(db, migrations)
       const rows = yield* db.select().from(SessionNativeBindingTable).all().pipe(Effect.orDie)
       expect(Array.isArray(rows)).toBe(true)

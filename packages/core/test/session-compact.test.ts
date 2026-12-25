@@ -7,6 +7,7 @@ import { AppNodeBuilder } from "@omnixa/core/effect/app-node-builder"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { Bus } from "@omnixa/core/bus"
 import { Location } from "@omnixa/core/location"
+import { Model } from "@omnixa/core/model"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import type { LocationServices } from "@omnixa/core/location-services"
 import { Plugin } from "@omnixa/core/plugin"
@@ -38,7 +39,13 @@ const locations = Layer.effect(
       // Manual compaction is admitted without executing the model.
       // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
       Layer.mergeAll(
-        LayerNode.compile(Agent.node),
+        LayerNode.compile(LayerNode.group([Agent.node, Model.node]), {
+          replacements: [
+            Model.node.replace(
+              Layer.mock(Model.Service, { revision: () => 0, selection: () => Effect.succeed(undefined) }),
+            ),
+          ],
+        }),
         client,
         Layer.mock(Plugin.Service, { awaitActivation: Effect.void }),
       ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,

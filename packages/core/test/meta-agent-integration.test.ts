@@ -5708,7 +5708,7 @@ for (const selection of ["omitted", "explicit"] as const)
   effectTest.live(
     selection === "omitted"
       ? "rejects omitted model when the Location has no available models"
-      : "keeps an explicit unavailable model instead of using the Location default",
+      : "rejects an explicit unavailable model before admission instead of using the Location default",
     () =>
       Effect.gen(function* () {
         const f = yield* metaSetup()
@@ -5737,21 +5737,32 @@ for (const selection of ["omitted", "explicit"] as const)
           title: `Unavailable ${selection} model keeper`,
         })
         if (requested) expect(root.model).toMatchObject(requested)
+        if (requested) {
+          const error = yield* f.sessions
+            .prompt({ sessionID: root.id, text: "Use the selected model.", resume: false })
+            .pipe(Effect.flip)
+          expect(error).toMatchObject({
+            _tag: "Session.ControllerConflictError",
+            field: "model",
+            kind: "model_source_unavailable",
+          })
+          expect(yield* f.sessions.inbox(root.id)).toEqual([])
+          expect(yield* f.sessions.context(root.id)).toEqual([])
+          expect(yield* f.llm.requests()).toEqual([])
+          expect((yield* f.sessions.list({ parentID: root.id })).data).toEqual([])
+          const database = yield* Database.Service
+          expect(
+            yield* database.db.select().from(MetaAgentSessionTable).where(eq(MetaAgentSessionTable.session_id, root.id)),
+          ).toEqual([])
+          return
+        }
         const input = yield* f.sessions.prompt({ sessionID: root.id, text: "Use the selected model.", resume: false })
         const error = yield* f.runs.resume(root.id).pipe(Effect.flip)
-        expect(error).toMatchObject(
-          selection === "omitted"
-            ? { _tag: "SessionRunnerModel.ModelNotSelectedError", sessionID: root.id }
-            : {
-                _tag: "SessionRunnerModel.ModelUnavailableError",
-                providerID: requested?.providerID,
-                modelID: requested?.id,
-              },
-        )
+        expect(error).toMatchObject({ _tag: "SessionRunnerModel.ModelNotSelectedError", sessionID: root.id })
         expect(yield* f.llm.requests()).toEqual([])
         const database = yield* Database.Service
         expect(yield* SessionInputResult.read(database.db, { sessionID: root.id, inputID: input.id })).toMatchObject({
-          status: "failed",
+          status: "pending",
         })
         expect((yield* f.sessions.get(root.id)).model).toEqual(root.model)
         expect((yield* f.sessions.list({ parentID: root.id })).data).toEqual([])

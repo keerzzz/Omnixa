@@ -52,7 +52,7 @@ import { and, eq } from "drizzle-orm"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { isolatedLocation } from "./fixture/isolated-location"
-import { createLegacySession, useOfflineCatalog } from "./fixture/models"
+import { createLegacySession, useTestModels } from "./fixture/models"
 import { awaitWithTimeout, testEffect } from "./lib/effect"
 import { CompositionFixture } from "./lib/composition"
 import { withCustomModeEnabled } from "./lib/product-mode"
@@ -212,7 +212,7 @@ const completionIt = testEffect(
 const withSubagent = (location: Location.Ref) =>
   Effect.gen(function* () {
     const locations = yield* LocationServiceMap.Service
-    yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(locations.get(location)))
+    yield* useTestModels(parentModel.id, childModel.id).pipe(Effect.provide(locations.get(location)))
     yield* Provider.Service.use((providers) =>
       providers.transform((editor) => {
         editor.models.update(overrideModel.providerID, overrideModel.id, (model) => {
@@ -507,16 +507,6 @@ describe("SubagentTool", () => {
         yield* withSubagent(parent.location)
         const locations = yield* LocationServiceMap.Service
         const local = locations.get(parent.location)
-        yield* useOfflineCatalog([
-          {
-            info: Provider.Info.make({
-              ...Provider.Info.empty(parentModel.providerID),
-              activation: "enabled",
-              package: "@omnixa/ai/providers/openai/responses",
-            }),
-            models: [parentModel, childModel].map((ref) => Model.Info.make(Model.Info.default(ref.providerID, ref.id))),
-          },
-        ]).pipe(Effect.provide(local))
         const agents = yield* Agent.Service.pipe(Effect.provide(local))
         yield* agents.transform((editor) =>
           editor.update(Agent.ID.make(actor), (agent) => {

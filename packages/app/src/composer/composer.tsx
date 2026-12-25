@@ -41,9 +41,6 @@ export function Composer(props: {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
-  const data = useData()
-  const location = useWorkspaceLocation()
-  const tabs = useTabs()
   const settingsSurface = useOptionalSettingsSurface()
   const hosted = useComposerHost()
   const modelSlotActive = useComposerSlotActive("session.composer.model")
@@ -53,31 +50,6 @@ export function Composer(props: {
     Boolean(activeExecutionSource() && activeExecutionSource()?.source !== "builtin")
   const unavailableVariant = () =>
     externalExecutionSelected() ? undefined : props.model.model.selection.variant.unavailable?.()
-  const manageModel = () => {
-    const model = props.model.model.selection.current()
-
-    if (!model) return
-    const target = props.target
-    const bindings =
-      target.kind === "session"
-        ? data.session.get(target.session.id)?.modelBindings
-        : tabs.store.flatMap((tab) =>
-            tab.type === "draft" && tab.draftID === target.draftID ? [tab.modelBindings] : [],
-          )[0]
-    const connection = bindings?.[model.provider.id]
-    const directory = location().directory
-    void dialog.show(() => (
-      <ModelOverrideDialog
-        mode="persisted"
-        providerID={model.provider.id}
-        modelID={model.id}
-        modelName={model.name}
-        connection={connection}
-        runtimePackage={model.api.npm}
-        directory={directory}
-      />
-    ))
-  }
   const canSwitchExecutionSource = () => props.model.executionSource?.canSwitch?.() ?? true
   const serverKey = () => (props.target.kind === "session" ? props.target.session.server.id : props.target.server)
   const openExecutionSourceSettings = settingsSurface
@@ -207,13 +179,50 @@ export function Composer(props: {
             >
               {language.t("model.variant.useAutomatic")}
             </Button>
-            <Button size="small" variant="ghost" onClick={manageModel}>
-              {language.t("model.variant.manage")}
-            </Button>
+            <ManageModelButton model={props.model} target={props.target} />
           </div>
         )}
       </Show>
     </div>
+  )
+}
+
+function ManageModelButton(props: { model: ComposerModel; target: ComposerTarget }) {
+  const dialog = useDialog()
+  const language = useLanguage()
+  const data = useData()
+  const location = useWorkspaceLocation()
+  const tabs = useTabs()
+  const manageModel = () => {
+    const model = props.model.model.selection.current()
+
+    if (!model) return
+    const target = props.target
+    const bindings =
+      target.kind === "session"
+        ? data.session.get(target.session.id)?.modelBindings
+        : tabs.store.flatMap((tab) =>
+            tab.type === "draft" && tab.draftID === target.draftID ? [tab.modelBindings] : [],
+          )[0]
+    const connection = bindings?.[model.provider.id]
+    const directory = location().directory
+    void dialog.show(() => (
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={model.provider.id}
+        modelID={model.id}
+        modelName={model.name}
+        connection={connection}
+        runtimePackage={model.api.npm}
+        directory={directory}
+      />
+    ))
+  }
+
+  return (
+    <Button size="small" variant="ghost" onClick={manageModel}>
+      {language.t("model.variant.manage")}
+    </Button>
   )
 }
 

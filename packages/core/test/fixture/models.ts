@@ -1,3 +1,4 @@
+import { Model } from "@omnixa/core/model"
 import { ModelsDev } from "@omnixa/core/models-dev"
 import { Effect } from "effect"
 import { Plugin } from "@omnixa/core/plugin"
@@ -51,3 +52,17 @@ export const useOfflineCatalog = (definitions: readonly Parameters<Provider.Edit
       definitions.forEach((definition) => editor.add(definition))
     })
   })
+
+export function useTestModels(...ids: string[]) {
+  const providerID = Provider.ID.make("test")
+  return useOfflineCatalog([
+    {
+      info: Provider.Info.make({
+        ...Provider.Info.empty(providerID),
+        activation: "enabled",
+        package: "@omnixa/ai/providers/openai/responses",
+      }),
+      models: ids.map((id) => Model.Info.default(providerID, Model.ID.make(id))),
+    },
+  ])
+}
