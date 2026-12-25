@@ -31,6 +31,6 @@ description: Omnixa V2 死代码清理、导出收窄与架构门禁工作流。
 
 所有类型检查、测试与类型感知 Lint 均在 `omnixa-agent-verify.scope` 限额内串行执行：
 
-1. 架构与格式静态门禁：`bun run lint:effect-patterns`、`bun run lint:effect-simplifications`、`bun script/format.ts --check`、`GOMAXPROCS=2 ./script/bun script/lint-changed.ts main`。
+1. 架构与格式静态门禁：`bun run test:lint-rules`、`bun run test:effect-simplification-rules`、`bun run lint:effect-patterns`、`bun run lint:effect-simplifications`、`bun script/format.ts --check`、`GOMAXPROCS=2 ./script/bun script/lint-changed.ts main`。`lint:changed` 按新增行检查 GUI 包及 core/server 的原有语义规则与精选 anti-slop/Effect 子集，不重查存量行。
 2. 包级类型检查：对受影响包执行 `./script/bun run --cwd=packages/<pkg> typecheck`（`tsgo -b` 大包加 `--singleThreaded`；`app` 另跑 `typecheck:e2e`）。
 3. 行为契约复验：归并或删除涉及运行时路径时，运行对应包的定向 keeper 测试。

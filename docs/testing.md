@@ -54,15 +54,15 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 
 其它拥有脚本的包用同一 launcher 的 `run --cwd=packages/<name> test/typecheck`，定向用例按其真实脚本传参；不把示例扩成每片全仓重跑。
 
-| 包/边界                                                      | 脚本与注意事项                                                            |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| Schema、AI、Client、Codegen、Server、GUI extensions、Desktop | 各有 test/typecheck；使用 manifest 中自己的测试预算与条件                 |
-| Client                                                       | `generate`；`check:generated` = generate + generated diff，具有写入副作用 |
-| Protocol                                                     | `test`、`generate`、`check:generated`、typecheck                          |
-| App                                                          | `test:e2e:built` 需要匹配当前 production build，不可复用来源不明的端口    |
-| Storybook                                                    | 当前无 test/typecheck 脚本；不能编造命令                                  |
-| 根 lint                                                      | oxlint + GUI AST rules + SDK docs；不是纯增量命令                         |
-| 根 lint:changed                                              | 核对指定基线和实际 GUI 覆盖范围，不代表 Core/Codegen 全量 lint            |
+| 包/边界                                                      | 脚本与注意事项                                                                                                        |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Schema、AI、Client、Codegen、Server、GUI extensions、Desktop | 各有 test/typecheck；使用 manifest 中自己的测试预算与条件                                                             |
+| Client                                                       | `generate`；`check:generated` = generate + generated diff，具有写入副作用                                             |
+| Protocol                                                     | `test`、`generate`、`check:generated`、typecheck                                                                      |
+| App                                                          | `test:e2e:built` 需要匹配当前 production build，不可复用来源不明的端口                                                |
+| Storybook                                                    | 当前无 test/typecheck 脚本；不能编造命令                                                                              |
+| 根 lint                                                      | oxlint + GUI AST rules + SDK docs；不是纯增量命令                                                                     |
+| 根 lint:changed                                              | 按指定基线检查新增行：原有语义规则、GUI 包与 core/server 的精选 anti-slop/Effect 子集、Markdown 命令；不代表全仓 lint |
 
 正式生成入口：
 
@@ -76,7 +76,7 @@ App 的单元、browser 与 E2E 类型各有独立入口：
 
 根 `check` 是全量 lint/typecheck 入口；`--concurrency=1` 只限制根 `typecheck` 调度的包任务数。全量 lint、类型检查、跨平台测试和 E2E 沿用 [CI 汇总检查](../.github/workflows/ci.yml) `Lint, Test, and Typecheck`。禁止直接运行 `tsc`。
 
-[pre-push](../.husky/pre-push) 默认在本机执行根 `typecheck`，不用参数或环境变量绕过检查。若要将这段全量检查移交 CI，先由维护者确认 `main` 必须经 PR 合并，且 CI 汇总检查已设为必需项；工作流定义本身不能证明分支保护已生效。
+[pre-push](../.husky/pre-push) 始终先执行根 `lint:changed`，默认再执行根 `typecheck`，不用参数或环境变量绕过检查；`OMNIXA_SKIP_TYPECHECK=1` 只跳过全量 `typecheck`，不跳过 `lint:changed`。`lint:changed` 只按新增行检查原有语义规则与精选 anti-slop/Effect 子集（GUI 包及 core/server），失败时打印违规位置并以非零退出；`typecheck` 仍是全量检查。若要将这段全量检查移交 CI，先由维护者确认 `main` 必须经 PR 合并，且 CI 汇总检查已设为必需项；工作流定义本身不能证明分支保护已生效。
 
 ## 3. 每个小节的证据
 

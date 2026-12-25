@@ -22,10 +22,23 @@ const guardedRules = [
   "eslint/no-unused-vars",
 ] as const
 
+// High-signal anti-slop subset gated only on added lines. The rules are enabled by
+// `.oxlintrc.incremental.json` for the covered packages, so they stay warnings in the
+// full lint inventory while newly introduced violations fail this incremental gate.
+const incrementalRules = [
+  "anti-slop/no-chained-type-assertions",
+  "anti-slop/no-unknown-type-aliases",
+  "anti-slop/no-widen-then-assert",
+  "anti-slop-effect/no-manual-effect-error-tag",
+  "anti-slop-effect/no-service-constructor-imports",
+] as const
+
 const guardedRuleIDs = new Set(
-  guardedRules.map((rule) => {
+  [...guardedRules, ...incrementalRules].map((rule) => {
     const [plugin, name] = [rule.slice(0, rule.indexOf("/")), rule.slice(rule.indexOf("/") + 1)]
-    return plugin === "eslint" ? `eslint(${name})` : `typescript-eslint(${name})`
+    if (plugin === "eslint") return `eslint(${name})`
+    if (plugin === "typescript") return `typescript-eslint(${name})`
+    return `${plugin}(${name})`
   }),
 )
 const sourcePattern = /\.(?:[cm]?[jt]s|[jt]sx)$/
@@ -73,7 +86,7 @@ const lint = Bun.spawn(
   [
     "./node_modules/.bin/oxlint",
     "-c",
-    ".oxlintrc.json",
+    ".oxlintrc.incremental.json",
     ...guardedRules.flatMap((rule) => ["-W", rule]),
     "--format",
     "json",
