@@ -94,7 +94,11 @@ const it = testEffect(
       Database.node.replace(Database.layer({ path: ":memory:" }).pipe(Layer.provide(tempGlobalLayer))),
       Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
       Model.node.replace(
-        Layer.mock(Model.Service, { selection: () => Effect.succeed(undefined), get: () => Effect.succeed(undefined) }),
+        Layer.mock(Model.Service, {
+          revision: () => 0,
+          selection: () => Effect.succeed(undefined),
+          get: () => Effect.succeed(undefined),
+        }),
       ),
       McpConnection.node.replace(Layer.mock(McpConnection.Service, { facts: () => Effect.succeed([]) })),
     ],

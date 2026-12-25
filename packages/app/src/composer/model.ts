@@ -56,6 +56,8 @@ export function createComposerModel(
 
   const available = () =>
     !adapter.controls().model.loading &&
+    ((adapter.controls().executionSource?.selection()?.source ?? "builtin") !== "builtin" ||
+      !adapter.controls().model.selection.variant.unavailable?.()) &&
     (server.conn.type !== "extension" || !server.conn.managed || server.ctx.sdk.connection.status() === "connected")
 
   const files = useFile()
@@ -651,6 +653,16 @@ export function createComposerModel(
             return
           }
 
+          const controls = adapter.controls()
+          if (
+            mode() === "normal" &&
+            attachments().some((part) => part.type === "image" && part.mime.startsWith("image/")) &&
+            (controls.executionSource?.selection()?.source ?? "builtin") === "builtin" &&
+            controls.model.selection.current()?.capabilities.input.image === false
+          ) {
+            showToast({ variant: "error", title: language.t("model.input.imageUnavailable") })
+            return
+          }
           void submission.submit(new Event("submit"), submitOptions)
         },
         onStop: () => void submission.stop(),

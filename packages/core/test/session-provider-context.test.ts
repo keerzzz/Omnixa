@@ -288,6 +288,15 @@ test("P4 matches configured and observed URL construction, including query and W
   ).toBe(false)
 })
 
+test("does not reuse opaque history after the same connection changes its confirmed source revision", () => {
+  const original = { ...model, connection: { type: "env" as const, name: "ACCOUNT_A" }, sourceRevision: "source-A-1" }
+  const replaced = { ...original, sourceRevision: "source-A-2" }
+  const prepared = SessionProviderContext.provenance(original)
+  const changed = SessionProviderContext.provenance(replaced)
+  if (!prepared) throw new Error("The source fixture requires a concrete URL")
+  expect(SessionProviderContext.compatible(prepared, changed)).toBe(false)
+})
+
 it.effect(
   "P4 expands original readable history when a native checkpoint's connection or deployment proof is incompatible",
   () =>

@@ -7,6 +7,9 @@ import { ListAnchor } from "@omnixa/schema/session"
 import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
 import { Model } from "./model.js"
+import type { ModelSource } from "@omnixa/schema/model-source"
+import { Provider } from "./provider.js"
+import { Integration } from "./integration.js"
 import { ModelGroup } from "./model-group.js"
 import { ExecutionSource } from "@omnixa/schema/execution-source"
 import { ExecutionSourceAdoption } from "./execution-source/adoption.js"
@@ -64,6 +67,7 @@ import { SessionConsultation } from "@omnixa/schema/session-consultation"
 import { Consultation, ConsultationConflictError, InvalidConsultationError } from "./session/consultation.js"
 import { SessionConsultationReference } from "./session/consultation-reference.js"
 import { SessionPrompt } from "./session/prompt.js"
+import { SessionModelSelection } from "./session/model-selection.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
 import { SessionCommand } from "./session/command.js"
@@ -240,6 +244,7 @@ type CreateBaseInput = {
   title?: string
   agent?: Agent.ID
   model?: Model.Selection
+  modelBindings?: SessionSchema.Info["modelBindings"]
   executionSource?: ExecutionSource.Selection
   metadata?: SessionSchema.Metadata
   permissions?: Permission.Ruleset
@@ -474,6 +479,23 @@ export interface Interface {
   readonly switchModel: (input: {
     sessionID: SessionSchema.ID
     model: Model.Selection
+    apply?: "future" | "current"
+    selectionRevision?: number
+    anchorInputID?: SessionMessage.ID
+    sourceRevision?: string
+  }) => Effect.Effect<
+    void,
+    | NotFoundError
+    | ProductModePolicy.UnsupportedProductModeError
+    | SessionComposition.Error
+    | ControllerConflictError
+    | FileSystem.DirectoryNotFoundError
+  >
+  readonly bindConnection: (input: {
+    sessionID: SessionSchema.ID
+    providerID: Provider.ID
+    connection: ModelSource.ConnectionRef
+    selectionRevision?: number
   }) => Effect.Effect<
     void,
     | NotFoundError
@@ -538,6 +560,7 @@ export interface Interface {
     | NotFoundError
     | Command.NotFoundError
     | Command.ExecutionError
+    | ControllerConflictError
     | FileSystem.DirectoryNotFoundError
     | ProductModePolicy.UnsupportedProductModeError
   >
@@ -551,7 +574,10 @@ export interface Interface {
     input: CompactInput,
   ) => Effect.Effect<
     SessionInbox.Compaction,
-    NotFoundError | CompactionConflictError | ProductModePolicy.UnsupportedProductModeError
+    | NotFoundError
+    | CompactionConflictError
+    | ProductModePolicy.UnsupportedProductModeError
+    | FileSystem.DirectoryNotFoundError
   >
   readonly wait: (id: SessionSchema.ID) => Effect.Effect<void, NotFoundError>
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
@@ -1000,6 +1026,49 @@ const layer = Layer.effect(
       return (yield* tasks.operation(input)) ?? stopped.operation
     })
 
+    const admitTaskOperation = Effect.fn("Session.admitTaskOperation")(function* (
+      operation: SessionTask.OperationInfo,
+      prepared: SessionTask.OperationPrepared,
+    ) {
+      const targetID = operation.targetSessionID
+      if (!targetID)
+        return yield* new OperationConflictError({
+          sessionID: operation.sourceSessionID,
+          operationID: operation.operationID,
+          reason: "phase_changed",
+        })
+      return yield* Session.serializedSelection(
+        operation.sourceSessionID,
+        Effect.gen(function* () {
+          yield* assertOperation(operation)
+          const request = {
+            id: operation.inputID,
+            sessionID: targetID,
+            type: "user" as const,
+            delivery: prepared.delivery,
+            operation: new SessionTask.OperationReadonlyRef({
+              sourceSessionID: operation.sourceSessionID,
+              operationID: operation.operationID,
+            }),
+          }
+          const existing = yield* admission.reconcile(request)
+          if (existing) return existing
+          const target = yield* result.get(targetID)
+          const beforeCommit = yield* SessionModelSelection.prepareCommit(
+            target,
+            prepared.payload.selection,
+            operation.inputID,
+          ).pipe(Effect.provideService(Database.Service, database), instances.provide(target))
+          if (target.revert) yield* sessions.forSession(targetID).revert.commit()
+          return yield* admission.admit({
+            ...request,
+            item: { type: "user", payload: prepared.payload, delivery: prepared.delivery },
+            beforeCommit: assertOperation(operation).pipe(Effect.asVoid, Effect.orDie, Effect.andThen(beforeCommit)),
+          })
+        }),
+      )
+    })
+
     const prepareTaskOperation: (reservation: SessionTask.OperationInfo) => Effect.Effect<void, unknown> = Effect.fn(
       "Session.prepareTaskOperation",
     )((reservation: SessionTask.OperationInfo) =>
@@ -1106,11 +1175,15 @@ const layer = Layer.effect(
         const reference = operation.request.reference
           ? yield* SessionConsultationReference.freeze(db, operation.request.reference)
           : undefined
+        const selection = yield* SessionModelSelection.capture(target, undefined, operation.inputID).pipe(
+          instances.provide(target),
+        )
         const item = yield* SessionPrompt.prepare({
           session: target,
           messageID: operation.inputID,
           input: {
             text: operation.request.prompt,
+            selection,
             files: operation.request.files,
             delivery: operation.request.delivery,
             metadata: {
@@ -1146,28 +1219,12 @@ const layer = Layer.effect(
           change: new SessionTask.OperationChange({ phase: "prepared", prepared }),
           expect: ["permission_pending", "created"],
         })
-        yield* Session.serializedSelection(
-          operation.sourceSessionID,
-          Effect.gen(function* () {
-            yield* assertOperation(operation)
-            if (target.revert) yield* sessions.forSession(target.id).revert.commit()
-            yield* admission.admit({
-              id: operation.inputID,
-              sessionID: targetID,
-              item: { type: "user", payload: prepared.payload, delivery: prepared.delivery },
-              operation: new SessionTask.OperationReadonlyRef({
-                sourceSessionID: operation.sourceSessionID,
-                operationID: operation.operationID,
-              }),
-              beforeCommit: assertOperation(operation).pipe(Effect.asVoid, Effect.orDie),
-            })
-            yield* tasks.advanceOperation({
-              ...ref,
-              change: new SessionTask.OperationChange({ phase: "admitted" }),
-              expect: ["admitted", "prepared"],
-            })
-          }),
-        )
+        yield* admitTaskOperation(operation, prepared)
+        yield* tasks.advanceOperation({
+          ...ref,
+          change: new SessionTask.OperationChange({ phase: "admitted" }),
+          expect: ["admitted", "prepared"],
+        })
         if (operation.request.resume) yield* execution.wake(targetID)
         yield* observeTaskOperation((yield* tasks.operation(ref)) ?? operation)
       }).pipe(
@@ -1258,17 +1315,19 @@ const layer = Layer.effect(
                 )
                 return undefined
               }
-              const candidate = (yield* catalog.available()).find(
-                (item) => item.id === selected.id && item.providerID === selected.providerID,
-              )
-              if (!candidate)
+              const candidate = selected.connection
+                ? yield* catalog.get(selected.providerID, selected.id, selected.connection)
+                : (yield* catalog.available()).find(
+                    (item) => item.id === selected.id && item.providerID === selected.providerID,
+                  )
+              if (!candidate?.enabled)
                 return yield* new ControllerConflictError({
                   sessionID,
                   field: "executorPreference.model",
                   kind: "executor_model_unavailable",
                   message: "Executor model is unavailable",
                 })
-              yield* resolver.resolveModel(candidate, selected.variant).pipe(
+              yield* resolver.resolveModel(candidate, selected.variant, selected.connection).pipe(
                 Effect.mapError(
                   (error) =>
                     new ControllerConflictError({
@@ -1299,11 +1358,13 @@ const layer = Layer.effect(
           return selection
         }
         const candidate = selection
-          ? (yield* catalog.available()).find(
-              (item) => item.id === selection.id && item.providerID === selection.providerID,
-            )
+          ? selection.connection
+            ? yield* catalog.get(selection.providerID, selection.id, selection.connection)
+            : (yield* catalog.available()).find(
+                (item) => item.id === selection.id && item.providerID === selection.providerID,
+              )
           : undefined
-        if (selection && !candidate)
+        if (selection && !candidate?.enabled)
           return yield* new ControllerConflictError({
             sessionID,
             field: "model",
@@ -1311,7 +1372,7 @@ const layer = Layer.effect(
             message: "Meta model is unavailable",
           })
         const resolved = yield* (
-          candidate ? resolver.resolveModel(candidate, selection?.variant) : resolver.resolve()
+          candidate ? resolver.resolveModel(candidate, selection?.variant, selection?.connection) : resolver.resolve()
         ).pipe(
           Effect.mapError(
             (error) =>
@@ -1330,7 +1391,7 @@ const layer = Layer.effect(
             kind: "meta_model_missing",
             message: "No Meta model is available",
           })
-        return resolved.ref
+        return { ...resolved.ref, ...(resolved.connection === undefined ? {} : { connection: resolved.connection }) }
       }).pipe(Effect.provide(locations.get(location)))
     })
 
@@ -1965,25 +2026,9 @@ const layer = Layer.effect(
                 .pipe(Effect.orDie)
               continue
             }
-            const prepared = operation.prepared
             const targetID = operation.targetSessionID
             if (!targetID) continue
-            yield* Session.serializedSelection(
-              source.id,
-              Effect.gen(function* () {
-                yield* assertOperation(operation)
-                yield* admission.admit({
-                  id: operation.inputID,
-                  sessionID: targetID,
-                  item: { type: "user", payload: prepared.payload, delivery: prepared.delivery },
-                  operation: new SessionTask.OperationReadonlyRef({
-                    sourceSessionID: source.id,
-                    operationID: operation.operationID,
-                  }),
-                  beforeCommit: assertOperation(operation).pipe(Effect.asVoid, Effect.orDie),
-                })
-              }),
-            ).pipe(
+            yield* admitTaskOperation(operation, operation.prepared).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("Task operation recovery requires reconciliation", {
                   operationID: operation.operationID,
@@ -2185,27 +2230,55 @@ const layer = Layer.effect(
               })
             const target = yield* result.get(input.id)
             if (record.phase === "reserved") {
-              yield* SessionInbox.serialized(
-                input.id,
-                admission.reconcile({
+              const lookup = {
+                id: input.prompt.id,
+                sessionID: input.id,
+                type: "user" as const,
+                delivery: input.prompt.delivery ?? "steer",
+                consultation: operation,
+              }
+              yield* Effect.gen(function* () {
+                const existing = yield* SessionInbox.serialized(input.id, admission.reconcile(lookup))
+                if (existing) return
+                const selection = yield* SessionModelSelection.capture(
+                  target,
+                  input.prompt.selection,
+                  input.prompt.id,
+                ).pipe(instances.provide(target))
+                const item = yield* restore(
+                  SessionPrompt.prepare({
+                    session: target,
+                    messageID: input.prompt.id,
+                    input: { ...input.prompt, selection },
+                  }).pipe(
+                    Effect.provideService(Instance.Service, instances),
+                    Effect.provideService(FSUtil.Service, fs),
+                    Effect.provideService(SessionComposition.Service, compositions),
+                    Effect.provideService(WorkflowRun.Service, workflowRuns),
+                  ),
+                )
+                const latest = yield* result.get(input.id)
+                const beforeCommit = yield* SessionModelSelection.prepareCommit(
+                  target,
+                  selection,
+                  input.prompt.id,
+                ).pipe(Effect.provideService(Database.Service, database), instances.provide(target))
+                if (latest.revert) yield* sessions.forSession(latest.id).revert.commit()
+                yield* admission.admit({
                   id: input.prompt.id,
                   sessionID: input.id,
-                  type: "user",
-                  delivery: input.prompt.delivery ?? "steer",
+                  item,
                   consultation: operation,
+                  beforeCommit,
+                })
+              }).pipe(
+                Effect.catchCause((cause) => {
+                  if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+                  return SessionInbox.serialized(input.id, admission.reconcile(lookup)).pipe(
+                    Effect.flatMap((stored) => (stored === undefined ? Effect.failCause(cause) : Effect.void)),
+                  )
                 }),
               )
-              const item = yield* restore(
-                SessionPrompt.prepare({ session: target, messageID: input.prompt.id, input: input.prompt }).pipe(
-                  Effect.provideService(Instance.Service, instances),
-                  Effect.provideService(FSUtil.Service, fs),
-                  Effect.provideService(SessionComposition.Service, compositions),
-                  Effect.provideService(WorkflowRun.Service, workflowRuns),
-                ),
-              )
-              const latest = yield* result.get(input.id)
-              if (latest.revert) yield* sessions.forSession(latest.id).revert.commit()
-              yield* admission.admit({ id: input.prompt.id, sessionID: input.id, item, consultation: operation })
             }
             return yield* SessionInbox.serialized(
               input.id,
@@ -2229,6 +2302,15 @@ const layer = Layer.effect(
             )
           }).pipe(
             Effect.catchTag(
+              "Session.PromptConflictError",
+              () =>
+                new ConsultationConflictError({
+                  sessionID: input.id,
+                  field: "prompt.id",
+                  message: "The consultation model source changed before the first input was admitted",
+                }),
+            ),
+            Effect.catchTag(
               "SessionInbox.LifecycleConflict",
               () =>
                 new ConsultationConflictError({
@@ -2244,6 +2326,13 @@ const layer = Layer.effect(
         const sessionID = input.id ?? SessionSchema.ID.create()
         const agentAdoption = input.agentAdoption
         if (agentAdoption !== undefined) {
+          if (input.modelBindings !== undefined)
+            return yield* new ControllerConflictError({
+              sessionID,
+              field: "modelBindings",
+              kind: "frozen_binding_conflict",
+              message: "Adopted agents retain their own model bindings",
+            })
           if (input.parentID !== undefined || (input.mode !== undefined && input.mode !== "coding"))
             return yield* new CompositionConflictError({ sessionID, reason: "agent_adoption_requires_coding_root" })
           if (!("location" in input))
@@ -2397,11 +2486,55 @@ const layer = Layer.effect(
           workPrepared?.workContract !== undefined &&
           SessionWorkSnapshot.isWorkflowBound(workPrepared.workContract) &&
           agent === SessionWorkSnapshot.coordinator(workPrepared.workContract)
-        const model = metaSelected
+        const model: Model.Selection | undefined = metaSelected
           ? yield* resolveMetaModel(sessionID, location, input.model, input.executorPreference, undefined, mode)
           : childController
             ? childController.executor.model
             : (input.model ?? (parent ? (selection?.info.model ?? ordinaryAgent?.model ?? parent.model) : undefined))
+        const modelBindings =
+          input.modelBindings === undefined
+            ? undefined
+            : yield* Effect.gen(function* () {
+                if (
+                  parent ||
+                  selection ||
+                  metaSelected ||
+                  (input.executionSource && input.executionSource.source !== ExecutionSource.BuiltinID)
+                )
+                  return yield* new ControllerConflictError({
+                    sessionID,
+                    field: "modelBindings",
+                    kind: "frozen_binding_conflict",
+                    message: "This execution source retains its own model bindings",
+                  })
+                const providers = yield* Provider.Service
+                const integrations = yield* Integration.Service
+                const bindings: NonNullable<SessionSchema.Info["modelBindings"]> = {
+                  ...input.modelBindings,
+                  ...(model && !Model.Selection.isGroup(model) && model.connection
+                    ? { [model.providerID]: model.connection }
+                    : {}),
+                }
+                yield* Effect.forEach(Object.entries(bindings), ([id, connection]) =>
+                  Effect.gen(function* () {
+                    const provider = yield* providers.get(Provider.ID.make(id), connection)
+                    const access = provider
+                      ? yield* integrations.connection.get(
+                          provider.integrationID ?? Integration.ID.make(id),
+                          connection,
+                        )
+                      : undefined
+                    if (!provider || !access || access.status?.status === "needs_auth")
+                      yield* new ControllerConflictError({
+                        sessionID,
+                        field: "modelBindings",
+                        kind: "model_source_unavailable",
+                        message: "A draft model connection is unavailable or belongs to a different provider",
+                      })
+                  }),
+                )
+                return bindings
+              }).pipe(Effect.provide(locations.get(location)))
         const controller =
           metaSelected || workflowCoordinatorSelected
             ? new SessionSchema.RootController({
@@ -2489,6 +2622,7 @@ const layer = Layer.effect(
               permissions: input.permissions ?? parent?.permissions,
               consultation: input.consultation,
               model,
+              modelBindings,
               groupBehavior:
                 controller?.kind === "child"
                   ? undefined
@@ -3107,6 +3241,9 @@ const layer = Layer.effect(
             ? yield* captureGroupBehavior(session.id, session.location, model)
             : undefined
         return yield* sessions.forSession(input.sessionID).switchModel({ ...input, model, groupBehavior })
+      }),
+      bindConnection: Effect.fn("Session.bindConnection")(function* (input) {
+        return yield* sessions.forSession(input.sessionID).bindConnection(input)
       }),
       previewExecutionSource: Effect.fn("Session.previewExecutionSource")(function* (input) {
         const session = yield* result.get(input.sessionID)

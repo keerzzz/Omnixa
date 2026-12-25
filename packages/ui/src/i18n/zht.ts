@@ -71,7 +71,6 @@ export const dict = {
   "ui.modelAttempts.selection": "所選模型",
   "ui.modelAttempts.apiModel": "API 模型 ID",
   "ui.modelAttempts.connection": "連線",
-  "ui.modelAttempts.account": "帳戶 · {{name}}",
   "ui.modelAttempts.environment": "環境變數 · {{name}}",
   "ui.modelAttempts.status": "狀態",
   "ui.modelAttempts.status.started": "已開始",

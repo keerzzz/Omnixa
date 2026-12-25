@@ -75,6 +75,13 @@ export function credentialConnections(integration: IntegrationInfo) {
   )
 }
 
+function activeCredential(integration: IntegrationInfo) {
+  const connection = integration.connections.find(
+    (connection) => connection.type === "env" || connection.active !== false,
+  )
+  return connection?.type === "credential" ? connection : undefined
+}
+
 // A count keeps several long labels from squeezing the integration name off the row.
 export function connectionSummary(integration: IntegrationInfo) {
   const connections = integration.connections
@@ -178,7 +185,7 @@ function manageConnections(
     return (
       <DialogSelect
         title={integration.name}
-        current={credentialConnections(current() ?? integration)[0]?.id}
+        current={activeCredential(current() ?? integration)?.id}
         focusCurrent={false}
         preserveSelection
         onMove={(option) => {
@@ -213,7 +220,7 @@ function manageConnections(
                   if (connection.status?.url) return void openUrl(connection.status.url).catch(toast.error)
                   if (connection.status)
                     return selectMethod(current() ?? integration, methods, location, dialog, onConnected)
-                  if (credentialConnections(current() ?? integration)[0]?.id === connection.id) return
+                  if (activeCredential(current() ?? integration)?.id === connection.id) return
                   void client.api.credential.activate({ credentialID: connection.id }).catch(toast.error)
                 },
               }
@@ -545,6 +552,7 @@ function KeyMethod(props: {
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const [error, setError] = createSignal<string>()
+  const [submission, setSubmission] = createSignal<{ key: string; id: string }>()
 
   return (
     <DialogPrompt
@@ -552,9 +560,13 @@ function KeyMethod(props: {
       placeholder="API key"
       onConfirm={(key) => {
         if (!key) return
+        const previous = submission()
+        const current = previous?.key === key ? previous : { key, id: crypto.randomUUID() }
+        setSubmission(current)
         void client.api.integration.connect
           .key({
             integrationID: props.integration.id,
+            submissionID: current.id,
             location: locationQuery(props.location),
             key,
             ...(props.answer ? { answer: props.answer } : {}),

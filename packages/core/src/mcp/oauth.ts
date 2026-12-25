@@ -342,7 +342,7 @@ export const connectProvider = Effect.fnUntraced(function* (input: {
   const credentials = yield* Credential.Service
   const fetchFn = input.sandbox ? yield* loggedFetch({ server: input.config.url, sandbox: input.sandbox }) : undefined
   const run = Effect.runPromiseWith(yield* Effect.context())
-  const found = (yield* credentials.list(input.integrationID)).at(-1)
+  const found = Credential.selected(yield* credentials.list(input.integrationID))
   if (!found || found.value.type !== "oauth") return provider({ config: input.config, store: memoryStore(), fetchFn })
   const id = found.id
   const methodID = found.value.methodID
@@ -413,7 +413,7 @@ export const authorize = (input: {
     const oauth = input.config.oauth || undefined
     const store = memoryStore()
     // Reuse the client registered by an earlier login; the SDK discards it if the issuer changed.
-    const previous = (yield* credentials.list(input.integrationID)).at(-1)?.value
+    const previous = Credential.selected(yield* credentials.list(input.integrationID))?.value
     if (previous?.type === "oauth") {
       const client = clientFromCredential(previous)
       if (client) yield* Effect.promise(() => store.saveClientInformation(client))

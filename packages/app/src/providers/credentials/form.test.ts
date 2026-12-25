@@ -16,13 +16,9 @@ import {
   createPriceTierRow,
   emptyModelOverrideDraft,
   modelOverridesFromDefinition,
-  parseCompatibility,
-  parseCostTiers,
-  serializeCompatibility,
-  serializeCostTiers,
   toggleModality,
+  toModelOverrides,
   validateModelOverrideDraft,
-  validatePriceTiers,
 } from "./model-override"
 
 const t = (key: string) => key
@@ -678,8 +674,8 @@ describe("structured zero-JSON model overrides", () => {
       requireFinishReason: true,
       supportsPromptCacheKey: true,
     })
-    const parsed = parseCompatibility(raw)
-    expect(parsed).toMatchObject({
+    const parsed = createModelOverrideDraft("", { compatibility: raw })
+    expect(parsed.compatibility).toMatchObject({
       reasoningFieldMode: "custom",
       reasoningFieldCustom: "custom_thought",
       maxTokensField: "max_tokens",
@@ -690,7 +686,7 @@ describe("structured zero-JSON model overrides", () => {
       supportsThinkingBlockBinding: "auto",
       supportsEffortUpdates: "auto",
     })
-    expect(JSON.parse(serializeCompatibility(parsed))).toEqual({
+    expect(JSON.parse(toModelOverrides(parsed).overrides.compatibility ?? "null")).toEqual({
       reasoningField: "custom_thought",
       maxTokensField: "max_tokens",
       requireReasoning: false,
@@ -700,29 +696,45 @@ describe("structured zero-JSON model overrides", () => {
   })
 
   test("round-trips single, tiered, and empty pricing structures and validates numeric inputs", () => {
-    const single = parseCostTiers('{"input":2,"output":8,"cache":{"read":0.5}}')
-    expect(single.tiers).toHaveLength(1)
-    expect(single.asArray).toBe(false)
-    expect(JSON.parse(serializeCostTiers(single))).toEqual({ input: 2, output: 8, cache: { read: 0.5 } })
+    const single = createModelOverrideDraft("", { cost: '{"input":2,"output":8,"cache":{"read":0.5}}' })
+    expect(single.pricing.tiers).toHaveLength(1)
+    expect(single.pricing.asArray).toBe(false)
+    expect(JSON.parse(toModelOverrides(single).overrides.cost ?? "null")).toEqual({
+      input: 2,
+      output: 8,
+      cache: { read: 0.5 },
+    })
 
-    const tiered = parseCostTiers(
-      '[{"input":2,"output":8},{"tier":{"type":"context","size":200000},"input":4,"output":16}]',
-    )
-    expect(tiered.tiers).toHaveLength(2)
-    expect(JSON.parse(serializeCostTiers(tiered))).toEqual([
+    const tiered = createModelOverrideDraft("", {
+      cost: '[{"input":2,"output":8},{"tier":{"type":"context","size":200000},"input":4,"output":16}]',
+    })
+    expect(tiered.pricing.tiers).toHaveLength(2)
+    expect(JSON.parse(toModelOverrides(tiered).overrides.cost ?? "null")).toEqual([
       { input: 2, output: 8 },
       { tier: { type: "context", size: 200000 }, input: 4, output: 16 },
     ])
 
-    const emptyArr = parseCostTiers("[]")
-    expect(emptyArr.explicitEmpty).toBe(true)
-    expect(serializeCostTiers(emptyArr)).toBe("[]")
+    const emptyArr = createModelOverrideDraft("", { cost: "[]" })
+    expect(emptyArr.pricing.explicitEmpty).toBe(true)
+    expect(toModelOverrides(emptyArr).overrides.cost).toBe("[]")
 
-    const invalid = validatePriceTiers([createPriceTierRow({ input: "-1", output: "abc", tierSize: "1.5" })], t)
+    const invalid = validateModelOverrideDraft({
+      modelID: "chat",
+      protocol: "chat",
+      t,
+      draft: {
+        ...emptyModelOverrideDraft(),
+        pricing: {
+          tiers: [createPriceTierRow({ input: "-1", output: "abc", tierSize: "1.5" })],
+          asArray: true,
+          explicitEmpty: false,
+        },
+      },
+    })
     expect(invalid.valid).toBe(false)
-    expect(invalid.errors[0]?.input).toBe("provider.model.override.pricing.invalidNumber")
-    expect(invalid.errors[0]?.output).toBe("provider.model.override.pricing.invalidNumber")
-    expect(invalid.errors[0]?.tierSize).toBe("provider.model.override.pricing.invalidTierSize")
+    expect(invalid.priceErrors[0]?.input).toBe("provider.model.override.pricing.invalidNumber")
+    expect(invalid.priceErrors[0]?.output).toBe("provider.model.override.pricing.invalidNumber")
+    expect(invalid.priceErrors[0]?.tierSize).toBe("provider.model.override.pricing.invalidTierSize")
   })
 
   test("toggles modalities and builds single-model override patches preserving seed on Restore Auto", () => {

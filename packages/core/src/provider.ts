@@ -6,7 +6,7 @@ import { Model } from "@omnixa/schema/model"
 import type { ModelSource } from "@omnixa/schema/model-source"
 import { makeLocationNode } from "@omnixa/util/effect/app-node"
 import { HttpTimeout, type ProviderPackageDefinition } from "@omnixa/ai"
-import { isRecord } from "@omnixa/ai/utils/record"
+import { Overlay } from "@omnixa/util/overlay"
 import { Npm } from "@omnixa/util/npm"
 import type { DeepMutable } from "./schema.js"
 import { importModule, resolveModule } from "@omnixa/util/runtime-import"
@@ -22,7 +22,7 @@ import { AISDKNative } from "./aisdk-native.js"
 export const ID = Provider.ID
 export type ID = typeof ID.Type
 
-export const AISDK_PREFIX = "aisdk:"
+const AISDK_PREFIX = "aisdk:"
 export const isAISDK = (value: string | undefined): value is string => value?.startsWith(AISDK_PREFIX) ?? false
 export const aisdk = (value: string) => (isAISDK(value) ? value : `${AISDK_PREFIX}${value}`)
 export function packageName(value: string): string
@@ -177,36 +177,11 @@ export function mergeOverlay(
   base: Readonly<Record<string, unknown>> | undefined,
   overlay: Readonly<Record<string, unknown>> | undefined,
 ): Record<string, Json> | undefined {
-  if (base === undefined) return overlay && decodeJsonRecord({ ...overlay })
-  if (overlay === undefined) return decodeJsonRecord({ ...base })
-  return decodeJsonRecord(
-    Object.fromEntries(
-      new Set([...Object.keys(base), ...Object.keys(overlay)]).values().map((key): [string, unknown] => {
-        const left = base[key]
-        const right = overlay[key]
-        if (right === undefined) return [key, left]
-        if (isRecord(left) && isRecord(right)) return [key, mergeOverlay(left, right) ?? {}]
-        return [key, right]
-      }),
-    ),
-  )
+  const merged = Overlay.mergeOverlay(base, overlay)
+  return merged && decodeJsonRecord(merged)
 }
 
-export function mergeHeaders(
-  base: Readonly<Record<string, string>> | undefined,
-  overlay: Readonly<Record<string, string>> | undefined,
-) {
-  if (base === undefined) return overlay && { ...overlay }
-  if (overlay === undefined) return { ...base }
-  return Object.fromEntries(
-    [...Object.entries(base), ...Object.entries(overlay)]
-      .reduce((result, entry) => {
-        result.set(entry[0].toLowerCase(), entry)
-        return result
-      }, new Map<string, [string, string]>())
-      .values(),
-  )
-}
+export { mergeHeaders } from "@omnixa/util/overlay"
 
 export const Request = Provider.Request
 export type Request = Provider.Request
@@ -271,6 +246,7 @@ export interface Snapshot {
 }
 
 export interface Interface extends State.Transformable<Editor> {
+  readonly revision: () => number
   readonly get: (providerID: ID, connection?: ModelSource.ConnectionRef) => Effect.Effect<Info | undefined>
   readonly all: () => Effect.Effect<readonly Info[]>
   readonly available: () => Effect.Effect<readonly Info[]>
@@ -343,7 +319,7 @@ const layer = Layer.effect(
             return integration?.connections.find(
               (connection) => IntegrationConnection.key(connection) === IntegrationConnection.key(input.connection),
             )
-          return integration?.connections[0]
+          return integration && IntegrationConnection.active(integration.connections)
         },
         list: () => Array.from(records.values()),
         get: (id) => records.get(id),
@@ -415,7 +391,7 @@ const layer = Layer.effect(
     // Registrations may outlive a borrowed service layer; their later disposal must
     // not query dependencies that have already closed.
     yield* Effect.addFinalizer(() => State.shutdown(state.reload()))
-    const cached = new Map<string, { records: Snapshot["records"]; value: Snapshot }>()
+    const cached = new Map<string, { records: Snapshot["records"]; signature: string; value: Snapshot }>()
     const snapshot = Effect.fn("Provider.snapshot")(function* (input?: ConnectionInput) {
       while (true) {
         const revision = integrations.revision()
@@ -447,7 +423,7 @@ const layer = Layer.effect(
                     (connection) =>
                       IntegrationConnection.key(connection) === IntegrationConnection.key(input.connection),
                   )
-                : integration.connections[0]
+                : IntegrationConnection.active(integration.connections)
             return connection ? [[integration.id, connection] as const] : []
           }),
         )
@@ -469,14 +445,16 @@ const layer = Layer.effect(
           )
             return false
           if (record.provider.activation === "enabled") return true
-          if (integration?.connections.length) return true
+          if (connection) return true
           return record.provider.integrationID === undefined && !integration
         })
         // A credential change that leaves the same definitions available is not a catalog change.
         const previous = cached.get(key)
+        const selectedSignature = JSON.stringify(Array.from(selected))
         if (
           previous &&
           previous.records === records &&
+          previous.signature === selectedSignature &&
           previous.value.available.length === available.length &&
           previous.value.available.every((record, index) => record === available[index])
         )
@@ -491,7 +469,7 @@ const layer = Layer.effect(
           },
           true,
         )
-        cached.set(key, { records, value })
+        cached.set(key, { records, signature: selectedSignature, value })
         return value
       }
     })
@@ -513,6 +491,7 @@ const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     )
     return Service.of({
+      revision: state.revision,
       transform: (update) => state.transform((editors) => editors.forEach(update)),
       reload: state.reload,
       get: Effect.fn("Provider.get")((id, connection) =>

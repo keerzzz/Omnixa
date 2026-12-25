@@ -6,11 +6,12 @@ import { Event } from "./event.js"
 import { Model } from "./model.js"
 import { ModelSource } from "./model-source.js"
 import { SessionGoalID } from "./session-goal-id.js"
+import { SessionMessageID } from "./session-message-id.js"
 import { SessionProviderContext } from "./session-provider-context.js"
 import { TokenUsage } from "./token-usage.js"
 import { Money } from "./money.js"
 import { FinishReason } from "./llm.js"
-import { NonNegativeInt, optional } from "./schema.js"
+import { NonNegativeInt, PositiveInt, optional } from "./schema.js"
 
 export const Delivery = Schema.Literals(["not-sent", "rejected", "ambiguous", "accepted", "unknown"]).annotate({
   identifier: "SessionAttempt.Delivery",
@@ -116,6 +117,12 @@ export class Started extends Schema.Class<Started>("SessionAttempt.Started")({
   model: Model.Ref,
   apiModelID: Schema.String,
   connection: ModelSource.ConnectionRef.pipe(optional),
+  connectionAlias: Schema.String.pipe(optional),
+  sourceRevision: Schema.String.pipe(optional),
+  selectionRevision: NonNegativeInt.pipe(optional),
+  step: PositiveInt.pipe(optional),
+  logicalStepID: SessionMessageID.ID.pipe(optional),
+  resultAnchorInputID: SessionMessageID.ID.pipe(optional),
   preparedDeployment: SessionProviderContext.Provenance.pipe(optional),
   quote: ModelSource.Quote,
   quoteOrigin: ModelSource.Origin.pipe(optional),
@@ -137,7 +144,7 @@ export class Observation extends Schema.Class<Observation>("SessionAttempt.Obser
   firstOutputAt: NonNegativeInt.pipe(optional),
   /** First nonempty text, reasoning or tool-input delta received for this physical attempt. */
   firstTokenAt: NonNegativeInt.pipe(optional),
-  /** True when an http.request hook mutated the outbound request body bytes. */
+  /** True when a hook changed outbound body bytes or the selected variant's proven effort mapping. */
   requestBodyModified: Schema.Literal(true).pipe(optional),
   /** The observed hook only extended instructions; the original model input survived dispatch unchanged. */
   requestBodyPreservesInput: Schema.Literal(true).pipe(optional),

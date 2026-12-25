@@ -133,6 +133,7 @@ export const testLayer = (
       const updates = yield* PubSub.unbounded<Watcher.Update>()
       const service = Test.of({
         entries: () => Ref.get(entries),
+        current: () => Ref.getUnsafe(entries),
         compatibility: () => Effect.succeed(compatibility),
         changes: () => Stream.fromPubSub(updates),
         setEntries: (next) => Ref.set(entries, next),
@@ -233,7 +234,7 @@ const layer = (options?: Options) =>
 
       const loadWellknownEntry = Effect.fnUntraced(function* (entry: WellKnown.Entry) {
         const auth = entry.manifest.auth
-        const credential = (yield* credentials.list(entry.integrationID)).at(-1)
+        const credential = Credential.selected(yield* credentials.list(entry.integrationID))
         const variables = auth && credential?.value.type === "key" ? { [auth.env]: credential.value.key } : undefined
         // A failed refresh, including a missing credential, keeps the last resolved config so remote providers
         // and allowlists do not disappear; only removing the source clears it.

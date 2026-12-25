@@ -352,8 +352,6 @@ export const dict = {
   "provider.custom.error.required": "Påkrævet",
   "provider.custom.error.duplicate": "Duplikeret",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} frakoblet",
-  "provider.disconnect.toast.disconnected.description": "Modeller fra {{provider}} er ikke længere tilgængelige.",
   "model.tag.free": "Gratis",
   "model.tag.latest": "Nyeste",
 
@@ -691,8 +689,6 @@ export const dict = {
 
   "settings.providers.title": "Udbydere",
   "settings.providers.description": "Udbyderindstillinger vil kunne konfigureres her.",
-  "settings.providers.section.connected": "Forbundne udbydere",
-  "settings.providers.connected.empty": "Ingen forbundne udbydere",
   "settings.providers.section.popular": "Populære udbydere",
   "settings.providers.tag.environment": "Miljø",
   "settings.providers.tag.config": "Konfiguration",
@@ -852,9 +848,6 @@ export const dict = {
 
   "command.logs.export": "Eksportér logfiler",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "Der blev ikke fundet nogen flytbare legitimationsoplysninger for {{provider}}.",
-  "provider.disconnect.toast.failed.description": "Kunne ikke afbryde {{provider}}.",
   "toast.migration.failed.title": "Datamigrering mislykkedes",
   "command.session.background": "Flyt til baggrunden",
   "settings.tab.preferences": "Præferencer",

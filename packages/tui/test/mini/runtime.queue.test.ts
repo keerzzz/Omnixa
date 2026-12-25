@@ -302,12 +302,12 @@ describe("run runtime queue", () => {
   test("preserves explicit steer and queue delivery for in-flight prompts", async () => {
     const ui = createFooterApiFixture()
     const admitted: string[] = []
-    const emitted: boolean[] = []
+    const sent: string[] = []
     const gate = Promise.withResolvers<void>()
 
     const task = runPromptQueue({
       footer: ui.api,
-      onSend: (_prompt, emittedUser) => emitted.push(emittedUser),
+      onSend: (prompt) => sent.push(prompt.text),
       run: async (_input, _signal, onAdmitted) => {
         onAdmitted()
         await gate.promise
@@ -323,7 +323,7 @@ describe("run runtime queue", () => {
     ui.submit("three", undefined, "queue")
     while (admitted.length < 2) await Bun.sleep(0)
     expect(admitted).toEqual(["two:steer", "three:queue"])
-    expect(emitted).toEqual([false, false, false])
+    expect(sent).toEqual(["one", "two", "three"])
     expect(ui.commits).toEqual([])
 
     gate.resolve()

@@ -22,9 +22,11 @@ const selected = Info.make({
 const runtime = LanguageModel.make({ id: "gemini", provider: "test-provider", route: OpenAIChat.route })
 
 const providers = Layer.mock(Provider.Service, {
+  revision: () => 0,
   get: () => Effect.undefined,
 })
 const models = Layer.mock(Model.Service, {
+  revision: () => 0,
   get: () => Effect.succeed(selected),
 })
 const integrations = Layer.mock(Integration.Service, {
@@ -77,6 +79,7 @@ const unavailableGroup = ModelResolver.layer.pipe(
       npm,
       aisdk,
       Layer.mock(Model.Service, {
+        revision: () => 0,
         default: () =>
           new ModelGroup.UnavailableError({ groupID: Model.GroupID.make("default-group"), reason: "no-candidates" }),
       }),
@@ -121,6 +124,9 @@ resolverIt.effect("resolves dynamic models with their catalog metadata", () =>
       quoteOrigin: undefined,
       quota: undefined,
       connection: undefined,
+      connectionAlias: undefined,
+      sourceRevision: undefined,
+      effortVariants: [],
       limit: selected.limit,
       compaction: undefined,
       transport: undefined,

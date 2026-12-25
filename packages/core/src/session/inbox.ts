@@ -1,6 +1,6 @@
 export * as SessionInbox from "./inbox.js"
 
-import { and, asc, eq, notExists, or } from "drizzle-orm"
+import { and, asc, eq, notExists, or, sql } from "drizzle-orm"
 import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
 import {
@@ -23,12 +23,21 @@ import { cancelNotebookInput } from "./notebook-execution.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
-import { SessionInboxTable, SessionMessageTable, TaskOperationTable } from "./sql.js"
+import {
+  SessionInboxCancelledTable,
+  SessionInboxTable,
+  SessionInputResultTable,
+  SessionMessageTable,
+  SessionTable,
+  TaskOperationTable,
+} from "./sql.js"
 import { SessionTask } from "@omnixa/schema/session-task"
 import { Consultation, ConsultationConflictError } from "./consultation.js"
 import { TaskOperation, OperationConflictError } from "./task-operation.js"
 import { CommunicationRecord } from "./communication-record.js"
+import { Model } from "@omnixa/schema/model"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
+import { sameModel } from "./error.js"
 
 type DatabaseService = Database.Interface["db"]
 
@@ -64,6 +73,8 @@ const encodeMove = Schema.encodeSync(MovePayload)
 const decodeMessage = Schema.decodeUnknownSync(SessionMessage.Info)
 const inboxLocks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
 type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionSchema.ID }
+type PreparedCompaction = { readonly selection?: Model.Intent; readonly beforeCommit?: Effect.Effect<void> }
+type CompactionAdmission = PendingRef & PreparedCompaction & { readonly delivery: Delivery }
 type AdmissionRequest<Type extends Item["type"]> = PendingRef & {
   readonly item: Item & { readonly type: Type }
   readonly consultation?: Consultation.Operation
@@ -77,6 +88,9 @@ export const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.
 
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
   id: SessionMessage.ID,
+  reason: Schema.optional(
+    Schema.Literals(["cancelled", "delivered", "selection_changed", "source_changed", "steer_incompatible"]),
+  ),
 }) {}
 
 function matches<Type extends Item["type"]>(
@@ -121,6 +135,23 @@ const fromRow = (row: typeof SessionInboxTable.$inferSelect): Info => {
 export const find = Effect.fn("SessionInbox.find")(function* (db: DatabaseService, id: SessionMessage.ID) {
   const row = yield* db.select().from(SessionInboxTable).where(eq(SessionInboxTable.id, id)).get().pipe(Effect.orDie)
   return row === undefined ? undefined : fromRow(row)
+})
+
+const assertNotCancelled = Effect.fn("SessionInbox.assertNotCancelled")(function* (
+  db: DatabaseService,
+  input: PendingRef,
+) {
+  const cancelled = yield* db
+    .select({ sessionID: SessionInboxCancelledTable.session_id })
+    .from(SessionInboxCancelledTable)
+    .where(eq(SessionInboxCancelledTable.id, input.id))
+    .get()
+    .pipe(Effect.orDie)
+  if (cancelled)
+    yield* new LifecycleConflict({
+      id: input.id,
+      reason: cancelled.sessionID === input.sessionID ? "cancelled" : undefined,
+    })
 })
 
 const promotedFromMessage = Effect.fn("SessionInbox.promotedFromMessage")(function* (
@@ -174,6 +205,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly operation?: SessionTask.OperationReadonlyRef
     readonly communication?: SessionCommunication.Record
   }) {
+    yield* assertNotCancelled(db, request)
     yield* Consultation.assertAdmission(db, { ...request, operation: request.consultation }).pipe(
       Effect.mapError(() => new LifecycleConflict({ id: request.id })),
     )
@@ -263,12 +295,20 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     return yield* consultation ? serialized(request.sessionID, admitItem(request)) : admitItem(request)
   })
 
-  const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {
-    readonly id: SessionMessage.ID
-    readonly sessionID: SessionSchema.ID
-    readonly delivery: Delivery
-  }) {
-    return yield* serialized(
+  function admitCompaction(
+    input: CompactionAdmission & { readonly prepare?: undefined },
+  ): Effect.Effect<Compaction, LifecycleConflict>
+  function admitCompaction<E, R>(
+    input: CompactionAdmission & {
+      readonly prepare: Effect.Effect<PreparedCompaction, E, R>
+    },
+  ): Effect.Effect<Compaction, LifecycleConflict | E, R>
+  function admitCompaction<E, R>(
+    input: CompactionAdmission & {
+      readonly prepare?: Effect.Effect<PreparedCompaction, E, R>
+    },
+  ) {
+    return serialized(
       input.sessionID,
       Effect.gen(function* () {
         const exact = yield* find(db, input.id)
@@ -280,14 +320,20 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           return yield* new LifecycleConflict({ id: input.id })
         const pending = (yield* list(db, input.sessionID)).find((item) => item.type === "compaction")
         if (pending) return pending
+        const prepared = input.prepare ? yield* input.prepare : input
         return yield* admitItem({
           id: input.id,
           sessionID: input.sessionID,
-          item: { type: "compaction", payload: {}, delivery: Delivery.make(input.delivery) },
+          beforeCommit: prepared.beforeCommit,
+          item: {
+            type: "compaction",
+            payload: prepared.selection ? { selection: prepared.selection } : {},
+            delivery: Delivery.make(input.delivery),
+          },
         })
       }),
     )
-  })
+  }
 
   const cancel = Effect.fn("SessionInbox.cancel")((input: PendingRef) =>
     publishMutation(
@@ -346,6 +392,7 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
     readonly timeCreated: number
   },
 ) {
+  yield* assertNotCancelled(db, request).pipe(Effect.orDie)
   const message = yield* db
     .select({ id: SessionMessageTable.id })
     .from(SessionMessageTable)
@@ -376,6 +423,38 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
     .get()
     .pipe(Effect.orDie)
   if (!stored) return yield* Effect.die(new LifecycleConflict({ id: request.id }))
+  if (request.item.type === "user" && request.item.delivery === "steer")
+    yield* assertSteerCompatible(db, request.sessionID, request.id, request.item.payload.selection)
+  const selection =
+    request.item.type === "user" || request.item.type === "compaction" ? request.item.payload.selection : undefined
+  if (selection) {
+    const session = yield* db
+      .select({
+        revision: SessionTable.selection_revision,
+        bindings: SessionTable.model_bindings,
+      })
+      .from(SessionTable)
+      .where(eq(SessionTable.id, request.sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    if (selection.selectionRevision !== undefined && selection.selectionRevision !== session?.revision)
+      return yield* Effect.die(new LifecycleConflict({ id: request.id, reason: "selection_changed" }))
+    if (
+      request.item.type === "user" &&
+      !Model.Selection.isGroup(selection.model) &&
+      selection.model.connection &&
+      !session?.bindings?.[selection.model.providerID]
+    )
+      yield* db
+        .update(SessionTable)
+        .set({
+          model_bindings: { ...session?.bindings, [selection.model.providerID]: selection.model.connection },
+          selection_revision: sql`${SessionTable.selection_revision} + 1`,
+        })
+        .where(eq(SessionTable.id, request.sessionID))
+        .run()
+        .pipe(Effect.orDie)
+  }
 })
 
 /**
@@ -415,16 +494,47 @@ export const projectCancelled = Effect.fn("SessionInbox.projectCancelled")(funct
         or(eq(SessionInboxTable.delivery, "queue"), eq(SessionInboxTable.delivery, "steer")),
       ),
     )
-    .returning({ id: SessionInboxTable.id })
+    .returning({ id: SessionInboxTable.id, type: SessionInboxTable.type })
     .get()
     .pipe(Effect.orDie)
-  if (!deleted) return yield* Effect.die(new LifecycleConflict({ id: input.id }))
+  if (!deleted) {
+    const cancelled = yield* db
+      .select({ id: SessionInboxCancelledTable.id })
+      .from(SessionInboxCancelledTable)
+      .where(
+        and(eq(SessionInboxCancelledTable.id, input.id), eq(SessionInboxCancelledTable.session_id, input.sessionID)),
+      )
+      .get()
+      .pipe(Effect.orDie)
+    const delivered = yield* db
+      .select({ id: SessionMessageTable.id })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.id, input.id), eq(SessionMessageTable.session_id, input.sessionID)))
+      .get()
+      .pipe(Effect.orDie)
+    return yield* Effect.die(
+      new LifecycleConflict({
+        id: input.id,
+        reason: cancelled ? "cancelled" : delivered ? "delivered" : undefined,
+      }),
+    )
+  }
+  if (deleted.type === "user")
+    yield* db
+      .insert(SessionInboxCancelledTable)
+      .values({ id: input.id, session_id: input.sessionID })
+      .run()
+      .pipe(Effect.orDie)
 })
 
 const projectDelivery = Effect.fn("SessionInbox.projectDelivery")(function* (
   db: DatabaseService,
   input: PendingRef & { readonly from: Delivery; readonly to: Delivery },
 ) {
+  if (input.to === "steer") {
+    const pending = yield* find(db, input.id)
+    if (pending?.type === "user") yield* assertSteerCompatible(db, input.sessionID, input.id, pending.payload.selection)
+  }
   const updated = yield* db
     .update(SessionInboxTable)
     .set({ delivery: input.to })
@@ -477,7 +587,10 @@ const nextPromotableRow = Effect.fnUntraced(function* (
   promotable: Promotable,
 ) {
   const steer = (yield* pendingSteers(db, sessionID))[0]
-  if (steer) return steer
+  if (steer) {
+    const selected = yield* activeSelection(db, sessionID)
+    return compatible(selected, steer) ? steer : undefined
+  }
   if (promotable !== "input") return undefined
   return yield* db
     .select()
@@ -533,6 +646,47 @@ const publishMutation = <A, E, R>(input: PendingRef, effect: Effect.Effect<A, E,
     Effect.catchDefect((defect) => (defect instanceof LifecycleConflict ? Effect.fail(defect) : Effect.die(defect))),
   )
 
+const activeSelection = Effect.fnUntraced(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+  const processing = yield* db
+    .select({ id: SessionInputResultTable.input_id })
+    .from(SessionInputResultTable)
+    .where(and(eq(SessionInputResultTable.session_id, sessionID), eq(SessionInputResultTable.status, "processing")))
+    .limit(1)
+    .get()
+    .pipe(Effect.orDie)
+  if (!processing) return undefined
+  const session = yield* db
+    .select({ selection: SessionTable.execution_model })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  return session?.selection ? Schema.decodeUnknownSync(Model.Intent)(session.selection) : undefined
+})
+
+function sameSelection(current: Model.Intent | undefined, selection: Model.Intent | undefined) {
+  if (!current || !selection) return true
+  return (
+    sameModel(current.model, selection.model) &&
+    (selection.selectionRevision === undefined || current.selectionRevision === selection.selectionRevision) &&
+    current.sourceRevision === selection.sourceRevision
+  )
+}
+
+function compatible(current: Model.Intent | undefined, row: typeof SessionInboxTable.$inferSelect) {
+  return row.type !== "user" || sameSelection(current, decodeUser(row.payload).selection)
+}
+
+const assertSteerCompatible = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  id: SessionMessage.ID,
+  selection: Model.Intent | undefined,
+) {
+  if (!sameSelection(yield* activeSelection(db, sessionID), selection))
+    yield* Effect.die(new LifecycleConflict({ id, reason: "steer_incompatible" }))
+})
+
 type DeliveredUser<E, R> = (source: {
   readonly id: SessionMessage.ID
   readonly text: string
@@ -545,62 +699,75 @@ const publish = <E = never, R = never>(
   rows: ReadonlyArray<typeof SessionInboxTable.$inferSelect>,
   onDelivered?: DeliveredUser<E, R>,
   membership?: { readonly anchorInputID: SessionMessage.ID },
+  beforeDelivery?: (entry: User) => Effect.Effect<Model.Intent | void, E, R>,
 ) =>
   Effect.fn("SessionInbox.publish")(function* () {
-    yield* Effect.forEach(
-      rows,
-      (row): Effect.Effect<void, E, R> =>
-        Effect.gen(function* () {
-          const entry = fromRow(row)
-          if (entry.type === "compaction") return yield* Effect.die(new LifecycleConflict({ id: entry.id }))
-          const operation = membership
-            ? yield* db
-                .select({
-                  sourceSessionID: TaskOperationTable.source_session_id,
-                  operationID: TaskOperationTable.operation_id,
-                })
-                .from(TaskOperationTable)
-                .where(
-                  and(eq(TaskOperationTable.input_id, entry.id), eq(TaskOperationTable.target_session_id, sessionID)),
-                )
-                .get()
-                .pipe(Effect.orDie)
-            : undefined
-          // Observation belongs only to a successful new delivery, never the conflict reconciliation below.
-          return yield* Effect.uninterruptible(
-            bus
-              .publish(SessionEvent.InboxDelivered, {
-                sessionID,
-                inboxID: entry.id,
-                correctionSourceVersion: entry.type === "user" && onDelivered ? 1 : undefined,
-                membership: membership
-                  ? {
-                      anchorInputID: membership.anchorInputID,
-                      operationRef: operation ? new SessionTask.OperationReadonlyRef(operation) : undefined,
-                    }
-                  : undefined,
-              })
-              .pipe(
-                Effect.flatMap(() =>
-                  entry.type === "user" && onDelivered
-                    ? onDelivered({ id: entry.id, text: entry.payload.text })
-                    : Effect.void,
-                ),
-              ),
-          ).pipe(
-            Effect.catchDefect((defect) =>
-              defect instanceof LifecycleConflict
-                ? promotedFromMessage(db, sessionID, entry.id, entry.delivery).pipe(
-                    Effect.flatMap((stored) => (stored !== undefined ? Effect.void : Effect.die(defect))),
-                    Effect.orDie,
-                  )
-                : Effect.die(defect),
+    let selected = yield* activeSelection(db, sessionID)
+    let promoted = 0
+    for (const row of rows) {
+      const entry = fromRow(row)
+      if (entry.type === "compaction") return yield* Effect.die(new LifecycleConflict({ id: entry.id }))
+      const captured = entry.type === "user" ? entry.payload.selection : undefined
+      if (!sameSelection(selected, captured)) return promoted
+      const selection = entry.type === "user" && beforeDelivery ? yield* beforeDelivery(entry) : undefined
+      const intent = captured ?? selection ?? undefined
+      // Legacy source recovery must precede grouping so another account cannot absorb this input.
+      if (!captured && !sameSelection(selected, intent)) return promoted
+      if (!selected && intent) {
+        const session = yield* db
+          .select({ revision: SessionTable.selection_revision })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, sessionID))
+          .get()
+          .pipe(Effect.orDie)
+        selected = { ...intent, selectionRevision: session?.revision ?? intent.selectionRevision }
+      }
+      const operation = membership
+        ? yield* db
+            .select({
+              sourceSessionID: TaskOperationTable.source_session_id,
+              operationID: TaskOperationTable.operation_id,
+            })
+            .from(TaskOperationTable)
+            .where(and(eq(TaskOperationTable.input_id, entry.id), eq(TaskOperationTable.target_session_id, sessionID)))
+            .get()
+            .pipe(Effect.orDie)
+        : undefined
+      // Observation belongs only to a successful new delivery, never the conflict reconciliation below.
+      yield* Effect.uninterruptible(
+        bus
+          .publish(SessionEvent.InboxDelivered, {
+            sessionID,
+            inboxID: entry.id,
+            selection: selection ?? undefined,
+            correctionSourceVersion: entry.type === "user" && onDelivered ? 1 : undefined,
+            membership: membership
+              ? {
+                  anchorInputID: membership.anchorInputID,
+                  operationRef: operation ? new SessionTask.OperationReadonlyRef(operation) : undefined,
+                }
+              : undefined,
+          })
+          .pipe(
+            Effect.flatMap(() =>
+              entry.type === "user" && onDelivered
+                ? onDelivered({ id: entry.id, text: entry.payload.text })
+                : Effect.void,
             ),
-          )
-        }),
-      { discard: true },
-    )
-    return rows.length
+          ),
+      ).pipe(
+        Effect.catchDefect((defect) =>
+          defect instanceof LifecycleConflict
+            ? promotedFromMessage(db, sessionID, entry.id, entry.delivery).pipe(
+                Effect.flatMap((stored) => (stored !== undefined ? Effect.void : Effect.die(defect))),
+                Effect.orDie,
+              )
+            : Effect.die(defect),
+        ),
+      )
+      promoted++
+    }
+    return promoted
   })()
 
 /** Deliver only the bound User. Ordinary execution rechecks inbox priority; Notebook uses its pinned input. */
@@ -642,6 +809,7 @@ export const promote = <E = never, R = never>(
   scope: Promotable,
   onDelivered?: DeliveredUser<E, R>,
   membership?: { readonly anchorInputID?: SessionMessage.ID },
+  beforeDelivery?: (entry: User) => Effect.Effect<Model.Intent | void, E, R>,
 ) =>
   Effect.fn("SessionInbox.promote")(function* () {
     return yield* serialized(
@@ -661,6 +829,7 @@ export const promote = <E = never, R = never>(
             membership && rows[0]
               ? { anchorInputID: membership.anchorInputID ?? SessionMessage.ID.make(rows[0].id) }
               : undefined,
+            beforeDelivery,
           )
         }
 
@@ -683,7 +852,7 @@ export const promote = <E = never, R = never>(
         const joined = membership
           ? { anchorInputID: membership.anchorInputID ?? SessionMessage.ID.make(queued.id) }
           : undefined
-        const promoted = yield* publish(db, bus, sessionID, [queued], onDelivered, joined)
+        const promoted = yield* publish(db, bus, sessionID, [queued], onDelivered, joined, beforeDelivery)
         const arrivedSteers = yield* pendingSteers(db, sessionID)
         const control = arrivedSteers.findIndex((row) => row.type === "compaction" || row.type === "move")
         return (
@@ -695,6 +864,7 @@ export const promote = <E = never, R = never>(
             control === -1 ? arrivedSteers : arrivedSteers.slice(0, control),
             onDelivered,
             joined,
+            beforeDelivery,
           ))
         )
       }),

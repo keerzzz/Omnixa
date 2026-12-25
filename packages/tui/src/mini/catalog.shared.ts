@@ -5,6 +5,7 @@ import type {
   ModelListOutput,
   OmnixaClient,
   ProviderListOutput,
+  SessionInfo,
 } from "@omnixa/client/promise"
 import type { RunAgent, RunCommand, RunProvider, RunReference } from "./types"
 
@@ -64,6 +65,7 @@ export function runProviders(providers: CurrentProvider[], models: CurrentModel[
     }
     const cost = defaultCost(model)
     provider.models[model.id] = {
+      ...(model.sourceRevision === undefined ? {} : { sourceRevision: model.sourceRevision }),
       name: model.name,
       cost: cost === undefined ? undefined : { input: cost },
       limit: { context: model.limit.context },
@@ -103,12 +105,24 @@ export async function loadRunProviders(
   sdk: OmnixaClient,
   ref: LocationRef,
   signal?: AbortSignal,
+  bindings?: SessionInfo["modelBindings"],
 ): Promise<RunProvider[]> {
-  const [providers, models] = await Promise.all([
+  const [providers, models, scoped] = await Promise.all([
     sdk.provider.list(location(ref), ...requestOptions(signal)),
     sdk.model.list(location(ref), ...requestOptions(signal)),
+    Promise.all(
+      Object.entries(bindings ?? {}).map(async ([providerID, connection]) => {
+        return sdk.model
+          .list({ ...location(ref), scope: { providerID, connection } }, ...requestOptions(signal))
+          .then((result) => result.data)
+          .catch(() => [])
+      }),
+    ),
   ])
-  return runProviders([...providers.data], [...models.data])
+  return runProviders(
+    [...providers.data],
+    [...models.data.filter((model) => bindings?.[model.providerID] === undefined), ...scoped.flat()],
+  )
 }
 
 export function requestOptions(signal?: AbortSignal): [] | [{ signal: AbortSignal }] {

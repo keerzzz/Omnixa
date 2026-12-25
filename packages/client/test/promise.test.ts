@@ -968,7 +968,15 @@ test("integration connections optionally submit a form answer", async () => {
     fetch: async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init)
       requests.push(request)
-      if (request.url.endsWith("/connect/key")) return new Response(null, { status: 204 })
+      if (request.url.endsWith("/connect/key"))
+        return Response.json({
+          location: { directory: "/tmp/project", project: { id: "proj_test", directory: "/tmp/project" } },
+          data: {
+            submissionID: (await request.clone().json()).submissionID,
+            connection: { type: "credential", id: "cred_key_fixture" },
+            stage: "complete",
+          },
+        })
       return Response.json({
         location: { directory: "/tmp/project", project: { id: "proj_test", directory: "/tmp/project" } },
         data: {
@@ -982,8 +990,9 @@ test("integration connections optionally submit a form answer", async () => {
     },
   })
 
-  await client.integration.connect.key({
+  const connected = await client.integration.connect.key({
     integrationID: "cloudflare-workers-ai",
+    submissionID: "key-form-fixture",
     key: "secret",
     answer: { accountId: "account" },
   })
@@ -992,15 +1001,24 @@ test("integration connections optionally submit a form answer", async () => {
     methodID: "device",
     answer: { deploymentType: "enterprise", enabled: true, scopes: ["read:user"] },
   })
-  await client.integration.connect.key({ integrationID: "openai", key: "secret" })
+  await client.integration.connect.key({ integrationID: "openai", submissionID: "key-fixture", key: "secret" })
   await client.integration.oauth.connect({ integrationID: "openai", methodID: "device" })
 
-  expect(await requests[0].json()).toEqual({ key: "secret", answer: { accountId: "account" } })
+  expect(await requests[0].json()).toEqual({
+    submissionID: "key-form-fixture",
+    key: "secret",
+    answer: { accountId: "account" },
+  })
+  expect(connected.data).toEqual({
+    submissionID: "key-form-fixture",
+    connection: { type: "credential", id: "cred_key_fixture" },
+    stage: "complete",
+  })
   expect(await requests[1].json()).toEqual({
     methodID: "device",
     answer: { deploymentType: "enterprise", enabled: true, scopes: ["read:user"] },
   })
-  expect(await requests[2].json()).toEqual({ key: "secret" })
+  expect(await requests[2].json()).toEqual({ submissionID: "key-fixture", key: "secret" })
   expect(await requests[3].json()).toEqual({ methodID: "device" })
 })
 

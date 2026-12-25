@@ -1,5 +1,5 @@
 import { ClientError } from "@omnixa/client/effect"
-import { InvalidCursorError, InvalidRequestError, SessionNotFoundError } from "@omnixa/protocol/errors"
+import { ConflictError, InvalidCursorError, InvalidRequestError, SessionNotFoundError } from "@omnixa/protocol/errors"
 import { Session } from "@omnixa/schema/session"
 import { Effect, Schema } from "effect"
 import { HttpClientError } from "effect/http"
@@ -18,6 +18,8 @@ export function classify(error: unknown): Effect.Effect<never, ACPError.Error> {
     return Effect.fail(new ACPError.SessionNotFoundError({ sessionId: error.sessionID }))
   if (error instanceof InvalidRequestError)
     return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: error.field }))
+  if (error instanceof ConflictError)
+    return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: error.resource }))
   if (error instanceof InvalidCursorError)
     return Effect.fail(new ACPError.InvalidRequestError({ message: error.message, field: "cursor" }))
   return Effect.die(error)

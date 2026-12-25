@@ -227,13 +227,6 @@ export function createActiveSessionRegion(input: {
 
   const [compacting, setCompacting] = createStore<Record<string, boolean>>({})
 
-  const selectedCompactModel = () => {
-    const selection = controls().model.selection
-    const model = selection.current()
-
-    return model ? { id: model.id, providerID: model.provider.id, variant: selection.variant.current() } : undefined
-  }
-
   const compactPending = (sessionID: string) =>
     compacting[sessionID] ||
     data.session.pending.list(sessionID).some((item) => item.type === "compaction") ||
@@ -256,7 +249,7 @@ export function createActiveSessionRegion(input: {
       setCompacting(sessionID, true)
 
       try {
-        await data.session.compact({ sessionID, model: selectedCompactModel() })
+        await data.session.compact({ sessionID })
       } finally {
         setCompacting(sessionID, false)
       }
@@ -274,7 +267,6 @@ export function createActiveSessionRegion(input: {
       navigateMessageByOffset: input.timeline.actions.navigateMessage,
       revert,
       focusInput: focus,
-      model: selectedCompactModel,
       compact: compactAction,
     },
     { register: !content },

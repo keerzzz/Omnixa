@@ -32,6 +32,7 @@ import { Session } from "@omnixa/core/session"
 import { SessionSchema } from "@omnixa/core/session/schema"
 import { SessionMessage } from "@omnixa/core/session/message"
 import { SessionInputResult } from "@omnixa/core/session/input-result"
+import { SessionModelSelection } from "@omnixa/core/session/model-selection"
 import { SessionProjector } from "@omnixa/core/session/projector"
 import { SessionExecution } from "@omnixa/core/session/execution"
 import { SessionInbox } from "@omnixa/core/session/inbox"
@@ -49,6 +50,8 @@ import { SessionStore } from "@omnixa/core/session/store"
 import { SessionTransfer } from "@omnixa/core/session/transfer"
 import { CorrectionStore } from "@omnixa/core/session/correction-store"
 import { Config } from "@omnixa/core/config"
+import { Credential } from "@omnixa/core/credential"
+import { Integration } from "@omnixa/core/integration"
 import { Event } from "@omnixa/schema/event"
 import { Workspace } from "@omnixa/core/workspace"
 import { Expected } from "./lib/session-message"
@@ -93,7 +96,16 @@ const it = testEffect(
 )
 const liveIt = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Database.node, Bus.node, Project.node, SessionProjector.node, SessionStore.node, Session.node]),
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      Project.node,
+      SessionProjector.node,
+      SessionStore.node,
+      Session.node,
+      LocationServiceMap.node,
+      Credential.node,
+    ]),
     [
       Bus.node.replace(Bus.configured({ persist: true })),
       SessionExecution.node.replace(SessionExecution.noopLayer),
@@ -642,7 +654,11 @@ describe("SC04 Session.createConsultation", () => {
           sessionID: f.request.id,
           type: "user",
           delivery: "queue",
-          payload: { text: "Hook kept the ordinary question editable.", metadata: { ordinary: "hook-value" } },
+          payload: {
+            text: "Hook kept the ordinary question editable.",
+            metadata: { ordinary: "hook-value" },
+            selection: { model: Model.Ref.parse("test/cpu"), selectionRevision: 0 },
+          },
         },
       })
       expect(created.reference).toMatchObject({
@@ -1136,6 +1152,57 @@ describe("SC04 Session.createConsultation", () => {
       expect(yield* f.sessions.inbox(f.source.id)).toEqual([])
     }),
   )
+
+  for (const cancelled of [false, true]) {
+    it.effect(
+      `keeps the ${cancelled ? "cancellation" : "first admission"} when an overlapping consultation retry fails preparation`,
+      () =>
+        Effect.gen(function* () {
+          const f = yield* consultationSource()
+          const locations = yield* LocationServiceMap.Service
+          const context = yield* locations.contextEffect(location)
+          const hooks = yield* PluginHooks.Service.pipe(Effect.provide(context))
+          const entered = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.asVoid))
+          yield* hooks.register("session", "prompt", (event) =>
+            event.sessionID === f.request.id && event.prompt.text === "Overlapping retry text"
+              ? Effect.gen(function* () {
+                  yield* Deferred.succeed(entered, undefined)
+                  yield* Deferred.await(release)
+                  yield* Effect.die(new Error("Losing consultation retry preparation failed"))
+                })
+              : Effect.void,
+          )
+          const retry = yield* f.sessions
+            .createConsultation({
+              ...f.request,
+              prompt: { ...f.request.prompt, text: "Overlapping retry text" },
+            })
+            .pipe(Effect.exit, Effect.forkChild)
+          yield* awaitWithTimeout(Deferred.await(entered), "The consultation retry did not enter its preparation hook")
+          const committed = yield* f.sessions.createConsultation(f.request)
+          if (cancelled) yield* f.sessions.cancelInbox({ sessionID: f.request.id, inboxID: f.request.prompt.id })
+          yield* Deferred.succeed(release, undefined)
+          const outcome = yield* Fiber.join(retry)
+          expect(Exit.isFailure(outcome)).toBe(cancelled)
+          if (cancelled && Exit.isFailure(outcome))
+            expect(Cause.squash(outcome.cause)).toMatchObject({ _tag: "Session.ConsultationConflictError" })
+          if (!cancelled && Exit.isSuccess(outcome)) expect(outcome.value).toEqual(committed)
+          expect(yield* f.sessions.inbox(f.request.id)).toMatchObject(
+            cancelled
+              ? []
+              : [
+                  {
+                    id: f.request.prompt.id,
+                    payload: { text: f.request.prompt.text },
+                  },
+                ],
+          )
+          expect(yield* f.sessions.inbox(f.source.id)).toEqual([])
+        }),
+    )
+  }
 
   it.live(
     "cold reopens a reserved consultation without preparing or waking it and resumes only an explicit retry",
@@ -1705,11 +1772,20 @@ describe("Session.create", () => {
       const sessions = yield* Session.Service
       const created = yield* fixture.create()
       const before = yield* fixture.read()
-      const ordinaryModel = Model.Ref.make({
-        providerID: Provider.ID.make("unavailable"),
-        id: Model.ID.make("ordinary"),
-        variant: Model.VariantID.make("high"),
-      })
+      const ordinaryModel = Model.Ref.make({ ...fixture.model, id: Model.ID.make("ordinary") })
+      const locations = yield* LocationServiceMap.Service
+      yield* useOfflineCatalog([
+        {
+          info: Provider.Info.make({
+            ...Provider.Info.empty(fixture.model.providerID),
+            activation: "enabled",
+            package: "@omnixa/ai/providers/openai/responses",
+          }),
+          models: [fixture.model, ordinaryModel].map((model) =>
+            Model.Info.make(Model.Info.default(model.providerID, model.id)),
+          ),
+        },
+      ]).pipe(Effect.provide(locations.get(fixture.location)))
       yield* Effect.forEach(["build", "plan"] as const, (name) =>
         Effect.gen(function* () {
           yield* sessions.switchAgent({ sessionID: created.id, agent: Agent.ID.make(name) })
@@ -2741,7 +2817,7 @@ describe("Session.create", () => {
       const session = yield* Session.Service
       const bus = yield* Bus.Service
       const db = (yield* Database.Service).db
-      const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
+      const model = Model.Ref.parse("test/cpu")
       const parent = yield* legacyRoot({
         location,
         title: "Inclusive fork",
@@ -3200,11 +3276,7 @@ describe("Session.create", () => {
         variant: Model.VariantID.make("default"),
       })
       const created = yield* legacyRoot({ location, model: previous })
-      const model = Model.Ref.make({
-        id: Model.ID.make("sonnet"),
-        providerID: Provider.ID.anthropic,
-        variant: Model.VariantID.make("high"),
-      })
+      const model = Model.Ref.parse("test/cpu#default")
 
       yield* session.switchModel({ sessionID: created.id, model })
 
@@ -3224,7 +3296,7 @@ describe("Session.create", () => {
     Effect.gen(function* () {
       const session = yield* Session.Service
       const created = yield* legacyRoot({ location })
-      const model = Model.Ref.make({ id: Model.ID.make("sonnet"), providerID: Provider.ID.anthropic })
+      const model = Model.Ref.parse("test/cpu")
 
       yield* session.switchModel({ sessionID: created.id, model })
       yield* session.switchModel({ sessionID: created.id, model })
@@ -3499,6 +3571,7 @@ describe("SessionTransfer", () => {
               id: sourceMessageID,
               type: "user",
               text: "Imported message",
+              context: ["Private selected editor code"],
               skills: [
                 {
                   id: Skill.ID.make("effect"),
@@ -3549,6 +3622,7 @@ describe("SessionTransfer", () => {
         {
           id: sourceMessageID,
           text: `[redacted:text:${sourceMessageID}]`,
+          context: [`[redacted:context:${sourceMessageID}-0]`],
           skills: [{ id: "effect", name: "[redacted:skill-name:0]", text: "[redacted:skill:0]" }],
         },
         { id: errorMessageID, error: { type: "test_error", message: "Original error" } },
@@ -3606,3 +3680,202 @@ describe("SessionTransfer", () => {
     }),
   )
 })
+
+liveIt.live("preserves an explicit account through Meta creation and activation", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const locations = yield* LocationServiceMap.Service
+    const local = locations.get(location)
+    const providerID = Provider.ID.make("meta-account-keeper")
+    const credentials = yield* Credential.Service
+    const sessions = yield* Session.Service
+    yield* useOfflineCatalog([
+      {
+        info: Provider.Info.make({
+          ...Provider.Info.empty(providerID),
+          activation: "enabled",
+          package: "@omnixa/ai/providers/openai",
+        }),
+        models: [Model.Info.default(providerID, Model.ID.make("shared"))],
+      },
+    ]).pipe(Effect.provide(local))
+    yield* Integration.Service.use((integrations) =>
+      integrations.transform((editor) => {
+        editor.update(Integration.ID.make(providerID), () => {})
+      }),
+    ).pipe(Effect.provide(local))
+    const accountA = yield* credentials.create({
+      integrationID: Integration.ID.make(providerID),
+      value: Credential.Key.make({ type: "key", key: "meta-fixture-a" }),
+    })
+    const accountB = yield* credentials.create({
+      integrationID: Integration.ID.make(providerID),
+      value: Credential.Key.make({ type: "key", key: "meta-fixture-b" }),
+      activate: false,
+    })
+    const selected = {
+      providerID,
+      id: Model.ID.make("shared"),
+      connection: { type: "credential" as const, id: accountB.id },
+    }
+    const meta = yield* sessions.create({ location, agent: Agent.ID.make("meta"), model: selected })
+    expect(meta.model).toEqual(selected)
+    expect((yield* sessions.get(meta.id)).model).toEqual(selected)
+    const ordinary = yield* sessions.create({ location, agent: Agent.ID.make("build"), model: selected })
+    yield* sessions.switchAgent({ sessionID: ordinary.id, agent: Agent.ID.make("meta") })
+    expect((yield* sessions.get(ordinary.id)).model).toEqual({ ...selected, variant: Model.VariantID.make("default") })
+    expect((yield* credentials.list(Integration.ID.make(providerID))).find((item) => item.active)?.id).toBe(accountA.id)
+  }),
+)
+
+liveIt.live("binds an account whose connection catalog has not been read before and guards later source changes", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const locations = yield* LocationServiceMap.Service
+    const local = locations.get(location)
+    const providerID = Provider.ID.make("cold-binding-keeper")
+    const credentials = yield* Credential.Service
+    const sessions = yield* Session.Service
+    yield* useOfflineCatalog([
+      {
+        info: Provider.Info.make({ ...Provider.Info.empty(providerID), activation: "enabled" }),
+        models: [Model.Info.default(providerID, Model.ID.make("shared"))],
+      },
+    ]).pipe(Effect.provide(local))
+    yield* Integration.Service.use((integrations) =>
+      integrations.transform((editor) => {
+        editor.update(Integration.ID.make(providerID), () => {})
+      }),
+    ).pipe(Effect.provide(local))
+    const accountA = yield* credentials.create({
+      integrationID: Integration.ID.make(providerID),
+      value: Credential.Key.make({ type: "key", key: "cold-fixture-a" }),
+    })
+    const accountB = yield* credentials.create({
+      integrationID: Integration.ID.make(providerID),
+      value: Credential.Key.make({ type: "key", key: "cold-fixture-b" }),
+      activate: false,
+    })
+    const session = yield* sessions.create({
+      location,
+      agent: Agent.ID.make("build"),
+      model: { providerID, id: Model.ID.make("shared"), connection: { type: "credential", id: accountA.id } },
+    })
+    const connection = { type: "credential" as const, id: accountB.id }
+    yield* sessions.bindConnection({ sessionID: session.id, providerID, connection })
+    expect(yield* sessions.get(session.id)).toMatchObject({
+      model: { providerID, id: Model.ID.make("shared"), connection },
+      modelBindings: { [providerID]: connection },
+      selectionRevision: 1,
+    })
+    const admitted = yield* sessions.prompt({ sessionID: session.id, text: "Use account B", resume: false })
+    expect(admitted.payload.selection).toMatchObject({ model: { providerID, connection }, selectionRevision: 1 })
+    expect((yield* credentials.list(Integration.ID.make(providerID))).find((item) => item.active)?.id).toBe(accountA.id)
+    const current = yield* sessions.get(session.id)
+    const database = yield* Database.Service
+    for (const change of [
+      Model.Service.use((models) =>
+        models.transform((editor) =>
+          editor.update(providerID, Model.ID.make("shared"), (model) => {
+            model.limit = { ...model.limit, context: 128_000 }
+          }),
+        ),
+      ).pipe(Effect.asVoid, Effect.provide(local)),
+      Provider.Service.use((providers) =>
+        providers.transform((editor) =>
+          editor.update(providerID, (provider) => {
+            provider.settings = { baseURL: "http://updated.invalid/v1" }
+          }),
+        ),
+      ).pipe(Effect.asVoid, Effect.provide(local)),
+      credentials.update(accountB.id, { value: Credential.Key.make({ type: "key", key: "cold-fixture-b-rotated" }) }),
+    ]) {
+      const inputID = SessionMessage.ID.create()
+      const selection = yield* SessionModelSelection.capture(current, undefined, inputID).pipe(Effect.provide(local))
+      const guard = yield* SessionModelSelection.prepareCommit(current, selection, inputID).pipe(
+        Effect.provideService(Database.Service, database),
+        Effect.provide(local),
+      )
+      yield* change
+      const outcome = yield* guard.pipe(Effect.exit)
+      expect(Exit.isFailure(outcome)).toBeTrue()
+      if (Exit.isFailure(outcome))
+        expect(Cause.squash(outcome.cause)).toMatchObject({
+          _tag: "SessionInbox.LifecycleConflict",
+          reason: "source_changed",
+        })
+      expect(yield* sessions.inbox(session.id)).toEqual([admitted])
+      expect(yield* sessions.get(session.id)).toEqual(current)
+    }
+  }),
+)
+
+liveIt.live("persists a draft's platform bindings while the selected model's explicit connection wins", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const locations = yield* LocationServiceMap.Service
+    const local = locations.get(location)
+    const first = Provider.ID.make("draft-binding-a")
+    const second = Provider.ID.make("draft-binding-b")
+    const credentials = yield* Credential.Service
+    const sessions = yield* Session.Service
+    yield* useOfflineCatalog(
+      [first, second].map((providerID) => ({
+        info: Provider.Info.make({ ...Provider.Info.empty(providerID), activation: "enabled" }),
+        models: [Model.Info.default(providerID, Model.ID.make("shared"))],
+      })),
+    ).pipe(Effect.provide(local))
+    yield* Integration.Service.use((integrations) =>
+      integrations.transform((editor) => {
+        editor.update(Integration.ID.make(first), () => {})
+        editor.update(Integration.ID.make(second), () => {})
+      }),
+    ).pipe(Effect.provide(local))
+    const accountA = yield* credentials.create({
+      integrationID: Integration.ID.make(first),
+      value: Credential.Key.make({ type: "key", key: "fixture-a" }),
+    })
+    const accountB = yield* credentials.create({
+      integrationID: Integration.ID.make(first),
+      value: Credential.Key.make({ type: "key", key: "fixture-b" }),
+      activate: false,
+    })
+    const accountC = yield* credentials.create({
+      integrationID: Integration.ID.make(second),
+      value: Credential.Key.make({ type: "key", key: "fixture-c" }),
+    })
+    const explicit = { type: "credential" as const, id: accountA.id }
+    const other = { type: "credential" as const, id: accountC.id }
+    const session = yield* sessions.create({
+      location,
+      agent: Agent.ID.make("build"),
+      model: { providerID: first, id: Model.ID.make("shared"), connection: explicit },
+      modelBindings: { [first]: { type: "credential", id: accountB.id }, [second]: other },
+    })
+    expect(session.modelBindings).toEqual({ [first]: explicit, [second]: other })
+    expect((yield* sessions.get(session.id)).modelBindings).toEqual(session.modelBindings)
+    const events = Array.from(
+      yield* sessions.log({ sessionID: session.id }).pipe(
+        Stream.filter((event) => !Bus.isSynced(event)),
+        Stream.runCollect,
+      ),
+    )
+    expect(events.find((event) => event.type === SessionEvent.Created.type)?.data).toMatchObject({
+      modelBindings: { [first]: explicit, [second]: other },
+    })
+    expect(yield* sessions.create({ id: session.id, location, modelBindings: { [first]: other } })).toEqual(session)
+    expect(
+      yield* sessions
+        .create({ location, agent: Agent.ID.make("build"), modelBindings: { [first]: other } })
+        .pipe(Effect.flip),
+    ).toMatchObject({ _tag: "Session.ControllerConflictError", field: "modelBindings" })
+    expect(
+      yield* sessions
+        .create({ parentID: session.id, agent: Agent.ID.make("build"), modelBindings: { [first]: explicit } })
+        .pipe(Effect.flip),
+    ).toMatchObject({ _tag: "Session.ControllerConflictError", field: "modelBindings" })
+  }),
+)

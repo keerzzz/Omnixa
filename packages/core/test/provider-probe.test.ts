@@ -118,6 +118,125 @@ const probe = (input: Partial<ProviderDiscovery.ProbeInput> = {}) =>
   })
 
 describe("ProviderProbe", () => {
+  it.live("serializes automatic, high and disabled settings through each protocol adapter", () =>
+    Effect.gen(function* () {
+      const before = { respond: state.respond, requests: state.requests.length }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          state.respond = before.respond
+          state.requests.splice(before.requests)
+        }),
+      )
+      // Reject after serialization. Only the outgoing wire body proves the requested mapping.
+      state.respond = () => Promise.resolve(Response.json({ error: { message: "fixture" } }, { status: 400 }))
+      const responses = { reasoningSummary: "auto", include: ["reasoning.encrypted_content"] }
+      const adaptive = { type: "adaptive", display: "summarized" }
+      const disabled = { type: "disabled" }
+      const high = { includeThoughts: true, thinkingLevel: "high" }
+      const off = { includeThoughts: false, thinkingBudget: 0 }
+      for (const adapter of [
+        {
+          name: "openai-compatible",
+          field: "reasoning_effort",
+          high: { reasoningEffort: "deep-v2" },
+          none: { reasoningEffort: "none" },
+          enabled: { reasoning_effort: "deep-v2" },
+          disabled: { reasoning_effort: "none" },
+        },
+        {
+          name: "openai-compatible/responses",
+          field: "reasoning.effort",
+          high: { ...responses, reasoningEffort: "high" },
+          none: { ...responses, reasoningEffort: "none" },
+          enabled: { reasoning: { effort: "high", summary: "auto" }, include: responses.include },
+          disabled: { reasoning: { effort: "none" } },
+        },
+        {
+          name: "anthropic-compatible",
+          field: "thinking",
+          high: { thinking: adaptive, effort: "high" },
+          none: { thinking: disabled },
+          enabled: { thinking: adaptive, output_config: { effort: "high" } },
+          disabled: { thinking: disabled },
+        },
+        {
+          name: "google",
+          field: "generationConfig.thinkingConfig.thinkingLevel",
+          high: { thinkingConfig: high },
+          none: { thinkingConfig: off },
+          enabled: { generationConfig: { thinkingConfig: high } },
+          disabled: { generationConfig: { thinkingConfig: off } },
+        },
+      ]) {
+        const definition = newDefinition({
+          package: "@omnixa/ai/providers/" + adapter.name,
+          models: {
+            [modelID]: {
+              variants: [
+                { id: "high", settings: adapter.high },
+                { id: "none", settings: adapter.none },
+              ],
+            },
+          },
+        })
+        const start = state.requests.length
+        for (const level of [undefined, "high", "none"]) {
+          const result = yield* probe({ definition, variant: level ? Model.VariantID.make(level) : undefined })
+          expect(result.httpStatus).toBe(400)
+        }
+        const invalid = yield* probe({ definition, variant: Model.VariantID.make("missing") }).pipe(Effect.flip)
+        expect(invalid._tag).toBe("ProviderProbe.Invalid")
+        const bodies = state.requests
+          .slice(start)
+          .map((request) => Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))(request.body))
+        expect(bodies).toHaveLength(3)
+        expect(bodies[0]).not.toHaveProperty(adapter.field)
+        expect(bodies[1]).toMatchObject(adapter.enabled)
+        expect(bodies[2]).toMatchObject(adapter.disabled)
+        if (adapter.name !== "openai-compatible") {
+          for (const body of bodies) expect(body).not.toHaveProperty("reasoning_effort")
+        }
+      }
+    }),
+  )
+
+  it.live("keeps inactive credentials out of active probes while explicit account probes still work", () =>
+    Effect.gen(function* () {
+      const before = { respond: state.respond, requests: state.requests.length }
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          state.respond = before.respond
+          state.requests.splice(before.requests)
+        }),
+      )
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make(providerID)
+      yield* integrations.transform((editor) => editor.method.update({ integrationID, method: { type: "key" } }))
+      const inactive = yield* credentials.create({
+        integrationID,
+        activate: false,
+        value: Credential.Key.make({ type: "key", key: "probe-inactive-fixture" }),
+      })
+      state.respond = () => Promise.resolve(chatSSE())
+      expect((yield* probe({ credential: { type: "active" } })).ok).toBe(true)
+      expect(state.requests.at(-1)!.headers.get("authorization")).toBeNull()
+      const active = yield* credentials.create({
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "probe-active-fixture" }),
+      })
+      expect((yield* probe({ credential: { type: "active" } })).ok).toBe(true)
+      expect(state.requests.at(-1)!.headers.get("authorization")).toBe("Bearer probe-active-fixture")
+      expect(
+        (yield* probe({ credential: { type: "connection", connection: { type: "credential", id: inactive.id } } })).ok,
+      ).toBe(true)
+      expect(state.requests.at(-1)!.headers.get("authorization")).toBe("Bearer probe-inactive-fixture")
+      expect(state.requests).toHaveLength(before.requests + 3)
+      yield* credentials.remove(active.id)
+      yield* credentials.remove(inactive.id)
+    }),
+  )
+
   it.live("rejects aisdk, file and third-party packages at provider and model level without requests", () =>
     Effect.gen(function* () {
       for (const raw of [

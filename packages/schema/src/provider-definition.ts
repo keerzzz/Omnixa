@@ -6,6 +6,7 @@ import { Connection } from "./connection.js"
 import { Credential } from "./credential.js"
 import { Model } from "./model.js"
 import { Provider } from "./provider.js"
+import { ModelSource } from "./model-source.js"
 import { AbsolutePath, optional } from "./schema.js"
 
 export interface Target extends Schema.Schema.Type<typeof Target> {}
@@ -53,7 +54,7 @@ export const List = Schema.Struct({
 }).annotate({ identifier: "ProviderDefinition.List" })
 
 export interface Editable extends Schema.Schema.Type<typeof Editable> {}
-export const Editable = Schema.Struct(Struct.omit(ConfigProvider.Info.fields, ["adoption"])).annotate({
+export const Editable = Schema.Struct(Struct.omit(ConfigProvider.Info.fields, ["adoption", "connections"])).annotate({
   identifier: "ProviderDefinition.Editable",
   parseOptions: { onExcessProperty: "error" },
 })
@@ -89,10 +90,7 @@ const ModelField = Schema.Literals([
   "seed",
 ])
 
-export const UnsetPath = Schema.Union([
-  Schema.Tuple([ProviderField]),
-  Schema.Tuple([Schema.Literals(["settings", "headers", "body", "discovery"]), Schema.String]),
-  Schema.Tuple([Schema.Literal("discovery"), Schema.Literal("list"), Schema.Literals(["protocol", "url"])]),
+const ModelUnsetPath = Schema.Union([
   Schema.Tuple([Schema.Literal("models"), Schema.String]),
   Schema.Tuple([Schema.Literal("models"), Schema.String, ModelField]),
   Schema.Tuple([
@@ -107,6 +105,12 @@ export const UnsetPath = Schema.Union([
     Schema.Literals(["settings", "headers", "body", "capabilities", "limit", "compatibility"]),
     Schema.String,
   ]),
+])
+export const UnsetPath = Schema.Union([
+  Schema.Tuple([ProviderField]),
+  Schema.Tuple([Schema.Literals(["settings", "headers", "body", "discovery"]), Schema.String]),
+  Schema.Tuple([Schema.Literal("discovery"), Schema.Literal("list"), Schema.Literals(["protocol", "url"])]),
+  ModelUnsetPath,
 ]).annotate({ identifier: "ProviderDefinition.UnsetPath" })
 export type UnsetPath = Schema.Schema.Type<typeof UnsetPath>
 
@@ -116,6 +120,25 @@ export const Patch = Schema.Struct({
   set: Editable.pipe(optional),
   unset: Schema.Array(UnsetPath).pipe(optional),
 }).annotate({ identifier: "ProviderDefinition.Patch", parseOptions: { onExcessProperty: "error" } })
+
+export interface ConnectionEditable extends Schema.Schema.Type<typeof ConnectionEditable> {}
+export const ConnectionEditable = Schema.Struct(Struct.omit(ConfigProvider.Connection.fields, ["adoption"])).annotate({
+  identifier: "ProviderDefinition.ConnectionEditable",
+  parseOptions: { onExcessProperty: "error" },
+})
+
+export interface ConnectionPatch extends Schema.Schema.Type<typeof ConnectionPatch> {}
+export const ConnectionPatch = Schema.Struct({
+  set: ConnectionEditable.pipe(optional),
+  unset: Schema.Array(
+    Schema.Union([
+      Schema.Tuple([Schema.Literals(["modelsMode", "models", "disabled", "discovery"])]),
+      Schema.Tuple([Schema.Literal("discovery"), Schema.Literals(["enabled", "autoSync", "intervalMs", "list"])]),
+      Schema.Tuple([Schema.Literal("discovery"), Schema.Literal("list"), Schema.Literals(["protocol", "url"])]),
+      ModelUnsetPath,
+    ]),
+  ).pipe(optional),
+}).annotate({ identifier: "ProviderDefinition.ConnectionPatch", parseOptions: { onExcessProperty: "error" } })
 
 export const CredentialAction = Schema.Union([
   Schema.Struct({ type: Schema.Literal("keep") }),
@@ -139,6 +162,9 @@ export const SaveInput = Schema.Struct({
   target: Target,
   expectedDigest: Schema.NullOr(Schema.String),
   patch: Patch,
+  /** An existing connection, or omitted while create reserves the new connection. */
+  connection: ModelSource.ConnectionRef.pipe(optional),
+  connectionPatch: ConnectionPatch.pipe(optional),
   credential: CredentialAction,
 }).annotate({ identifier: "ProviderDefinition.SaveInput", parseOptions: { onExcessProperty: "error" } })
 
@@ -172,6 +198,7 @@ export const SaveResult = Schema.Struct({
   definition: DefinitionResult,
   credential: CredentialResult,
   catalog: CatalogResult,
+  connection: ModelSource.ConnectionRef.pipe(optional),
   info: Info.pipe(optional),
   addedModelIDs: Schema.Array(Model.ID),
 }).annotate({ identifier: "ProviderDefinition.SaveResult" })

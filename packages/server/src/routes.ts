@@ -219,6 +219,7 @@ function makeRoutes<AuthError, AuthServices>(
           Context.pick(
             Database.Service,
             Credential.Service,
+            KV.Service,
             PermissionSaved.Service,
             PluginUpdate.Service,
             Project.Service,

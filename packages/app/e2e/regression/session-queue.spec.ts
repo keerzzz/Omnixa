@@ -3,8 +3,9 @@ import type { OmnixaEvent, SessionInboxInfo, SessionMessageInfo } from "@omnixa/
 import { PromptInput } from "@omnixa/schema/prompt-input"
 import { SessionInbox } from "@omnixa/schema/session-inbox"
 import { SessionMessage } from "@omnixa/schema/session-message"
+import { ConflictError } from "@omnixa/protocol/errors"
 import { Schema } from "effect"
-import { provider } from "../utils/app"
+import { provider, seed, sessionHref } from "../utils/app"
 import type { MockServerConfig } from "../utils/mock-server"
 import { openSession } from "../utils/workspace"
 
@@ -31,6 +32,8 @@ type InboxRow = {
     metadata?: typeof PromptBody.Type.metadata
     files?: Extract<SessionInboxInfo, { type: "user" }>["payload"]["files"]
     agents?: Extract<SessionInboxInfo, { type: "user" }>["payload"]["agents"]
+    selection?: typeof PromptBody.Type.selection
+    context?: Extract<SessionInboxInfo, { type: "user" }>["payload"]["context"]
   }
   delivery: SessionInbox.Delivery
 }
@@ -103,6 +106,8 @@ function createQueueMock(seed: string[], messages: SessionMessageInfo[] = []) {
       }
 
       if (body.metadata !== undefined) row.payload.metadata = body.metadata
+      if (body.selection !== undefined) row.payload.selection = body.selection
+      if (body.context !== undefined) row.payload.context = [...body.context]
 
       // Store attachments the way the server materializes them, so re-admissions round-trip.
       if (body.files !== undefined) row.payload.files = body.files.map(storedFile)
@@ -157,12 +162,13 @@ async function openQueue(
   mock: ReturnType<typeof createQueueMock>,
   followUpBehavior?: "queue" | "steer",
   revert?: string,
+  setup?: Pick<Parameters<typeof openSession>[1], "provider" | "onFileWrite" | "sessions" | "modelCatalog">,
 ) {
   const model = { id: "queue-model", name: "Queue Model" }
 
   const options: Parameters<typeof openSession>[1] = {
     name: "SessionQueueRegression",
-    sessions: [
+    sessions: setup?.sessions ?? [
       {
         id: sessionID,
         title: "Session queue regression",
@@ -170,7 +176,9 @@ async function openQueue(
         revert: revert ? { messageID: revert } : undefined,
       },
     ],
-    provider: provider(model),
+    provider: setup?.provider ?? provider(model),
+    modelCatalog: setup?.modelCatalog,
+    onFileWrite: setup?.onFileWrite,
     pageMessages: () => ({ items: mock.messages }),
     sessionStatus: () => ({ [sessionID]: { type: "running" } }),
     inbox: () => [...mock.rows.map((row) => ({ ...row, payload: { ...row.payload } })), ...mock.compactions],
@@ -255,6 +263,48 @@ test("dragging reorders queued prompts", async ({ page }) => {
     { inboxID: "msg_seed_2", action: "cancel" },
     { inboxID: "msg_seed_3", action: "cancel" },
   ])
+})
+
+test("queued connection bindings keep editing and reordering unavailable without changing pending prompts", async ({
+  page,
+}) => {
+  const mock = createQueueMock(["legacy queued prompt", "bound queued prompt"])
+  mock.rows[1].payload.selection = Schema.decodeUnknownSync(SessionMessage.User.fields.selection)({
+    model: { providerID: "omnixa", id: "queue-model", connection: { type: "credential", id: "account-b" } },
+    selectionRevision: 7,
+  })
+  const view = await openQueue(page, mock)
+
+  await expect(view.rows).toHaveCount(2)
+  await view.input.press("ControlOrMeta+ArrowUp")
+  await expect(view.input).toHaveText("")
+  const explanation = page.getByText(
+    "Editing and reordering are unavailable while queued prompts have a fixed model selection. Cancel a prompt to replace it.",
+    { exact: true },
+  )
+  await expect(explanation).toBeVisible()
+  for (const text of ["legacy queued prompt", "bound queued prompt"]) {
+    const row = view.rows.filter({ hasText: text })
+    await expect(row.locator('[data-action="session-queue-edit"]')).toBeDisabled()
+    await expect(row.getByRole("button", { name: "Reorder queued prompt" })).toBeDisabled()
+    await row.hover()
+    await expect(row.locator('[data-action="session-queue-remove"]')).toBeEnabled()
+    await expect(row.locator('[data-action="session-queue-steer"]')).toBeEnabled()
+  }
+  expect(mock.log).toEqual([])
+  expect(mock.prompts).toEqual([])
+  expect(mock.changes).toEqual([])
+  expect(mock.rows[1].payload.selection?.model).toMatchObject({ connection: { type: "credential", id: "account-b" } })
+
+  await view.rows.filter({ hasText: "bound queued prompt" }).locator('[data-action="session-queue-remove"]').click()
+  await expect(view.rows).toHaveCount(1)
+  await expect(explanation).toHaveCount(0)
+  await expect(view.rows.locator('[data-action="session-queue-edit"]')).toBeEnabled()
+  await expect(view.rows.getByRole("button", { name: "Reorder queued prompt" })).toBeEnabled()
+  await view.input.press("ControlOrMeta+ArrowUp")
+  await expect(view.input).toHaveText("legacy queued prompt")
+  expect(mock.changes).toEqual([{ inboxID: "msg_seed_2", action: "cancel" }])
+  expect(mock.prompts).toEqual([])
 })
 
 for (const change of ["reorder", "edit"] as const) {
@@ -494,6 +544,184 @@ test("Undo appends to an existing draft and restores inline attachments", async 
   expect(mock.changes).toEqual([{ inboxID: "msg_seed_1", action: "cancel" }])
 })
 
+test("Undo keeps a bound prompt in a separate recoverable draft while preserving the current account draft", async ({
+  page,
+}) => {
+  const mock = createQueueMock(["queued for account A"])
+  const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg=="
+  const connectionA = { type: "credential", id: "account-a" }
+  const connectionB = { type: "credential", id: "account-b" }
+  mock.rows[0].payload.context = ["Saved editor context for account A"]
+  mock.rows[0].payload.selection = decodePromptBody({
+    text: "queued for account A",
+    selection: {
+      model: { id: "queue-model", providerID: "omnixa", connection: connectionA },
+      selectionRevision: 2,
+    },
+  }).selection
+  mock.rows[0].payload.files = [{ data: image, mime: "image/png", source: { type: "inline" }, name: "a.png" }]
+  mock.rows[0].payload.metadata = {
+    displayText: "queued for account A",
+    comments: [],
+    attachments: [{ path: "C:/Omnixa/SessionQueueRegression/a.txt", name: "a.txt", mime: "text/plain" }],
+  }
+  const catalog = provider({
+    id: "queue-model",
+    name: "Queue Model",
+    capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+  })
+  const scopes: string[] = []
+  const uploads: string[] = []
+  const modelWrites: unknown[] = []
+  const promptSessions: string[] = []
+  const sessionCreates: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() !== "POST") return
+    if (/^\/api\/session\/[^/]+\/model$/.test(path)) modelWrites.push(request.postDataJSON())
+    if (/^\/api\/session\/[^/]+\/prompt$/.test(path)) promptSessions.push(path)
+    if (path === "/api/session") sessionCreates.push(path)
+  })
+  const view = await openQueue(page, mock, undefined, undefined, {
+    provider: catalog,
+    sessions: [
+      {
+        id: sessionID,
+        title: "Session queue regression",
+        model: { id: "queue-model", providerID: "omnixa", connection: connectionB },
+        modelBindings: { omnixa: connectionB },
+        selectionRevision: 3,
+      },
+    ],
+    modelCatalog: (scope) => {
+      if (scope.connection.type === "credential") scopes.push(scope.connection.id)
+      return catalog
+    },
+    onFileWrite: ({ path }) => uploads.push(path),
+  })
+  await expect.poll(() => scopes).toContain("account-b")
+  await view.input.fill("current draft for account B")
+  await expect(view.input).toHaveText("current draft for account B")
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "b.png", mimeType: "image/png", buffer: Buffer.from(image, "base64") },
+    { name: "b.txt", mimeType: "text/plain", buffer: Buffer.from("account B attachment") },
+  ])
+  const attachments = view.composer.locator('[data-component="composer-attachments"]')
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(attachments).toContainText("b.txt")
+  await expect.poll(() => uploads.length).toBe(1)
+  await view.rows.getByRole("button", { name: "Undo" }).click()
+  await expect(view.rows).toHaveCount(0)
+  await expect(view.input).toHaveText("current draft for account B")
+  await expect(view.composer.getByRole("img", { name: "b.png" })).toBeVisible()
+  await expect(attachments).toContainText("b.txt")
+  await expect(page.getByRole("button", { name: "Open recovered draft", exact: true })).toBeVisible()
+  expect(mock.prompts).toEqual([])
+  expect(modelWrites).toEqual([])
+  await page.reload()
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("current draft for account B")
+  await expect(view.composer.getByRole("img", { name: "b.png" })).toBeVisible()
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(attachments).toContainText("b.txt")
+  await page.getByRole("link", { name: "Recovered prompt", exact: true }).click()
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("queued for account A")
+  await expect(view.composer.getByRole("img", { name: "a.png" })).toBeVisible()
+  await expect(attachments).toContainText("a.txt")
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(view.composer.locator('[data-action="composer-model"]')).toHaveText("Queue Model")
+  await expect.poll(() => scopes).toContain("account-a")
+  expect(mock.prompts).toEqual([])
+  await view.input.press("Enter")
+  await expect.poll(() => mock.prompts.length).toBe(1)
+  expect(mock.prompts[0].id).not.toBe("msg_seed_1")
+  expect(promptSessions).toEqual([`/api/session/${sessionID}/prompt`])
+  expect(sessionCreates).toEqual([])
+  expect(mock.prompts[0].context).toEqual(["Saved editor context for account A"])
+  expect(mock.prompts[0].selection?.selectionRevision).toBe(3)
+  expect(mock.prompts[0].selection?.model).toEqual({ id: "queue-model", providerID: "omnixa", connection: connectionA })
+  expect(mock.prompts[0].files).toMatchObject([{ name: "a.png", uri: "data:image/png;base64," + image }])
+  expect(mock.prompts[0].metadata).toMatchObject({
+    displayText: "queued for account A",
+    attachments: [{ path: "C:/Omnixa/SessionQueueRegression/a.txt", name: "a.txt", mime: "text/plain" }],
+  })
+  await page.goto(sessionHref(sessionID))
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("current draft for account B")
+  await expect(view.composer.getByRole("img", { name: "b.png" })).toBeVisible()
+  await expect(attachments).toContainText("b.txt")
+  expect(modelWrites).toEqual([])
+})
+
+test("an unconfirmed Undo keeps one recovery draft and waits for authoritative cancellation before sending", async ({
+  page,
+}) => {
+  const mock = createQueueMock(["recover account A"])
+  mock.rows[0].payload.selection = decodePromptBody({
+    text: "recover account A",
+    selection: {
+      model: { id: "queue-model", providerID: "omnixa", connection: { type: "credential", id: "account-a" } },
+      selectionRevision: 2,
+    },
+  }).selection
+  mock.rows[0].payload.context = ["saved context"]
+  const cancel = mock.onInboxChange
+  let confirmed = false
+  let attempts = 0
+  mock.onInboxChange = (input) => {
+    attempts += 1
+    if (!confirmed)
+      return new ConflictError({
+        resource: input.inboxID,
+        kind: "unavailable",
+        message: "The original input is not pending and cancellation could not be confirmed",
+      })
+    return cancel(input)
+  }
+  const view = await openQueue(page, mock)
+  await view.input.fill("keep the current draft")
+  await view.rows.getByRole("button", { name: "Undo" }).click()
+  await expect(
+    page.getByText("The original input is not pending and cancellation could not be confirmed"),
+  ).toBeVisible()
+  await expect(page.getByRole("link", { name: "Recovered prompt", exact: true })).toHaveCount(1)
+  await expect(view.input).toHaveText("keep the current draft")
+  await expect(view.rows.getByRole("button", { name: "Undo" })).toBeEnabled()
+  await view.rows.getByRole("button", { name: "Undo" }).click()
+  await expect.poll(() => attempts).toBe(2)
+  await expect(page.getByRole("link", { name: "Recovered prompt", exact: true })).toHaveCount(1)
+  await page.getByRole("link", { name: "Recovered prompt", exact: true }).click()
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("recover account A")
+  await expect(
+    page.getByText("Sending will first confirm that the original input is cancelled.", { exact: true }),
+  ).toBeVisible()
+  await expect(view.composer.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  await view.input.press("Enter")
+  await expect.poll(() => attempts).toBe(3)
+  await expect(view.input).toHaveText("recover account A")
+  expect(mock.prompts).toEqual([])
+  await page.reload()
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("recover account A")
+  await expect(page.getByRole("link", { name: "Recovered prompt", exact: true })).toHaveCount(1)
+  await expect(view.composer.locator('[data-action="composer-model"]')).toHaveText("Queue Model")
+  await expect(view.composer.getByRole("button", { name: "Send", exact: true })).toBeEnabled()
+  expect(attempts).toBe(3)
+  expect(mock.prompts).toEqual([])
+  confirmed = true
+  await view.input.press("Enter")
+  await expect.poll(() => mock.prompts.length).toBe(1)
+  expect(attempts).toBe(4)
+  expect(mock.prompts[0].id).not.toBe("msg_seed_1")
+  expect(mock.prompts[0].selection?.model).toMatchObject({ connection: { type: "credential", id: "account-a" } })
+  expect(mock.prompts[0].context).toEqual(["saved context"])
+  await page.goto(sessionHref(sessionID))
+  await expect(view.input).toBeEditable()
+  await expect(view.input).toHaveText("keep the current draft")
+})
+
 test("Undo of a comment-only prompt keeps the draft text and restores the comment once", async ({ page }) => {
   const comment = "check the guard"
   const mock = createQueueMock([`The user made the following comment regarding line 2 of /repo/app.ts: ${comment}`])
@@ -713,7 +941,7 @@ test("a shell command cannot wait in the queue, as in the TUI", async ({ page })
   expect(mock.prompts).toEqual([])
 })
 
-test("/compact runs with the composer model and shows a queued compaction, as in the TUI", async ({ page }) => {
+test("/compact queues compaction without committing the composer model, as in the TUI", async ({ page }) => {
   const mock = createQueueMock(
     [],
     [{ id: "msg_queue_delivered", type: "user", text: "First prompt", time: { created: 1 } }],
@@ -731,9 +959,79 @@ test("/compact runs with the composer model and shows a queued compaction, as in
   await runSlash(page, view.input, "compact")
 
   await expect(page.locator('[data-timeline-row="CompactionQueued"]')).toHaveText("Session compaction queued")
-  // The row is optimistic; the model switch still precedes the admission.
-  await expect.poll(() => mock.log).toEqual(["model", "compact"])
-  expect(models).toMatchObject([{ model: { id: "queue-model", providerID: "omnixa" } }])
+  await expect.poll(() => mock.log).toEqual(["compact"])
+  expect(models).toEqual([])
+})
+
+test("manual compaction preserves the unsent model, text, image, and file draft", async ({ page }) => {
+  const mock = createQueueMock(
+    [],
+    [{ id: "msg_queue_delivered", type: "user", text: "First prompt", time: { created: 1 } }],
+  )
+  const uploads: string[] = []
+  await seed(page, {
+    storage: {
+      "omnixa.global.dat:model": {
+        user: ["queue-model", "draft-model"].map((modelID) => ({ providerID: "omnixa", modelID, visibility: "show" })),
+        recent: [],
+        variant: {},
+      },
+    },
+  })
+  const view = await openQueue(page, mock, undefined, undefined, {
+    provider: provider(
+      { id: "queue-model", name: "Queue Model" },
+      {
+        id: "draft-model",
+        name: "Draft Model",
+        capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+      },
+    ),
+    onFileWrite: ({ path }) => uploads.push(path),
+  })
+  const models: unknown[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/session/" + sessionID + "/model") models.push(request.postDataJSON())
+  })
+  const model = view.composer.locator('[data-action="composer-model"]')
+  await expect(model).toHaveText("Queue Model")
+  await model.click()
+  const search = page.getByPlaceholder("Search models", { exact: true })
+  await expect(search).toBeFocused()
+  await search.fill("Draft Model")
+  await page.locator("[data-option-key]").filter({ hasText: "Draft Model" }).click()
+  await expect(model).toHaveText("Draft Model")
+  await view.input.fill("my unsent draft")
+  await expect(view.input).toHaveText("my unsent draft")
+  await page.locator('input[type="file"]').setInputFiles([
+    {
+      name: "draft.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    },
+    { name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("draft attachment") },
+  ])
+  const attachments = view.composer.locator('[data-component="composer-attachments"]')
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(view.composer.getByRole("img", { name: "draft.png" })).toBeVisible()
+  await expect.poll(() => uploads.length).toBe(1)
+  const compact = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/session/" + sessionID + "/compact",
+  )
+  await view.input.press("ControlOrMeta+Alt+Shift+K")
+  expect((await compact).ok()).toBe(true)
+  await expect(page.locator('[data-timeline-row="CompactionQueued"]')).toHaveText("Session compaction queued")
+  await expect(view.input).toHaveText("my unsent draft")
+  await expect(model).toHaveText("Draft Model")
+  await expect(attachments.getByRole("button", { name: "Remove attachment" })).toHaveCount(2)
+  await expect(view.composer.getByRole("img", { name: "draft.png" })).toBeVisible()
+  await expect(attachments).toContainText("draft.txt")
+  expect(models).toEqual([])
+  expect(mock.prompts).toEqual([])
+  expect(mock.log).toEqual(["compact"])
 })
 
 for (const [action, status] of [

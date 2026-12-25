@@ -5,9 +5,107 @@ import { Effect } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ACPCatalog } from "../../src/acp/catalog"
 import { currentValue } from "./select-options"
-import { rpcError, secondModel, startWire } from "./wire-fixture"
+import { durableEvent, makeSession, rpcError, secondModel, startWire, testModel } from "./wire-fixture"
 
 describe("acp catalog and config options over the wire", () => {
+  test.each([true, false])(
+    "loads a bound connection catalog without default-account fallback (available %s)",
+    async (available) => {
+      const connection = { type: "credential" as const, id: "cred_b" }
+      await using acp = await startWire({
+        fetch: (request) => {
+          if (request.path !== "/api/model" || request.query["scope[connection][id]"] !== connection.id)
+            return undefined
+          return Response.json({
+            location: { directory: "/workspace" },
+            data: available
+              ? [
+                  { ...testModel, sourceRevision: "source-B", limit: { context: 900_000, output: 16_000 } },
+                  { ...secondModel, id: "b-only", name: "B Only", sourceRevision: "source-B" },
+                ]
+              : [],
+          })
+        },
+      })
+      acp.server.sessions.set("ses_bound", {
+        ...makeSession("ses_bound", { agent: "build", model: { providerID: "test", id: "test-model", connection } }),
+        modelBindings: { test: connection },
+        selectionRevision: 7,
+      })
+      await acp.initialize()
+      const loaded = await acp.request("session/load", { sessionId: "ses_bound", cwd: "/workspace", mcpServers: [] })
+      const values = loaded.configOptions?.find((option) => option.id === "model")
+      expect(values).toMatchObject({
+        options: available
+          ? [
+              { value: "test/b-only", name: "test/B Only" },
+              { value: "test/test-model", name: "test/Test Model" },
+            ]
+          : [{ value: "test/test-model", name: "test/test-model", description: "Unavailable model; saved selection" }],
+      })
+      expect(
+        acp.server.requests.some(
+          (request) => request.path === "/api/model" && request.query["scope[connection][id]"] === "cred_b",
+        ),
+      ).toBe(true)
+      if (!available) return
+      await acp.request("session/set_config_option", {
+        sessionId: "ses_bound",
+        configId: "model",
+        value: "test/b-only",
+      })
+      expect(acp.server.selections.at(-1)).toEqual({
+        sessionID: "ses_bound",
+        model: { providerID: "test", id: "b-only", connection },
+      })
+      await acp.prompt("ses_bound", [
+        { type: "text", text: "use B" },
+        { type: "text", text: "hidden selection", annotations: { audience: ["assistant"] } },
+      ])
+      expect(acp.server.submissions).toEqual([
+        expect.objectContaining({
+          kind: "prompt",
+          text: "use B",
+          context: ["hidden selection"],
+          selection: {
+            model: { providerID: "test", id: "b-only", connection },
+            selectionRevision: 8,
+            sourceRevision: "source-B",
+          },
+        }),
+      ])
+      const updated = { type: "credential" as const, id: "cred_a" }
+      acp.server.sessions.set("ses_bound", {
+        ...makeSession("ses_bound", {
+          agent: "build",
+          model: { providerID: "test", id: "test-model", connection: updated },
+        }),
+        modelBindings: { test: updated },
+        selectionRevision: 9,
+      })
+      acp.server.send(
+        durableEvent("session.model.binding.selected", {
+          sessionID: "ses_bound",
+          providerID: "test",
+          connection: updated,
+        }),
+      )
+      await acp.waitForUpdate(
+        (event) =>
+          event.sessionId === "ses_bound" &&
+          event.update.sessionUpdate === "config_option_update" &&
+          event.update.configOptions.some(
+            (option) =>
+              option.id === "model" &&
+              option.type === "select" &&
+              "options" in option &&
+              option.options.some((entry) => "value" in entry && entry.value === "test/second-model"),
+          ),
+        "bound catalog update",
+      )
+    },
+  )
+
   test.each(["explicit variant", "group", "fallback"])("preserves the model catalog %s selection", async (mode) => {
     const preferred =
       mode === "group"

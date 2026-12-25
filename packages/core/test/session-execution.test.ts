@@ -80,6 +80,59 @@ const nodes = LayerNode.group([
 const it = testEffect(AppNodeBuilder.build(nodes))
 
 describe("SessionExecution lifecycle", () => {
+  for (const outcome of ["failed", "interrupted"] as const) {
+    it.effect(`keeps queued input parked after production execution ${outcome} with a recorded wake`, () =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        const bus = yield* Bus.Service
+        const inbox = yield* SessionInbox.Service
+        const sessionID = Session.ID.create()
+        const inputID = SessionMessage.ID.create()
+        const queuedID = SessionMessage.ID.create()
+        yield* seedSessions(database, [sessionID])
+        yield* inbox.admit({
+          id: inputID,
+          sessionID,
+          item: { type: "synthetic", payload: { text: "Original account A work" }, delivery: "steer" },
+        })
+        const promoted = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const scope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+        let drains = 0
+        const context = yield* buildExecution(scope, () =>
+          Effect.gen(function* () {
+            drains++
+            if (drains > 1) return
+            yield* SessionInbox.promote(database.db, bus, sessionID, "steer", undefined, { anchorInputID: inputID })
+            yield* Deferred.succeed(promoted, undefined)
+            yield* Deferred.await(release)
+            yield* new AIError({
+              reason: new TransportError({ message: "Source A failed", transport: "http", operation: "request" }),
+            })
+          }),
+        )
+        const execution = Context.get(context, SessionExecution.Service)
+        const run = yield* execution.resume(sessionID).pipe(Effect.forkIn(scope))
+        yield* Deferred.await(promoted)
+        yield* inbox.admit({
+          id: queuedID,
+          sessionID,
+          item: { type: "synthetic", payload: { text: "Queued account B work" }, delivery: "queue" },
+        })
+        yield* execution.wake(sessionID)
+        if (outcome === "failed") yield* Deferred.succeed(release, undefined)
+        if (outcome === "interrupted") yield* execution.interrupt(sessionID)
+        yield* Fiber.await(run)
+        yield* execution.awaitIdle(sessionID)
+        expect(drains).toBe(1)
+        expect(yield* SessionInputResult.read(database.db, { sessionID, inputID })).toMatchObject({ status: outcome })
+        expect((yield* SessionInbox.list(database.db, sessionID)).map((item) => item.id)).toEqual([queuedID])
+        expect((yield* claims(database))[sessionID]).toBe(false)
+      }),
+    )
+  }
+
   for (const outcome of ["failed", "interrupted", "shutdown"] as const) {
     it.effect(`resolves admitted input from production execution ${outcome}`, () =>
       Effect.gen(function* () {
@@ -1947,7 +2000,10 @@ function seedInbox(
           id: SessionMessage.ID.create(),
           session_id: sessionID,
           type: entry.type,
-          payload: entry.type === "user" ? { text: "queued prompt" } : {},
+          payload:
+            entry.type === "user"
+              ? SessionInbox.UserPayload.make({ text: "queued prompt" })
+              : SessionInbox.CompactionPayload.make({}),
           delivery: entry.delivery,
           enqueued_seq: index + 1,
         }

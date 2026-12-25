@@ -232,9 +232,8 @@ function RootSettings() {
   const inventory = useSettingsServers()
   const loaded = useSettingsServersLoaded()
 
-  const [state, setState] = createStore<{ worktreeFilterReset: number; modelProvider: string | undefined }>({
+  const [state, setState] = createStore({
     worktreeFilterReset: 0,
-    modelProvider: undefined,
   })
 
   const list = servers.collection.items
@@ -395,19 +394,11 @@ function RootSettings() {
               />
             </Tabs.Content>
             <Tabs.Content value="providers" class="settings-panel">
-              <SettingsProviders
-                directory={undefined}
-                onSelectProvider={(providerID) => {
-                  setState("modelProvider", providerID)
-                  surface.select("models")
-                }}
-              />
+              <SettingsProviders directory={undefined} />
             </Tabs.Content>
             <Tabs.Content value="models" class="settings-panel">
               <SettingsModels
                 active={surface.view().tab === "models"}
-                provider={state.modelProvider}
-                onReveal={() => setState("modelProvider", undefined)}
                 onOpenRouting={() => surface.select("routing")}
               />
             </Tabs.Content>
@@ -441,9 +432,8 @@ function ServerSettings(props: { entry: SettingsServer }) {
   const activeDirectory = useSettingsDirectory(() => props.entry.connection)
   const prefetchWorkspaces = useWorkspacesPrefetch(() => props.entry.connection)
 
-  const [state, setState] = createStore<{ worktreeFilterReset: number; modelProvider: string | undefined }>({
+  const [state, setState] = createStore({
     worktreeFilterReset: 0,
-    modelProvider: undefined,
   })
 
   const groups = createMemo<SettingsNavGroup[]>(() => [
@@ -503,19 +493,11 @@ function ServerSettings(props: { entry: SettingsServer }) {
               />
             </Tabs.Content>
             <Tabs.Content value="providers" class="settings-panel">
-              <SettingsProviders
-                directory={undefined}
-                onSelectProvider={(providerID) => {
-                  setState("modelProvider", providerID)
-                  surface.select("models")
-                }}
-              />
+              <SettingsProviders directory={undefined} />
             </Tabs.Content>
             <Tabs.Content value="models" class="settings-panel">
               <SettingsModels
                 active={surface.view().tab === "models"}
-                provider={state.modelProvider}
-                onReveal={() => setState("modelProvider", undefined)}
                 onOpenRouting={() => surface.select("routing")}
               />
             </Tabs.Content>

@@ -432,8 +432,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Doit commencer par http:// ou https://",
   "provider.custom.error.required": "Requis",
   "provider.custom.error.duplicate": "Doublon",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} déconnecté",
-  "provider.disconnect.toast.disconnected.description": "Les modèles {{provider}} ne sont plus disponibles.",
   "model.tag.free": "Gratuit",
   "model.tag.latest": "Le plus récent",
   "model.provider.anthropic": "Anthropic",
@@ -738,8 +736,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Invite",
   "settings.providers.title": "Fournisseurs",
   "settings.providers.description": "Les paramètres des fournisseurs seront configurables ici.",
-  "settings.providers.section.connected": "Fournisseurs connectés",
-  "settings.providers.connected.empty": "Aucun fournisseur connecté",
   "settings.providers.section.popular": "Fournisseurs populaires",
   "settings.providers.tag.environment": "Environnement",
   "settings.providers.tag.config": "Configuration",
@@ -830,9 +826,6 @@ export const dict = {
   "error.childStore.persistedProjectIconCreateFailed": "Échec de la création de l'icône de projet persistante",
   "error.childStore.storeCreateFailed": "Échec de la création du stockage",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "Aucune information d'identification amovible trouvée pour {{provider}}.",
-  "provider.disconnect.toast.failed.description": "Échec de la déconnexion de {{provider}}.",
   "toast.migration.failed.title": "Échec de la migration des données",
   "command.session.background": "Passer en arrière-plan",
   "settings.tab.preferences": "Préférences",

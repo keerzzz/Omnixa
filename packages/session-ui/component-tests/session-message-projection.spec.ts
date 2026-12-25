@@ -88,3 +88,22 @@ story(
     await expect(first).toBeEnabled()
   },
 )
+
+story(
+  "attempt history keeps its dispatch alias and hides credential identifiers for legacy records",
+  async ({ mount, page }) => {
+    const timeline = await mount("current-session-timeline-rows--conversation", { args: { scenario: "connections" } })
+    await timeline.getByRole("button", { name: "2 model attempts", exact: true }).click()
+    const popover = page.locator('[data-slot="popover-body"]')
+    await expect(popover.getByText("Personal account at dispatch", { exact: true })).toBeVisible()
+    const legacy = popover.getByText("attempt_legacy", { exact: true }).locator("xpath=ancestor::section[1]")
+    await expect(
+      legacy
+        .locator("dt")
+        .filter({ hasText: /^Connection$/ })
+        .locator("+ dd"),
+    ).toHaveText("Not observed")
+    await expect(popover).not.toContainText("private_credential_saved")
+    await expect(popover).not.toContainText("private_credential_legacy")
+  },
+)

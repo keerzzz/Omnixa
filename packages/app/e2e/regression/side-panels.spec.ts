@@ -6,6 +6,7 @@ import type {
   SkillAssetListOutput,
   SkillInfo,
   SessionMessageInfo,
+  SessionTaskOperationInfo,
   SessionGoalInfo,
   SessionCommunicationMessage,
   OmnixaEvent,
@@ -57,6 +58,103 @@ import {
 import type { WorkspaceInput } from "../utils/workspace"
 
 test.describe.configure({ mode: "parallel" })
+
+test("preserves an explicit account in a replacement Meta dispatch draft across reload", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const sessionID = "ses_meta_replacement_account"
+  const directory = "C:/Omnixa/MetaReplacementAccount"
+  const operationID = "top_meta_replacement_account"
+  const selected = {
+    providerID: "omnixa",
+    id: "shared",
+    connection: { type: "credential" as const, id: "cred_meta_b" },
+  }
+  const description = "Replace work with its original account"
+  const prompt = "Keep account B for this explicitly bound work"
+  const requests: SessionTask.OperationRequest[] = []
+  const operations: SessionTaskOperationInfo[] = [
+    {
+      sourceSessionID: sessionID,
+      sourceLocation: { directory },
+      sourceMode: "work",
+      operationID,
+      inputID: "msg_meta_replacement_account",
+      requestDigest: "a".repeat(64),
+      request: {
+        operationID,
+        inputID: "msg_meta_replacement_account",
+        target: { type: "new_root", mode: "coding", location: { directory }, agent: "build", model: selected },
+        description,
+        prompt,
+        delivery: "queue",
+        resume: false,
+      },
+      source: { type: "user_coordination", sessionID, agent: "meta" },
+      selection: { agent: "meta", seq: 1 },
+      phase: "waiting",
+      cancelIntent: false,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ]
+  await openSession(page, {
+    name: "MetaReplacementAccount",
+    directory,
+    operations,
+    provider: provider({ id: selected.id, name: "Shared model" }),
+    sessions: [{ id: sessionID, title: "Meta replacement account", mode: "work", agent: "meta" }],
+    identities: {
+      [sessionID]: {
+        sessionID,
+        location: { directory },
+        projectID: "proj_metareplacementaccount",
+        mode: "work",
+        agent: "meta",
+        model: { status: "missing" },
+        permission: { declaredTier: "propose", effect: "ask" },
+        capability: { health: "degraded", reasons: [] },
+        detail: { status: "missing", reason: "mode-detail-not-projected" },
+        coordination: { available: true, reasons: [], selection: { agent: "meta" } },
+      },
+    },
+    onTaskDispatch(input) {
+      requests.push(input.request)
+      return new InvalidRequestError({ message: "Keep the exact replacement request for review" })
+    },
+  })
+
+  const openReplacement = async () => {
+    await openCollaborationSection(page, "Dispatch")
+    const overview = page.locator('[data-slot="monitor-overview"]')
+    if (!(await overview.getByRole("button", { name: "Replace & rerun", exact: true }).count()))
+      await page.locator('[data-slot="monitor-task-row"]').filter({ hasText: description }).click()
+    await overview.getByRole("button", { name: "Replace & rerun", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Main session coordination", exact: true })
+    await expect(dialog.getByRole("textbox", { name: "Input to send", exact: true })).toHaveValue(prompt)
+    return dialog
+  }
+
+  const initial = await openReplacement()
+  await initial
+    .getByRole("textbox", { name: "Task description and new Session title", exact: true })
+    .fill("Retained replacement draft")
+  await initial.getByRole("button", { name: "Close", exact: true }).click()
+  await page.reload()
+  await expectSessionTitle(page, "Meta replacement account")
+  const restored = await openReplacement()
+  await expect(
+    restored.getByRole("textbox", { name: "Task description and new Session title", exact: true }),
+  ).toHaveValue("Retained replacement draft")
+  await restored.getByRole("button", { name: "Dispatch Task", exact: true }).click()
+  await expect(restored.getByRole("alert")).toHaveText("Keep the exact replacement request for review")
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).toMatchObject({
+    replacesOperationID: operationID,
+    description: "Retained replacement draft",
+    prompt,
+    target: { type: "new_root", model: selected },
+  })
+})
 
 test("web browser module uses the shared launcher without native IPC or extra controls", async ({ page }, testInfo) => {
   const errors: string[] = []
@@ -4406,7 +4504,9 @@ test.describe("basic Skill proposal panel", () => {
     await workspace.editor.press("Enter")
     await expect.poll(() => prompts.length).toBe(1)
     expect(prompts[0]?.sessionID).toBe(sessionID)
-    expect(prompts[0]?.body).toMatchObject({ skills: [{ id: "Review", name: body.name }] })
+    expect(prompts[0]?.body).toMatchObject({
+      skills: [{ id: "Review", mention: { start: 0, end: 7, text: "@Review" } }],
+    })
 
     await page.reload()
     await expectSessionTitle(page, "Skill GUI")

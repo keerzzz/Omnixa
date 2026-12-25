@@ -204,8 +204,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// yoki https:// bilan boshlanishi kerak",
   "provider.custom.error.required": "Majburiy",
   "provider.custom.error.duplicate": "Dublikat",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} uzildi",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} modellari endi mavjud emas.",
   "model.tag.free": "Bepul",
   "model.tag.latest": "Oxirgi",
   "model.provider.anthropic": "Anthropic",
@@ -543,8 +541,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Tezkor",
   "settings.providers.title": "Provayderlar",
   "settings.providers.description": "Bu yerda provayder sozlamalari sozlanishi mumkin.",
-  "settings.providers.section.connected": "Ulangan provayderlar",
-  "settings.providers.connected.empty": "Ulangan provayderlar yo'q",
   "settings.providers.connected.environmentDescription": "Atrof-muhit o'zgaruvchilaringizdan ulangan",
   "settings.providers.section.popular": "Mashhur provayderlar",
   "settings.providers.tag.environment": "Atrof-muhit",
@@ -650,9 +646,6 @@ export const dict = {
   "workspace.onboarding.description":
     "Har birining o‘z checkout-i bor, shuning uchun mahalliy omboringizga hech narsa xalaqit bermaydi",
   "session.summary.basedOn": "{{branch}} asosida",
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}} uchun olib tashlanadigan kirish maʼlumotlari topilmadi.",
-  "provider.disconnect.toast.failed.description": "{{provider}} ulanishini uzib bo‘lmadi.",
   "desktop.menu.installCli": "CLI o‘rnatish...",
   "desktop.cli.installed.title": "CLI o‘rnatildi",
   "desktop.cli.installed.message":

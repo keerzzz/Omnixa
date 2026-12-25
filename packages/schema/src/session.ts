@@ -4,6 +4,8 @@ import { Effect, Schema } from "effect"
 import { Agent } from "./agent.js"
 import { ExecutionSource } from "./execution-source.js"
 import { Location } from "./location.js"
+import { Provider } from "./provider.js"
+import { ModelSource } from "./model-source.js"
 import { Model } from "./model.js"
 import { PermissionTier } from "./permission-tier.js"
 import { ProductMode } from "./product-mode.js"
@@ -13,7 +15,7 @@ import { WorkPreset } from "./work-preset.js"
 import { WorkReview } from "./work-review.js"
 import { WorkflowAsset } from "./workflow-asset.js"
 import { Project } from "./project.js"
-import { DateTimeUtcFromMillis, optional, RelativePath } from "./schema.js"
+import { DateTimeUtcFromMillis, NonNegativeInt, optional, RelativePath } from "./schema.js"
 import { SessionEvent } from "./session-event.js"
 import { SessionID } from "./session-id.js"
 import { ID as SessionMessageID } from "./session-message-id.js"
@@ -101,6 +103,8 @@ export const Info = Schema.Struct({
   workSummary: WorkSummary.pipe(optional),
   agent: Agent.ID.pipe(optional),
   model: Model.Selection.pipe(optional),
+  selectionRevision: NonNegativeInt.pipe(optional),
+  modelBindings: Schema.Record(Provider.ID, ModelSource.ConnectionRef).pipe(optional),
   executionSource: ExecutionSource.Selection.pipe(optional),
   requiresAdoptionConfirmation: Schema.Boolean.pipe(optional),
   controller: MetaAgent.Controller.pipe(optional),

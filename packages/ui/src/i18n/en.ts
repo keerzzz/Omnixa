@@ -62,7 +62,6 @@ const source = {
   "ui.modelAttempts.selection": "Selected model",
   "ui.modelAttempts.apiModel": "API model ID",
   "ui.modelAttempts.connection": "Connection",
-  "ui.modelAttempts.account": "Account · {{name}}",
   "ui.modelAttempts.environment": "Environment · {{name}}",
   "ui.modelAttempts.status": "Status",
   "ui.modelAttempts.status.started": "Started",

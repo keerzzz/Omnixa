@@ -21,6 +21,10 @@ import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useOptionalSettingsSurface } from "@/settings/surface"
+import { useData } from "@/runtime/server/current"
+import { useWorkspaceLocation } from "@/workspaces/location"
+import { useTabs } from "@/shell/tabs/tabs"
+import { ModelOverrideDialog } from "@/providers/credentials/model-override-dialog"
 import type { ComposerModel } from "./model"
 import { ComposerSourceStatusFallback } from "./execution-source-control"
 import { ComposerToolbarSlot, useComposerHost, useComposerSlotActive } from "./toolbar-slot"
@@ -37,6 +41,9 @@ export function Composer(props: {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
+  const data = useData()
+  const location = useWorkspaceLocation()
+  const tabs = useTabs()
   const settingsSurface = useOptionalSettingsSurface()
   const hosted = useComposerHost()
   const modelSlotActive = useComposerSlotActive("session.composer.model")
@@ -44,6 +51,33 @@ export function Composer(props: {
   const activeExecutionSource = () => props.model.executionSource?.selection()
   const externalExecutionSelected = () =>
     Boolean(activeExecutionSource() && activeExecutionSource()?.source !== "builtin")
+  const unavailableVariant = () =>
+    externalExecutionSelected() ? undefined : props.model.model.selection.variant.unavailable?.()
+  const manageModel = () => {
+    const model = props.model.model.selection.current()
+
+    if (!model) return
+    const target = props.target
+    const bindings =
+      target.kind === "session"
+        ? data.session.get(target.session.id)?.modelBindings
+        : tabs.store.flatMap((tab) =>
+            tab.type === "draft" && tab.draftID === target.draftID ? [tab.modelBindings] : [],
+          )[0]
+    const connection = bindings?.[model.provider.id]
+    const directory = location().directory
+    void dialog.show(() => (
+      <ModelOverrideDialog
+        mode="persisted"
+        providerID={model.provider.id}
+        modelID={model.id}
+        modelName={model.name}
+        connection={connection}
+        runtimePackage={model.api.npm}
+        directory={directory}
+      />
+    ))
+  }
   const canSwitchExecutionSource = () => props.model.executionSource?.canSwitch?.() ?? true
   const serverKey = () => (props.target.kind === "session" ? props.target.session.server.id : props.target.server)
   const openExecutionSourceSettings = settingsSurface
@@ -161,6 +195,24 @@ export function Composer(props: {
           </div>
         }
       />
+      <Show when={unavailableVariant()}>
+        {(variant) => (
+          <div role="alert" class="flex flex-wrap items-center gap-2 text-13-regular text-text-base">
+            <span>{language.t("model.variant.unavailable", { variant: variant() })}</span>
+            <Button
+              size="small"
+              variant="ghost"
+              disabled={props.readOnly}
+              onClick={() => props.model.model.selection.variant.set(undefined, { preference: false })}
+            >
+              {language.t("model.variant.useAutomatic")}
+            </Button>
+            <Button size="small" variant="ghost" onClick={manageModel}>
+              {language.t("model.variant.manage")}
+            </Button>
+          </div>
+        )}
+      </Show>
     </div>
   )
 }

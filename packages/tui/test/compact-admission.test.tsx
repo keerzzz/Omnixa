@@ -7,14 +7,14 @@ import { createEventStream, createFetch, directory, json } from "./fixture/tui-c
 import { tmpdir } from "./fixture/fixture"
 
 test.each([70, 120])(
-  "/compact renders before model setup, suppresses repeat gestures, and toasts rollback at %i columns",
+  "/compact admits without a model change, suppresses repeat gestures, and toasts rollback at %i columns",
   async (width) => {
     await using state = await tmpdir()
     const setup = await createTestRenderer({ width, height: 30, useThread: false, kittyKeyboard: true })
     setup.renderer.start()
     const ready = Promise.withResolvers<void>()
-    const model = Promise.withResolvers<Response>()
-    const modelRequested = Promise.withResolvers<void>()
+    const compaction = Promise.withResolvers<Response>()
+    const compactionRequested = Promise.withResolvers<void>()
     const events = createEventStream()
     const mutations: string[] = []
     const sessionID = "ses_compact"
@@ -43,12 +43,12 @@ test.each([70, 120])(
         return json({ location, data: [{ id: "model", providerID: "demo", name: "Demo Model", variants: [] }] })
       if (url.pathname === `/api/session/${sessionID}/model`) {
         mutations.push("model")
-        modelRequested.resolve()
-        return model.promise
+        return json({ message: "Unexpected model change" }, { status: 400 })
       }
       if (url.pathname === `/api/session/${sessionID}/compact`) {
         mutations.push("compact")
-        return json({ data: {} })
+        compactionRequested.resolve()
+        return compaction.promise
       }
       return undefined
     }, events)
@@ -76,15 +76,15 @@ test.each([70, 120])(
       setup.mockInput.pressEnter()
       await setup.renderOnce()
       expect(setup.captureCharFrame().match(/Compaction queued/g)).toHaveLength(1)
-      await modelRequested.promise
-      expect(mutations).toEqual(["model"])
+      await compactionRequested.promise
+      expect(mutations).toEqual(["compact"])
 
-      model.resolve(json({ message: "Model setup failed" }, { status: 400 }))
-      const rejected = await setup.waitForFrame((frame) => frame.includes("Model setup failed"))
+      compaction.resolve(json({ message: "Compaction admission failed" }, { status: 400 }))
+      const rejected = await setup.waitForFrame((frame) => frame.includes("Compaction admission failed"))
       expect(rejected).not.toContain("Compaction queued")
-      expect(mutations).toEqual(["model"])
+      expect(mutations).toEqual(["compact"])
     } finally {
-      model.resolve(new Response(null, { status: 204 }))
+      compaction.resolve(json({ message: "Compaction admission failed" }, { status: 400 }))
       setup.renderer.destroy()
       await task
       await server.stop()
@@ -93,7 +93,7 @@ test.each([70, 120])(
 )
 
 test.each(["first", "second"])(
-  "a following prompt commits its selected model after prompt and compaction setup (cached: %s)",
+  "compaction preserves the current session model before a following prompt admits its draft (cached: %s)",
   async (initial) => {
     await using state = await tmpdir()
     const setup = await createTestRenderer({ width: 100, height: 30, useThread: false, kittyKeyboard: true })
@@ -101,7 +101,7 @@ test.each(["first", "second"])(
     const ready = Promise.withResolvers<void>()
     const first = Promise.withResolvers<void>()
     const firstRequested = Promise.withResolvers<void>()
-    const secondRequested = Promise.withResolvers<string>()
+    const secondRequested = Promise.withResolvers<unknown>()
     const events = createEventStream()
     const sessionID = "ses_model_order"
     const location = { directory, project: { id: "project", directory, canonical: directory } }
@@ -111,6 +111,8 @@ test.each(["first", "second"])(
       title: "Model ordering fixture",
       agent: "build",
       model: { providerID: "demo", id: initial },
+      selectionRevision: 7,
+      modelBindings: { demo: { type: "credential", id: "cred-b" } },
       location: { directory },
       cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -158,19 +160,19 @@ test.each(["first", "second"])(
       }
       if (url.pathname === `/api/session/${sessionID}/prompt`) {
         const body = await request.json()
-        mutations.push(`prompt:${body.text}:${session.model.id}`)
+        mutations.push(`prompt:${body.text}:${body.selection?.model.id ?? "missing"}`)
         if (body.text === "First prompt") {
           firstRequested.resolve()
           await first.promise
         }
-        if (body.text === "Second prompt") secondRequested.resolve(session.model.id)
+        if (body.text === "Second prompt") secondRequested.resolve(body.selection)
         return json({
           data: {
             id: body.id,
             sessionID,
             type: "user",
             time: { created: 10 },
-            payload: { text: body.text },
+            payload: { text: body.text, selection: body.selection },
             delivery: "steer",
           },
         })
@@ -218,13 +220,15 @@ test.each(["first", "second"])(
       await setup.waitForFrame((frame) => frame.split("\n").slice(0, 20).join("\n").includes("Second prompt"))
       expect(mutations).toHaveLength(submitted)
       first.resolve()
-      expect(await secondRequested.promise).toBe("second")
-      expect(mutations.slice(-4)).toEqual([
-        "model:first",
-        "compact:first",
-        "model:second",
-        "prompt:Second prompt:second",
-      ])
+      expect(await secondRequested.promise).toEqual({
+        model: {
+          providerID: "demo",
+          id: "second",
+          connection: { type: "credential", id: "cred-b" },
+        },
+        selectionRevision: 7,
+      })
+      expect(mutations.slice(submitted)).toEqual([`compact:${initial}`, "prompt:Second prompt:second"])
     } finally {
       first.resolve()
       setup.renderer.destroy()

@@ -72,6 +72,9 @@ import m69 from "./migration/20261129085456_assistant-source-read.js"
 import m70 from "./migration/20261201045623_work-workspace-closure.js"
 import m71 from "./migration/20261206161509_assistant-preset-snapshot.js"
 import m72 from "./migration/20261208030533_execution-source-bindings.js"
+import m73 from "./migration/20261222164311_provider-connections.js"
+import m74 from "./migration/20261222184058_credential-generation.js"
+import m75 from "./migration/20261222191254_credential-instance.js"
 
 export const migrations = [
   m00,
@@ -147,4 +150,7 @@ export const migrations = [
   m70,
   m71,
   m72,
+  m73,
+  m74,
+  m75,
 ] satisfies DatabaseMigration.Migration[]

@@ -31,11 +31,222 @@ import { createTuiResolvedConfig } from "../fixture/tui-runtime"
 import { createAppFixture } from "../fixture/app"
 import { isModelGroup } from "../../src/model-preference"
 import { ProductMode } from "@omnixa/schema/product-mode"
+import { PromptInput } from "@omnixa/schema/prompt-input"
+import { SessionInbox } from "@omnixa/schema/session-inbox"
+import { SessionMessage } from "@omnixa/schema/session-message"
+import { Schema } from "effect"
+
+const decodePrompt = Schema.decodeUnknownSync(
+  Schema.Struct({
+    ...PromptInput.Prompt.fields,
+    id: SessionMessage.ID,
+    delivery: SessionInbox.Delivery,
+  }),
+)
 
 function physicalModel(value: ModelSelection | undefined) {
   if (value && isModelGroup(value)) throw new Error("This fixture requires a physical model")
   return value
 }
+
+test("a bound session selects from its connection catalog without changing the picker or default account", async () => {
+  const root: SessionInfo = {
+    ...session("ses_scoped_picker", { providerID: "provider", id: "shared" }),
+    selectionRevision: 3,
+    modelBindings: { provider: { type: "credential", id: "cred_b" } },
+  }
+  const requests: string[] = []
+  const writes: string[] = []
+  const submitted = Promise.withResolvers<unknown>()
+  await using setup = await renderSelectionPrompt(root, async (url, request) => {
+    if (request.method !== "GET") writes.push(url.pathname)
+    if (url.pathname === "/api/model") {
+      const account = url.searchParams.get("scope[connection][id]") ?? "default"
+      requests.push(account)
+      return json({
+        location: { directory },
+        data:
+          account === "cred_b"
+            ? [model("shared", ["low", "high"]), model("b-only")]
+            : [model("shared", ["low"]), model("a-only")],
+      })
+    }
+    if (url.pathname !== "/api/session/" + root.id + "/prompt") return undefined
+    const body = decodePrompt(await request.json())
+    submitted.resolve(body.selection)
+    return json({
+      data: {
+        id: body.id,
+        sessionID: root.id,
+        type: "user",
+        delivery: "steer",
+        time: { created: 1 },
+        payload: { text: body.text, selection: body.selection },
+      },
+    })
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("shared Provider"))
+  await setup.mockInput.typeText("/models")
+  setup.mockInput.pressEnter()
+  const picker = await setup.waitForFrame(
+    (frame) => frame.includes("Select model") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+  )
+  expect(picker).toContain("b-only")
+  expect(picker).not.toContain("a-only")
+  expect(picker).not.toContain("cred_b")
+  await setup.mockInput.typeText("b-only")
+  await setup.renderOnce()
+  setup.mockInput.pressEnter()
+  await setup.waitForFrame((frame) => frame.includes("b-only Provider") && !frame.includes("Select model"))
+  await setup.mockInput.typeText("Use B")
+  setup.mockInput.pressEscape()
+  setup.mockInput.pressEnter()
+  expect(await submitted.promise).toEqual({
+    model: { providerID: "provider", id: "b-only", connection: { type: "credential", id: "cred_b" } },
+    selectionRevision: 3,
+  })
+  expect(requests.toSorted()).toEqual(["cred_b", "default"])
+  expect(writes).toEqual(["/api/session/" + root.id + "/prompt"])
+})
+
+test.each(["steer", "queue"] as const)(
+  "production Prompt jointly admits the model after an ordinary agent change for %s",
+  async (delivery) => {
+    const connection = { type: "credential" as const, id: "cred_b" }
+    const root: SessionInfo = {
+      ...session("ses_ordinary_agent_" + delivery, {
+        providerID: "provider",
+        id: "shared",
+        variant: "high",
+        connection,
+      }),
+      selectionRevision: 4,
+      modelBindings: { provider: connection },
+    }
+    const current = { session: root }
+    const writes: Array<{ path: string; body: unknown }> = []
+    const prompts: SessionPromptInput[] = []
+    await using setup = await renderSelectionPrompt(root, async (url, request) => {
+      if (url.pathname === "/api/agent")
+        return json({
+          location: { directory },
+          data: [
+            { ...agent("build"), mode: "all" },
+            agent("plan", { providerID: "provider", id: "shared", variant: "low" }),
+          ],
+        })
+      if (url.pathname === "/api/session/" + root.id && request.method === "GET") return json({ data: current.session })
+      if (request.method !== "POST") return undefined
+      const body = await request.json()
+      writes.push({ path: url.pathname, body })
+      if (url.pathname.endsWith("/agent")) {
+        current.session = { ...root, agent: "plan", selectionRevision: 5 }
+        return new Response(null, { status: 204 })
+      }
+      if (!url.pathname.endsWith("/prompt")) return undefined
+      const prompt = decodePrompt(body)
+      prompts.push({ ...prompt, sessionID: root.id })
+      return json({
+        data: {
+          id: prompt.id,
+          sessionID: root.id,
+          type: "user",
+          delivery,
+          time: { created: 1 },
+          payload: { text: prompt.text },
+        },
+      })
+    })
+    await setup.ready
+    await setup.waitForFrame((frame) => frame.includes("shared Provider"))
+    setup.mockInput.pressKey("F10")
+    await setup.waitForFrame(
+      (frame) => frame.includes("Select agent") && setup.renderer.currentFocusedRenderable instanceof InputRenderable,
+    )
+    await setup.mockInput.typeText("plan")
+    setup.mockInput.pressEnter()
+    await setup.waitForFrame(
+      (frame) => frame.includes("Plan") && setup.renderer.currentFocusedRenderable instanceof TextareaRenderable,
+    )
+    await setup.mockInput.typeText("Use the captured model")
+    setup.mockInput.pressEscape()
+    if (delivery === "steer") setup.mockInput.pressEnter()
+    if (delivery === "queue") setup.mockInput.pressKey("F8")
+    await setup.waitForFrame((frame) => prompts.length === 1 || frame.includes("Failed to prepare session"))
+    expect(writes[0]).toEqual({ path: "/api/session/" + root.id + "/agent", body: { agent: "plan" } })
+    expect(prompts.map((prompt) => ({ delivery: prompt.delivery, selection: prompt.selection }))).toEqual([
+      {
+        delivery,
+        selection: {
+          model: { providerID: "provider", id: "shared", variant: "low", connection },
+          selectionRevision: 5,
+        },
+      },
+    ])
+    expect(writes.map((write) => write.path)).toEqual([
+      "/api/session/" + root.id + "/agent",
+      "/api/session/" + root.id + "/prompt",
+    ])
+  },
+)
+
+test.each([
+  ["session", "cred_b"],
+  ["executor", "cred_b"],
+  ["session", "cred_a"],
+  ["executor", "cred_a"],
+] as const)("production Prompt confirms the %s connection before a command (returned %s)", async (domain, account) => {
+  const connection = { type: "credential" as const, id: "cred_b" }
+  const initial = { providerID: "provider", id: "shared", variant: "high", connection }
+  const root: SessionInfo = {
+    ...promptSelectionSession(),
+    model: initial,
+    modelBindings: { provider: connection },
+    executorPreference: { agent: "build", model: initial },
+  }
+  const requested = { ...initial, variant: "default" }
+  const canonical = { ...initial, variant: undefined, connection: { ...connection, id: account } }
+  const server = { current: root, commands: 0 }
+  const choices: Array<ModelSelection | undefined> = []
+  const command = Promise.withResolvers<void>()
+  await using setup = await renderSelectionPrompt(root, async (url, request) => {
+    if (url.pathname === "/api/session/" + root.id && request.method === "GET") return json({ data: server.current })
+    if (url.pathname === "/api/session/" + root.id + "/executor" && request.method === "POST") {
+      const body: NonNullable<SessionInfo["executorPreference"]> = await request.json()
+      if (domain === "executor") {
+        choices.push(body.model)
+        server.current = { ...root, executorPreference: { agent: "build", model: canonical } }
+      }
+      return json({ data: server.current })
+    }
+    if (url.pathname === "/api/session/" + root.id + "/model" && request.method === "POST") {
+      const body: { model: ModelSelection } = await request.json()
+      choices.push(body.model)
+      server.current = { ...root, model: canonical }
+      return new Response(null, { status: 204 })
+    }
+    if (url.pathname === "/api/session/" + root.id + "/command" && request.method === "POST") {
+      server.commands++
+      command.resolve()
+      return new Response(null, { status: 204 })
+    }
+    return undefined
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Meta · shared Provider · high"))
+  await choosePromptVariant(setup, domain, "default")
+  await setup.mockInput.typeText("/review connection")
+  setup.mockInput.pressEscape()
+  setup.mockInput.pressEnter()
+  const terminal = await Promise.race([
+    command.promise.then(() => "command"),
+    setup.waitForFrame((frame) => frame.includes("Failed to run command")).then(() => "rejected"),
+  ])
+  expect(terminal).toBe(account === "cred_b" ? "command" : "rejected")
+  expect(choices).toEqual([requested])
+  expect(server.commands).toBe(account === "cred_b" ? 1 : 0)
+})
 
 test("cycles all recent models in a stable order in both directions", async () => {
   await using setup = await renderLocal({
@@ -336,15 +547,17 @@ test("production Prompt switches a historical Meta root to Plan with its capture
   await setup.mockInput.typeText("historical root selection")
   setup.mockInput.pressEnter()
   expect(await switched.promise).toEqual({ agent: "plan", model: selectedModel })
-  expect((await admitted.promise).text).toBe("historical root selection")
-  expect(server.readsAfterSwitch).toBe(2)
+  const prompt = await admitted.promise
+  expect(prompt.text).toBe("historical root selection")
+  expect(prompt.selection).toEqual({ model: selectedModel })
+  expect(server.readsAfterSwitch).toBe(1)
   expect(server.canonical.agent).toBe("plan")
   expect(server.canonical.model).toEqual(selectedModel)
   expect(server.canonical.controller).toEqual(root.controller)
   expect(server.canonical.executorPreference).toEqual(root.executorPreference)
   expect(server.executorPosts).toBe(0)
-  // Admission reasserts the captured model after earlier queue work; the server treats an unchanged selection as a no-op.
-  expect(server.modelPosts).toBe(1)
+  // Ordinary admission carries the captured model with the prompt.
+  expect(server.modelPosts).toBe(0)
 })
 
 test("a manual agent switch supersedes the CLI agent after its commit", async () => {
@@ -1225,7 +1438,7 @@ async function renderSelectionPrompt(root: SessionInfo, fetch: FetchHandler) {
   const location = { directory, project: { id: root.projectID, directory, canonical: directory } }
   return createAppFixture({
     args: { sessionID: root.id },
-    config: { animations: false, keybinds: { "variant.list": "f9", "agent.list": "f10" } },
+    config: { animations: false, keybinds: { "variant.list": "f9", "agent.list": "f10", "prompt.queue": "f8" } },
     fetch: async (url, request) => {
       const response = await fetch(url, request)
       if (response) return response

@@ -232,9 +232,6 @@ export const dict = {
   "provider.custom.error.required": "Gerekli",
   "provider.custom.error.duplicate": "Tekrar",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} bağlantısı kesildi",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} modelleri artık kullanılamıyor.",
-
   "model.tag.free": "Ücretsiz",
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",
@@ -579,8 +576,6 @@ export const dict = {
 
   "settings.providers.title": "Sağlayıcılar",
   "settings.providers.description": "Sağlayıcı ayarları burada yapılandırılabilecek.",
-  "settings.providers.section.connected": "Bağlı sağlayıcılar",
-  "settings.providers.connected.empty": "Bağlı sağlayıcı yok",
   "settings.providers.section.popular": "Popüler sağlayıcılar",
   "settings.providers.tag.environment": "Ortam",
   "settings.providers.tag.config": "Yapılandırma",
@@ -668,8 +663,6 @@ export const dict = {
   "error.childStore.persistedProjectIconCreateFailed": "Kalıcı proje simgesi oluşturulamadı",
   "error.childStore.storeCreateFailed": "Depo oluşturulamadı",
 
-  "provider.disconnect.toast.noCredentials.description": "{{provider}} için kaldırılabilir kimlik bilgisi bulunamadı.",
-  "provider.disconnect.toast.failed.description": "{{provider}} bağlantısı kesilemedi.",
   "toast.migration.failed.title": "Veri geçişi başarısız oldu",
 
   "command.project.copyID": "Proje kimliğini kopyala",

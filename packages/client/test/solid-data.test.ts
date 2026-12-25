@@ -38,6 +38,81 @@ const session = (viewed: number): SessionInfo => ({
   location: { directory: "/project" },
 })
 
+test.each(["agent", "model", "executor", "binding", "move"] as const)(
+  "selection revision keeper: %s events refresh the observed session from the authoritative projection",
+  async (kind) => {
+    const initial: SessionInfo = {
+      ...session(0),
+      agent: "build",
+      selectionRevision: 2,
+      model: { providerID: "provider", id: "shared" },
+      modelBindings: { provider: { type: "credential", id: "account-a" } },
+    }
+    const latest = {
+      ...initial,
+      agent: kind === "agent" ? "plan" : "build",
+      selectionRevision: 6,
+      location: kind === "move" ? { directory: "/destination" } : initial.location,
+      modelBindings: { provider: { type: "credential", id: "account-b" } },
+      time: { created: 0, updated: 3 },
+    } satisfies SessionInfo
+    const setup = taskFixture((request) => {
+      expect(new URL(request.url).pathname).toBe("/api/session/" + initial.id)
+      expect(request.method).toBe("GET")
+
+      return Response.json({ data: latest })
+    })
+    const event: OmnixaEvent =
+      kind === "agent"
+        ? {
+            id: "evt_revision_agent",
+            type: "session.agent.selected",
+            created: 3,
+            data: { sessionID: initial.id, agent: "plan" },
+          }
+        : kind === "model"
+          ? {
+              id: "evt_revision_model",
+              type: "session.model.selected",
+              created: 3,
+              data: { sessionID: initial.id, model: latest.model! },
+            }
+          : kind === "move"
+            ? {
+                id: "evt_revision_move",
+                type: "session.moved",
+                created: 3,
+                data: { sessionID: initial.id, location: latest.location, projectID: initial.projectID },
+              }
+            : kind === "executor"
+              ? {
+                  id: "evt_revision_executor",
+                  type: "session.executor.selected",
+                  created: 3,
+                  data: { sessionID: initial.id, executorPreference: { agent: "build" } },
+                }
+              : {
+                  id: "evt_revision_binding",
+                  type: "session.model.binding.selected",
+                  created: 3,
+                  data: { sessionID: initial.id, providerID: "provider", connection: latest.modelBindings.provider },
+                }
+
+    try {
+      setup.emit(event)
+      expect(setup.requests).toEqual([])
+      setup.data.session.remember(initial)
+      setup.emit(event)
+      await wait(() => setup.data.session.get(initial.id)?.selectionRevision === latest.selectionRevision)
+      expect(setup.requests).toHaveLength(1)
+      expect(setup.data.session.get(initial.id)?.modelBindings).toEqual(latest.modelBindings)
+      expect(setup.data.session.get(initial.id)?.location).toEqual(latest.location)
+    } finally {
+      setup.dispose()
+    }
+  },
+)
+
 test("executor selection events preserve the CPU ref and transcript while invalidating stale reads", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const initial: SessionInfo = {
@@ -1715,6 +1790,7 @@ test("adopts cached directory-project sessions when their repository is resolved
 test("refreshes global credential events across every loaded location", async () => {
   const listeners = new Set<Parameters<CreateDataInput["event"]["listen"]>[0]>()
   const requests: URL[] = []
+  const removed = new Set<string>()
   const api = Omnixa.make({
     baseUrl: "http://omnixa.local",
     fetch: async (input, init) => {
@@ -1727,7 +1803,20 @@ test("refreshes global credential events across every loaded location", async ()
           directory,
           project: { id: "project", directory, canonical: directory },
         },
-        data: [],
+        data:
+          url.pathname === "/api/integration"
+            ? [
+                {
+                  id: "integration",
+                  name: "Integration",
+                  methods: [],
+                  connections: [
+                    { type: "credential", id: "account-a", label: "Account A", method: "key", active: true },
+                    { type: "credential", id: "account-b", label: "Account B", method: "key", active: false },
+                  ].filter((connection) => !removed.has(connection.id)),
+                },
+              ]
+            : [],
       })
     },
   })
@@ -1767,14 +1856,14 @@ test("refreshes global credential events across every loaded location", async ()
       data: {},
     }
     listeners.forEach((listener) => listener({ name: updated.type, details: updated }))
-    await wait(() => requests.length === 2)
+    await Promise.all(locations.map((location) => setup.data.location.integration.sync(location)))
     expect(requests.map((url) => [url.pathname, url.searchParams.get("location[directory]")])).toEqual([
       ["/api/integration", "/project"],
       ["/api/integration", "/other"],
     ])
     requests.length = 0
 
-    for (const credentialID of ["credential", null]) {
+    for (const credentialID of ["account-b", null]) {
       const switched: OmnixaEvent = {
         id: `evt_credential.switched.${credentialID}`,
         created: 2,
@@ -1794,7 +1883,38 @@ test("refreshes global credential events across every loaded location", async ()
       locations.forEach((location, index) =>
         expect(setup.data.location.reference.list(location)).toBe(references[index]),
       )
+      locations.forEach((location) =>
+        expect(
+          Object.fromEntries(
+            setup.data.location.integration
+              .list(location)?.[0]
+              ?.connections.flatMap((connection) =>
+                connection.type === "credential" ? [[connection.id, connection.active]] : [],
+              ) ?? [],
+          ),
+        ).toEqual({ "account-a": false, "account-b": credentialID === "account-b" }),
+      )
       requests.length = 0
+    }
+
+    // Deleting the active credential publishes both events before the list read can settle.
+    removed.add("account-b")
+    const switched: OmnixaEvent = {
+      id: "evt_after_removal",
+      created: 4,
+      type: "credential.switched",
+      data: { credentialID: "account-a", integrationID: "integration" },
+    }
+    listeners.forEach((listener) => {
+      listener({ name: updated.type, details: { ...updated, id: "evt_removal", created: 3 } })
+      listener({ name: switched.type, details: switched })
+    })
+    await wait(() =>
+      locations.every((location) => setup.data.location.integration.list(location)?.[0]?.connections.length === 1),
+    )
+    for (const location of locations) {
+      const account = setup.data.location.integration.list(location)?.[0]?.connections[0]
+      expect(account?.type === "credential" && [account.id, account.active]).toEqual(["account-a", true])
     }
   } finally {
     setup.dispose()
@@ -1876,6 +1996,36 @@ for (const resource of ["provider", "model"] as const) {
     }
   })
 }
+
+test.skipIf(isServer)("an open discovery panel observes its first read and later error details", async () => {
+  const location = { directory: "/project" }
+  const setup = taskFixture(() =>
+    Response.json({
+      location,
+      data: {
+        status: setup.requests.length === 1 ? { phase: "ready" } : { phase: "failed", error: { message: "Denied" } },
+        candidates: [],
+        managed: [],
+      },
+    }),
+  )
+  const discovery = setup.data.location.provider.discovery
+  const panel = createRoot((dispose) => ({
+    dispose,
+    read: createMemo(() => discovery.get("custom", undefined, location)),
+  }))
+  try {
+    expect(panel.read()).toBeUndefined()
+    await discovery.sync("custom", undefined, location)
+    expect(panel.read()?.status.phase).toBe("ready")
+    discovery.invalidate("custom", undefined, location)
+    await discovery.sync("custom", undefined, location)
+    expect(panel.read()?.status.error?.message).toBe("Denied")
+  } finally {
+    panel.dispose()
+    setup.dispose()
+  }
+})
 
 test("revalidates model discovery when an update overtakes an in-flight model list", async () => {
   const started = Promise.withResolvers<void>()

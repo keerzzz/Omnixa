@@ -204,8 +204,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// эсвэл https:// гэж эхлэх ёстой",
   "provider.custom.error.required": "Шаардлагатай",
   "provider.custom.error.duplicate": "Давхардсан",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} салгагдсан",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} загварууд байхгүй болсон.",
   "model.tag.free": "Үнэгүй",
   "model.tag.latest": "Хамгийн сүүлийн үеийн",
   "model.provider.anthropic": "Anthropic",
@@ -545,8 +543,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Промпт",
   "settings.providers.title": "Үйлчилгээ үзүүлэгчид",
   "settings.providers.description": "Үйлчилгээ үзүүлэгчийн тохиргоог энд хийх боломжтой.",
-  "settings.providers.section.connected": "Холбогдсон үйлчилгээ үзүүлэгчид",
-  "settings.providers.connected.empty": "Холбогдсон үйлчилгээ үзүүлэгч байхгүй байна",
   "settings.providers.connected.environmentDescription": "Таны орчны хувьсагчдаас холбогдсон",
   "settings.providers.section.popular": "Алдартай үйлчилгээ үзүүлэгчид",
   "settings.providers.tag.environment": "Байгаль орчин",
@@ -650,9 +646,6 @@ export const dict = {
   "workspace.onboarding.title": "Сессүүдийг ажлын талбараар тусгаарлах",
   "workspace.onboarding.description": "Тус бүр өөрийн checkout-той тул таны дотоод хадгалах газарт юу ч саад болохгүй",
   "session.summary.basedOn": "{{branch}} салаанд суурилсан",
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}}-ийн устгах боломжтой нэвтрэх мэдээлэл олдсонгүй.",
-  "provider.disconnect.toast.failed.description": "{{provider}}-ийг салгаж чадсангүй.",
   "desktop.menu.installCli": "CLI суулгах...",
   "desktop.cli.installed.title": "CLI суулгагдлаа",
   "desktop.cli.installed.message":

@@ -10,5 +10,7 @@ export const CredentialTable = sqliteTable("credential", {
   connector_id: text(),
   method_id: text(),
   active: integer({ mode: "boolean" }),
+  generation: integer().notNull().default(0),
+  instance_id: text(),
   ...Timestamps,
 })

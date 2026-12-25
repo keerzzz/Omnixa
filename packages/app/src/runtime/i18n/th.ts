@@ -222,11 +222,6 @@ export const dict = {
   "provider.custom.error.required": "จำเป็น",
   "provider.custom.error.duplicate": "ซ้ำ",
 
-  "provider.disconnect.toast.disconnected.title": "ยกเลิกการเชื่อมต่อ {{provider}} แล้ว",
-  "provider.disconnect.toast.disconnected.description": "โมเดล {{provider}} ไม่พร้อมใช้งานอีกต่อไป",
-  "provider.disconnect.toast.noCredentials.description": "ไม่พบข้อมูลรับรองของ {{provider}} ที่ลบได้",
-  "provider.disconnect.toast.failed.description": "ไม่สามารถยกเลิกการเชื่อมต่อ {{provider}}",
-
   "model.tag.free": "ฟรี",
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",
@@ -595,8 +590,6 @@ export const dict = {
 
   "settings.providers.title": "ผู้ให้บริการ",
   "settings.providers.description": "การตั้งค่าผู้ให้บริการจะสามารถกำหนดค่าได้ที่นี่",
-  "settings.providers.section.connected": "ผู้ให้บริการที่เชื่อมต่อ",
-  "settings.providers.connected.empty": "ไม่มีผู้ให้บริการที่เชื่อมต่อ",
   "settings.providers.section.popular": "ผู้ให้บริการยอดนิยม",
   "settings.providers.tag.environment": "สภาพแวดล้อม",
   "settings.providers.tag.config": "กำหนดค่า",

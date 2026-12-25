@@ -203,8 +203,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "باید با http:// یا https:// شروع شود",
   "provider.custom.error.required": "مورد نیاز",
   "provider.custom.error.duplicate": "تکراری",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} قطع شد",
-  "provider.disconnect.toast.disconnected.description": "مدل های {{provider}} دیگر در دسترس نیستند.",
   "model.tag.free": "رایگان",
   "model.tag.latest": "آخرین",
   "model.provider.anthropic": "Anthropic",
@@ -548,8 +546,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "پرامپت",
   "settings.providers.title": "ارائه دهندگان",
   "settings.providers.description": "تنظیمات ارائه دهنده در اینجا قابل تنظیم خواهد بود.",
-  "settings.providers.section.connected": "ارائه دهندگان متصل",
-  "settings.providers.connected.empty": "هیچ ارائه دهنده متصلی وجود ندارد",
   "settings.providers.connected.environmentDescription": "از متغیرهای محیط شما متصل شده است",
   "settings.providers.section.popular": "ارائه دهندگان محبوب",
   "settings.providers.tag.environment": "محیط زیست",
@@ -653,9 +649,6 @@ export const dict = {
   "workspace.onboarding.title": "جداسازی جلسه‌ها با فضاهای کاری",
   "workspace.onboarding.description": "هر جلسه نسخه کاری خودش را دارد، بنابراین چیزی با مخزن محلی شما تداخل نمی‌کند",
   "session.summary.basedOn": "بر پایه \u2068{{branch}}\u2069",
-  "provider.disconnect.toast.noCredentials.description":
-    "اطلاعات ورود قابل حذفی برای \u2068{{provider}}\u2069 یافت نشد.",
-  "provider.disconnect.toast.failed.description": "قطع اتصال از \u2068{{provider}}\u2069 ناموفق بود.",
   "command.project.copyID": "کپی شناسه پروژه",
   "command.session.copyID": "کپی شناسه جلسه",
   "server.row.incompatible":

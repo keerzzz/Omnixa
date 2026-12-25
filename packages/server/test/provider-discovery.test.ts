@@ -423,7 +423,9 @@ it.live(
       if (!inventory || !selected || !target)
         return yield* Effect.die(new Error("Key preview omitted its inventory or writable target"))
       expect(inventory.identity.connection).toBeUndefined()
+      expect(inventory.proofID).toBeString()
       const transient = {
+        proofID: inventory.proofID,
         identity: inventory.identity,
         inventoryDigest: inventory.digest,
         observedAt: inventory.observedAt,
@@ -468,9 +470,15 @@ it.live(
       expect(imported.credential.status).toBe("created")
       const seed = imported.info?.definition.models?.[selectedID]?.seed
       if (!seed) return yield* Effect.die(new Error("The one-step save omitted its bound import seed"))
+      const instanceID = imported.info?.definition.adoption?.credentialInstanceID
+      expect(instanceID).toBeString()
       expect(seed).toEqual({
         ...transient,
-        identity: { ...transient.identity, connection: { type: "credential", id: credentialID } },
+        identity: {
+          ...transient.identity,
+          connection: { type: "credential", id: credentialID },
+          connectionRevision: JSON.stringify([instanceID, 0]),
+        },
       })
       expect(imported.info?.definition.models?.[aliasID]?.seed).toEqual(seed)
       const admitted = yield* host.snapshot()
@@ -539,9 +547,22 @@ it.live(
       expect(managed.managed.find((model) => model.ref.id === selectedID)?.metadata.quote).toEqual({
         status: "unknown",
       })
-      yield* host.save(chat.id, "disable-discovery-chat", { set: { discovery: { enabled: false } } }, { type: "keep" })
-      const disabled = (yield* host.client.provider.discovery.get({ location: host.location, providerID: chat.id }))
-        .data
+      yield* host.close
+      const resumed = yield* boot(tmp.path)
+      const repeated = (yield* resumed.client.provider.definition.save({ ...input, location: resumed.location })).data
+      expect(repeated.definition.status).toBe("unchanged")
+      expect(repeated.credential).toEqual(imported.credential)
+      expect(repeated.info?.definition).toEqual(imported.info?.definition)
+      yield* resumed.save(
+        chat.id,
+        "disable-discovery-chat",
+        { set: { discovery: { enabled: false } } },
+        { type: "keep" },
+      )
+      const disabled = (yield* resumed.client.provider.discovery.get({
+        location: resumed.location,
+        providerID: chat.id,
+      })).data
       expect(disabled.status.phase).toBe("disabled")
       expect(disabled.managed.find((model) => model.ref.id === selectedID)).toMatchObject({
         seed,
@@ -549,8 +570,8 @@ it.live(
         origins: { name: "seed", capabilities: { tools: "seed" }, limit: { output: "seed" } },
       })
       const listRequests = fixture.requests.filter((request) => request.method === "GET").length
-      yield* host.run({ providerID: chat.id, id: selectedID }, chat.result, sessionID)
-      yield* host.close
+      yield* resumed.run({ providerID: chat.id, id: selectedID }, chat.result, sessionID)
+      yield* resumed.close
       const reopened = yield* boot(tmp.path)
       const restored = (yield* reopened.client.provider.discovery.get({
         location: reopened.location,

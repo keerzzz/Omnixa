@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { ModelSelection } from "@omnixa/client/promise"
+import type { ConnectionInfo, ModelSelection, ModelSourceConnectionRef } from "@omnixa/client/promise"
 
 export const ModelKey = Schema.Union([
   Schema.Struct({
@@ -40,4 +40,22 @@ export function selectionKey(model: ModelKey) {
   return isGroup(model)
     ? JSON.stringify(["group", model.groupID])
     : JSON.stringify(["model", model.providerID, model.modelID])
+}
+
+export function connectionRefKey(connection: ModelSourceConnectionRef) {
+  return connection.type === "credential" ? `credential:${connection.id}` : `env:${connection.name}`
+}
+
+export function connectionRef(connection: ConnectionInfo): ModelSourceConnectionRef {
+  return connection.type === "credential"
+    ? { type: "credential", id: connection.id }
+    : { type: "env", name: connection.name }
+}
+
+export function connectionOptions(connections: readonly ConnectionInfo[]) {
+  return connections.map((entry) => ({
+    key: connectionRefKey(entry),
+    label: entry.type === "credential" ? entry.label : entry.name,
+    connection: connectionRef(entry),
+  }))
 }

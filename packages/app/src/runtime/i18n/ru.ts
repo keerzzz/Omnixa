@@ -220,8 +220,6 @@ export const dict = {
   "provider.custom.error.required": "Обязательно",
   "provider.custom.error.duplicate": "Дубликат",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} отключён",
-  "provider.disconnect.toast.disconnected.description": "Модели {{provider}} больше недоступны.",
   "model.tag.free": "Бесплатно",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
@@ -565,8 +563,6 @@ export const dict = {
 
   "settings.providers.title": "Провайдеры",
   "settings.providers.description": "Настройки провайдеров будут доступны здесь.",
-  "settings.providers.section.connected": "Подключённые провайдеры",
-  "settings.providers.connected.empty": "Нет подключённых провайдеров",
   "settings.providers.section.popular": "Популярные провайдеры",
   "settings.providers.tag.environment": "Среда",
   "settings.providers.tag.config": "Конфигурация",
@@ -658,8 +654,6 @@ export const dict = {
   "error.childStore.persistedProjectMetadataCreateFailed": "Не удалось создать постоянные метаданные проекта",
   "error.childStore.persistedProjectIconCreateFailed": "Не удалось создать постоянный значок проекта",
   "error.childStore.storeCreateFailed": "Не удалось создать хранилище",
-  "provider.disconnect.toast.noCredentials.description": "Для {{provider}} не найдены съемные учетные данные.",
-  "provider.disconnect.toast.failed.description": "Не удалось отключить {{provider}}.",
   "toast.migration.failed.title": "Не удалось перенести данные",
   "command.session.background": "Перейти на задний план",
   "settings.tab.preferences": "Предпочтения",

@@ -328,7 +328,8 @@ export function ModelSelectorPopover(props: {
 
     const connection = data.location.integration
       .list(location().ref)
-      ?.find((integration) => integration.id === "openai")?.connections[0]
+      ?.find((integration) => integration.id === "openai")
+      ?.connections.find((connection) => connection.type === "env" || connection.active !== false)
 
     return connection?.type === "credential" && connection.method === "oauth"
   }

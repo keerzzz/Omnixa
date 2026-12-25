@@ -376,7 +376,10 @@ describe("ConfigProviderPlugin.Plugin", () => {
           modelID: migrated.id,
           name: migrated.id,
           capabilities: { ...native.capabilities, ...scenario.overrides },
+          sourceRevision: expect.any(String),
         })
+        expect(native.sourceRevision).toBeString()
+        expect(migrated.sourceRevision).not.toBe(native.sourceRevision)
       }),
     )
   }
@@ -451,11 +454,21 @@ describe("ConfigProviderPlugin.Plugin", () => {
 
         const native = required(yield* models.get(Provider.ID.make("native"), Model.ID.make("chat")))
         const migrated = required(yield* models.get(Provider.ID.make("legacy"), Model.ID.make("chat")))
-        expect({ ...migrated, providerID: native.providerID }).toEqual(native)
+        expect({ ...migrated, providerID: native.providerID }).toEqual({
+          ...native,
+          sourceRevision: expect.any(String),
+        })
+        expect(native.sourceRevision).toBeString()
+        expect(migrated.sourceRevision).not.toBe(native.sourceRevision)
         for (const variant of native.variants) {
           const expected = yield* ModelResolver.withVariant(native, variant.id)
           const actual = yield* ModelResolver.withVariant(migrated, variant.id)
-          expect({ ...actual, providerID: expected.providerID }).toEqual(expected)
+          expect({ ...actual, providerID: expected.providerID }).toEqual({
+            ...expected,
+            sourceRevision: expect.any(String),
+          })
+          expect(actual.sourceRevision).toBe(migrated.sourceRevision)
+          expect(expected.sourceRevision).toBe(native.sourceRevision)
         }
       }),
     )

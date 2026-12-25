@@ -1,9 +1,11 @@
 export * as Credential from "./credential.js"
 
-import { asc, desc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm"
+import { isDeepStrictEqual } from "node:util"
 import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { Credential } from "@omnixa/schema/credential"
 import { Integration } from "@omnixa/schema/integration"
+import { NonNegativeInt, optional } from "@omnixa/schema/schema"
 import { Database } from "./database/database.js"
 import { Bus } from "./bus.js"
 import { makeGlobalNode } from "@omnixa/util/effect/app-node"
@@ -32,7 +34,15 @@ export class Info extends Schema.Class<Info>("Credential.Info")({
   integrationID: Integration.ID,
   label: Schema.String,
   value: Value,
+  active: optional(Schema.NullOr(Schema.Boolean)),
+  generation: optional(NonNegativeInt),
+  instanceID: optional(Schema.String),
 }) {}
+
+/** Rows are ordered with active entries last and legacy rows in creation order. */
+export function selected(rows: readonly Info[]) {
+  return rows.findLast((row) => row.active !== false)
+}
 
 export interface Interface {
   /** Returns every stored credential. */
@@ -42,11 +52,13 @@ export interface Interface {
   /** Returns one stored credential by ID. */
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
   /**
-   * Creates a credential for an integration and returns the new record. The new credential becomes the
-   * integration's selection unless `activate` is false and the integration already has a credential.
+   * Creates a credential for an integration and returns the new record. Explicit `activate: false`
+   * preserves the integration's selection, including an environment connection or no selection.
    */
   readonly create: (input: {
     readonly id?: ID
+    /** A durable save may reserve the stored-instance identity before writing the secret. */
+    readonly instanceID?: string
     readonly integrationID: Integration.ID
     readonly value: Value
     readonly label?: string
@@ -62,6 +74,20 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@omnixa/Credential") {}
 
+function selectedRow(tx: Pick<Database.Interface["db"], "select">, integrationID: Integration.ID) {
+  return tx
+    .select({ id: CredentialTable.id, active: CredentialTable.active })
+    .from(CredentialTable)
+    .where(
+      and(
+        eq(CredentialTable.integration_id, integrationID),
+        or(eq(CredentialTable.active, true), isNull(CredentialTable.active)),
+      ),
+    )
+    .orderBy(desc(CredentialTable.active), desc(CredentialTable.time_created), desc(CredentialTable.id))
+    .get()
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -75,6 +101,9 @@ const layer = Layer.effect(
         integrationID: row.integration_id,
         label: row.label,
         value: decode(row.value),
+        active: row.active,
+        generation: row.generation,
+        ...(row.instance_id === null ? {} : { instanceID: row.instance_id }),
       })
     }
     const storedRows = (rows: ReadonlyArray<typeof CredentialTable.$inferSelect>) =>
@@ -111,17 +140,15 @@ const layer = Layer.effect(
           integrationID: input.integrationID,
           label: input.label ?? "default",
           value: input.value,
+          active: input.activate !== false,
+          generation: 0,
+          instanceID: input.instanceID ?? crypto.randomUUID(),
         })
         const activated = yield* db
           .transaction((tx) =>
             Effect.gen(function* () {
-              const current = yield* tx
-                .select({ id: CredentialTable.id, active: CredentialTable.active })
-                .from(CredentialTable)
-                .where(eq(CredentialTable.integration_id, credential.integrationID))
-                .orderBy(desc(CredentialTable.active), desc(CredentialTable.time_created), desc(CredentialTable.id))
-                .get()
-              const activate = input.activate !== false || !current
+              const activate = input.activate !== false
+              const current = activate ? undefined : yield* selectedRow(tx, credential.integrationID)
               if (activate)
                 yield* tx
                   .update(CredentialTable)
@@ -129,7 +156,7 @@ const layer = Layer.effect(
                   .where(eq(CredentialTable.integration_id, credential.integrationID))
                   .run()
               // Legacy rows have no active flag and the newest one is selected, so pin it before inserting a newer row.
-              if (!activate && current && !current.active)
+              if (current?.active === null)
                 yield* tx.update(CredentialTable).set({ active: true }).where(eq(CredentialTable.id, current.id)).run()
               yield* tx
                 .insert(CredentialTable)
@@ -139,6 +166,7 @@ const layer = Layer.effect(
                   label: credential.label,
                   value: credential.value,
                   active: activate,
+                  instance_id: credential.instanceID,
                 })
                 .run()
               return activate
@@ -175,12 +203,7 @@ const layer = Layer.effect(
             Effect.gen(function* () {
               const credential = yield* tx.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
               if (!credential?.integration_id) return
-              const active = yield* tx
-                .select({ id: CredentialTable.id })
-                .from(CredentialTable)
-                .where(eq(CredentialTable.integration_id, credential.integration_id))
-                .orderBy(desc(CredentialTable.active), desc(CredentialTable.time_created), desc(CredentialTable.id))
-                .get()
+              const active = yield* selectedRow(tx, credential.integration_id)
               if (active?.id === id) return
               yield* tx
                 .update(CredentialTable)
@@ -207,53 +230,44 @@ const layer = Layer.effect(
       }),
       update: Effect.fn("Credential.update")(function* (id, updates) {
         if (updates.label === undefined && updates.value === undefined) return
-        const credential = yield* db
-          .select({ integrationID: CredentialTable.integration_id, label: CredentialTable.label })
-          .from(CredentialTable)
-          .where(eq(CredentialTable.id, id))
-          .get()
-          .pipe(
-            Effect.onError((cause) =>
-              Effect.logError("credential update lookup failed", {
-                credentialID: id,
-                errors: ErrorSummary.from(Cause.squash(cause)),
-              }),
-            ),
-            Effect.orDie,
-          )
-        if (!credential?.integrationID) {
-          yield* Effect.logWarning("credential update skipped", { credentialID: id, reason: "credential_missing" })
-          return
-        }
-        if (updates.label === credential.label && updates.value === undefined) return
         const updated = yield* db
-          .update(CredentialTable)
-          .set({ label: updates.label, value: updates.value })
-          .where(eq(CredentialTable.id, id))
-          .returning({ id: CredentialTable.id })
-          .get()
+          .transaction((tx) =>
+            Effect.gen(function* () {
+              const credential = yield* tx.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
+              if (!credential?.integration_id) return undefined
+              const labelChanged = updates.label !== undefined && updates.label !== credential.label
+              const valueChanged = updates.value !== undefined && !isDeepStrictEqual(credential.value, updates.value)
+              if (!labelChanged && !valueChanged) return undefined
+              const identityChanged =
+                valueChanged &&
+                (credential.value.type !== "oauth" ||
+                  updates.value?.type !== "oauth" ||
+                  credential.value.methodID !== updates.value.methodID ||
+                  !isDeepStrictEqual(credential.value.metadata, updates.value.metadata))
+              yield* tx
+                .update(CredentialTable)
+                .set({
+                  label: updates.label,
+                  value: updates.value,
+                  generation: identityChanged ? sql`${CredentialTable.generation} + 1` : undefined,
+                })
+                .where(eq(CredentialTable.id, id))
+                .run()
+              return { integrationID: credential.integration_id, labelChanged, valueChanged, identityChanged }
+            }),
+          )
           .pipe(
             Effect.onError((cause) =>
               Effect.logError("credential update failed", {
                 credentialID: id,
-                integrationID: credential.integrationID,
                 errors: ErrorSummary.from(Cause.squash(cause)),
               }),
             ),
             Effect.orDie,
           )
-        if (!updated) {
-          yield* Effect.logWarning("credential update skipped", { credentialID: id, reason: "credential_removed" })
-          return
-        }
-        yield* Effect.logInfo("credential updated", {
-          credentialID: id,
-          integrationID: credential.integrationID,
-          valueChanged: updates.value !== undefined,
-          labelChanged: updates.label !== undefined && updates.label !== credential.label,
-        })
-        if (updates.label !== undefined && updates.label !== credential.label)
-          yield* bus.publish(Event.Updated, {}, { global: true })
+        if (!updated) return
+        yield* Effect.logInfo("credential updated", { credentialID: id, ...updated })
+        if (updated.labelChanged || updated.identityChanged) yield* bus.publish(Event.Updated, {}, { global: true })
       }),
       remove: Effect.fn("Credential.remove")(function* (id) {
         const removed = yield* db
@@ -261,14 +275,7 @@ const layer = Layer.effect(
             Effect.gen(function* () {
               const credential = yield* tx.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
               if (!credential) return
-              const active = credential.integration_id
-                ? yield* tx
-                    .select({ id: CredentialTable.id })
-                    .from(CredentialTable)
-                    .where(eq(CredentialTable.integration_id, credential.integration_id))
-                    .orderBy(desc(CredentialTable.active), desc(CredentialTable.time_created), desc(CredentialTable.id))
-                    .get()
-                : undefined
+              const active = credential.integration_id ? yield* selectedRow(tx, credential.integration_id) : undefined
               yield* tx.delete(CredentialTable).where(eq(CredentialTable.id, id)).run()
               if (!credential.integration_id || active?.id !== id)
                 return { switched: false as const, integrationID: credential.integration_id }

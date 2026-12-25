@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { Message, Media, LanguageModel } from "@omnixa/ai"
+import { Message, Media, LanguageModel, LLM } from "@omnixa/ai"
 import { OpenAIChat } from "@omnixa/ai/protocols/openai-chat"
+import { AnthropicMessages } from "@omnixa/ai/protocols/anthropic-messages"
+import { compileRequest } from "@omnixa/ai/route/client"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
 import { SessionMessage } from "@omnixa/core/session/message"
@@ -17,7 +19,7 @@ import { Agent } from "@omnixa/core/agent"
 import { Shell } from "@omnixa/schema/shell"
 import { Location } from "@omnixa/schema/location"
 import { AbsolutePath } from "@omnixa/schema/schema"
-import { DateTime, Struct } from "effect"
+import { DateTime, Effect, Schema, Struct } from "effect"
 import path from "path"
 import { pathToFileURL } from "url"
 
@@ -27,18 +29,31 @@ const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.
 const build = Agent.defaultID
 const proofFor = (
   ref: Model.Ref,
-  options: { apiModelID?: string; connection?: ModelSource.ConnectionRef; sentURL?: string } = {},
+  options: {
+    apiModelID?: string
+    connection?: ModelSource.ConnectionRef
+    sentURL?: string
+    route?: LanguageModel["route"]
+    sourceRevision?: string
+  } = {},
 ) => {
   const proof = SessionProviderContext.provenance(
-    SessionRunnerModel.resolved(
-      LanguageModel.make({ id: options.apiModelID ?? ref.id, provider: ref.providerID, route: OpenAIChat.route }),
-      {
-        capabilities: { tools: true, input: ["text"], output: ["text"] },
-        cost: [],
-        limit: { context: 128_000, output: 4096 },
-        connection: options.connection,
-      },
-    ),
+    {
+      ...SessionRunnerModel.resolved(
+        LanguageModel.make({
+          id: options.apiModelID ?? ref.id,
+          provider: ref.providerID,
+          route: options.route ?? OpenAIChat.route,
+        }),
+        {
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          cost: [],
+          limit: { context: 128_000, output: 4096 },
+          connection: options.connection,
+        },
+      ),
+      sourceRevision: options.sourceRevision,
+    },
     options.sentURL,
   )
   if (proof === undefined) throw new Error("The lowering fixture requires a concrete observed endpoint")
@@ -82,6 +97,43 @@ const receipted = (message: SessionMessage.Assistant, proof = proofFor(message.m
   })
 
 describe("toLLMMessages", () => {
+  test("renders admitted hidden context, question and image in one model-facing user message", () => {
+    const context = "<system-reminder>Selected code</system-reminder>"
+    expect(
+      toLLMMessages(
+        [
+          SessionMessage.User.make({
+            id: id("context"),
+            type: "user",
+            text: "Explain this",
+            context: [context],
+            files: [
+              FileAttachment.make({
+                data: Base64.make("AA=="),
+                mime: "image/png",
+                source: { type: "inline" },
+                name: "image.png",
+              }),
+            ],
+            time: { created },
+          }),
+        ],
+        model,
+      ),
+    ).toEqual([
+      Message.make({
+        id: id("context"),
+        role: "user",
+        content: [
+          Message.text(context),
+          Message.text("Explain this"),
+          { type: "media", media: Media.base64("AA==", "image/png"), filename: "image.png" },
+        ],
+        metadata: {},
+      }),
+    ])
+  })
+
   for (const boundary of [
     "historical",
     "prepared-only",
@@ -435,17 +487,113 @@ Earlier work
         time: { created },
       })
 
-    test("records a same-model effort switch as an effort update", () => {
-      expect(toLLMMessages([switched(ref("low"), ref("high"))], ref("low"))).toEqual([
-        Message.effort({ effort: "low", previous: "high" }),
-      ])
+    test("omits an effort switch whose adoption and source cannot be proved", () => {
+      expect(toLLMMessages([switched(ref("low"), ref("high"))], ref("low"))).toEqual([])
     })
 
-    test("maps the default variant and no variant to the model default effort", () => {
-      expect(toLLMMessages([switched(ref("low"), ref())], ref("low"))).toEqual([Message.effort({ effort: "low" })])
-      expect(toLLMMessages([switched(ref("default"), ref("max"))], ref())).toEqual([
-        Message.effort({ previous: "max" }),
+    test("drops an unproven effort intent that was never adopted by a physical attempt", () => {
+      expect(toLLMMessages([switched(ref("high"), ref("low")), switched(ref("low"), ref("high"))], ref("low"))).toEqual(
+        [],
+      )
+    })
+
+    test("derives effort updates from adopted attempts with the same source revision and deployment", async () => {
+      const runtime = LanguageModel.make({ id: "claude-opus-5", provider: "provider", route: AnthropicMessages.route })
+      const proof = proofFor(ref(), {
+        connection: { type: "env", name: "ACCOUNT_A" },
+        route: runtime.route,
+        apiModelID: runtime.id,
+        sourceRevision: "mapping-1",
+        sentURL: "https://anthropic-fixture.invalid/v1/messages",
+      })
+      const adopted = (name: string, variant: string, deployment = proof) => {
+        const message = receipted(
+          SessionMessage.Assistant.make({
+            id: id(name),
+            type: "assistant",
+            agent: build,
+            model: ref(variant),
+            content: [{ type: "text", text: `Actual ${variant} output` }],
+            time: { created },
+          }),
+          deployment,
+        )
+        return SessionMessage.Assistant.make({
+          ...message,
+          attempts: message.attempts?.map(
+            (attempt) => new SessionAttempt.Info({ ...attempt, sourceRevision: deployment.sourceRevision }),
+          ),
+        })
+      }
+      const high = adopted("adopted-high", "high")
+      const low = adopted("adopted-low", "low")
+      const efforts = ["low", "high"].map((value) => Model.VariantID.make(value))
+      const lower = (messages: readonly SessionMessage.Info[], target = proof) =>
+        toLLMMessages(messages, ref("low"), "provider", target, efforts)
+      const markers = (messages: readonly Message[]) =>
+        messages.filter((message) => message.content.some((part) => part.type === "effort"))
+      expect(markers(lower([high, low]))).toEqual([Message.effort({ effort: "low", previous: "high" })])
+      expect(markers(lower([high]))).toEqual([Message.effort({ effort: "low", previous: "high" })])
+      expect(markers(lower([switched(ref("high"), ref("low")), low, switched(ref("low"), ref("high"))]))).toEqual([])
+      expect(markers(lower([high, low], { ...proof, sourceRevision: "mapping-2" }))).toEqual([])
+      expect(markers(lower([high, low], { ...proof, connection: { type: "env", name: "ACCOUNT_B" } }))).toEqual([])
+      const compiled = await Effect.runPromise(
+        compileRequest(
+          LLM.request({ model: runtime, messages: lower([high, low]), providerOptions: { effort: "low" } }),
+        ),
+      )
+      expect(compiled.body).toMatchObject({ output_config: { effort: "high" } })
+      expect(compiled.body.messages).toContainEqual({ role: "system", content: [], output_config: { effort: "low" } })
+      const ignored = await Effect.runPromise(
+        compileRequest(
+          LLM.request({
+            model: runtime,
+            messages: lower([switched(ref("high"), ref("low")), low, switched(ref("low"), ref("high"))]),
+            providerOptions: { effort: "low" },
+          }),
+        ),
+      )
+      expect(ignored.body).toMatchObject({ output_config: { effort: "low" } })
+      expect(ignored.body.messages).not.toContainEqual(expect.objectContaining({ role: "system" }))
+      const accountB = adopted("other-account-high", "high", {
+        ...proof,
+        connection: { type: "env", name: "ACCOUNT_B" },
+      })
+      expect(markers(lower([high, accountB, low]))).toEqual([])
+      const mapping2 = adopted("other-mapping-high", "high", { ...proof, sourceRevision: "mapping-2" })
+      expect(markers(lower([high, mapping2, low]))).toEqual([])
+      const unadopted = (message: SessionMessage.Assistant) =>
+        (message.attempts ?? []).map(
+          (attempt) =>
+            new SessionAttempt.Info({
+              ...attempt,
+              ordinal: 1,
+              attemptID: `${attempt.attemptID}-without-output`,
+              transition: "retry",
+              observations: attempt.observations.map(
+                (observation) => new SessionAttempt.RecordedObservation({ ...observation, outputStarted: undefined }),
+              ),
+              terminal: new SessionAttempt.Terminal({ status: "failed", ended: 1, outputStarted: false }),
+            }),
+        )
+      for (const attempts of [
+        [...unadopted(high), ...(low.attempts ?? [])],
+        [...(low.attempts ?? []), ...unadopted(high)],
       ])
+        expect(markers(lower([SessionMessage.Assistant.make({ ...low, attempts })]))).toEqual([])
+      const restored = [high, low].map((message) =>
+        Schema.decodeUnknownSync(SessionMessage.Assistant)(Schema.encodeSync(SessionMessage.Assistant)(message)),
+      )
+      expect(markers(lower(restored))).toEqual([Message.effort({ effort: "low", previous: "high" })])
+      const gap = SessionMessage.Assistant.make({ ...low, origin: { kind: "historical" } })
+      expect(markers(lower([high, gap, low]))).toEqual([])
+      // A truncated history ending at the adopted high span retains its real next low request.
+      expect(markers(lower([high]))).toEqual([Message.effort({ effort: "low", previous: "high" })])
+    })
+
+    test("leaves default effort to current parameters when the old mapping is unknown", () => {
+      expect(toLLMMessages([switched(ref("low"), ref())], ref("low"))).toEqual([])
+      expect(toLLMMessages([switched(ref("default"), ref("max"))], ref())).toEqual([])
     })
 
     test("ignores switches that are not effort changes on the requested model", () => {

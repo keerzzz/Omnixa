@@ -15,6 +15,7 @@ export const Inventory = Schema.Struct({
   digest: Schema.String,
   observedAt: Schema.Finite,
   models: Schema.Array(Schema.Struct({ id: Model.ID, metadata: ModelSource.Metadata })),
+  proofID: Schema.String.pipe(optional),
 }).annotate({ identifier: "ProviderDiscovery.Inventory" })
 
 export interface Status extends Schema.Schema.Type<typeof Status> {}
@@ -72,6 +73,8 @@ export const PreviewDefinition = Schema.Union([
     target: ProviderDefinition.Target,
     expectedDigest: Schema.NullOr(Schema.String),
     patch: ProviderDefinition.Patch,
+    connection: ModelSource.ConnectionRef.pipe(optional),
+    connectionPatch: ProviderDefinition.ConnectionPatch.pipe(optional),
   }),
 ])
   .pipe(Schema.toTaggedUnion("type"))

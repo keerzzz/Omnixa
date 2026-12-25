@@ -17,6 +17,7 @@ import {
   createDraftComposerState,
   createMemoryComposerState,
   type ComposerState,
+  type ContextItem,
   type Prompt,
   type PromptModel,
 } from "@/composer/state"
@@ -39,9 +40,9 @@ export type PendingSession = {
 
 export type TabInfo = typeof TabStorage.Info.Type
 
-export type TabRegion = "dock" | "side"
+type TabRegion = "dock" | "side"
 
-export type TabRegionSize = "dockHeight" | "sessionWidth"
+type TabRegionSize = "dockHeight" | "sessionWidth"
 
 export const draftHref = (draftID: string) => `/new-session?draftId=${encodeURIComponent(draftID)}`
 
@@ -75,7 +76,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const servers = useServers()
     const extensions = useExtensionServers()
     const platform = usePlatform()
-    const [store, setStore, _, ready] = persisted(Persist.window("tabs"), TabStorage.Tabs, [])
+    const [store, setStore, _, ready, flush] = persisted(Persist.window("tabs"), TabStorage.Tabs, [])
 
     const [recent, setRecent, , recentReady] = persisted(Persist.window("tabs.recent"), TabStorage.Recent, {
       key: undefined,
@@ -292,7 +293,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         draft: Omit<DraftTab, "type" | "draftID">,
         prompt?: string | Prompt,
         model?: PromptModel,
-        lifetime?: { signal?: AbortSignal; live?: () => boolean },
+        lifetime?: { signal?: AbortSignal; live?: () => boolean; focus?: boolean; context?: ContextItem[] },
       ) {
         // The lifetime identity lets the caller distinguish cancellation from a storage failure.
         if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
@@ -306,7 +307,8 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         )
 
         try {
-          if (prompt !== undefined || model !== undefined) await composer.ready.promise
+          if (prompt !== undefined || model !== undefined || lifetime?.context !== undefined)
+            await composer.ready.promise
           if (lifetime && (lifetime.signal?.aborted || lifetime.live?.() === false))
             throw new Error("Draft creation was cancelled", { cause: lifetime })
         } catch (error) {
@@ -318,18 +320,21 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           // Initial values do not schedule a save. Use the original setter so a reload retains the prefilled draft.
           composer.set(composer.current(), composer.cursor())
         }
+        if (lifetime?.context) composer.context.replace(lifetime.context)
+        if (lifetime?.focus === false) await composer.flush()
 
         setStore(
           produce((tabs) => {
             tabs.push(tab)
           }),
         )
-        navigate(draftHref(draftID))
+        if (lifetime?.focus === false) await flush()
+        if (lifetime?.focus !== false) navigate(draftHref(draftID))
 
         return tab
       },
       updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
-        void startTransition(() => {
+        return startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
             produce((tab) => Object.assign(tab, draft)),
@@ -703,6 +708,6 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       },
     }
 
-    return { ...actions, store, info, closed, ready, infoReady, recentReady, closedReady, regionsReady }
+    return { ...actions, store, info, closed, ready, flush, infoReady, recentReady, closedReady, regionsReady }
   },
 })

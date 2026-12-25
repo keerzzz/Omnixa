@@ -3,10 +3,13 @@ import { isRecord } from "./util/record"
 import { Flock } from "@omnixa/util/flock"
 import { watch } from "node:fs"
 import path from "node:path"
-import type { ModelGroupRef, ModelSelection } from "@omnixa/client/promise"
+import type { ModelGroupRef, ModelSelection, ModelSourceConnectionRef } from "@omnixa/client/promise"
 
 export type ModelPreferenceModel = { providerID: string; modelID: string } | ModelGroupRef
-export type ModelPreferenceSelection = ModelPreferenceModel & { variant?: string }
+export type ModelPreferenceSelection = ModelPreferenceModel & {
+  variant?: string
+  connection?: ModelSourceConnectionRef
+}
 
 export type ModelPreference = {
   recent: ModelPreferenceModel[]
@@ -56,18 +59,37 @@ export function isModelGroup(model: ModelPreferenceModel | ModelSelection): mode
 
 export function toModelPreference(model: ModelSelection): ModelPreferenceSelection {
   if (isModelGroup(model)) return { type: "group", groupID: model.groupID }
-  return { providerID: model.providerID, modelID: model.id, variant: model.variant }
+  return {
+    providerID: model.providerID,
+    modelID: model.id,
+    variant: model.variant,
+    ...(model.connection ? { connection: model.connection } : {}),
+  }
 }
 
-export function toModelSelection(model: ModelPreferenceModel, variant?: string): ModelSelection {
+export function toModelSelection(model: ModelPreferenceSelection, variant?: string): ModelSelection {
   if (isModelGroup(model)) return { type: "group", groupID: model.groupID }
-  return { providerID: model.providerID, id: model.modelID, variant }
+  return {
+    providerID: model.providerID,
+    id: model.modelID,
+    variant,
+    ...(model.connection ? { connection: model.connection } : {}),
+  }
 }
 
 export function modelSelectionKey(model: ModelSelection | undefined) {
   if (!model) return JSON.stringify(null)
   if (isModelGroup(model)) return JSON.stringify(["group", model.groupID])
-  return JSON.stringify([model.providerID, model.id, normalizeModelVariant(model.variant) ?? null])
+  return JSON.stringify([
+    model.providerID,
+    model.id,
+    normalizeModelVariant(model.variant) ?? null,
+    model.connection?.type === "credential"
+      ? ["credential", model.connection.id]
+      : model.connection?.type === "env"
+        ? ["env", model.connection.name]
+        : null,
+  ])
 }
 
 export function sameModelSelection(left: ModelSelection | undefined, right: ModelSelection | undefined) {

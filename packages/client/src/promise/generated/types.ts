@@ -22,6 +22,8 @@ export type ModelID = string
 
 export type ProviderID = string
 
+export type CredentialID = string
+
 export type ModelGroupID = string
 
 export type ProviderCompaction = { type: "summary" } | { type: "native" }
@@ -156,8 +158,6 @@ export type SessionWorkDeliveryState = "none" | "review_pending" | "applied"
 export type ExecutionSourceOptionValue = string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null
 
 export type WorkspaceID = string
-
-export type CredentialID = string
 
 export type ModelGroupStrategy =
   | "order"
@@ -385,8 +385,6 @@ export type ExecutionSourceExecutionPhase =
   | "unknown"
 
 export type SessionInboxSyntheticPayload = { text: string; description?: string; metadata?: { [x: string]: JsonValue } }
-
-export type SessionInboxCompactionPayload = {}
 
 export type InstructionEntryKey = string
 
@@ -1622,20 +1620,36 @@ export type ScheduleLegacyChildTarget = { policy: "legacy_child"; agentID?: Agen
 
 export type ModelRef = { id: ModelID; providerID: ProviderID; variant?: string }
 
-export type ModelGroupRef = { type: "group"; groupID: ModelGroupID }
+export type ModelSourceConnectionRef = { type: "credential"; id: CredentialID } | { type: "env"; name: string }
 
-export type ConfigCommand = {
-  template: string
-  description?: string
-  agent?: string
-  model?:
-    | string
-    | string
-    | { providerID: string; model: string; variant?: string }
-    | { type: "group"; groupID: ModelGroupID }
-  subagent?: boolean
-  subtask?: boolean
+export type ConfigDelegatedModel = { providerID: ProviderID; modelID: ModelID; credentialID: CredentialID }
+
+export type ConfigProviderAdoption = {
+  phase: "draft" | "applying" | "ready"
+  submissionID: string
+  targetDefinitionDigest: string
+  stage: "credential" | "connection" | "catalog" | "complete"
+  credentialAction: "keep" | "use" | "create"
+  credentialID?: CredentialID
+  credentialInstanceID?: string
+  credentialLabel?: string
+  activate: boolean
+  addedModelIDs: Array<ModelID>
 }
+
+export type ProviderDefinitionCredentialResult = {
+  status: "kept" | "created" | "used" | "pending" | "failed" | "skipped"
+  credentialID?: CredentialID
+  message?: string
+}
+
+export type IntegrationKeyResult = {
+  submissionID: string
+  connection: { type: "credential"; id: CredentialID }
+  stage: "complete"
+}
+
+export type ModelGroupRef = { type: "group"; groupID: ModelGroupID }
 
 export type ModelSettings = { compaction?: ProviderCompaction } & { [x: string]: any }
 
@@ -1926,28 +1940,6 @@ export type WorkspaceInstanceInfo = {
 export type WorkspaceInstanceConnectionStatus = {
   workspaceID: WorkspaceID
   status: "connected" | "connecting" | "disconnected" | "error"
-}
-
-export type ModelSourceConnectionRef = { type: "credential"; id: CredentialID } | { type: "env"; name: string }
-
-export type ConfigDelegatedModel = { providerID: ProviderID; modelID: ModelID; credentialID: CredentialID }
-
-export type ConfigProviderAdoption = {
-  phase: "draft" | "applying" | "ready"
-  submissionID: string
-  targetDefinitionDigest: string
-  stage: "credential" | "connection" | "catalog" | "complete"
-  credentialAction: "keep" | "use" | "create"
-  credentialID?: CredentialID
-  credentialLabel?: string
-  activate: boolean
-  addedModelIDs: Array<ModelID>
-}
-
-export type ProviderDefinitionCredentialResult = {
-  status: "kept" | "created" | "used" | "pending" | "failed" | "skipped"
-  credentialID?: CredentialID
-  message?: string
 }
 
 export type SessionControllerSourceTask = {
@@ -2267,15 +2259,6 @@ export type SessionInboxSynthetic = {
   delivery: SessionInboxDelivery
 }
 
-export type SessionInboxCompaction = {
-  id: SessionMessageID
-  sessionID: SessionID
-  time: { created: number }
-  type: "compaction"
-  payload: SessionInboxCompactionPayload
-  delivery: SessionInboxDelivery
-}
-
 export type InstructionEntryInfo = { key: InstructionEntryKey; value: JsonValue }
 
 export type InstructionEntrySnapshot = Array<{ key: InstructionEntryKey; value: JsonValue; removed: boolean }>
@@ -2511,10 +2494,13 @@ export type ConnectionCredentialInfo = {
   id: CredentialID
   label: string
   method: "key" | "oauth" | "external"
+  active?: boolean
+  generation?: number
+  instanceID?: string
   status?: ConnectionStatus
 }
 
-export type ConnectionEnvInfo = { type: "env"; name: string; status?: ConnectionStatus }
+export type ConnectionEnvInfo = { type: "env"; name: string; identityRevision?: string; status?: ConnectionStatus }
 
 export type ProviderDiscoveryProbeResult = {
   ok: boolean
@@ -4796,8 +4782,6 @@ export type SessionIdentityAssistantScope = SessionIdentityAssistantScopePersona
 
 export type SessionStatsModelUsage = { model: ModelRef; steps: number; tokens: TokenUsageInfo; cost: MoneyUSD }
 
-export type ModelSelection2 = ModelRef | { type: "group"; groupID: ModelGroupID }
-
 export type V2EventSessionStepStarted = {
   id: EventID
   created: number
@@ -4846,7 +4830,100 @@ export type SessionDiagnosticsAttemptPoint = {
   windowScope?: SessionAttemptWindowScope
 }
 
-export type ModelSelection = ModelRef | ModelGroupRef
+export type ModelDirectSelection = {
+  id: ModelID
+  providerID: ProviderID
+  variant?: string
+  connection?: ModelSourceConnectionRef
+}
+
+export type ModelGroupMember = {
+  id: ModelID
+  providerID: ProviderID
+  variant?: string
+  weight?: number
+  connections?: Array<{ ref: ModelSourceConnectionRef; weight?: number }>
+}
+
+export type SessionProviderContextProvenance = {
+  providerID: ProviderID
+  provider: string
+  modelID: string
+  route: string
+  protocol: string
+  endpoint: string
+  connection?: ModelSourceConnectionRef
+  sourceRevision?: string
+  deployment?: string
+}
+
+export type ModelSourceQuota = {
+  status: "known" | "unknown" | "unsupported" | "error"
+  source: string
+  connection?: ModelSourceConnectionRef
+  observedAt?: number
+  freshUntil?: number
+  reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+  plan?: string
+  allowed?: boolean
+  freeModel?: boolean
+  freePlan?: boolean
+  credits?: { balance?: number; unlimited?: boolean; expiresAt?: number }
+  windows: Array<{
+    id: string
+    unit: string
+    scope: "account" | "model"
+    modelIDs?: Array<string>
+    usedRatio?: number
+    total?: number
+    remaining?: number
+    unlimited?: boolean
+    resetAt?: number
+    spanMs?: number
+  }>
+}
+
+export type ModelSourceIdentity = {
+  providerID: ProviderID
+  connection?: ModelSourceConnectionRef
+  connectionRevision?: string
+  listURL: string
+  protocol: ModelSourceProtocol
+  auth: "none" | "bearer" | "api-key"
+  configurationDigest: string
+}
+
+export type V2EventProviderDiscoveryUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "provider.discovery.updated"
+  location?: LocationPublicRef
+  data: { providerID: ProviderID; connection?: ModelSourceConnectionRef }
+}
+
+export type V2EventSessionModelBindingSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.model.binding.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; providerID: ProviderID; connection: ModelSourceConnectionRef }
+}
+
+export type ConfigCommand = {
+  template: string
+  description?: string
+  agent?: string
+  model?:
+    | string
+    | string
+    | { providerID: string; model: string; variant?: string; connection?: ModelSourceConnectionRef }
+    | { type: "group"; groupID: ModelGroupID }
+  subagent?: boolean
+  subtask?: boolean
+}
 
 export type SessionIdentityModelRefReady = { status: "ready"; value: SessionIdentityModel | ModelGroupRef }
 
@@ -5245,6 +5322,16 @@ export type V2EventExecutionSourceCatalogChanged = {
   type: "execution_source.catalog.changed"
   location?: LocationPublicRef
   data: { location: LocationRef; revision: string }
+}
+
+export type SessionModelBindingSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.model.binding.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; providerID: ProviderID; connection: ModelSourceConnectionRef }
 }
 
 export type SessionMoved = {
@@ -5669,69 +5756,6 @@ export type SessionUsageRecorded = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; source: "title" | "compaction"; cost: MoneyUSD; tokens: TokenUsageInfo }
-}
-
-export type ModelGroupMember = {
-  id: ModelID
-  providerID: ProviderID
-  variant?: string
-  weight?: number
-  connections?: Array<{ ref: ModelSourceConnectionRef; weight?: number }>
-}
-
-export type SessionProviderContextProvenance = {
-  providerID: ProviderID
-  provider: string
-  modelID: string
-  route: string
-  protocol: string
-  endpoint: string
-  connection?: ModelSourceConnectionRef
-  deployment?: string
-}
-
-export type ModelSourceQuota = {
-  status: "known" | "unknown" | "unsupported" | "error"
-  source: string
-  connection?: ModelSourceConnectionRef
-  observedAt?: number
-  freshUntil?: number
-  reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
-  plan?: string
-  allowed?: boolean
-  freeModel?: boolean
-  freePlan?: boolean
-  credits?: { balance?: number; unlimited?: boolean; expiresAt?: number }
-  windows: Array<{
-    id: string
-    unit: string
-    scope: "account" | "model"
-    modelIDs?: Array<string>
-    usedRatio?: number
-    total?: number
-    remaining?: number
-    unlimited?: boolean
-    resetAt?: number
-    spanMs?: number
-  }>
-}
-
-export type ModelSourceIdentity = {
-  providerID: ProviderID
-  connection?: ModelSourceConnectionRef
-  listURL: string
-  protocol: ModelSourceProtocol
-  auth: "none" | "bearer" | "api-key"
-  configurationDigest: string
-}
-
-export type V2EventProviderDiscoveryUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "provider.discovery.updated"
-  location?: LocationPublicRef
-  data: { providerID: ProviderID; connection?: ModelSourceConnectionRef }
 }
 
 export type SessionControllerSource =
@@ -6161,36 +6185,6 @@ export type V2EventSessionToolFailed = {
     metadata?: { [x: string]: JsonValue }
     executed: boolean
     resultState?: SessionMessageProviderState1
-  }
-}
-
-export type SessionInboxDelivered = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.inbox.delivered"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    inboxID: SessionMessageID
-    membership?: SessionEventInputMembership
-    correctionSourceVersion?: 1
-  }
-}
-
-export type V2EventSessionInboxDelivered = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.inbox.delivered"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    inboxID: SessionMessageID
-    membership?: SessionEventInputMembership
-    correctionSourceVersion?: 1
   }
 }
 
@@ -6705,41 +6699,130 @@ export type SessionStatsInfo = {
   models: Array<SessionStatsModelUsage>
 }
 
-export type SessionExecutorPreference1 = { agent: AgentID; model?: ModelSelection2 }
+export type ModelSelection = ModelDirectSelection | ModelGroupRef
 
-export type SessionAgentSelected = {
+export type ModelSelection2 = ModelDirectSelection | { type: "group"; groupID: ModelGroupID }
+
+export type ModelGroupBehaviorSnapshot = {
+  groupID: ModelGroupID
+  members: Array<ModelGroupMember>
+  strategy: ModelGroupStrategy
+  affinity: "turn" | "session" | "off"
+  behaviorDigest: string
+}
+
+export type ModelGroupDefinition = {
+  name: string
+  enabled: boolean
+  members: Array<ModelGroupMember>
+  strategy: ModelGroupStrategy
+  affinity: "turn" | "session" | "off"
+}
+
+export type SessionAttemptRecordedObservation = {
+  observedAt: number
+  deployment?: SessionProviderContextProvenance
+  transport?: "http" | "websocket"
+  delivery?: SessionAttemptDelivery
+  outputStarted?: true
+  firstOutputAt?: number
+  firstTokenAt?: number
+  requestBodyModified?: true
+  requestBodyPreservesInput?: true
+  gatewayReport?: {
+    source: "response-headers" | "response-stream" | "route-trace"
+    provider?: string
+    model?: string
+    session?: string
+    attempt?: string
+    routeID?: string
+  }
+  event: { id: EventID; seq: EventSeq }
+}
+
+export type SessionAttemptObserved = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.agent.selected"
+  type: "session.attempt.observed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: {
     sessionID: SessionID
-    agent: AgentID
-    previous?: AgentID
-    model?: ModelSelection2
-    controller?: SessionControllerRoot
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    observation: {
+      observedAt: number
+      deployment?: SessionProviderContextProvenance
+      transport?: "http" | "websocket"
+      delivery?: SessionAttemptDelivery
+      outputStarted?: true
+      firstOutputAt?: number
+      firstTokenAt?: number
+      requestBodyModified?: true
+      requestBodyPreservesInput?: true
+      gatewayReport?: {
+        source: "response-headers" | "response-stream" | "route-trace"
+        provider?: string
+        model?: string
+        session?: string
+        attempt?: string
+        routeID?: string
+      }
+    }
   }
 }
 
-export type V2EventSessionAgentSelected = {
+export type V2EventSessionAttemptObserved = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.agent.selected"
+  type: "session.attempt.observed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
   data: {
     sessionID: SessionID
-    agent: AgentID
-    previous?: AgentID
-    model?: ModelSelection2
-    controller?: SessionControllerRoot
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    observation: {
+      observedAt: number
+      deployment?: SessionProviderContextProvenance
+      transport?: "http" | "websocket"
+      delivery?: SessionAttemptDelivery
+      outputStarted?: true
+      firstOutputAt?: number
+      firstTokenAt?: number
+      requestBodyModified?: true
+      requestBodyPreservesInput?: true
+      gatewayReport?: {
+        source: "response-headers" | "response-stream" | "route-trace"
+        provider?: string
+        model?: string
+        session?: string
+        attempt?: string
+        routeID?: string
+      }
+    }
   }
 }
 
-export type SessionExecutorPreference = { agent: AgentID; model?: ModelSelection }
+export type SessionProviderContext = { version: 1; provenance: SessionProviderContextProvenance; messages: JsonValue }
+
+export type ProviderDiscoveryStatus = {
+  providerID: ProviderID
+  identity?: ModelSourceIdentity
+  phase: "idle" | "fetching" | "ready" | "failed" | "partial" | "disabled"
+  lastAttemptAt?: number
+  lastSuccessAt?: number
+  latencyMs?: number
+  cachePersisted: boolean
+  error?: {
+    kind: "auth" | "network" | "timeout" | "invalid" | "incomplete" | "cache"
+    message: string
+    httpStatus?: number
+  }
+  generation: number
+}
 
 export type SessionIdentityModelRef =
   | SessionIdentityModelRefReady
@@ -6747,27 +6830,6 @@ export type SessionIdentityModelRef =
   | SessionIdentityModelRefUnsupported
 
 export type AgentAssetApplyResult = { asset: AgentAssetInfo; warnings: Array<AgentAssetWarning> }
-
-export type AgentInfo = {
-  id: AgentID
-  name: string
-  model?: ModelSelection
-  request: ProviderRequest
-  system?: string
-  description?: string
-  card?: AgentCardValue
-  mode: "subagent" | "primary" | "all"
-  hidden: boolean
-  color?: AgentColor
-  steps?: number
-  permissions: PermissionRuleset
-  attended?: boolean
-  handoffs: Array<Handoff>
-  originKind?: "builtin" | "user"
-  ordinaryModes?: Array<ProductMode>
-  originRelativePath?: string
-  originRevision?: string
-}
 
 export type SessionPermissions = {
   id: EventID
@@ -6793,7 +6855,7 @@ export type ConfigAgent = {
   model?:
     | string
     | string
-    | { providerID: string; model: string; variant?: string }
+    | { providerID: string; model: string; variant?: string; connection?: ModelSourceConnectionRef }
     | { type: "group"; groupID: ModelGroupID }
   request?: ConfigProviderRequest
   system?: string
@@ -6806,28 +6868,6 @@ export type ConfigAgent = {
   disabled?: boolean
   permissions?: PermissionRuleset
   handoffs?: Array<Handoff>
-}
-
-export type InstanceAgentInfo = {
-  id: AgentID
-  name: string
-  model?: ModelSelection
-  request: ProviderRequest
-  system?: string
-  description?: string
-  card?: AgentCardValue
-  mode: "subagent" | "primary" | "all"
-  hidden: boolean
-  color?: AgentColor
-  steps?: number
-  permissions: PermissionRuleset
-  attended?: boolean
-  handoffs: Array<Handoff>
-  originKind?: "builtin" | "user"
-  ordinaryModes?: Array<ProductMode>
-  originRelativePath?: string
-  originRevision?: string
-  primaryModes: Array<ProductMode>
 }
 
 export type ExecutionSourceCatalogEntry = {
@@ -7033,182 +7073,6 @@ export type V2EventSessionNativeBindingRecorded = {
   data: { sessionID: SessionID; binding: ExecutionSourceNativeBinding }
 }
 
-export type ModelGroupBehaviorSnapshot = {
-  groupID: ModelGroupID
-  members: Array<ModelGroupMember>
-  strategy: ModelGroupStrategy
-  affinity: "turn" | "session" | "off"
-  behaviorDigest: string
-}
-
-export type SessionExecutorBinding1 = {
-  agent: AgentID
-  model: ModelSelection2
-  groupBehavior?: {
-    groupID: ModelGroupID
-    members: Array<ModelGroupMember>
-    strategy: ModelGroupStrategy
-    affinity: "turn" | "session" | "off"
-    behaviorDigest: string
-  }
-  source: "tool" | "preference" | "agent" | "session"
-}
-
-export type SessionModelSelected = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.model.selected"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    model: ModelSelection2
-    previous?: ModelSelection2
-    groupBehavior?: {
-      groupID: ModelGroupID
-      members: Array<ModelGroupMember>
-      strategy: ModelGroupStrategy
-      affinity: "turn" | "session" | "off"
-      behaviorDigest: string
-    }
-  }
-}
-
-export type ModelGroupDefinition = {
-  name: string
-  enabled: boolean
-  members: Array<ModelGroupMember>
-  strategy: ModelGroupStrategy
-  affinity: "turn" | "session" | "off"
-}
-
-export type V2EventSessionModelSelected = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.model.selected"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    model: ModelSelection2
-    previous?: ModelSelection2
-    groupBehavior?: {
-      groupID: ModelGroupID
-      members: Array<ModelGroupMember>
-      strategy: ModelGroupStrategy
-      affinity: "turn" | "session" | "off"
-      behaviorDigest: string
-    }
-  }
-}
-
-export type SessionAttemptRecordedObservation = {
-  observedAt: number
-  deployment?: SessionProviderContextProvenance
-  transport?: "http" | "websocket"
-  delivery?: SessionAttemptDelivery
-  outputStarted?: true
-  firstOutputAt?: number
-  firstTokenAt?: number
-  requestBodyModified?: true
-  requestBodyPreservesInput?: true
-  gatewayReport?: {
-    source: "response-headers" | "response-stream" | "route-trace"
-    provider?: string
-    model?: string
-    session?: string
-    attempt?: string
-    routeID?: string
-  }
-  event: { id: EventID; seq: EventSeq }
-}
-
-export type SessionAttemptObserved = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.attempt.observed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    ordinal: number
-    observation: {
-      observedAt: number
-      deployment?: SessionProviderContextProvenance
-      transport?: "http" | "websocket"
-      delivery?: SessionAttemptDelivery
-      outputStarted?: true
-      firstOutputAt?: number
-      firstTokenAt?: number
-      requestBodyModified?: true
-      requestBodyPreservesInput?: true
-      gatewayReport?: {
-        source: "response-headers" | "response-stream" | "route-trace"
-        provider?: string
-        model?: string
-        session?: string
-        attempt?: string
-        routeID?: string
-      }
-    }
-  }
-}
-
-export type V2EventSessionAttemptObserved = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.attempt.observed"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    ordinal: number
-    observation: {
-      observedAt: number
-      deployment?: SessionProviderContextProvenance
-      transport?: "http" | "websocket"
-      delivery?: SessionAttemptDelivery
-      outputStarted?: true
-      firstOutputAt?: number
-      firstTokenAt?: number
-      requestBodyModified?: true
-      requestBodyPreservesInput?: true
-      gatewayReport?: {
-        source: "response-headers" | "response-stream" | "route-trace"
-        provider?: string
-        model?: string
-        session?: string
-        attempt?: string
-        routeID?: string
-      }
-    }
-  }
-}
-
-export type SessionProviderContext = { version: 1; provenance: SessionProviderContextProvenance; messages: JsonValue }
-
-export type ProviderDiscoveryStatus = {
-  providerID: ProviderID
-  identity?: ModelSourceIdentity
-  phase: "idle" | "fetching" | "ready" | "failed" | "partial" | "disabled"
-  lastAttemptAt?: number
-  lastSuccessAt?: number
-  latencyMs?: number
-  cachePersisted: boolean
-  error?: {
-    kind: "auth" | "network" | "timeout" | "invalid" | "incomplete" | "cache"
-    message: string
-    httpStatus?: number
-  }
-  generation: number
-}
-
 export type SessionMessageAgentSelected = {
   id: SessionMessageID
   origin?: SessionMessageOrigin
@@ -7217,16 +7081,6 @@ export type SessionMessageAgentSelected = {
   type: "agent-switched"
   agent: AgentID
   previous?: AgentID
-}
-
-export type SessionMessageModelSelected = {
-  id: SessionMessageID
-  origin?: SessionMessageOrigin
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  type: "model-switched"
-  model: ModelSelection
-  previous?: ModelSelection
 }
 
 export type SessionMessageLocationSwitched = {
@@ -7324,132 +7178,6 @@ export type SessionGoalEvidence1 =
   | SessionGoalCommandEvidence1
   | SessionGoalArtifactEvidence1
   | SessionGoalHumanEvidence1
-
-export type SessionAttemptStarted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.attempt.started"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    ordinal: number
-    attemptID: string
-    agent: AgentID
-    selection: ModelSelection2
-    behaviorDigest?: string
-    groupMemberIndex?: number
-    model: ModelRef
-    apiModelID: string
-    connection?: ModelSourceConnectionRef
-    preparedDeployment?: SessionProviderContextProvenance
-    quote: ModelSourceQuote
-    quoteOrigin?: ModelSourceOrigin
-    quota?: ModelSourceQuota
-    goalRefs: Array<SessionGoalAttemptRef>
-    transition: "initial" | "retry" | "fallback" | "continuation"
-    reason?: {
-      reason:
-        | "InvalidRequest"
-        | "UnsupportedOperation"
-        | "NoRoute"
-        | "Authentication"
-        | "RateLimit"
-        | "QuotaExceeded"
-        | "ContentPolicy"
-        | "ProviderInternal"
-        | "Transport"
-        | "InvalidProviderOutput"
-        | "UnknownProvider"
-        | "Timeout"
-      classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
-      status?: number
-      transport?: "http" | "websocket"
-      operation?: "request" | "read" | "write"
-      phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
-      delivery?: SessionAttemptDelivery
-      recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
-    }
-    inputEstimate?: {
-      categories: Array<{
-        category: SessionAttemptInputCategoryKey
-        estimatedTokens: number
-        itemCount: number
-        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
-        truncated?: boolean
-      }>
-      hasOpaqueWindow?: boolean
-      hasMedia?: boolean
-      hookModified?: boolean
-    }
-    started: number
-  }
-}
-
-export type V2EventSessionAttemptStarted = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.attempt.started"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    assistantMessageID: SessionMessageID
-    ordinal: number
-    attemptID: string
-    agent: AgentID
-    selection: ModelSelection2
-    behaviorDigest?: string
-    groupMemberIndex?: number
-    model: ModelRef
-    apiModelID: string
-    connection?: ModelSourceConnectionRef
-    preparedDeployment?: SessionProviderContextProvenance
-    quote: ModelSourceQuote
-    quoteOrigin?: ModelSourceOrigin
-    quota?: ModelSourceQuota
-    goalRefs: Array<SessionGoalAttemptRef>
-    transition: "initial" | "retry" | "fallback" | "continuation"
-    reason?: {
-      reason:
-        | "InvalidRequest"
-        | "UnsupportedOperation"
-        | "NoRoute"
-        | "Authentication"
-        | "RateLimit"
-        | "QuotaExceeded"
-        | "ContentPolicy"
-        | "ProviderInternal"
-        | "Transport"
-        | "InvalidProviderOutput"
-        | "UnknownProvider"
-        | "Timeout"
-      classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
-      status?: number
-      transport?: "http" | "websocket"
-      operation?: "request" | "read" | "write"
-      phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
-      delivery?: SessionAttemptDelivery
-      recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
-    }
-    inputEstimate?: {
-      categories: Array<{
-        category: SessionAttemptInputCategoryKey
-        estimatedTokens: number
-        itemCount: number
-        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
-        truncated?: boolean
-      }>
-      hasOpaqueWindow?: boolean
-      hasMedia?: boolean
-      hookModified?: boolean
-    }
-    started: number
-  }
-}
 
 export type SessionAttemptGatewayAttempt = {
   ordinal: number
@@ -8373,24 +8101,385 @@ export type SessionInstanceToolSummary = {
 
 export type PathIdentityResult = PathIdentitySame | PathIdentityUnknown
 
-export type SessionExecutorSelected = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.executor.selected"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
+export type AgentInfo = {
+  id: AgentID
+  name: string
+  model?: ModelSelection
+  request: ProviderRequest
+  system?: string
+  description?: string
+  card?: AgentCardValue
+  mode: "subagent" | "primary" | "all"
+  hidden: boolean
+  color?: AgentColor
+  steps?: number
+  permissions: PermissionRuleset
+  attended?: boolean
+  handoffs: Array<Handoff>
+  originKind?: "builtin" | "user"
+  ordinaryModes?: Array<ProductMode>
+  originRelativePath?: string
+  originRevision?: string
 }
 
-export type V2EventSessionExecutorSelected = {
+export type SessionExecutorPreference = { agent: AgentID; model?: ModelSelection }
+
+export type InstanceAgentInfo = {
+  id: AgentID
+  name: string
+  model?: ModelSelection
+  request: ProviderRequest
+  system?: string
+  description?: string
+  card?: AgentCardValue
+  mode: "subagent" | "primary" | "all"
+  hidden: boolean
+  color?: AgentColor
+  steps?: number
+  permissions: PermissionRuleset
+  attended?: boolean
+  handoffs: Array<Handoff>
+  originKind?: "builtin" | "user"
+  ordinaryModes?: Array<ProductMode>
+  originRelativePath?: string
+  originRevision?: string
+  primaryModes: Array<ProductMode>
+}
+
+export type ModelIntent = { model: ModelSelection; selectionRevision?: number; sourceRevision?: string }
+
+export type SessionMessageModelSelected = {
+  id: SessionMessageID
+  origin?: SessionMessageOrigin
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  type: "model-switched"
+  model: ModelSelection
+  previous?: ModelSelection
+}
+
+export type SessionExecutorPreference1 = { agent: AgentID; model?: ModelSelection2 }
+
+export type SessionAgentSelected = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.executor.selected"
+  type: "session.agent.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    agent: AgentID
+    previous?: AgentID
+    model?: ModelSelection2
+    controller?: SessionControllerRoot
+  }
+}
+
+export type V2EventSessionAgentSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.agent.selected"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
-  data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
+  data: {
+    sessionID: SessionID
+    agent: AgentID
+    previous?: AgentID
+    model?: ModelSelection2
+    controller?: SessionControllerRoot
+  }
+}
+
+export type SessionExecutorBinding1 = {
+  agent: AgentID
+  model: ModelSelection2
+  groupBehavior?: {
+    groupID: ModelGroupID
+    members: Array<ModelGroupMember>
+    strategy: ModelGroupStrategy
+    affinity: "turn" | "session" | "off"
+    behaviorDigest: string
+  }
+  source: "tool" | "preference" | "agent" | "session"
+}
+
+export type SessionModelSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.model.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    model: ModelSelection2
+    previous?: ModelSelection2
+    apply?: "future" | "current"
+    anchorInputID?: SessionMessageID
+    sourceRevision?: string
+    groupBehavior?: {
+      groupID: ModelGroupID
+      members: Array<ModelGroupMember>
+      strategy: ModelGroupStrategy
+      affinity: "turn" | "session" | "off"
+      behaviorDigest: string
+    }
+  }
+}
+
+export type ModelIntent1 = { model: ModelSelection2; selectionRevision?: number; sourceRevision?: string }
+
+export type SessionAttemptStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.attempt.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    attemptID: string
+    agent: AgentID
+    selection: ModelSelection2
+    behaviorDigest?: string
+    groupMemberIndex?: number
+    model: ModelRef
+    apiModelID: string
+    connection?: ModelSourceConnectionRef
+    connectionAlias?: string
+    sourceRevision?: string
+    selectionRevision?: number
+    step?: number
+    logicalStepID?: SessionMessageID
+    resultAnchorInputID?: SessionMessageID
+    preparedDeployment?: SessionProviderContextProvenance
+    quote: ModelSourceQuote
+    quoteOrigin?: ModelSourceOrigin
+    quota?: ModelSourceQuota
+    goalRefs: Array<SessionGoalAttemptRef>
+    transition: "initial" | "retry" | "fallback" | "continuation"
+    reason?: {
+      reason:
+        | "InvalidRequest"
+        | "UnsupportedOperation"
+        | "NoRoute"
+        | "Authentication"
+        | "RateLimit"
+        | "QuotaExceeded"
+        | "ContentPolicy"
+        | "ProviderInternal"
+        | "Transport"
+        | "InvalidProviderOutput"
+        | "UnknownProvider"
+        | "Timeout"
+      classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
+      status?: number
+      transport?: "http" | "websocket"
+      operation?: "request" | "read" | "write"
+      phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
+      delivery?: SessionAttemptDelivery
+      recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
+    }
+    inputEstimate?: {
+      categories: Array<{
+        category: SessionAttemptInputCategoryKey
+        estimatedTokens: number
+        itemCount: number
+        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
+        truncated?: boolean
+      }>
+      hasOpaqueWindow?: boolean
+      hasMedia?: boolean
+      hookModified?: boolean
+    }
+    started: number
+  }
+}
+
+export type V2EventSessionModelSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.model.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    model: ModelSelection2
+    previous?: ModelSelection2
+    apply?: "future" | "current"
+    anchorInputID?: SessionMessageID
+    sourceRevision?: string
+    groupBehavior?: {
+      groupID: ModelGroupID
+      members: Array<ModelGroupMember>
+      strategy: ModelGroupStrategy
+      affinity: "turn" | "session" | "off"
+      behaviorDigest: string
+    }
+  }
+}
+
+export type V2EventSessionAttemptStarted = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.attempt.started"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    assistantMessageID: SessionMessageID
+    ordinal: number
+    attemptID: string
+    agent: AgentID
+    selection: ModelSelection2
+    behaviorDigest?: string
+    groupMemberIndex?: number
+    model: ModelRef
+    apiModelID: string
+    connection?: ModelSourceConnectionRef
+    connectionAlias?: string
+    sourceRevision?: string
+    selectionRevision?: number
+    step?: number
+    logicalStepID?: SessionMessageID
+    resultAnchorInputID?: SessionMessageID
+    preparedDeployment?: SessionProviderContextProvenance
+    quote: ModelSourceQuote
+    quoteOrigin?: ModelSourceOrigin
+    quota?: ModelSourceQuota
+    goalRefs: Array<SessionGoalAttemptRef>
+    transition: "initial" | "retry" | "fallback" | "continuation"
+    reason?: {
+      reason:
+        | "InvalidRequest"
+        | "UnsupportedOperation"
+        | "NoRoute"
+        | "Authentication"
+        | "RateLimit"
+        | "QuotaExceeded"
+        | "ContentPolicy"
+        | "ProviderInternal"
+        | "Transport"
+        | "InvalidProviderOutput"
+        | "UnknownProvider"
+        | "Timeout"
+      classification?: "context-overflow" | "payload-too-large" | "model-not-found" | "incomplete-stream"
+      status?: number
+      transport?: "http" | "websocket"
+      operation?: "request" | "read" | "write"
+      phase?: "prepare" | "queue" | "connect" | "send" | "receive" | "decode" | "complete" | "fallback" | "close"
+      delivery?: SessionAttemptDelivery
+      recovery?: "retry-connect" | "retry-full" | "rotate-and-retry-full" | "fallback-http" | "fail"
+    }
+    inputEstimate?: {
+      categories: Array<{
+        category: SessionAttemptInputCategoryKey
+        estimatedTokens: number
+        itemCount: number
+        items?: Array<{ label: string; kind?: string; estimatedTokens: number }>
+        truncated?: boolean
+      }>
+      hasOpaqueWindow?: boolean
+      hasMedia?: boolean
+      hookModified?: boolean
+    }
+    started: number
+  }
+}
+
+export type SessionExecutorBinding = {
+  agent: AgentID
+  model: ModelSelection
+  groupBehavior?: ModelGroupBehaviorSnapshot
+  source: "tool" | "preference" | "agent" | "session"
+}
+
+export type MetaAgentInfo = {
+  id: string
+  title: string
+  agent: AgentID
+  model: ModelSelection
+  groupBehavior?: ModelGroupBehaviorSnapshot
+  time: { created: number; updated: number; archived?: number | null }
+}
+
+export type ModelGroupAuthored = {
+  groupID: ModelGroupID
+  definition: ModelGroupDefinition
+  source: ProviderDefinitionSource
+  target?: ProviderDefinitionTargetRevision
+  inherited: Array<ProviderDefinitionSource>
+}
+
+export type ModelGroupCurrent = {
+  groupID: ModelGroupID
+  definition?: ModelGroupDefinition
+  source?: ProviderDefinitionSource
+  behavior?: ModelGroupBehaviorSnapshot
+  unavailable?: ModelGroupUnavailable
+}
+
+export type SessionMessageCompactionCompleted = {
+  type: "compaction"
+  id: SessionMessageID
+  origin?: SessionMessageOrigin
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  status: "completed"
+  reason: "auto" | "manual"
+  model?: ModelRef
+  providerState?: SessionMessageProviderState
+  summary: string
+  recent: string
+  providerContext?: SessionProviderContext
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+}
+
+export type SessionCompactionEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    model?: ModelRef
+    providerState?: SessionMessageProviderState1
+    providerContext?: SessionProviderContext
+    text: string
+    recent: string
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
+}
+
+export type V2EventSessionCompactionEnded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.compaction.ended"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    reason: "auto" | "manual"
+    model?: ModelRef
+    providerState?: SessionMessageProviderState1
+    providerContext?: SessionProviderContext
+    text: string
+    recent: string
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+  }
 }
 
 export type SessionIdentityWorkContract =
@@ -8466,28 +8555,6 @@ export type CompositionProfileInput = {
   profileRevision: string
 }
 
-export type SessionInboxUserPayload = {
-  text: string
-  files?: Array<PromptFileAttachment>
-  agents?: Array<PromptAgentAttachment>
-  skills?: Array<PromptSkillAttachment>
-  executionSource?: ExecutionSourceSelection
-  metadata?: { [x: string]: JsonValue }
-}
-
-export type SessionMessageUser = {
-  id: SessionMessageID
-  origin?: SessionMessageOrigin
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  text: string
-  files?: Array<PromptFileAttachment>
-  agents?: Array<PromptAgentAttachment>
-  skills?: Array<PromptSkillAttachment>
-  executionSource?: ExecutionSourceSelection
-  type: "user"
-}
-
 export type ExecutionSourceExternalExecutionRecord = {
   executionID: string
   sessionID: SessionID
@@ -8510,14 +8577,283 @@ export type ExecutionSourceExternalExecutionRecord = {
   updatedAt: number
 }
 
-export type SessionInboxUserPayload1 = {
+export type SessionExecutionSourceSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution_source.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
+}
+
+export type ExecutionSourceExternalExecutionRecord1 = {
+  executionID: string
+  sessionID: SessionID
+  bindingID?: string
+  generation?: number
+  inputID: SessionMessageID
+  sourceID: ExecutionSourceID
+  contributionID: string
+  producer?: ExecutionSourceProducer
+  requestedSelection: ExecutionSourceSelection2
+  resolvedRuntime?: ExecutionSourceResolvedRuntime
+  phase: ExecutionSourceExecutionPhase
+  nativeID?: string
+  nativeTurnID?: string
+  assistantMessageID?: SessionMessageID
+  errorCode?: string
+  errorMessage?: string
+  recoveryReason?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type V2EventSessionExecutionSourceSelected = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.execution_source.selected"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
+}
+
+export type SessionGoalInfo1 = {
+  id: SessionGoalID
+  sessionID: SessionID
+  metaAgentID: string
+  agent: AgentID
+  selection: SessionIdentityCoordinationSelection
+  objective: string
+  conditions: [SessionGoalCondition1, ...Array<SessionGoalCondition1>]
+  taskRefs: Array<{ sourceSessionID: SessionID; operationID: SessionTaskOperationID }>
+  revision: number
+  status: SessionGoalStatus
+  revisionCreatedAt: number
+  pauseReason?: SessionGoalPauseReason
+  pauseCode?: string
+  pauseVersion: number
+  budget: SessionGoalBudget
+  rounds: Array<SessionGoalRound>
+  attempts: Array<SessionGoalAttempt1>
+  evidence: Array<SessionGoalEvidence1>
+  currentEvidenceIDs?: Array<string>
+  evidenceSetDigest: SessionGoalDigest
+  satisfiedConditionIDs: Array<string>
+  lastRoundInputID?: SessionMessageID
+  activeSince?: number
+  activeMilliseconds: number
+  accounting: SessionGoalAccounting
+  createdAt: number
+  updatedAt: number
+}
+
+export type SessionAttemptTerminal = {
+  status: "completed" | "failed" | "cancelled" | "interrupted"
+  ended: number
+  providerEndedAt?: number
+  outputStarted: boolean
+  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+  rawFinish?: string
+  usage?: TokenUsageInfo
+  window?: SessionAttemptWindowMeasurement
+  cost?: MoneyUSD
+  gatewayAttempts?: Array<SessionAttemptGatewayAttempt>
+  failure?: SessionAttemptFailure
+  delivery?: SessionAttemptDelivery
+}
+
+export type ModelInfo = {
+  id: ModelID
+  modelID: ModelID
+  providerID: ProviderID
+  canonical?: ProviderID
+  family?: string
+  name: string
+  compatibility?: ModelCompatibility
+  metadata?: ModelSourceMetadata
+  origins?: ModelSourceOrigins
+  package?: string
+  sourceRevision?: string
+  settings?: ModelSettings
+  headers?: { [x: string]: string }
+  body?: { [x: string]: any }
+  capabilities: ModelCapabilities
+  variants: Array<ModelVariant>
+  time: { released: number }
+  cost: Array<ModelCost>
+  status: "alpha" | "beta" | "deprecated" | "active"
+  enabled: boolean
+  limit: { context: number; input?: number; output: number }
+}
+
+export type ProviderDiscoveryInventory = {
+  identity: ModelSourceIdentity
+  complete: boolean
+  digest: string
+  observedAt: number
+  models: Array<{ id: ModelID; metadata: ModelSourceMetadata }>
+  proofID?: string
+}
+
+export type ModelSourceSeed = {
+  identity: ModelSourceIdentity
+  inventoryDigest: string
+  observedAt: number
+  metadata: ModelSourceMetadata
+  proofID?: string
+}
+
+export type SessionMessageAssistantContentEncoded =
+  | SessionMessageAssistantText1
+  | SessionMessageAssistantReasoning1
+  | SessionMessageAssistantTool1
+
+export type SessionGoalInfo = {
+  id: SessionGoalID
+  sessionID: SessionID
+  metaAgentID: string
+  agent: AgentID
+  selection: SessionIdentityCoordinationSelection
+  objective: string
+  conditions: [SessionGoalCondition, ...Array<SessionGoalCondition>]
+  taskRefs: Array<SessionTaskOperationReadonlyRef>
+  revision: number
+  status: SessionGoalStatus
+  revisionCreatedAt: number
+  pauseReason?: SessionGoalPauseReason
+  pauseCode?: string
+  pauseVersion: number
+  budget: SessionGoalBudget
+  rounds: Array<SessionGoalRound>
+  attempts: Array<SessionGoalAttempt>
+  evidence: Array<SessionGoalEvidence>
+  currentEvidenceIDs?: Array<string>
+  evidenceSetDigest: SessionGoalDigest
+  satisfiedConditionIDs: Array<string>
+  lastRoundInputID?: SessionMessageID
+  activeSince?: number
+  activeMilliseconds: number
+  accounting: SessionGoalAccounting
+  createdAt: number
+  updatedAt: number
+}
+
+export type SessionCommunicationSystemActor = {
+  type: "system"
+  sessionID: SessionID
+  origin: SessionCommunicationSystemOrigin1
+}
+
+export type DelegationResult = { delivery: DelegationDeliveryInfo; available: boolean; text?: string }
+
+export type WorkflowAssetWorkflowStatusResponse = {
+  run?: WorkflowAssetWorkflowRunInfo
+  steps: Array<WorkflowAssetStepRunInfo>
+  adoptedWorkflow?: WorkflowAssetAdoptedWorkflow
+}
+
+export type FormInfo = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata; fields: FormFields }
+
+export type FormDetail = {
+  id: FormID
+  sessionID: string
+  title: string
+  metadata?: FormMetadata
+  fields: FormFields
+  state: FormState
+}
+
+export type IntegrationOAuthMethod = { id: IntegrationMethodID; type: "oauth"; label: string; form?: FormFields }
+
+export type IntegrationKeyMethod = { type: "key"; label?: string; form?: FormFields }
+
+export type IntegrationExternalMethod = { id: IntegrationMethodID; type: "external"; label: string; form?: FormFields }
+
+export type CredentialEntry = {
+  id: CredentialID
+  integrationID: IntegrationID
+  label: string
+  active: boolean
+  value: CredentialValue
+}
+
+export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields2 }
+
+export type ProviderAuthMethods = { [x: string]: Array<ProviderAuthMethod> }
+
+export type SessionInstanceMessage = SessionV1UserMessage | SessionV1AssistantMessage
+
+export type SessionV1ToolStateCompleted = {
+  status: "completed"
+  input: { [x: string]: any }
+  output: string
+  title: string
+  metadata: { [x: string]: any }
+  time: { start: number; end: number; compacted?: number | null }
+  attachments?: Array<SessionV1FilePart> | null
+}
+
+export type SessionV1ToolStateCompleted1 = {
+  status: "completed"
+  input: { [x: string]: any }
+  output: string
+  title: string
+  metadata: { [x: string]: any }
+  time: { start: number; end: number; compacted?: number | undefined }
+  attachments?: Array<SessionV1FilePart1> | undefined
+}
+
+export type SessionInstanceCacheDiagnostics = {
+  sessionHitRate: number
+  sessionCacheRead: number
+  sessionCacheWrite: number
+  sessionTotalInput: number
+  confidence: "high" | "estimated" | "unavailable"
+  perStep: Array<SessionInstanceStepCacheStats>
+  globalTotalCalls?: number | null
+  globalHitRate?: number | null
+  globalTotalTokens?: number | null
+  breakdown?: SessionDiagnosticsBreakdown
+  telemetry?: SessionDiagnosticsTelemetry
+}
+
+export type CompositionSnapshotExecutorData = {
+  id: AgentID
+  relativePath: string
+  revision: string
+  info: AgentInfo
+  groupBehavior?: ModelGroupBehaviorSnapshot
+}
+
+export type SessionInboxUserPayload = {
   text: string
+  context?: Array<string>
   files?: Array<PromptFileAttachment>
   agents?: Array<PromptAgentAttachment>
   skills?: Array<PromptSkillAttachment>
-  executionSource?: ExecutionSourceSelection2
-  metadata?: { [x: string]: any }
+  executionSource?: ExecutionSourceSelection
+  selection?: ModelIntent
+  metadata?: { [x: string]: JsonValue }
 }
+
+export type SessionMessageUser = {
+  id: SessionMessageID
+  origin?: SessionMessageOrigin
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number }
+  text: string
+  context?: Array<string>
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  skills?: Array<PromptSkillAttachment>
+  executionSource?: ExecutionSourceSelection
+  selection?: ModelIntent
+  type: "user"
+}
+
+export type SessionInboxCompactionPayload = { selection?: ModelIntent }
 
 export type SessionTaskOperationTarget =
   | {
@@ -8704,70 +9040,24 @@ export type ScheduleTarget =
   | { policy: "goal"; goalID: string; resumeAuthorization?: { goalRevision: number; pauseVersion: number } }
   | { policy: "legacy_child"; agentID?: AgentID }
 
-export type SessionExecutionSourceSelected = {
+export type SessionExecutorSelected = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.execution_source.selected"
+  type: "session.executor.selected"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
-  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
+  data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
 }
 
-export type ExecutionSourceExternalExecutionRecord1 = {
-  executionID: string
-  sessionID: SessionID
-  bindingID?: string
-  generation?: number
-  inputID: SessionMessageID
-  sourceID: ExecutionSourceID
-  contributionID: string
-  producer?: ExecutionSourceProducer
-  requestedSelection: ExecutionSourceSelection2
-  resolvedRuntime?: ExecutionSourceResolvedRuntime
-  phase: ExecutionSourceExecutionPhase
-  nativeID?: string
-  nativeTurnID?: string
-  assistantMessageID?: SessionMessageID
-  errorCode?: string
-  errorMessage?: string
-  recoveryReason?: string
-  createdAt: number
-  updatedAt: number
-}
-
-export type V2EventSessionExecutionSourceSelected = {
+export type V2EventSessionExecutorSelected = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.execution_source.selected"
+  type: "session.executor.selected"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
-  data: { sessionID: SessionID; executionSource: ExecutionSourceSelection2; previous?: ExecutionSourceSelection2 }
-}
-
-export type SessionExecutorBinding = {
-  agent: AgentID
-  model: ModelSelection
-  groupBehavior?: ModelGroupBehaviorSnapshot
-  source: "tool" | "preference" | "agent" | "session"
-}
-
-export type CompositionSnapshotExecutorData = {
-  id: AgentID
-  relativePath: string
-  revision: string
-  info: AgentInfo
-  groupBehavior?: ModelGroupBehaviorSnapshot
-}
-
-export type MetaAgentInfo = {
-  id: string
-  title: string
-  agent: AgentID
-  model: ModelSelection
-  groupBehavior?: ModelGroupBehaviorSnapshot
-  time: { created: number; updated: number; archived?: number | null }
+  data: { sessionID: SessionID; executorPreference: SessionExecutorPreference1 }
 }
 
 export type SessionControllerChild1 = {
@@ -8778,20 +9068,49 @@ export type SessionControllerChild1 = {
   source: SessionControllerSource
 }
 
-export type ModelGroupAuthored = {
-  groupID: ModelGroupID
-  definition: ModelGroupDefinition
-  source: ProviderDefinitionSource
-  target?: ProviderDefinitionTargetRevision
-  inherited: Array<ProviderDefinitionSource>
+export type SessionInboxDelivered = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.delivered"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    selection?: ModelIntent1
+    membership?: SessionEventInputMembership
+    correctionSourceVersion?: 1
+  }
 }
 
-export type ModelGroupCurrent = {
-  groupID: ModelGroupID
-  definition?: ModelGroupDefinition
-  source?: ProviderDefinitionSource
-  behavior?: ModelGroupBehaviorSnapshot
-  unavailable?: ModelGroupUnavailable
+export type SessionInboxUserPayload1 = {
+  text: string
+  context?: Array<string>
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  skills?: Array<PromptSkillAttachment>
+  executionSource?: ExecutionSourceSelection2
+  selection?: ModelIntent1
+  metadata?: { [x: string]: any }
+}
+
+export type SessionInboxCompactionPayload1 = { selection?: ModelIntent1 }
+
+export type V2EventSessionInboxDelivered = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.delivered"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    selection?: ModelIntent1
+    membership?: SessionEventInputMembership
+    correctionSourceVersion?: 1
+  }
 }
 
 export type V2EventDelegationParticipantAdded = {
@@ -8816,259 +9135,43 @@ export type V2EventDelegationParticipantAdded = {
   }
 }
 
-export type SessionMessageCompactionCompleted = {
-  type: "compaction"
-  id: SessionMessageID
-  origin?: SessionMessageOrigin
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number }
-  status: "completed"
-  reason: "auto" | "manual"
-  model?: ModelRef
-  providerState?: SessionMessageProviderState
-  summary: string
-  recent: string
-  providerContext?: SessionProviderContext
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
-}
-
-export type SessionCompactionEnded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.compaction.ended"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    reason: "auto" | "manual"
-    model?: ModelRef
-    providerState?: SessionMessageProviderState1
-    providerContext?: SessionProviderContext
-    text: string
-    recent: string
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-  }
-}
-
-export type V2EventSessionCompactionEnded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.compaction.ended"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    reason: "auto" | "manual"
-    model?: ModelRef
-    providerState?: SessionMessageProviderState1
-    providerContext?: SessionProviderContext
-    text: string
-    recent: string
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-  }
-}
-
-export type SessionGoalInfo1 = {
-  id: SessionGoalID
-  sessionID: SessionID
+export type SessionControllerChild = {
+  kind: "child"
   metaAgentID: string
-  agent: AgentID
-  selection: SessionIdentityCoordinationSelection
-  objective: string
-  conditions: [SessionGoalCondition1, ...Array<SessionGoalCondition1>]
-  taskRefs: Array<{ sourceSessionID: SessionID; operationID: SessionTaskOperationID }>
-  revision: number
-  status: SessionGoalStatus
-  revisionCreatedAt: number
-  pauseReason?: SessionGoalPauseReason
-  pauseCode?: string
-  pauseVersion: number
-  budget: SessionGoalBudget
-  rounds: Array<SessionGoalRound>
-  attempts: Array<SessionGoalAttempt1>
-  evidence: Array<SessionGoalEvidence1>
-  currentEvidenceIDs?: Array<string>
-  evidenceSetDigest: SessionGoalDigest
-  satisfiedConditionIDs: Array<string>
-  lastRoundInputID?: SessionMessageID
-  activeSince?: number
-  activeMilliseconds: number
-  accounting: SessionGoalAccounting
-  createdAt: number
-  updatedAt: number
+  rootSessionID: SessionID
+  executor: SessionExecutorBinding
+  source: SessionControllerSource
 }
 
-export type SessionAttemptTerminal = {
-  status: "completed" | "failed" | "cancelled" | "interrupted"
-  ended: number
-  providerEndedAt?: number
-  outputStarted: boolean
-  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
-  rawFinish?: string
-  usage?: TokenUsageInfo
-  window?: SessionAttemptWindowMeasurement
-  cost?: MoneyUSD
-  gatewayAttempts?: Array<SessionAttemptGatewayAttempt>
-  failure?: SessionAttemptFailure
-  delivery?: SessionAttemptDelivery
+export type DelegationParticipantInfo = {
+  id: DelegationParticipantID
+  delegationID: DelegationID
+  provider: string
+  target: string
+  role: ParticipantRole
+  context: ParticipantContext
+  phase: ParticipantPhase
+  runtimeStatus?: ParticipantRuntimeStatus
+  childSessionID?: SessionID
+  executor?: SessionExecutorBinding
+  externalThreadID?: string
+  lastActivityAt: number | "Infinity" | "-Infinity" | "NaN"
+  closedAt?: number | "Infinity" | "-Infinity" | "NaN"
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
-export type ModelInfo = {
-  id: ModelID
-  modelID: ModelID
-  providerID: ProviderID
-  canonical?: ProviderID
-  family?: string
-  name: string
-  compatibility?: ModelCompatibility
-  metadata?: ModelSourceMetadata
-  origins?: ModelSourceOrigins
-  package?: string
-  settings?: ModelSettings
-  headers?: { [x: string]: string }
-  body?: { [x: string]: any }
-  capabilities: ModelCapabilities
-  variants: Array<ModelVariant>
-  time: { released: number }
-  cost: Array<ModelCost>
-  status: "alpha" | "beta" | "deprecated" | "active"
-  enabled: boolean
-  limit: { context: number; input?: number; output: number }
+export type ModelGroupRead = {
+  targets: Array<ProviderDefinitionTargetRevision>
+  definitions: Array<ModelGroupAuthored>
+  effective: Array<ModelGroupCurrent>
+  defaultSelection?: ModelSelection
 }
 
-export type ProviderDiscoveryInventory = {
-  identity: ModelSourceIdentity
-  complete: boolean
-  digest: string
-  observedAt: number
-  models: Array<{ id: ModelID; metadata: ModelSourceMetadata }>
-}
-
-export type ModelSourceSeed = {
-  identity: ModelSourceIdentity
-  inventoryDigest: string
-  observedAt: number
-  metadata: ModelSourceMetadata
-}
-
-export type SessionMessageAssistantContentEncoded =
-  | SessionMessageAssistantText1
-  | SessionMessageAssistantReasoning1
-  | SessionMessageAssistantTool1
-
-export type SessionGoalInfo = {
-  id: SessionGoalID
-  sessionID: SessionID
-  metaAgentID: string
-  agent: AgentID
-  selection: SessionIdentityCoordinationSelection
-  objective: string
-  conditions: [SessionGoalCondition, ...Array<SessionGoalCondition>]
-  taskRefs: Array<SessionTaskOperationReadonlyRef>
-  revision: number
-  status: SessionGoalStatus
-  revisionCreatedAt: number
-  pauseReason?: SessionGoalPauseReason
-  pauseCode?: string
-  pauseVersion: number
-  budget: SessionGoalBudget
-  rounds: Array<SessionGoalRound>
-  attempts: Array<SessionGoalAttempt>
-  evidence: Array<SessionGoalEvidence>
-  currentEvidenceIDs?: Array<string>
-  evidenceSetDigest: SessionGoalDigest
-  satisfiedConditionIDs: Array<string>
-  lastRoundInputID?: SessionMessageID
-  activeSince?: number
-  activeMilliseconds: number
-  accounting: SessionGoalAccounting
-  createdAt: number
-  updatedAt: number
-}
-
-export type SessionCommunicationSystemActor = {
-  type: "system"
-  sessionID: SessionID
-  origin: SessionCommunicationSystemOrigin1
-}
-
-export type DelegationResult = { delivery: DelegationDeliveryInfo; available: boolean; text?: string }
-
-export type WorkflowAssetWorkflowStatusResponse = {
-  run?: WorkflowAssetWorkflowRunInfo
-  steps: Array<WorkflowAssetStepRunInfo>
-  adoptedWorkflow?: WorkflowAssetAdoptedWorkflow
-}
-
-export type FormInfo = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata; fields: FormFields }
-
-export type FormDetail = {
-  id: FormID
-  sessionID: string
-  title: string
-  metadata?: FormMetadata
-  fields: FormFields
-  state: FormState
-}
-
-export type IntegrationOAuthMethod = { id: IntegrationMethodID; type: "oauth"; label: string; form?: FormFields }
-
-export type IntegrationKeyMethod = { type: "key"; label?: string; form?: FormFields }
-
-export type IntegrationExternalMethod = { id: IntegrationMethodID; type: "external"; label: string; form?: FormFields }
-
-export type CredentialEntry = {
-  id: CredentialID
-  integrationID: IntegrationID
-  label: string
-  active: boolean
-  value: CredentialValue
-}
-
-export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields2 }
-
-export type ProviderAuthMethods = { [x: string]: Array<ProviderAuthMethod> }
-
-export type SessionInstanceMessage = SessionV1UserMessage | SessionV1AssistantMessage
-
-export type SessionV1ToolStateCompleted = {
-  status: "completed"
-  input: { [x: string]: any }
-  output: string
-  title: string
-  metadata: { [x: string]: any }
-  time: { start: number; end: number; compacted?: number | null }
-  attachments?: Array<SessionV1FilePart> | null
-}
-
-export type SessionV1ToolStateCompleted1 = {
-  status: "completed"
-  input: { [x: string]: any }
-  output: string
-  title: string
-  metadata: { [x: string]: any }
-  time: { start: number; end: number; compacted?: number | undefined }
-  attachments?: Array<SessionV1FilePart1> | undefined
-}
-
-export type SessionInstanceCacheDiagnostics = {
-  sessionHitRate: number
-  sessionCacheRead: number
-  sessionCacheWrite: number
-  sessionTotalInput: number
-  confidence: "high" | "estimated" | "unavailable"
-  perStep: Array<SessionInstanceStepCacheStats>
-  globalTotalCalls?: number | null
-  globalHitRate?: number | null
-  globalTotalTokens?: number | null
-  breakdown?: SessionDiagnosticsBreakdown
-  telemetry?: SessionDiagnosticsTelemetry
-}
+export type SessionMessageCompaction =
+  | SessionMessageCompactionRunning
+  | SessionMessageCompactionCompleted
+  | SessionMessageCompactionFailed
 
 export type SessionIdentityModeDetailWork = {
   source: "work"
@@ -9205,22 +9308,6 @@ export type CompositionPlan = {
   adoption?: CompositionAdoptionGrant
 }
 
-export type SessionInboxUser = {
-  id: SessionMessageID
-  sessionID: SessionID
-  time: { created: number }
-  type: "user"
-  payload: SessionInboxUserPayload
-  delivery: SessionInboxDelivery
-}
-
-export type SessionTaskOperationPrepared = {
-  payload: SessionInboxUserPayload
-  delivery: SessionInboxDelivery
-  digest: SessionTaskOperationDigest
-  reference?: SessionConsultationReference
-}
-
 export type SessionTaskOperationNewRootTarget = {
   type: "new_root"
   mode: ProductMode
@@ -9241,104 +9328,241 @@ export type ExecutionSourceSessionBindingsSnapshot = {
   executions: Array<ExecutionSourceExternalExecutionRecord>
 }
 
-export type SessionInboxItem =
-  | { type: "user"; payload: SessionInboxUserPayload1; delivery: SessionInboxDelivery }
-  | { type: "synthetic"; payload: SessionInboxSyntheticPayload1; delivery: SessionInboxDelivery }
-  | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
-  | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
-
-export type TaskOperationChanged = {
+export type SessionExternalExecutionUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "task.operation.changed"
+  type: "session.external_execution.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
+}
+
+export type V2EventSessionExternalExecutionUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.external_execution.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
+}
+
+export type V2EventSessionGoalUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.goal.updated"
+  location?: LocationPublicRef
+  data: { sessionID: SessionID; goal: SessionGoalInfo1 }
+}
+
+export type SessionAttemptInfo = {
+  ordinal: number
+  attemptID: string
+  agent: AgentID
+  selection: ModelSelection
+  behaviorDigest?: string
+  groupMemberIndex?: number
+  model: ModelRef
+  apiModelID: string
+  connection?: ModelSourceConnectionRef
+  connectionAlias?: string
+  sourceRevision?: string
+  selectionRevision?: number
+  step?: number
+  logicalStepID?: SessionMessageID
+  resultAnchorInputID?: SessionMessageID
+  preparedDeployment?: SessionProviderContextProvenance
+  quote: ModelSourceQuote
+  quoteOrigin?: ModelSourceOrigin
+  quota?: ModelSourceQuota
+  goalRefs: Array<SessionGoalAttemptRef>
+  transition: "initial" | "retry" | "fallback" | "continuation"
+  reason?: SessionAttemptFailure
+  inputEstimate?: SessionAttemptInputEstimate
+  started: number
+  observations: Array<SessionAttemptRecordedObservation>
+  terminal?: SessionAttemptTerminal
+}
+
+export type ProviderDiscoveryManaged = {
+  ref: ModelRef
+  modelID: ModelID
+  metadata: ModelSourceMetadata
+  origins: ModelSourceOrigins
+  seed?: ModelSourceSeed
+  membership: "present" | "absent" | "unknown"
+}
+
+export type ConfigModel = {
+  modelID?: ModelID
+  family?: string
+  name?: string
+  compatibility?: ModelCompatibility
+  package?: string
+  settings?: ConfigModelSettings
+  headers?: { [x: string]: string }
+  body?: { [x: string]: JsonValue }
+  capabilities?: ConfigModelCapabilities
+  variants?: Array<{
+    id: string
+    settings?: ConfigModelSettings
+    headers?: { [x: string]: string }
+    body?: { [x: string]: JsonValue }
+  }>
+  variantsMode?: "merge" | "replace"
+  cost?: ConfigModelCost | Array<ConfigModelCost>
+  quote?: ModelSourceQuote
+  disabled?: boolean
+  limit?: ConfigModelLimit
+  seed?: ModelSourceSeed
+}
+
+export type SessionExternalMessageRecorded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.external_message.recorded"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: {
     sessionID: SessionID
-    operationID: SessionTaskOperationID
-    change: {
-      phase?: SessionTaskOperationPhase
-      taskID?: string
-      taskRevision?: number
-      targetSessionID?: SessionID
-      prepared?: {
-        payload: SessionInboxUserPayload1
-        delivery: SessionInboxDelivery
-        digest: SessionTaskOperationDigest
-        reference?: SessionConsultationReference
-      }
-      result?: {
-        sessionID: SessionID
-        inputID: SessionMessageID
-        messageIDs?: Array<SessionMessageID>
-        sharedInputs?: Array<SessionMessageID>
-        resultEventID?: EventID
-        text?: string
-        digest?: SessionTaskOperationDigest
-        verification?: {
-          status: "passed" | "failed" | "missing_evidence"
-          claims: Array<SessionTaskVerificationClaim>
-          compositionDigest?: CompositionDigest
-        }
-      }
-      consumers?: Array<{
-        consumerSessionID: SessionID
-        assistantMessageID: SessionMessageID
-        eventID: EventID
-        resultDigest: SessionTaskOperationDigest
-      }>
-      error?: { code: string; message: string } | null
-      cancelIntent?: boolean
-    }
+    messageID: SessionMessageID
+    executionID: string
+    agent: AgentID
+    model: ModelRef
+    executionMeta: ExecutionSourceAssistantExecutionMeta
+    content: Array<SessionMessageAssistantContentEncoded>
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+    error?: SessionStructuredError
+    completed?: number
+    needsContinuation?: boolean
+    inputMembership?: SessionEventInputMembership
   }
 }
 
-export type V2EventTaskOperationChanged = {
+export type SessionMessageContentUpdated = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "task.operation.changed"
+  type: "session.message.content.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
+}
+
+export type V2EventSessionExternalMessageRecorded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.external_message.recorded"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
   data: {
     sessionID: SessionID
-    operationID: SessionTaskOperationID
-    change: {
-      phase?: SessionTaskOperationPhase
-      taskID?: string
-      taskRevision?: number
-      targetSessionID?: SessionID
-      prepared?: {
-        payload: SessionInboxUserPayload1
-        delivery: SessionInboxDelivery
-        digest: SessionTaskOperationDigest
-        reference?: SessionConsultationReference
-      }
-      result?: {
-        sessionID: SessionID
-        inputID: SessionMessageID
-        messageIDs?: Array<SessionMessageID>
-        sharedInputs?: Array<SessionMessageID>
-        resultEventID?: EventID
-        text?: string
-        digest?: SessionTaskOperationDigest
-        verification?: {
-          status: "passed" | "failed" | "missing_evidence"
-          claims: Array<SessionTaskVerificationClaim>
-          compositionDigest?: CompositionDigest
-        }
-      }
-      consumers?: Array<{
-        consumerSessionID: SessionID
-        assistantMessageID: SessionMessageID
-        eventID: EventID
-        resultDigest: SessionTaskOperationDigest
-      }>
-      error?: { code: string; message: string } | null
-      cancelIntent?: boolean
-    }
+    messageID: SessionMessageID
+    executionID: string
+    agent: AgentID
+    model: ModelRef
+    executionMeta: ExecutionSourceAssistantExecutionMeta
+    content: Array<SessionMessageAssistantContentEncoded>
+    cost?: MoneyUSD
+    tokens?: TokenUsageInfo
+    error?: SessionStructuredError
+    completed?: number
+    needsContinuation?: boolean
+    inputMembership?: SessionEventInputMembership
   }
+}
+
+export type SessionCommunicationActor1 =
+  | SessionCommunicationUserActor
+  | SessionCommunicationToolActor
+  | SessionCommunicationSystemActor
+
+export type IntegrationMethod =
+  | IntegrationOAuthMethod
+  | IntegrationCommandMethod
+  | IntegrationKeyMethod
+  | IntegrationExternalMethod
+  | IntegrationEnvMethod
+
+export type V2EventFormCreated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "form.created"
+  location?: LocationPublicRef
+  data: { form: FormInfo1 }
+}
+
+export type SessionV1ToolState =
+  | SessionV1ToolStatePending
+  | SessionV1ToolStateRunning
+  | SessionV1ToolStateCompleted
+  | SessionV1ToolStateError
+
+export type SessionV1ToolState1 =
+  | SessionV1ToolStatePending
+  | SessionV1ToolStateRunning1
+  | SessionV1ToolStateCompleted1
+  | SessionV1ToolStateError1
+
+export type CompositionSnapshotDataV2 = {
+  sourceLocation?: LocationRef
+  adoptionReceipt?: { sessionID: SessionID; confirmationDigest: CompositionDigest }
+  root?: CompositionBuiltinRoot | CompositionAssetRoot
+  agents: Array<CompositionAgentInfo>
+  orchestrator?: AgentInfo
+  groupBehavior?: ModelGroupBehaviorSnapshot
+  executors?: Array<CompositionSnapshotExecutorData>
+  workflow?: CompositionWorkflowInfo | null | null
+  bindings?: { [x: string]: CompositionSnapshotBindingData } | null
+  maxConcurrency?: number
+  commands?: Array<{
+    name: string
+    description: string
+    relativePath: string
+    revision: string
+    target?: AssetPlacementTarget
+    invocation?: string
+    args?: string | null
+    source?: string | null
+  }>
+  instructions: Array<CompositionInstruction>
+  prompts: Array<CompositionSnapshotPromptData>
+  skills: Array<CompositionSnapshotSkillData>
+  tools: CompositionSnapshotToolInfo
+  sdkSources?: Array<CompositionSnapshotProviderSDKSource>
+  executionSource?: ExecutionSourceFrozenCompositionSource
+  mcp?: CompositionSnapshotMcpInfo
+}
+
+export type SessionInboxUser = {
+  id: SessionMessageID
+  sessionID: SessionID
+  time: { created: number }
+  type: "user"
+  payload: SessionInboxUserPayload
+  delivery: SessionInboxDelivery
+}
+
+export type SessionTaskOperationPrepared = {
+  payload: SessionInboxUserPayload
+  delivery: SessionInboxDelivery
+  digest: SessionTaskOperationDigest
+  reference?: SessionConsultationReference
+}
+
+export type SessionInboxCompaction = {
+  id: SessionMessageID
+  sessionID: SessionID
+  time: { created: number }
+  type: "compaction"
+  payload: SessionInboxCompactionPayload
+  delivery: SessionInboxDelivery
 }
 
 export type TaskOperationReserved = {
@@ -9705,251 +9929,134 @@ export type V2EventScheduleRuleChanged = {
   }
 }
 
-export type SessionExternalExecutionUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.external_execution.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
-}
-
-export type V2EventSessionExternalExecutionUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.external_execution.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: { sessionID: SessionID; execution: ExecutionSourceExternalExecutionRecord1 }
-}
-
-export type SessionControllerChild = {
-  kind: "child"
-  metaAgentID: string
-  rootSessionID: SessionID
-  executor: SessionExecutorBinding
-  source: SessionControllerSource
-}
-
-export type CompositionSnapshotDataV2 = {
-  sourceLocation?: LocationRef
-  adoptionReceipt?: { sessionID: SessionID; confirmationDigest: CompositionDigest }
-  root?: CompositionBuiltinRoot | CompositionAssetRoot
-  agents: Array<CompositionAgentInfo>
-  orchestrator?: AgentInfo
-  groupBehavior?: ModelGroupBehaviorSnapshot
-  executors?: Array<CompositionSnapshotExecutorData>
-  workflow?: CompositionWorkflowInfo | null | null
-  bindings?: { [x: string]: CompositionSnapshotBindingData } | null
-  maxConcurrency?: number
-  commands?: Array<{
-    name: string
-    description: string
-    relativePath: string
-    revision: string
-    target?: AssetPlacementTarget
-    invocation?: string
-    args?: string | null
-    source?: string | null
-  }>
-  instructions: Array<CompositionInstruction>
-  prompts: Array<CompositionSnapshotPromptData>
-  skills: Array<CompositionSnapshotSkillData>
-  tools: CompositionSnapshotToolInfo
-  sdkSources?: Array<CompositionSnapshotProviderSDKSource>
-  executionSource?: ExecutionSourceFrozenCompositionSource
-  mcp?: CompositionSnapshotMcpInfo
-}
-
-export type DelegationParticipantInfo = {
-  id: DelegationParticipantID
-  delegationID: DelegationID
-  provider: string
-  target: string
-  role: ParticipantRole
-  context: ParticipantContext
-  phase: ParticipantPhase
-  runtimeStatus?: ParticipantRuntimeStatus
-  childSessionID?: SessionID
-  executor?: SessionExecutorBinding
-  externalThreadID?: string
-  lastActivityAt: number | "Infinity" | "-Infinity" | "NaN"
-  closedAt?: number | "Infinity" | "-Infinity" | "NaN"
-  createdAt: number | "Infinity" | "-Infinity" | "NaN"
-  updatedAt: number | "Infinity" | "-Infinity" | "NaN"
-}
-
 export type SessionController1 = SessionControllerRoot | SessionControllerChild1
 
-export type ModelGroupRead = {
-  targets: Array<ProviderDefinitionTargetRevision>
-  definitions: Array<ModelGroupAuthored>
-  effective: Array<ModelGroupCurrent>
-  defaultSelection?: ModelSelection
-}
-
-export type SessionMessageCompaction =
-  | SessionMessageCompactionRunning
-  | SessionMessageCompactionCompleted
-  | SessionMessageCompactionFailed
-
-export type V2EventSessionGoalUpdated = {
+export type TaskOperationChanged = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.goal.updated"
-  location?: LocationPublicRef
-  data: { sessionID: SessionID; goal: SessionGoalInfo1 }
-}
-
-export type SessionAttemptInfo = {
-  ordinal: number
-  attemptID: string
-  agent: AgentID
-  selection: ModelSelection
-  behaviorDigest?: string
-  groupMemberIndex?: number
-  model: ModelRef
-  apiModelID: string
-  connection?: ModelSourceConnectionRef
-  preparedDeployment?: SessionProviderContextProvenance
-  quote: ModelSourceQuote
-  quoteOrigin?: ModelSourceOrigin
-  quota?: ModelSourceQuota
-  goalRefs: Array<SessionGoalAttemptRef>
-  transition: "initial" | "retry" | "fallback" | "continuation"
-  reason?: SessionAttemptFailure
-  inputEstimate?: SessionAttemptInputEstimate
-  started: number
-  observations: Array<SessionAttemptRecordedObservation>
-  terminal?: SessionAttemptTerminal
-}
-
-export type ProviderDiscoveryManaged = {
-  ref: ModelRef
-  modelID: ModelID
-  metadata: ModelSourceMetadata
-  origins: ModelSourceOrigins
-  seed?: ModelSourceSeed
-  membership: "present" | "absent" | "unknown"
-}
-
-export type ConfigModel = {
-  modelID?: ModelID
-  family?: string
-  name?: string
-  compatibility?: ModelCompatibility
-  package?: string
-  settings?: ConfigModelSettings
-  headers?: { [x: string]: string }
-  body?: { [x: string]: JsonValue }
-  capabilities?: ConfigModelCapabilities
-  variants?: Array<{
-    id: string
-    settings?: ConfigModelSettings
-    headers?: { [x: string]: string }
-    body?: { [x: string]: JsonValue }
-  }>
-  variantsMode?: "merge" | "replace"
-  cost?: ConfigModelCost | Array<ConfigModelCost>
-  quote?: ModelSourceQuote
-  disabled?: boolean
-  limit?: ConfigModelLimit
-  seed?: ModelSourceSeed
-}
-
-export type SessionExternalMessageRecorded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.external_message.recorded"
+  type: "task.operation.changed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: {
     sessionID: SessionID
-    messageID: SessionMessageID
-    executionID: string
-    agent: AgentID
-    model: ModelRef
-    executionMeta: ExecutionSourceAssistantExecutionMeta
-    content: Array<SessionMessageAssistantContentEncoded>
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-    error?: SessionStructuredError
-    completed?: number
-    needsContinuation?: boolean
-    inputMembership?: SessionEventInputMembership
+    operationID: SessionTaskOperationID
+    change: {
+      phase?: SessionTaskOperationPhase
+      taskID?: string
+      taskRevision?: number
+      targetSessionID?: SessionID
+      prepared?: {
+        payload: SessionInboxUserPayload1
+        delivery: SessionInboxDelivery
+        digest: SessionTaskOperationDigest
+        reference?: SessionConsultationReference
+      }
+      result?: {
+        sessionID: SessionID
+        inputID: SessionMessageID
+        messageIDs?: Array<SessionMessageID>
+        sharedInputs?: Array<SessionMessageID>
+        resultEventID?: EventID
+        text?: string
+        digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
+      }
+      consumers?: Array<{
+        consumerSessionID: SessionID
+        assistantMessageID: SessionMessageID
+        eventID: EventID
+        resultDigest: SessionTaskOperationDigest
+      }>
+      error?: { code: string; message: string } | null
+      cancelIntent?: boolean
+    }
   }
 }
 
-export type SessionMessageContentUpdated = {
+export type V2EventTaskOperationChanged = {
   id: EventID
   created: number
   metadata?: { [x: string]: any }
-  type: "session.message.content.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
-}
-
-export type V2EventSessionExternalMessageRecorded = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.external_message.recorded"
+  type: "task.operation.changed"
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationPublicRef
   data: {
     sessionID: SessionID
-    messageID: SessionMessageID
-    executionID: string
-    agent: AgentID
-    model: ModelRef
-    executionMeta: ExecutionSourceAssistantExecutionMeta
-    content: Array<SessionMessageAssistantContentEncoded>
-    cost?: MoneyUSD
-    tokens?: TokenUsageInfo
-    error?: SessionStructuredError
-    completed?: number
-    needsContinuation?: boolean
-    inputMembership?: SessionEventInputMembership
+    operationID: SessionTaskOperationID
+    change: {
+      phase?: SessionTaskOperationPhase
+      taskID?: string
+      taskRevision?: number
+      targetSessionID?: SessionID
+      prepared?: {
+        payload: SessionInboxUserPayload1
+        delivery: SessionInboxDelivery
+        digest: SessionTaskOperationDigest
+        reference?: SessionConsultationReference
+      }
+      result?: {
+        sessionID: SessionID
+        inputID: SessionMessageID
+        messageIDs?: Array<SessionMessageID>
+        sharedInputs?: Array<SessionMessageID>
+        resultEventID?: EventID
+        text?: string
+        digest?: SessionTaskOperationDigest
+        verification?: {
+          status: "passed" | "failed" | "missing_evidence"
+          claims: Array<SessionTaskVerificationClaim>
+          compositionDigest?: CompositionDigest
+        }
+      }
+      consumers?: Array<{
+        consumerSessionID: SessionID
+        assistantMessageID: SessionMessageID
+        eventID: EventID
+        resultDigest: SessionTaskOperationDigest
+      }>
+      error?: { code: string; message: string } | null
+      cancelIntent?: boolean
+    }
   }
 }
 
-export type SessionCommunicationActor1 =
-  | SessionCommunicationUserActor
-  | SessionCommunicationToolActor
-  | SessionCommunicationSystemActor
+export type SessionInboxItem =
+  | { type: "user"; payload: SessionInboxUserPayload1; delivery: SessionInboxDelivery }
+  | { type: "synthetic"; payload: SessionInboxSyntheticPayload1; delivery: SessionInboxDelivery }
+  | { type: "compaction"; payload: SessionInboxCompactionPayload1; delivery: SessionInboxDelivery }
+  | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
 
-export type IntegrationMethod =
-  | IntegrationOAuthMethod
-  | IntegrationCommandMethod
-  | IntegrationKeyMethod
-  | IntegrationExternalMethod
-  | IntegrationEnvMethod
+export type SessionController = SessionControllerRoot | SessionControllerChild
 
-export type V2EventFormCreated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "form.created"
-  location?: LocationPublicRef
-  data: { form: FormInfo1 }
+export type DelegationLegacyState = {
+  delegation: DelegationInfo
+  participants: Array<DelegationParticipantInfo>
+  turns: Array<DelegationTurnInfo>
+  softExpired: boolean
+  deliveries?: Array<DelegationDeliveryInfo>
+  reviews?: Array<DelegationReviewRecord>
+  revisions?: Array<DelegationRevisionRecord>
+  archivedFrom?: "completed" | "cancelled"
+  barrier?: DelegationBarrier
 }
 
-export type SessionV1ToolState =
-  | SessionV1ToolStatePending
-  | SessionV1ToolStateRunning
-  | SessionV1ToolStateCompleted
-  | SessionV1ToolStateError
+export type ModelGroupSaveResult = {
+  groupID: ModelGroupID
+  definition: ProviderDefinitionDefinitionResult
+  readback?: ModelGroupRead
+}
 
-export type SessionV1ToolState1 =
-  | SessionV1ToolStatePending
-  | SessionV1ToolStateRunning1
-  | SessionV1ToolStateCompleted1
-  | SessionV1ToolStateError1
+export type ModelGroupRemoveResult = {
+  groupID: ModelGroupID
+  definition: ProviderDefinitionDefinitionResult
+  inherited: Array<ProviderDefinitionSource>
+  readback?: ModelGroupRead
+}
 
 export type SessionIdentityModeDetail =
   | SessionIdentityModeDetailCoding
@@ -9957,13 +10064,6 @@ export type SessionIdentityModeDetail =
   | SessionIdentityModeDetailWork
   | SessionIdentityModeDetailAssistant
   | SessionIdentityModeDetailCustom
-
-export type SessionConsultationAdmission =
-  | { state: "pending"; input: SessionInboxUser }
-  | { state: "promoted"; input: SessionMessageUser }
-  | { state: "cancelled"; id: SessionMessageID }
-
-export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
 export type CustomProfileProposalReady = {
   name: string
@@ -10055,73 +10155,112 @@ export type ScheduleNewTarget = { policy: "new"; template: SessionTaskOperationN
 
 export type SessionTaskOperationTarget1 = SessionTaskOperationNewRootTarget | SessionTaskOperationExistingRootTarget
 
-export type SessionInboxEnqueued = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.inbox.enqueued"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: {
-    sessionID: SessionID
-    inboxID: SessionMessageID
-    item: SessionInboxItem
-    operation?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
-    communication?: {
-      id: SessionCommunicationID
-      actor: SessionCommunicationActor
-      contentSource: {
-        sessionID: SessionID
-        scope: "text" | "reference" | "output" | "full" | "result"
-        result_source?: { messageID: SessionMessageID; id: string }
-        basis?: "summary" | "summary_partial" | "original"
-      }
-      targetSessionID: SessionID
-      replyTo?: SessionCommunicationID
-      body: { sessionID: SessionID; inputID: SessionMessageID; digest: SessionCommunicationDigest }
-      requestDigest: SessionCommunicationDigest
-      delivery: "queue" | "steer"
-      trigger: boolean
-      createdAt: number
-    }
-    consultation?: { sourceSessionID: SessionID; firstMessageID: SessionMessageID }
-  }
+export type SessionMessageAssistant = {
+  id: SessionMessageID
+  origin?: SessionMessageOrigin
+  metadata?: { [x: string]: JsonValue }
+  time: { created: number; streamed?: number; completed?: number }
+  type: "assistant"
+  agent: AgentID
+  model: ModelRef
+  executionMeta?: ExecutionSourceAssistantExecutionMeta
+  attempts?: Array<SessionAttemptInfo>
+  unknownPriceAttempts?: number
+  missingUsageAttempts?: number
+  content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
+  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
+  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
+  needsContinuation?: boolean
+  completion?: { id: EventID; seq: EventSeq }
+  rawFinish?: string
+  providerState?: SessionMessageProviderState
+  cost?: MoneyUSD
+  tokens?: TokenUsageInfo
+  error?: SessionStructuredError
+  retry?: SessionMessageAssistantRetry
 }
 
-export type V2EventSessionInboxEnqueued = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.inbox.enqueued"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationPublicRef
-  data: {
-    sessionID: SessionID
-    inboxID: SessionMessageID
-    item: SessionInboxItem
-    operation?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
-    communication?: {
-      id: SessionCommunicationID
-      actor: SessionCommunicationActor
-      contentSource: {
-        sessionID: SessionID
-        scope: "text" | "reference" | "output" | "full" | "result"
-        result_source?: { messageID: SessionMessageID; id: string }
-        basis?: "summary" | "summary_partial" | "original"
-      }
-      targetSessionID: SessionID
-      replyTo?: SessionCommunicationID
-      body: { sessionID: SessionID; inputID: SessionMessageID; digest: SessionCommunicationDigest }
-      requestDigest: SessionCommunicationDigest
-      delivery: "queue" | "steer"
-      trigger: boolean
-      createdAt: number
-    }
-    consultation?: { sourceSessionID: SessionID; firstMessageID: SessionMessageID }
-  }
+export type ProviderDiscoveryRead = {
+  status: ProviderDiscoveryStatus
+  inventory?: ProviderDiscoveryInventory
+  candidates: Array<{
+    id: ModelID
+    metadata: ModelSourceMetadata
+    managedRefs: Array<ModelRef>
+    membership: "present" | "absent" | "unknown"
+  }>
+  managed: Array<ProviderDiscoveryManaged>
 }
 
-export type SessionController = SessionControllerRoot | SessionControllerChild
+export type ConfigProviderConnection = {
+  modelsMode?: "inherit" | "explicit"
+  models?: { [x: string]: ConfigModel }
+  disabled?: boolean
+  discovery?: ModelSourceDiscovery
+  adoption?: ConfigProviderAdoption
+}
+
+export type SessionCommunicationReceipt = {
+  id: SessionCommunicationID
+  actor: SessionCommunicationActor1
+  contentSource: SessionCommunicationContentSource
+  targetSessionID: SessionID
+  replyTo?: SessionCommunicationID
+  body: SessionCommunicationBodyRef
+  requestDigest: SessionCommunicationDigest
+  delivery: "queue" | "steer"
+  trigger: boolean
+  createdAt: number
+  text: string
+  state: SessionCommunicationState
+  admission: "admitted" | "retained" | "suppressed"
+  wake: "requested" | "not_requested" | "suppressed"
+}
+
+export type SessionCommunicationMessage = {
+  id: SessionCommunicationID
+  actor: SessionCommunicationActor1
+  contentSource: SessionCommunicationContentSource
+  targetSessionID: SessionID
+  replyTo?: SessionCommunicationID
+  body: SessionCommunicationBodyRef
+  requestDigest: SessionCommunicationDigest
+  delivery: "queue" | "steer"
+  trigger: boolean
+  createdAt: number
+  text: string
+  state: SessionCommunicationState
+}
+
+export type IntegrationInfo = {
+  id: IntegrationID
+  name: string
+  metadata?: { [x: string]: any }
+  methods: Array<IntegrationMethod>
+  connections: Array<ConnectionInfo>
+}
+
+export type SessionV1ToolPart = {
+  id: SessionV1PartID
+  sessionID: SessionID
+  messageID: SessionV1MessageID
+  type: "tool"
+  callID: string
+  tool: string
+  state: SessionV1ToolState
+  metadata?: { [x: string]: any } | null
+}
+
+export type SessionV1ToolPart1 = {
+  id: SessionV1PartID
+  sessionID: SessionID
+  messageID: SessionV1MessageID
+  type: "tool"
+  callID: string
+  tool: string
+  state: SessionV1ToolState1
+  metadata?: { [x: string]: any } | undefined
+}
 
 export type CompositionSnapshotV2 = {
   version: 2
@@ -10133,17 +10272,12 @@ export type CompositionSnapshotV2 = {
   data: CompositionSnapshotDataV2
 }
 
-export type DelegationLegacyState = {
-  delegation: DelegationInfo
-  participants: Array<DelegationParticipantInfo>
-  turns: Array<DelegationTurnInfo>
-  softExpired: boolean
-  deliveries?: Array<DelegationDeliveryInfo>
-  reviews?: Array<DelegationReviewRecord>
-  revisions?: Array<DelegationRevisionRecord>
-  archivedFrom?: "completed" | "cancelled"
-  barrier?: DelegationBarrier
-}
+export type SessionConsultationAdmission =
+  | { state: "pending"; input: SessionInboxUser }
+  | { state: "promoted"; input: SessionMessageUser }
+  | { state: "cancelled"; id: SessionMessageID }
+
+export type SessionInboxInfo = SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove
 
 export type SessionCreated = {
   id: EventID
@@ -10166,6 +10300,7 @@ export type SessionCreated = {
     title?: string
     agent?: AgentID
     model?: ModelSelection2
+    modelBindings?: { [x: ProviderID]: ModelSourceConnectionRef }
     executionSource?: ExecutionSourceSelection2
     groupBehavior?: {
       groupID: ModelGroupID
@@ -10235,6 +10370,7 @@ export type V2EventSessionCreated = {
     title?: string
     agent?: AgentID
     model?: ModelSelection2
+    modelBindings?: { [x: ProviderID]: ModelSourceConnectionRef }
     executionSource?: ExecutionSourceSelection2
     groupBehavior?: {
       groupID: ModelGroupID
@@ -10283,161 +10419,70 @@ export type V2EventSessionForked = {
   }
 }
 
-export type ModelGroupSaveResult = {
-  groupID: ModelGroupID
-  definition: ProviderDefinitionDefinitionResult
-  readback?: ModelGroupRead
-}
-
-export type ModelGroupRemoveResult = {
-  groupID: ModelGroupID
-  definition: ProviderDefinitionDefinitionResult
-  inherited: Array<ProviderDefinitionSource>
-  readback?: ModelGroupRead
-}
-
-export type SessionMessageAssistant = {
-  id: SessionMessageID
-  origin?: SessionMessageOrigin
-  metadata?: { [x: string]: JsonValue }
-  time: { created: number; streamed?: number; completed?: number }
-  type: "assistant"
-  agent: AgentID
-  model: ModelRef
-  executionMeta?: ExecutionSourceAssistantExecutionMeta
-  attempts?: Array<SessionAttemptInfo>
-  unknownPriceAttempts?: number
-  missingUsageAttempts?: number
-  content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
-  snapshot?: { start?: SnapshotID; end?: SnapshotID; files?: Array<RelativePath> }
-  finish?: "stop" | "length" | "tool-calls" | "content-filter" | "error" | "unknown"
-  needsContinuation?: boolean
-  completion?: { id: EventID; seq: EventSeq }
-  rawFinish?: string
-  providerState?: SessionMessageProviderState
-  cost?: MoneyUSD
-  tokens?: TokenUsageInfo
-  error?: SessionStructuredError
-  retry?: SessionMessageAssistantRetry
-}
-
-export type ProviderDiscoveryRead = {
-  status: ProviderDiscoveryStatus
-  inventory?: ProviderDiscoveryInventory
-  candidates: Array<{
-    id: ModelID
-    metadata: ModelSourceMetadata
-    managedRefs: Array<ModelRef>
-    membership: "present" | "absent" | "unknown"
-  }>
-  managed: Array<ProviderDiscoveryManaged>
-}
-
-export type ConfigProvider = {
-  canonical?: ProviderID
-  name?: string
-  env?: Array<string>
-  package?: string
-  disabled?: boolean
-  adoption?: ConfigProviderAdoption
-  discovery?: ModelSourceDiscovery
-  settings?: ConfigProviderSettings
-  headers?: { [x: string]: string }
-  body?: { [x: string]: JsonValue }
-  models?: { [x: string]: ConfigModel }
-}
-
-export type SessionCommunicationReceipt = {
-  id: SessionCommunicationID
-  actor: SessionCommunicationActor1
-  contentSource: SessionCommunicationContentSource
-  targetSessionID: SessionID
-  replyTo?: SessionCommunicationID
-  body: SessionCommunicationBodyRef
-  requestDigest: SessionCommunicationDigest
-  delivery: "queue" | "steer"
-  trigger: boolean
-  createdAt: number
-  text: string
-  state: SessionCommunicationState
-  admission: "admitted" | "retained" | "suppressed"
-  wake: "requested" | "not_requested" | "suppressed"
-}
-
-export type SessionCommunicationMessage = {
-  id: SessionCommunicationID
-  actor: SessionCommunicationActor1
-  contentSource: SessionCommunicationContentSource
-  targetSessionID: SessionID
-  replyTo?: SessionCommunicationID
-  body: SessionCommunicationBodyRef
-  requestDigest: SessionCommunicationDigest
-  delivery: "queue" | "steer"
-  trigger: boolean
-  createdAt: number
-  text: string
-  state: SessionCommunicationState
-}
-
-export type IntegrationInfo = {
-  id: IntegrationID
-  name: string
+export type SessionInboxEnqueued = {
+  id: EventID
+  created: number
   metadata?: { [x: string]: any }
-  methods: Array<IntegrationMethod>
-  connections: Array<ConnectionInfo>
+  type: "session.inbox.enqueued"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    item: SessionInboxItem
+    operation?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
+    communication?: {
+      id: SessionCommunicationID
+      actor: SessionCommunicationActor
+      contentSource: {
+        sessionID: SessionID
+        scope: "text" | "reference" | "output" | "full" | "result"
+        result_source?: { messageID: SessionMessageID; id: string }
+        basis?: "summary" | "summary_partial" | "original"
+      }
+      targetSessionID: SessionID
+      replyTo?: SessionCommunicationID
+      body: { sessionID: SessionID; inputID: SessionMessageID; digest: SessionCommunicationDigest }
+      requestDigest: SessionCommunicationDigest
+      delivery: "queue" | "steer"
+      trigger: boolean
+      createdAt: number
+    }
+    consultation?: { sourceSessionID: SessionID; firstMessageID: SessionMessageID }
+  }
 }
 
-export type SessionV1ToolPart = {
-  id: SessionV1PartID
-  sessionID: SessionID
-  messageID: SessionV1MessageID
-  type: "tool"
-  callID: string
-  tool: string
-  state: SessionV1ToolState
-  metadata?: { [x: string]: any } | null
-}
-
-export type SessionV1ToolPart1 = {
-  id: SessionV1PartID
-  sessionID: SessionID
-  messageID: SessionV1MessageID
-  type: "tool"
-  callID: string
-  tool: string
-  state: SessionV1ToolState1
-  metadata?: { [x: string]: any } | undefined
-}
-
-export type SessionIdentityModeDetailAvailabilityReady = { status: "ready"; detail: SessionIdentityModeDetail }
-
-export type SessionConsultationRead = {
-  reference: SessionConsultationReference
-  admission: { state: "reserved"; id: SessionMessageID } | SessionConsultationAdmission
-}
-
-export type ScheduleTarget2 =
-  | ScheduleExistingTarget
-  | ScheduleNewOnceTarget
-  | ScheduleNewTarget
-  | ScheduleGoalTarget
-  | ScheduleLegacyChildTarget
-
-export type SessionTaskOperationRequest = {
-  operationID: SessionTaskOperationID
-  inputID: SessionMessageID
-  replacesOperationID?: SessionTaskOperationID
-  taskID?: string
-  expectedRevision?: number
-  target: SessionTaskOperationTarget1
-  description?: string
-  prompt: string
-  files?: Array<PromptInputFileAttachment>
-  reference?: SessionTaskOperationReference
-  delivery: SessionInboxDelivery
-  resume: boolean
-  background?: boolean
-  acceptance?: SessionTaskAcceptance
+export type V2EventSessionInboxEnqueued = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.inbox.enqueued"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationPublicRef
+  data: {
+    sessionID: SessionID
+    inboxID: SessionMessageID
+    item: SessionInboxItem
+    operation?: { sourceSessionID: SessionID; operationID: SessionTaskOperationID }
+    communication?: {
+      id: SessionCommunicationID
+      actor: SessionCommunicationActor
+      contentSource: {
+        sessionID: SessionID
+        scope: "text" | "reference" | "output" | "full" | "result"
+        result_source?: { messageID: SessionMessageID; id: string }
+        basis?: "summary" | "summary_partial" | "original"
+      }
+      targetSessionID: SessionID
+      replyTo?: SessionCommunicationID
+      body: { sessionID: SessionID; inputID: SessionMessageID; digest: SessionCommunicationDigest }
+      requestDigest: SessionCommunicationDigest
+      delivery: "queue" | "steer"
+      trigger: boolean
+      createdAt: number
+    }
+    consultation?: { sourceSessionID: SessionID; firstMessageID: SessionMessageID }
+  }
 }
 
 export type SessionInfo = {
@@ -10455,6 +10500,8 @@ export type SessionInfo = {
   workSummary?: SessionWorkSummary
   agent?: AgentID
   model?: ModelSelection
+  selectionRevision?: number
+  modelBindings?: { [x: ProviderID]: ModelSourceConnectionRef }
   executionSource?: ExecutionSourceSelection
   requiresAdoptionConfirmation?: boolean
   controller?: SessionController
@@ -10488,6 +10535,8 @@ export type SessionInfo1 = {
   workSummary?: SessionWorkSummary
   agent?: AgentID
   model?: ModelSelection
+  selectionRevision?: number
+  modelBindings?: { [x: ProviderID]: ModelSourceConnectionRef }
   executionSource?: ExecutionSourceSelection
   requiresAdoptionConfirmation?: boolean
   controller?: SessionController
@@ -10513,10 +10562,104 @@ export type MetaAgentRead = {
   stats?: MetaAgentStats
 }
 
+export type SessionIdentityModeDetailAvailabilityReady = { status: "ready"; detail: SessionIdentityModeDetail }
+
+export type ScheduleTarget2 =
+  | ScheduleExistingTarget
+  | ScheduleNewOnceTarget
+  | ScheduleNewTarget
+  | ScheduleGoalTarget
+  | ScheduleLegacyChildTarget
+
+export type SessionTaskOperationRequest = {
+  operationID: SessionTaskOperationID
+  inputID: SessionMessageID
+  replacesOperationID?: SessionTaskOperationID
+  taskID?: string
+  expectedRevision?: number
+  target: SessionTaskOperationTarget1
+  description?: string
+  prompt: string
+  files?: Array<PromptInputFileAttachment>
+  reference?: SessionTaskOperationReference
+  delivery: SessionInboxDelivery
+  resume: boolean
+  background?: boolean
+  acceptance?: SessionTaskAcceptance
+}
+
+export type SessionMessageInfo =
+  | SessionMessageAgentSelected
+  | SessionMessageModelSelected
+  | SessionMessageLocationSwitched
+  | SessionMessageUser
+  | SessionMessageSynthetic
+  | SessionMessageSystem
+  | SessionMessageSkill
+  | SessionMessageShell
+  | SessionMessageAssistant
+  | SessionMessageCompaction
+  | SessionMessageIdle
+
+export type ConfigProvider = {
+  canonical?: ProviderID
+  name?: string
+  env?: Array<string>
+  package?: string
+  disabled?: boolean
+  adoption?: ConfigProviderAdoption
+  discovery?: ModelSourceDiscovery
+  settings?: ConfigProviderSettings
+  headers?: { [x: string]: string }
+  body?: { [x: string]: JsonValue }
+  models?: { [x: string]: ConfigModel }
+  connections?: { [x: string]: ConfigProviderConnection }
+}
+
+export type SessionCommunicationPage = {
+  items: Array<SessionCommunicationMessage>
+  next?: string
+  capability: SessionCommunicationCapability
+}
+
+export type SessionV1Part =
+  | SessionV1TextPart
+  | SessionV1SubtaskPart
+  | SessionV1ReasoningPart
+  | SessionV1FilePart
+  | SessionV1ToolPart
+  | SessionV1StepStartPart
+  | SessionV1StepFinishPart
+  | SessionV1SnapshotPart
+  | SessionV1PatchPart
+  | SessionV1AgentPart
+  | SessionV1RetryPart
+  | SessionV1CompactionPart
+
+export type SessionV1Part1 =
+  | SessionV1TextPart1
+  | SessionV1SubtaskPart1
+  | SessionV1ReasoningPart1
+  | SessionV1FilePart1
+  | SessionV1ToolPart1
+  | SessionV1StepStartPart1
+  | SessionV1StepFinishPart1
+  | SessionV1SnapshotPart
+  | SessionV1PatchPart
+  | SessionV1AgentPart1
+  | SessionV1RetryPart1
+  | SessionV1CompactionPart1
+
+export type SessionConsultationRead = {
+  reference: SessionConsultationReference
+  admission: { state: "reserved"; id: SessionMessageID } | SessionConsultationAdmission
+}
+
 export type SessionEventDurable =
   | SessionCreated
   | SessionAgentSelected
   | SessionModelSelected
+  | SessionModelBindingSelected
   | SessionExecutorSelected
   | SessionExecutionSourceSelected
   | SessionNativeBindingRecorded
@@ -10587,6 +10730,7 @@ export type V2Event =
   | V2EventSessionCreated
   | V2EventSessionAgentSelected
   | V2EventSessionModelSelected
+  | V2EventSessionModelBindingSelected
   | V2EventSessionExecutorSelected
   | V2EventSessionExecutionSourceSelected
   | V2EventSessionNativeBindingRecorded
@@ -10727,105 +10871,21 @@ export type V2Event =
   | V2EventRpc
   | V2EventServerConnected
 
-export type SessionMessageInfo =
-  | SessionMessageAgentSelected
-  | SessionMessageModelSelected
-  | SessionMessageLocationSwitched
-  | SessionMessageUser
-  | SessionMessageSynthetic
-  | SessionMessageSystem
-  | SessionMessageSkill
-  | SessionMessageShell
-  | SessionMessageAssistant
-  | SessionMessageCompaction
-  | SessionMessageIdle
-
-export type ProviderDefinitionInfo = {
-  providerID: ProviderID
-  source: ProviderDefinitionSource
-  target?: ProviderDefinitionTargetRevision
-  definition: ConfigProvider
-  redactedPaths: Array<Array<string>>
-  inherited: Array<ProviderDefinitionSource>
-  connections: Array<ConnectionInfo>
-  activeConnection?: ConnectionInfo
-  delegatedModelIDs?: Array<ModelID>
+export type SessionsResponse = {
+  data: Array<SessionInfo>
+  cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
 }
 
-export type ConfigInfo = {
-  $schema?: string
-  shell?: string
-  model?:
-    | string
-    | string
-    | { providerID: string; model: string; variant?: string }
-    | { type: "group"; groupID: ModelGroupID }
-  delegated_cli_model?: ConfigDelegatedModel | null
-  modelGroups?: { [x: ModelGroupID]: ModelGroupDefinition }
-  default_agent?: string
-  update?: "disable" | "notify" | "auto"
-  share?: "manual" | "auto" | "disabled"
-  enterprise?: { url?: string }
-  username?: string
-  permissions?: PermissionRuleset
-  agents?: { [x: string]: ConfigAgent }
-  cli_agents?: { [x: string]: ConfigV2CliAgent }
-  subagent_attended_default?: boolean
-  snapshots?: boolean
-  watcher?: ConfigWatcher
-  formatter?: boolean | { [x: string]: ConfigFormatterEntry }
-  lsp?: boolean | { [x: string]: { disabled: true } | ConfigLSPServer }
-  media?: ConfigMedia
-  tool_output?: ConfigToolOutput
-  mcp?: ConfigMCP
-  compaction?: ConfigCompaction
-  skills?: Array<string>
-  commands?: { [x: string]: ConfigCommand }
-  instructions?: Array<string>
-  references?: { [x: string]: string | ConfigReferenceGit | ConfigReferenceLocal }
-  websearch?: false | ConfigWebSearchInfo
-  plugins?: Array<string | ConfigPluginEntry>
-  worktree?: ConfigWorktree
-  warming?: boolean | ConfigWarming
-  providers?: { [x: string]: ConfigProvider }
-  sandbox?: ConfigSandboxInfo
-  experimental?: ConfigExperimentalInfo
-  meta?: ConfigV2Meta | null
+export type SessionConsultationData = {
+  session: SessionInfo
+  reference: SessionConsultationReference
+  admission: SessionConsultationAdmission
 }
 
-export type SessionCommunicationPage = {
-  items: Array<SessionCommunicationMessage>
-  next?: string
-  capability: SessionCommunicationCapability
+export type CompositionStartResponse = {
+  session: SessionInfo1
+  snapshot: CompositionSnapshotV1 | CompositionSnapshotV2
 }
-
-export type SessionV1Part =
-  | SessionV1TextPart
-  | SessionV1SubtaskPart
-  | SessionV1ReasoningPart
-  | SessionV1FilePart
-  | SessionV1ToolPart
-  | SessionV1StepStartPart
-  | SessionV1StepFinishPart
-  | SessionV1SnapshotPart
-  | SessionV1PatchPart
-  | SessionV1AgentPart
-  | SessionV1RetryPart
-  | SessionV1CompactionPart
-
-export type SessionV1Part1 =
-  | SessionV1TextPart1
-  | SessionV1SubtaskPart1
-  | SessionV1ReasoningPart1
-  | SessionV1FilePart1
-  | SessionV1ToolPart1
-  | SessionV1StepStartPart1
-  | SessionV1StepFinishPart1
-  | SessionV1SnapshotPart
-  | SessionV1PatchPart
-  | SessionV1AgentPart1
-  | SessionV1RetryPart1
-  | SessionV1CompactionPart1
 
 export type SessionIdentityModeDetailAvailability =
   | SessionIdentityModeDetailAvailabilityReady
@@ -10881,24 +10941,6 @@ export type SessionTaskOperationInfo = {
   updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
 
-export type SessionsResponse = {
-  data: Array<SessionInfo>
-  cursor: { previous?: SessionsCursor | null; next?: SessionsCursor | null }
-}
-
-export type SessionConsultationData = {
-  session: SessionInfo
-  reference: SessionConsultationReference
-  admission: SessionConsultationAdmission
-}
-
-export type CompositionStartResponse = {
-  session: SessionInfo1
-  snapshot: CompositionSnapshotV1 | CompositionSnapshotV2
-}
-
-export type SessionLogItem = SessionEventDurable | TaskOperationReserved | TaskOperationChanged | EventLogSynced
-
 export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
 
 export type SessionMessagesResponse = {
@@ -10906,25 +10948,62 @@ export type SessionMessagesResponse = {
   cursor: { previous?: string | null; next?: string | null }
 }
 
-export type ProviderDefinitionList = {
-  delegatedModel?: ConfigDelegatedModel | null
-  targets: Array<ProviderDefinitionTargetRevision>
-  definitions: Array<ProviderDefinitionInfo>
-}
-
-export type ProviderDefinitionSaveResult = {
+export type ProviderDefinitionInfo = {
   providerID: ProviderID
-  submissionID: string
-  definition: ProviderDefinitionDefinitionResult
-  credential: ProviderDefinitionCredentialResult
-  catalog: ProviderDefinitionCatalogResult
-  info?: ProviderDefinitionInfo
-  addedModelIDs: Array<ModelID>
+  source: ProviderDefinitionSource
+  target?: ProviderDefinitionTargetRevision
+  definition: ConfigProvider
+  redactedPaths: Array<Array<string>>
+  inherited: Array<ProviderDefinitionSource>
+  connections: Array<ConnectionInfo>
+  activeConnection?: ConnectionInfo
+  delegatedModelIDs?: Array<ModelID>
 }
 
-export type ConfigDocument = { type: "document"; path?: AbsolutePath; origin?: ConfigDocumentOrigin; info: ConfigInfo }
+export type ConfigInfo = {
+  $schema?: string
+  shell?: string
+  model?:
+    | string
+    | string
+    | { providerID: string; model: string; variant?: string; connection?: ModelSourceConnectionRef }
+    | { type: "group"; groupID: ModelGroupID }
+  delegated_cli_model?: ConfigDelegatedModel | null
+  modelGroups?: { [x: ModelGroupID]: ModelGroupDefinition }
+  default_agent?: string
+  update?: "disable" | "notify" | "auto"
+  share?: "manual" | "auto" | "disabled"
+  enterprise?: { url?: string }
+  username?: string
+  permissions?: PermissionRuleset
+  agents?: { [x: string]: ConfigAgent }
+  cli_agents?: { [x: string]: ConfigV2CliAgent }
+  subagent_attended_default?: boolean
+  snapshots?: boolean
+  watcher?: ConfigWatcher
+  formatter?: boolean | { [x: string]: ConfigFormatterEntry }
+  lsp?: boolean | { [x: string]: { disabled: true } | ConfigLSPServer }
+  media?: ConfigMedia
+  tool_output?: ConfigToolOutput
+  mcp?: ConfigMCP
+  compaction?: ConfigCompaction
+  skills?: Array<string>
+  commands?: { [x: string]: ConfigCommand }
+  instructions?: Array<string>
+  references?: { [x: string]: string | ConfigReferenceGit | ConfigReferenceLocal }
+  websearch?: false | ConfigWebSearchInfo
+  plugins?: Array<string | ConfigPluginEntry>
+  worktree?: ConfigWorktree
+  warming?: boolean | ConfigWarming
+  providers?: { [x: string]: ConfigProvider }
+  sandbox?: ConfigSandboxInfo
+  experimental?: ConfigExperimentalInfo
+  meta?: ConfigV2Meta | null
+}
 
 export type SessionInstanceWithParts = { info: SessionInstanceMessage; parts: Array<SessionV1Part> }
+
+export type SessionLogItem = SessionEventDurable | TaskOperationReserved | TaskOperationChanged | EventLogSynced
 
 export type SessionIdentityIdentity = {
   sessionID: SessionID
@@ -10974,6 +11053,25 @@ export type ScheduleOccurrence = {
   createdAt: number | "Infinity" | "-Infinity" | "NaN"
   updatedAt: number | "Infinity" | "-Infinity" | "NaN"
 }
+
+export type ProviderDefinitionList = {
+  delegatedModel?: ConfigDelegatedModel | null
+  targets: Array<ProviderDefinitionTargetRevision>
+  definitions: Array<ProviderDefinitionInfo>
+}
+
+export type ProviderDefinitionSaveResult = {
+  providerID: ProviderID
+  submissionID: string
+  definition: ProviderDefinitionDefinitionResult
+  credential: ProviderDefinitionCredentialResult
+  catalog: ProviderDefinitionCatalogResult
+  connection?: ModelSourceConnectionRef
+  info?: ProviderDefinitionInfo
+  addedModelIDs: Array<ModelID>
+}
+
+export type ConfigDocument = { type: "document"; path?: AbsolutePath; origin?: ConfigDocumentOrigin; info: ConfigInfo }
 
 export type ConfigEntry = ConfigDocument | ConfigDirectory
 
@@ -11026,6 +11124,7 @@ export type ConflictError = {
   readonly _tag: "ConflictError"
   readonly message: string
   readonly resource?: string | undefined
+  readonly kind?: string | undefined
 }
 export const isConflictError = (value: unknown): value is ConflictError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ConflictError"
@@ -11705,10 +11804,24 @@ export type SessionCreateInput = {
   readonly agent?: string | null | undefined
   readonly model?:
     | (
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
       )
     | null
+    | undefined
+  readonly modelBindings?:
+    | {
+        readonly [x: string]:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+      }
     | undefined
   readonly location?: { readonly directory: string } | null | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | null | undefined
@@ -11736,7 +11849,14 @@ export type SessionCreateInput = {
     | {
         readonly agent: string
         readonly model?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
       }
     | null
@@ -12185,7 +12305,14 @@ export type SessionPlanAgentInput = {
   }
   readonly model?:
     | (
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
       )
     | null
@@ -12207,7 +12334,14 @@ export type SessionCreateConsultationInput = {
   readonly agent: string
   readonly model?:
     | (
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
       )
     | undefined
@@ -12215,6 +12349,7 @@ export type SessionCreateConsultationInput = {
   readonly prompt: {
     readonly id: string
     readonly text: string
+    readonly context?: ReadonlyArray<string>
     readonly files?: ReadonlyArray<{
       readonly uri: string
       readonly name?: string
@@ -12275,6 +12410,20 @@ export type SessionCreateConsultationInput = {
         readonly connectionKey: string
         readonly token: string
       }
+    }
+    readonly selection?: {
+      readonly model:
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
+        | { readonly type: "group"; readonly groupID: string }
+      readonly selectionRevision?: number
+      readonly sourceRevision?: string
     }
     readonly metadata?: { readonly [x: string]: JsonValue }
     readonly delivery?: "steer" | "queue"
@@ -12489,8 +12638,21 @@ export type SessionImportInput = {
     }
     readonly agent?: string
     readonly model?:
-      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | {
+          readonly id: string
+          readonly providerID: string
+          readonly variant?: string
+          readonly connection?:
+            | { readonly type: "credential"; readonly id: string }
+            | { readonly type: "env"; readonly name: string }
+        }
       | { readonly type: "group"; readonly groupID: string }
+    readonly selectionRevision?: number
+    readonly modelBindings?: {
+      readonly [x: string]:
+        | { readonly type: "credential"; readonly id: string }
+        | { readonly type: "env"; readonly name: string }
+    }
     readonly executionSource?: {
       readonly source: string
       readonly contributionID?: string
@@ -12529,7 +12691,14 @@ export type SessionImportInput = {
           readonly executor: {
             readonly agent: string
             readonly model:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
             readonly groupBehavior?: {
               readonly groupID: string
@@ -12575,7 +12744,14 @@ export type SessionImportInput = {
     readonly executorPreference?: {
       readonly agent: string
       readonly model?:
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
     }
     readonly cost: number
@@ -12649,10 +12825,24 @@ export type SessionImportInput = {
         readonly time: { readonly created: number }
         readonly type: "model-switched"
         readonly model:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
         readonly previous?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
       }
     | {
@@ -12690,6 +12880,7 @@ export type SessionImportInput = {
         readonly metadata?: { readonly [x: string]: JsonValue }
         readonly time: { readonly created: number }
         readonly text: string
+        readonly context?: ReadonlyArray<string>
         readonly files?: ReadonlyArray<{
           readonly data: string
           readonly mime: string
@@ -12737,6 +12928,20 @@ export type SessionImportInput = {
             readonly connectionKey: string
             readonly token: string
           }
+        }
+        readonly selection?: {
+          readonly model:
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
+            | { readonly type: "group"; readonly groupID: string }
+          readonly selectionRevision?: number
+          readonly sourceRevision?: string
         }
         readonly type: "user"
       }
@@ -12853,7 +13058,14 @@ export type SessionImportInput = {
           readonly attemptID: string
           readonly agent: string
           readonly selection:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly behaviorDigest?: string
           readonly groupMemberIndex?: number
@@ -12862,6 +13074,12 @@ export type SessionImportInput = {
           readonly connection?:
             | { readonly type: "credential"; readonly id: string }
             | { readonly type: "env"; readonly name: string }
+          readonly connectionAlias?: string
+          readonly sourceRevision?: string
+          readonly selectionRevision?: number
+          readonly step?: number
+          readonly logicalStepID?: string
+          readonly resultAnchorInputID?: string
           readonly preparedDeployment?: {
             readonly providerID: string
             readonly provider: string
@@ -12872,6 +13090,7 @@ export type SessionImportInput = {
             readonly connection?:
               | { readonly type: "credential"; readonly id: string }
               | { readonly type: "env"; readonly name: string }
+            readonly sourceRevision?: string
             readonly deployment?: string
           }
           readonly quote:
@@ -12992,6 +13211,7 @@ export type SessionImportInput = {
               readonly connection?:
                 | { readonly type: "credential"; readonly id: string }
                 | { readonly type: "env"; readonly name: string }
+              readonly sourceRevision?: string
               readonly deployment?: string
             }
             readonly transport?: "http" | "websocket"
@@ -13266,6 +13486,7 @@ export type SessionImportInput = {
                 readonly connection?:
                   | { readonly type: "credential"; readonly id: string }
                   | { readonly type: "env"; readonly name: string }
+                readonly sourceRevision?: string
                 readonly deployment?: string
               }
               readonly messages: JsonValue
@@ -13356,7 +13577,14 @@ export type SessionForkInput = {
   readonly control?: "meta" | null | undefined
   readonly model?:
     | (
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
       )
     | null
@@ -13365,7 +13593,14 @@ export type SessionForkInput = {
     | {
         readonly agent: string
         readonly model?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
       }
     | null
@@ -13384,7 +13619,14 @@ export type SessionForkInput = {
               readonly executor: {
                 readonly agent: string
                 readonly model:
-                  | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                  | {
+                      readonly id: string
+                      readonly providerID: string
+                      readonly variant?: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                    }
                   | { readonly type: "group"; readonly groupID: string }
                 readonly groupBehavior?: {
                   readonly groupID: string
@@ -13428,7 +13670,14 @@ export type SessionForkInput = {
                   }
             }
         readonly model?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
         readonly compositionDigest?: string
       }
@@ -13443,7 +13692,14 @@ export type SessionSelectExecutorInput = {
   readonly payload: {
     readonly agent: string
     readonly model?:
-      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | {
+          readonly id: string
+          readonly providerID: string
+          readonly variant?: string
+          readonly connection?:
+            | { readonly type: "credential"; readonly id: string }
+            | { readonly type: "env"; readonly name: string }
+        }
       | { readonly type: "group"; readonly groupID: string }
   }
 }
@@ -13455,7 +13711,14 @@ export type SessionSwitchAgentInput = {
   readonly agent: string
   readonly model?:
     | (
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
       )
     | undefined
@@ -13466,11 +13729,33 @@ export type SessionSwitchAgentOutput = void
 export type SessionSwitchModelInput = {
   readonly sessionID: string
   readonly model:
-    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+    | {
+        readonly id: string
+        readonly providerID: string
+        readonly variant?: string
+        readonly connection?:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+      }
     | { readonly type: "group"; readonly groupID: string }
+  readonly apply?: "future" | "current" | undefined
+  readonly selectionRevision?: number | undefined
+  readonly anchorInputID?: string | undefined
+  readonly sourceRevision?: string | undefined
 }
 
 export type SessionSwitchModelOutput = void
+
+export type SessionBindConnectionInput = {
+  readonly sessionID: string
+  readonly providerID: string
+  readonly connection:
+    | { readonly type: "credential"; readonly id: string }
+    | { readonly type: "env"; readonly name: string }
+  readonly selectionRevision?: number | undefined
+}
+
+export type SessionBindConnectionOutput = void
 
 export type SessionPreviewExecutionSourceInput = {
   readonly sessionID: string
@@ -13567,6 +13852,7 @@ export type SessionPromptInput = {
   readonly sessionID: string
   readonly id?: string | null | undefined
   readonly text: string
+  readonly context?: ReadonlyArray<string> | undefined
   readonly files?:
     | ReadonlyArray<{
         readonly uri: string
@@ -13639,6 +13925,22 @@ export type SessionPromptInput = {
         }
       }
     | undefined
+  readonly selection?:
+    | {
+        readonly model:
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
+          | { readonly type: "group"; readonly groupID: string }
+        readonly selectionRevision?: number
+        readonly sourceRevision?: string
+      }
+    | undefined
   readonly metadata?: { readonly [x: string]: JsonValue } | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
   readonly resume?: boolean | null | undefined
@@ -13650,6 +13952,7 @@ export type SessionCommandInput = {
   readonly sessionID: string
   readonly name: string
   readonly text: string
+  readonly context?: ReadonlyArray<string> | undefined
   readonly files?:
     | ReadonlyArray<{
         readonly uri: string
@@ -13720,6 +14023,22 @@ export type SessionCommandInput = {
           readonly connectionKey: string
           readonly token: string
         }
+      }
+    | undefined
+  readonly selection?:
+    | {
+        readonly model:
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
+          | { readonly type: "group"; readonly groupID: string }
+        readonly selectionRevision?: number
+        readonly sourceRevision?: string
       }
     | undefined
   readonly delivery?: ("steer" | "queue") | null | undefined
@@ -14478,7 +14797,17 @@ export type ModelGroupDefinitionRemoveInput = {
 
 export type ModelGroupDefinitionRemoveOutput = { location: LocationPublicRef; data: ModelGroupRemoveResult }
 
-export type ModelListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ModelListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly scope?:
+    | {
+        readonly providerID: string
+        readonly connection:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+      }
+    | undefined
+}
 
 export type ModelListOutput = { location: LocationPublicRef; data: Array<ModelInfo> }
 
@@ -14605,6 +14934,7 @@ export type ProviderDiscoveryPreviewInput = {
                   readonly connection?:
                     | { readonly type: "credential"; readonly id: string }
                     | { readonly type: "env"; readonly name: string }
+                  readonly connectionRevision?: string
                   readonly listURL: string
                   readonly protocol: "openai" | "anthropic" | "google"
                   readonly auth: "none" | "bearer" | "api-key"
@@ -14678,6 +15008,7 @@ export type ProviderDiscoveryPreviewInput = {
                     }>
                   }
                 }
+                readonly proofID?: string
               }
             }
           }
@@ -14780,6 +15111,7 @@ export type ProviderDiscoveryPreviewInput = {
                     readonly connection?:
                       | { readonly type: "credential"; readonly id: string }
                       | { readonly type: "env"; readonly name: string }
+                    readonly connectionRevision?: string
                     readonly listURL: string
                     readonly protocol: "openai" | "anthropic" | "google"
                     readonly auth: "none" | "bearer" | "api-key"
@@ -14853,6 +15185,7 @@ export type ProviderDiscoveryPreviewInput = {
                       }>
                     }
                   }
+                  readonly proofID?: string
                 }
               }
             }
@@ -14871,6 +15204,205 @@ export type ProviderDiscoveryPreviewInput = {
                 | "discovery",
               ]
             | readonly ["settings" | "headers" | "body" | "discovery", string]
+            | readonly ["discovery", "list", "protocol" | "url"]
+            | readonly ["models", string]
+            | readonly [
+                "models",
+                string,
+                (
+                  | "modelID"
+                  | "family"
+                  | "name"
+                  | "compatibility"
+                  | "package"
+                  | "settings"
+                  | "headers"
+                  | "body"
+                  | "capabilities"
+                  | "variants"
+                  | "variantsMode"
+                  | "cost"
+                  | "quote"
+                  | "disabled"
+                  | "limit"
+                  | "seed"
+                ),
+              ]
+            | readonly ["models", string, "quote", "validFrom" | "validUntil" | "source" | "observedAt"]
+            | readonly [
+                "models",
+                string,
+                "settings" | "headers" | "body" | "capabilities" | "limit" | "compatibility",
+                string,
+              ]
+          >
+        }
+        readonly connection?:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+        readonly connectionPatch?: {
+          readonly set?: {
+            readonly modelsMode?: "inherit" | "explicit"
+            readonly models?: {
+              readonly [x: string]: {
+                readonly modelID?: string
+                readonly family?: string
+                readonly name?: string
+                readonly compatibility?: {
+                  readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                  readonly requireReasoning?: boolean
+                  readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                  readonly requireFinishReason?: boolean
+                  readonly requireAssistantAfterTool?: boolean
+                  readonly supportsPromptCacheKey?: boolean
+                  readonly supportsThinkingBlockBinding?: boolean
+                  readonly supportsEffortUpdates?: boolean
+                }
+                readonly package?: string
+                readonly settings?: {
+                  readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                } & { readonly [x: string]: JsonValue | null }
+                readonly headers?: { readonly [x: string]: string }
+                readonly body?: { readonly [x: string]: JsonValue }
+                readonly capabilities?: {
+                  readonly tools?: boolean
+                  readonly input?: ReadonlyArray<string>
+                  readonly output?: ReadonlyArray<string>
+                }
+                readonly variants?: ReadonlyArray<{
+                  readonly id: string
+                  readonly settings?: {
+                    readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                  } & { readonly [x: string]: JsonValue | null }
+                  readonly headers?: { readonly [x: string]: string }
+                  readonly body?: { readonly [x: string]: JsonValue }
+                }>
+                readonly variantsMode?: "merge" | "replace"
+                readonly cost?:
+                  | {
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }
+                  | ReadonlyArray<{
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }>
+                readonly quote?:
+                  | { readonly status: "unknown" }
+                  | {
+                      readonly status: "known" | "free"
+                      readonly prices: ReadonlyArray<{
+                        readonly tier?: { readonly type: "context"; readonly size: number }
+                        readonly input: number
+                        readonly output: number
+                        readonly cache: { readonly read: number; readonly write: number }
+                      }>
+                      readonly observedAt?: number
+                      readonly source?: string
+                      readonly validFrom?: number
+                      readonly validUntil?: number
+                    }
+                readonly disabled?: boolean
+                readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                readonly seed?: {
+                  readonly identity: {
+                    readonly providerID: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                    readonly connectionRevision?: string
+                    readonly listURL: string
+                    readonly protocol: "openai" | "anthropic" | "google"
+                    readonly auth: "none" | "bearer" | "api-key"
+                    readonly configurationDigest: string
+                  }
+                  readonly inventoryDigest: string
+                  readonly observedAt: number
+                  readonly metadata: {
+                    readonly name?: string
+                    readonly family?: string
+                    readonly compatibility?: {
+                      readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                      readonly requireReasoning?: boolean
+                      readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                      readonly requireFinishReason?: boolean
+                      readonly requireAssistantAfterTool?: boolean
+                      readonly supportsPromptCacheKey?: boolean
+                      readonly supportsThinkingBlockBinding?: boolean
+                      readonly supportsEffortUpdates?: boolean
+                    }
+                    readonly capabilities?: {
+                      readonly tools?: boolean
+                      readonly input?: ReadonlyArray<string>
+                      readonly output?: ReadonlyArray<string>
+                    }
+                    readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                    readonly quote?:
+                      | { readonly status: "unknown" }
+                      | {
+                          readonly status: "known" | "free"
+                          readonly prices: ReadonlyArray<{
+                            readonly tier?: { readonly type: "context"; readonly size: number }
+                            readonly input: number
+                            readonly output: number
+                            readonly cache: { readonly read: number; readonly write: number }
+                          }>
+                          readonly observedAt?: number
+                          readonly source?: string
+                          readonly validFrom?: number
+                          readonly validUntil?: number
+                        }
+                    readonly quota?: {
+                      readonly status: "known" | "unknown" | "unsupported" | "error"
+                      readonly source: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                      readonly observedAt?: number
+                      readonly freshUntil?: number
+                      readonly reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+                      readonly plan?: string
+                      readonly allowed?: boolean
+                      readonly freeModel?: boolean
+                      readonly freePlan?: boolean
+                      readonly credits?: {
+                        readonly balance?: number
+                        readonly unlimited?: boolean
+                        readonly expiresAt?: number
+                      }
+                      readonly windows: ReadonlyArray<{
+                        readonly id: string
+                        readonly unit: string
+                        readonly scope: "account" | "model"
+                        readonly modelIDs?: ReadonlyArray<string>
+                        readonly usedRatio?: number
+                        readonly total?: number
+                        readonly remaining?: number
+                        readonly unlimited?: boolean
+                        readonly resetAt?: number
+                        readonly spanMs?: number
+                      }>
+                    }
+                  }
+                  readonly proofID?: string
+                }
+              }
+            }
+            readonly disabled?: boolean
+            readonly discovery?: {
+              readonly enabled?: boolean
+              readonly autoSync?: boolean
+              readonly intervalMs?: number
+              readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
+            }
+          }
+          readonly unset?: ReadonlyArray<
+            | readonly ["modelsMode" | "models" | "disabled" | "discovery"]
+            | readonly ["discovery", "enabled" | "autoSync" | "intervalMs" | "list"]
             | readonly ["discovery", "list", "protocol" | "url"]
             | readonly ["models", string]
             | readonly [
@@ -15037,6 +15569,7 @@ export type ProviderDefinitionSaveInput = {
               readonly connection?:
                 | { readonly type: "credential"; readonly id: string }
                 | { readonly type: "env"; readonly name: string }
+              readonly connectionRevision?: string
               readonly listURL: string
               readonly protocol: "openai" | "anthropic" | "google"
               readonly auth: "none" | "bearer" | "api-key"
@@ -15110,6 +15643,7 @@ export type ProviderDefinitionSaveInput = {
                 }>
               }
             }
+            readonly proofID?: string
           }
         }
       }
@@ -15161,6 +15695,207 @@ export type ProviderDefinitionSaveInput = {
         ]
     >
   }
+  readonly connection?:
+    | ({ readonly type: "credential"; readonly id: string } | { readonly type: "env"; readonly name: string })
+    | undefined
+  readonly connectionPatch?:
+    | {
+        readonly set?: {
+          readonly modelsMode?: "inherit" | "explicit"
+          readonly models?: {
+            readonly [x: string]: {
+              readonly modelID?: string
+              readonly family?: string
+              readonly name?: string
+              readonly compatibility?: {
+                readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                readonly requireReasoning?: boolean
+                readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                readonly requireFinishReason?: boolean
+                readonly requireAssistantAfterTool?: boolean
+                readonly supportsPromptCacheKey?: boolean
+                readonly supportsThinkingBlockBinding?: boolean
+                readonly supportsEffortUpdates?: boolean
+              }
+              readonly package?: string
+              readonly settings?: {
+                readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+              } & { readonly [x: string]: JsonValue | null }
+              readonly headers?: { readonly [x: string]: string }
+              readonly body?: { readonly [x: string]: JsonValue }
+              readonly capabilities?: {
+                readonly tools?: boolean
+                readonly input?: ReadonlyArray<string>
+                readonly output?: ReadonlyArray<string>
+              }
+              readonly variants?: ReadonlyArray<{
+                readonly id: string
+                readonly settings?: {
+                  readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                } & { readonly [x: string]: JsonValue | null }
+                readonly headers?: { readonly [x: string]: string }
+                readonly body?: { readonly [x: string]: JsonValue }
+              }>
+              readonly variantsMode?: "merge" | "replace"
+              readonly cost?:
+                | {
+                    readonly tier?: { readonly type: "context"; readonly size: number }
+                    readonly input: number
+                    readonly output: number
+                    readonly cache?: { readonly read?: number; readonly write?: number }
+                  }
+                | ReadonlyArray<{
+                    readonly tier?: { readonly type: "context"; readonly size: number }
+                    readonly input: number
+                    readonly output: number
+                    readonly cache?: { readonly read?: number; readonly write?: number }
+                  }>
+              readonly quote?:
+                | { readonly status: "unknown" }
+                | {
+                    readonly status: "known" | "free"
+                    readonly prices: ReadonlyArray<{
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache: { readonly read: number; readonly write: number }
+                    }>
+                    readonly observedAt?: number
+                    readonly source?: string
+                    readonly validFrom?: number
+                    readonly validUntil?: number
+                  }
+              readonly disabled?: boolean
+              readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+              readonly seed?: {
+                readonly identity: {
+                  readonly providerID: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                  readonly connectionRevision?: string
+                  readonly listURL: string
+                  readonly protocol: "openai" | "anthropic" | "google"
+                  readonly auth: "none" | "bearer" | "api-key"
+                  readonly configurationDigest: string
+                }
+                readonly inventoryDigest: string
+                readonly observedAt: number
+                readonly metadata: {
+                  readonly name?: string
+                  readonly family?: string
+                  readonly compatibility?: {
+                    readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                    readonly requireReasoning?: boolean
+                    readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                    readonly requireFinishReason?: boolean
+                    readonly requireAssistantAfterTool?: boolean
+                    readonly supportsPromptCacheKey?: boolean
+                    readonly supportsThinkingBlockBinding?: boolean
+                    readonly supportsEffortUpdates?: boolean
+                  }
+                  readonly capabilities?: {
+                    readonly tools?: boolean
+                    readonly input?: ReadonlyArray<string>
+                    readonly output?: ReadonlyArray<string>
+                  }
+                  readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                  readonly quote?:
+                    | { readonly status: "unknown" }
+                    | {
+                        readonly status: "known" | "free"
+                        readonly prices: ReadonlyArray<{
+                          readonly tier?: { readonly type: "context"; readonly size: number }
+                          readonly input: number
+                          readonly output: number
+                          readonly cache: { readonly read: number; readonly write: number }
+                        }>
+                        readonly observedAt?: number
+                        readonly source?: string
+                        readonly validFrom?: number
+                        readonly validUntil?: number
+                      }
+                  readonly quota?: {
+                    readonly status: "known" | "unknown" | "unsupported" | "error"
+                    readonly source: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                    readonly observedAt?: number
+                    readonly freshUntil?: number
+                    readonly reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+                    readonly plan?: string
+                    readonly allowed?: boolean
+                    readonly freeModel?: boolean
+                    readonly freePlan?: boolean
+                    readonly credits?: {
+                      readonly balance?: number
+                      readonly unlimited?: boolean
+                      readonly expiresAt?: number
+                    }
+                    readonly windows: ReadonlyArray<{
+                      readonly id: string
+                      readonly unit: string
+                      readonly scope: "account" | "model"
+                      readonly modelIDs?: ReadonlyArray<string>
+                      readonly usedRatio?: number
+                      readonly total?: number
+                      readonly remaining?: number
+                      readonly unlimited?: boolean
+                      readonly resetAt?: number
+                      readonly spanMs?: number
+                    }>
+                  }
+                }
+                readonly proofID?: string
+              }
+            }
+          }
+          readonly disabled?: boolean
+          readonly discovery?: {
+            readonly enabled?: boolean
+            readonly autoSync?: boolean
+            readonly intervalMs?: number
+            readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
+          }
+        }
+        readonly unset?: ReadonlyArray<
+          | readonly ["modelsMode" | "models" | "disabled" | "discovery"]
+          | readonly ["discovery", "enabled" | "autoSync" | "intervalMs" | "list"]
+          | readonly ["discovery", "list", "protocol" | "url"]
+          | readonly ["models", string]
+          | readonly [
+              "models",
+              string,
+              (
+                | "modelID"
+                | "family"
+                | "name"
+                | "compatibility"
+                | "package"
+                | "settings"
+                | "headers"
+                | "body"
+                | "capabilities"
+                | "variants"
+                | "variantsMode"
+                | "cost"
+                | "quote"
+                | "disabled"
+                | "limit"
+                | "seed"
+              ),
+            ]
+          | readonly ["models", string, "quote", "validFrom" | "validUntil" | "source" | "observedAt"]
+          | readonly [
+              "models",
+              string,
+              "settings" | "headers" | "body" | "capabilities" | "limit" | "compatibility",
+              string,
+            ]
+        >
+      }
+    | undefined
   readonly credential:
     | { readonly type: "keep" }
     | { readonly type: "use"; readonly credentialID: string }
@@ -15276,6 +16011,7 @@ export type ProviderDefinitionProbeInput = {
                   readonly connection?:
                     | { readonly type: "credential"; readonly id: string }
                     | { readonly type: "env"; readonly name: string }
+                  readonly connectionRevision?: string
                   readonly listURL: string
                   readonly protocol: "openai" | "anthropic" | "google"
                   readonly auth: "none" | "bearer" | "api-key"
@@ -15349,6 +16085,7 @@ export type ProviderDefinitionProbeInput = {
                     }>
                   }
                 }
+                readonly proofID?: string
               }
             }
           }
@@ -15451,6 +16188,7 @@ export type ProviderDefinitionProbeInput = {
                     readonly connection?:
                       | { readonly type: "credential"; readonly id: string }
                       | { readonly type: "env"; readonly name: string }
+                    readonly connectionRevision?: string
                     readonly listURL: string
                     readonly protocol: "openai" | "anthropic" | "google"
                     readonly auth: "none" | "bearer" | "api-key"
@@ -15524,6 +16262,7 @@ export type ProviderDefinitionProbeInput = {
                       }>
                     }
                   }
+                  readonly proofID?: string
                 }
               }
             }
@@ -15542,6 +16281,205 @@ export type ProviderDefinitionProbeInput = {
                 | "discovery",
               ]
             | readonly ["settings" | "headers" | "body" | "discovery", string]
+            | readonly ["discovery", "list", "protocol" | "url"]
+            | readonly ["models", string]
+            | readonly [
+                "models",
+                string,
+                (
+                  | "modelID"
+                  | "family"
+                  | "name"
+                  | "compatibility"
+                  | "package"
+                  | "settings"
+                  | "headers"
+                  | "body"
+                  | "capabilities"
+                  | "variants"
+                  | "variantsMode"
+                  | "cost"
+                  | "quote"
+                  | "disabled"
+                  | "limit"
+                  | "seed"
+                ),
+              ]
+            | readonly ["models", string, "quote", "validFrom" | "validUntil" | "source" | "observedAt"]
+            | readonly [
+                "models",
+                string,
+                "settings" | "headers" | "body" | "capabilities" | "limit" | "compatibility",
+                string,
+              ]
+          >
+        }
+        readonly connection?:
+          | { readonly type: "credential"; readonly id: string }
+          | { readonly type: "env"; readonly name: string }
+        readonly connectionPatch?: {
+          readonly set?: {
+            readonly modelsMode?: "inherit" | "explicit"
+            readonly models?: {
+              readonly [x: string]: {
+                readonly modelID?: string
+                readonly family?: string
+                readonly name?: string
+                readonly compatibility?: {
+                  readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                  readonly requireReasoning?: boolean
+                  readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                  readonly requireFinishReason?: boolean
+                  readonly requireAssistantAfterTool?: boolean
+                  readonly supportsPromptCacheKey?: boolean
+                  readonly supportsThinkingBlockBinding?: boolean
+                  readonly supportsEffortUpdates?: boolean
+                }
+                readonly package?: string
+                readonly settings?: {
+                  readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                } & { readonly [x: string]: JsonValue | null }
+                readonly headers?: { readonly [x: string]: string }
+                readonly body?: { readonly [x: string]: JsonValue }
+                readonly capabilities?: {
+                  readonly tools?: boolean
+                  readonly input?: ReadonlyArray<string>
+                  readonly output?: ReadonlyArray<string>
+                }
+                readonly variants?: ReadonlyArray<{
+                  readonly id: string
+                  readonly settings?: {
+                    readonly compaction?: { readonly type: "summary" } | { readonly type: "native" }
+                  } & { readonly [x: string]: JsonValue | null }
+                  readonly headers?: { readonly [x: string]: string }
+                  readonly body?: { readonly [x: string]: JsonValue }
+                }>
+                readonly variantsMode?: "merge" | "replace"
+                readonly cost?:
+                  | {
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }
+                  | ReadonlyArray<{
+                      readonly tier?: { readonly type: "context"; readonly size: number }
+                      readonly input: number
+                      readonly output: number
+                      readonly cache?: { readonly read?: number; readonly write?: number }
+                    }>
+                readonly quote?:
+                  | { readonly status: "unknown" }
+                  | {
+                      readonly status: "known" | "free"
+                      readonly prices: ReadonlyArray<{
+                        readonly tier?: { readonly type: "context"; readonly size: number }
+                        readonly input: number
+                        readonly output: number
+                        readonly cache: { readonly read: number; readonly write: number }
+                      }>
+                      readonly observedAt?: number
+                      readonly source?: string
+                      readonly validFrom?: number
+                      readonly validUntil?: number
+                    }
+                readonly disabled?: boolean
+                readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                readonly seed?: {
+                  readonly identity: {
+                    readonly providerID: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                    readonly connectionRevision?: string
+                    readonly listURL: string
+                    readonly protocol: "openai" | "anthropic" | "google"
+                    readonly auth: "none" | "bearer" | "api-key"
+                    readonly configurationDigest: string
+                  }
+                  readonly inventoryDigest: string
+                  readonly observedAt: number
+                  readonly metadata: {
+                    readonly name?: string
+                    readonly family?: string
+                    readonly compatibility?: {
+                      readonly reasoningField?: "reasoning" | "reasoning_content" | "reasoning_text" | (string & {})
+                      readonly requireReasoning?: boolean
+                      readonly maxTokensField?: "max_completion_tokens" | "max_tokens"
+                      readonly requireFinishReason?: boolean
+                      readonly requireAssistantAfterTool?: boolean
+                      readonly supportsPromptCacheKey?: boolean
+                      readonly supportsThinkingBlockBinding?: boolean
+                      readonly supportsEffortUpdates?: boolean
+                    }
+                    readonly capabilities?: {
+                      readonly tools?: boolean
+                      readonly input?: ReadonlyArray<string>
+                      readonly output?: ReadonlyArray<string>
+                    }
+                    readonly limit?: { readonly context?: number; readonly input?: number; readonly output?: number }
+                    readonly quote?:
+                      | { readonly status: "unknown" }
+                      | {
+                          readonly status: "known" | "free"
+                          readonly prices: ReadonlyArray<{
+                            readonly tier?: { readonly type: "context"; readonly size: number }
+                            readonly input: number
+                            readonly output: number
+                            readonly cache: { readonly read: number; readonly write: number }
+                          }>
+                          readonly observedAt?: number
+                          readonly source?: string
+                          readonly validFrom?: number
+                          readonly validUntil?: number
+                        }
+                    readonly quota?: {
+                      readonly status: "known" | "unknown" | "unsupported" | "error"
+                      readonly source: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                      readonly observedAt?: number
+                      readonly freshUntil?: number
+                      readonly reason?: "unsupported" | "authentication" | "rate-limit" | "transport" | "invalid-output"
+                      readonly plan?: string
+                      readonly allowed?: boolean
+                      readonly freeModel?: boolean
+                      readonly freePlan?: boolean
+                      readonly credits?: {
+                        readonly balance?: number
+                        readonly unlimited?: boolean
+                        readonly expiresAt?: number
+                      }
+                      readonly windows: ReadonlyArray<{
+                        readonly id: string
+                        readonly unit: string
+                        readonly scope: "account" | "model"
+                        readonly modelIDs?: ReadonlyArray<string>
+                        readonly usedRatio?: number
+                        readonly total?: number
+                        readonly remaining?: number
+                        readonly unlimited?: boolean
+                        readonly resetAt?: number
+                        readonly spanMs?: number
+                      }>
+                    }
+                  }
+                  readonly proofID?: string
+                }
+              }
+            }
+            readonly disabled?: boolean
+            readonly discovery?: {
+              readonly enabled?: boolean
+              readonly autoSync?: boolean
+              readonly intervalMs?: number
+              readonly list?: { readonly protocol?: "openai" | "anthropic" | "google"; readonly url?: string }
+            }
+          }
+          readonly unset?: ReadonlyArray<
+            | readonly ["modelsMode" | "models" | "disabled" | "discovery"]
+            | readonly ["discovery", "enabled" | "autoSync" | "intervalMs" | "list"]
             | readonly ["discovery", "list", "protocol" | "url"]
             | readonly ["models", string]
             | readonly [
@@ -15620,12 +16558,16 @@ export type IntegrationWellknownAddOutput = void
 export type IntegrationConnectKeyInput = {
   readonly integrationID: string
   readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly submissionID: string
   readonly key: string
-  readonly answer?: { readonly [x: string]: string | number | boolean | ReadonlyArray<string> } | undefined
+  readonly answer?:
+    | { readonly [x: string]: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | ReadonlyArray<string> }
+    | undefined
   readonly label?: string | undefined
+  readonly activate?: boolean | undefined
 }
 
-export type IntegrationConnectKeyOutput = void
+export type IntegrationConnectKeyOutput = { location: LocationPublicRef; data: IntegrationKeyResult }
 
 export type IntegrationConnectExternalInput = {
   readonly integrationID: string
@@ -16773,7 +17715,14 @@ export type CustomCompositionPlanInput = {
     | {
         readonly source: "temporary"
         readonly model?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
         readonly executionSource?: {
           readonly source: string
@@ -16857,7 +17806,14 @@ export type CustomCompositionPlanInput = {
     | {
         readonly source: "profile"
         readonly model?:
-          | { readonly id: string; readonly providerID: string; readonly variant?: string }
+          | {
+              readonly id: string
+              readonly providerID: string
+              readonly variant?: string
+              readonly connection?:
+                | { readonly type: "credential"; readonly id: string }
+                | { readonly type: "env"; readonly name: string }
+            }
           | { readonly type: "group"; readonly groupID: string }
         readonly executionSource?: {
           readonly source: string
@@ -16905,7 +17861,14 @@ export type CustomCompositionStartInput = {
       | {
           readonly source: "temporary"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -16989,7 +17952,14 @@ export type CustomCompositionStartInput = {
       | {
           readonly source: "profile"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -17027,7 +17997,14 @@ export type CustomCompositionStartInput = {
     readonly expectedPlanDigest?: string | null
     readonly title?: string | null
     readonly model?:
-      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | {
+          readonly id: string
+          readonly providerID: string
+          readonly variant?: string
+          readonly connection?:
+            | { readonly type: "credential"; readonly id: string }
+            | { readonly type: "env"; readonly name: string }
+        }
       | { readonly type: "group"; readonly groupID: string }
     readonly executionSource?: {
       readonly source: string
@@ -17060,7 +18037,14 @@ export type CustomCompositionStartInput = {
     readonly executorPreference?: {
       readonly agent: string
       readonly model?:
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
     } | null
   }
@@ -17077,7 +18061,14 @@ export type CustomCompositionAdoptInput = {
       | {
           readonly source: "temporary"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -17161,7 +18152,14 @@ export type CustomCompositionAdoptInput = {
       | {
           readonly source: "profile"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -17199,7 +18197,14 @@ export type CustomCompositionAdoptInput = {
     readonly expectedPlanDigest?: string | null
     readonly title?: string | null
     readonly model?:
-      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | {
+          readonly id: string
+          readonly providerID: string
+          readonly variant?: string
+          readonly connection?:
+            | { readonly type: "credential"; readonly id: string }
+            | { readonly type: "env"; readonly name: string }
+        }
       | { readonly type: "group"; readonly groupID: string }
     readonly executionSource?: {
       readonly source: string
@@ -17232,7 +18237,14 @@ export type CustomCompositionAdoptInput = {
     readonly executorPreference?: {
       readonly agent: string
       readonly model?:
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
     } | null
     readonly adoption?: { readonly token: string }
@@ -17250,7 +18262,14 @@ export type CustomCompositionUpgradeInput = {
       | {
           readonly source: "temporary"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -17334,7 +18353,14 @@ export type CustomCompositionUpgradeInput = {
       | {
           readonly source: "profile"
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executionSource?: {
             readonly source: string
@@ -17372,7 +18398,14 @@ export type CustomCompositionUpgradeInput = {
     readonly expectedPlanDigest?: string | null
     readonly title?: string | null
     readonly model?:
-      | { readonly id: string; readonly providerID: string; readonly variant?: string }
+      | {
+          readonly id: string
+          readonly providerID: string
+          readonly variant?: string
+          readonly connection?:
+            | { readonly type: "credential"; readonly id: string }
+            | { readonly type: "env"; readonly name: string }
+        }
       | { readonly type: "group"; readonly groupID: string }
     readonly executionSource?: {
       readonly source: string
@@ -17405,7 +18438,14 @@ export type CustomCompositionUpgradeInput = {
     readonly executorPreference?: {
       readonly agent: string
       readonly model?:
-        | { readonly id: string; readonly providerID: string; readonly variant?: string }
+        | {
+            readonly id: string
+            readonly providerID: string
+            readonly variant?: string
+            readonly connection?:
+              | { readonly type: "credential"; readonly id: string }
+              | { readonly type: "env"; readonly name: string }
+          }
         | { readonly type: "group"; readonly groupID: string }
     } | null
   }
@@ -17668,19 +18708,40 @@ export type ScheduleCreateInput = {
             readonly location?: { readonly directory: string; readonly workspaceID?: string }
             readonly agent?: string
             readonly model?:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
             readonly executorPreference?: {
               readonly agent: string
               readonly model?:
-                | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                | {
+                    readonly id: string
+                    readonly providerID: string
+                    readonly variant?: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                  }
                 | { readonly type: "group"; readonly groupID: string }
             }
             readonly composition?:
               | {
                   readonly source: "temporary"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -17768,7 +18829,14 @@ export type ScheduleCreateInput = {
               | {
                   readonly source: "profile"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -17819,19 +18887,40 @@ export type ScheduleCreateInput = {
             readonly location?: { readonly directory: string; readonly workspaceID?: string }
             readonly agent?: string
             readonly model?:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
             readonly executorPreference?: {
               readonly agent: string
               readonly model?:
-                | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                | {
+                    readonly id: string
+                    readonly providerID: string
+                    readonly variant?: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                  }
                 | { readonly type: "group"; readonly groupID: string }
             }
             readonly composition?:
               | {
                   readonly source: "temporary"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -17919,7 +19008,14 @@ export type ScheduleCreateInput = {
               | {
                   readonly source: "profile"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -18039,19 +19135,40 @@ export type ScheduleEditInput = {
             readonly location?: { readonly directory: string; readonly workspaceID?: string }
             readonly agent?: string
             readonly model?:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
             readonly executorPreference?: {
               readonly agent: string
               readonly model?:
-                | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                | {
+                    readonly id: string
+                    readonly providerID: string
+                    readonly variant?: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                  }
                 | { readonly type: "group"; readonly groupID: string }
             }
             readonly composition?:
               | {
                   readonly source: "temporary"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -18139,7 +19256,14 @@ export type ScheduleEditInput = {
               | {
                   readonly source: "profile"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -18190,19 +19314,40 @@ export type ScheduleEditInput = {
             readonly location?: { readonly directory: string; readonly workspaceID?: string }
             readonly agent?: string
             readonly model?:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
             readonly executorPreference?: {
               readonly agent: string
               readonly model?:
-                | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                | {
+                    readonly id: string
+                    readonly providerID: string
+                    readonly variant?: string
+                    readonly connection?:
+                      | { readonly type: "credential"; readonly id: string }
+                      | { readonly type: "env"; readonly name: string }
+                  }
                 | { readonly type: "group"; readonly groupID: string }
             }
             readonly composition?:
               | {
                   readonly source: "temporary"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -18290,7 +19435,14 @@ export type ScheduleEditInput = {
               | {
                   readonly source: "profile"
                   readonly model?:
-                    | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                    | {
+                        readonly id: string
+                        readonly providerID: string
+                        readonly variant?: string
+                        readonly connection?:
+                          | { readonly type: "credential"; readonly id: string }
+                          | { readonly type: "env"; readonly name: string }
+                      }
                     | { readonly type: "group"; readonly groupID: string }
                   readonly executionSource?: {
                     readonly source: string
@@ -20304,19 +21456,40 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
           readonly location?: { readonly directory: string; readonly workspaceID?: string }
           readonly agent?: string
           readonly model?:
-            | { readonly id: string; readonly providerID: string; readonly variant?: string }
+            | {
+                readonly id: string
+                readonly providerID: string
+                readonly variant?: string
+                readonly connection?:
+                  | { readonly type: "credential"; readonly id: string }
+                  | { readonly type: "env"; readonly name: string }
+              }
             | { readonly type: "group"; readonly groupID: string }
           readonly executorPreference?: {
             readonly agent: string
             readonly model?:
-              | { readonly id: string; readonly providerID: string; readonly variant?: string }
+              | {
+                  readonly id: string
+                  readonly providerID: string
+                  readonly variant?: string
+                  readonly connection?:
+                    | { readonly type: "credential"; readonly id: string }
+                    | { readonly type: "env"; readonly name: string }
+                }
               | { readonly type: "group"; readonly groupID: string }
           }
           readonly composition?:
             | {
                 readonly source: "temporary"
                 readonly model?:
-                  | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                  | {
+                      readonly id: string
+                      readonly providerID: string
+                      readonly variant?: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                    }
                   | { readonly type: "group"; readonly groupID: string }
                 readonly executionSource?: {
                   readonly source: string
@@ -20400,7 +21573,14 @@ export type SessionInstanceSessionInstanceSessionTaskDispatchInput = {
             | {
                 readonly source: "profile"
                 readonly model?:
-                  | { readonly id: string; readonly providerID: string; readonly variant?: string }
+                  | {
+                      readonly id: string
+                      readonly providerID: string
+                      readonly variant?: string
+                      readonly connection?:
+                        | { readonly type: "credential"; readonly id: string }
+                        | { readonly type: "env"; readonly name: string }
+                    }
                   | { readonly type: "group"; readonly groupID: string }
                 readonly executionSource?: {
                   readonly source: string

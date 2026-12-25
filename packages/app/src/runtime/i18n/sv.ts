@@ -405,8 +405,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Måste börja med http:// eller https://",
   "provider.custom.error.required": "Obligatoriskt",
   "provider.custom.error.duplicate": "Dubblett",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} frånkopplad",
-  "provider.disconnect.toast.disconnected.description": "{{provider}}-modeller är inte längre tillgängliga.",
   "model.tag.free": "Gratis",
   "model.tag.latest": "Senaste",
   "model.provider.anthropic": "Anthropic",
@@ -742,8 +740,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Prompt",
   "settings.providers.title": "Leverantörer",
   "settings.providers.description": "Leverantörsinställningar kommer att kunna konfigureras här.",
-  "settings.providers.section.connected": "Anslutna leverantörer",
-  "settings.providers.connected.empty": "Inga anslutna leverantörer",
   "settings.providers.connected.environmentDescription": "Anslutna via dina miljövariabler",
   "settings.providers.section.popular": "Populära leverantörer",
   "settings.providers.tag.environment": "Miljö",
@@ -792,9 +788,6 @@ export const dict = {
   "workspace.delete.confirm": 'Ta bort arbetsytan "{{name}}"?',
   "workspace.delete.button": "Ta bort arbetsyta",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "Inga flyttbara autentiseringsuppgifter hittades för {{provider}}.",
-  "provider.disconnect.toast.failed.description": "Det gick inte att koppla från {{provider}}.",
   "toast.migration.failed.title": "Datamigrering misslyckades",
   "command.session.background": "Flytta till bakgrunden",
   "settings.tab.preferences": "Inställningar",

@@ -44,6 +44,8 @@ import {
 import { Agent } from "@omnixa/schema/agent"
 import { Skill } from "@omnixa/schema/skill"
 import { Model } from "@omnixa/schema/model"
+import { ModelSource } from "@omnixa/schema/model-source"
+import { Provider } from "@omnixa/schema/provider"
 import { Permission } from "@omnixa/schema/permission"
 import { Location } from "@omnixa/schema/location"
 import { SessionEvent } from "@omnixa/schema/session-event"
@@ -202,6 +204,7 @@ export const SessionCreatePayload = Schema.Struct({
   mode: ProductMode.ID.pipe(Schema.optional),
   agent: Agent.ID.pipe(Schema.optional),
   model: Model.Selection.pipe(Schema.optional),
+  modelBindings: Session.Info.fields.modelBindings,
   location: Location.PublicRef.pipe(Schema.optional),
   metadata: Session.Metadata.pipe(Schema.optional),
   permissions: Permission.Ruleset.pipe(Schema.optional),
@@ -461,7 +464,13 @@ export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
     .add(
       HttpApiEndpoint.post("session.switchModel", "/api/session/:sessionID/model", {
         params: { sessionID: Session.ID },
-        payload: Schema.Struct({ model: Model.Selection }),
+        payload: Schema.Struct({
+          model: Model.Selection,
+          apply: Schema.Literals(["future", "current"]).pipe(optional),
+          selectionRevision: NonNegativeInt.pipe(optional),
+          anchorInputID: SessionMessage.ID.pipe(optional),
+          sourceRevision: Schema.String.pipe(optional),
+        }),
         success: HttpApiSchema.NoContent,
         error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError],
       })
@@ -470,7 +479,28 @@ export const makeSessionCoreGroup = <I extends HttpApiMiddleware.AnyId, S>(
           OpenApi.annotations({
             identifier: "session.switchModel",
             summary: "Switch session model",
-            description: "Switch the model used by subsequent provider turns.",
+            description:
+              "Change the future model selection or apply it to the selected active input at a safe Step boundary.",
+          }),
+        ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.bindConnection", "/api/session/:sessionID/model/binding", {
+        params: { sessionID: Session.ID },
+        payload: Schema.Struct({
+          providerID: Provider.ID,
+          connection: ModelSource.ConnectionRef,
+          selectionRevision: NonNegativeInt.pipe(optional),
+        }),
+        success: HttpApiSchema.NoContent,
+        error: [SessionNotFoundError, InvalidRequestError, UnsupportedProductModeError],
+      })
+        .middleware(sessionLocationMiddleware)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.bindConnection",
+            summary: "Select a platform connection for future inputs",
+            description: "Update one platform binding while preserving queued inputs and the active execution source.",
           }),
         ),
     )
@@ -799,12 +829,13 @@ export const makeSessionExtraGroup = <
       HttpApiEndpoint.delete("session.inbox.cancel", "/api/session/:sessionID/inbox/:inboxID", {
         params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
         success: HttpApiSchema.NoContent,
-        error: SessionNotFoundError,
+        error: [ConflictError, SessionNotFoundError],
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "session.inbox.cancel",
           summary: "Cancel inbox input",
-          description: "Cancel an inbox item that has not yet been delivered. Unavailable items are a no-op.",
+          description:
+            "Cancel a pending inbox item. Already cancelled user inputs are a no-op. Delivered or unavailable inputs return a conflict.",
         }),
       ),
     )

@@ -320,17 +320,11 @@ function AssistantAttemptDetails(props: { message: SessionMessageAssistant; rece
                 ? i18n.t("ui.modelAttempts.quote.unknown")
                 : cost(attempt.terminal?.cost)
 
-            const connectionText = () =>
-              attempt.connection
-                ? i18n.t(
-                    attempt.connection.type === "credential"
-                      ? "ui.modelAttempts.account"
-                      : "ui.modelAttempts.environment",
-                    {
-                      name: attempt.connection.type === "credential" ? attempt.connection.id : attempt.connection.name,
-                    },
-                  )
-                : i18n.t("ui.modelAttempts.notObserved")
+            const connectionText = () => {
+              if (!attempt.connection || !attempt.connectionAlias) return i18n.t("ui.modelAttempts.notObserved")
+              if (attempt.connection.type === "credential") return attempt.connectionAlias
+              return i18n.t("ui.modelAttempts.environment", { name: attempt.connectionAlias })
+            }
 
             return (
               <section class="flex min-w-0 flex-col gap-3 rounded-md border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3">
