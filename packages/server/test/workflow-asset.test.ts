@@ -73,7 +73,13 @@ const facts = Schema.Struct({
 })
 const listResponse = Schema.Struct({ assets: Schema.Array(Summary), invalid: Schema.Array(InvalidEntry) })
 const setup = (files: readonly { relativePath: string; content: string }[] = []) =>
-  AssetHttpFixture.setup({ prefix: "omnixa-workflow-http-", assetDirectory: ".omnixa/workflows", model, files })
+  AssetHttpFixture.setup({
+    prefix: "omnixa-workflow-http-",
+    assetDirectory: ".omnixa/workflows",
+    model,
+    offlineModel: true,
+    files,
+  })
 
 it.live("persists Workflow proposal facts and freezes saved steps without starting a Workflow run", () =>
   withEnv({ OMNIXA_EXPERIMENTAL_CHAT_ASSET: "true", OMNIXA_CUSTOM_MODE: "true" }, () =>

@@ -26,6 +26,7 @@ import { LanguageModel, LLMClient } from "../../ai/src"
 import { OpenAIChat } from "../../ai/src/protocols/openai-chat"
 import { TestLLM } from "../../ai/src/testing"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
+import { useTestModels } from "../../core/test/fixture/models"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createEmbeddedRoutes } from "../src/routes"
@@ -203,6 +204,7 @@ it.live(
       for (const config of configs) {
         const session = yield* sessions.get(config.id)
         yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(instances.provide(session))
+        yield* useTestModels(model.ref.id).pipe(instances.provide(session))
         const admitted = yield* sessions.prompt({ sessionID: config.id, text: "run", resume: false })
         expect(admitted.payload.text).toBe(`run [${config.tool}]`)
       }
