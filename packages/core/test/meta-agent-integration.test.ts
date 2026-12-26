@@ -2968,8 +2968,8 @@ const mc07Build = Effect.fnUntraced(function* (
     TestLLM.text("Received the R1 artifact.", "mc07-parent-artifact"),
   )
   yield* fixture.sessions.prompt({ sessionID: fixture.root.id, text: "Produce the finite tracked artifact." })
-  yield* awaitWithTimeout(fixture.llm.wait(4), "MC07 implementer did not complete", "10 seconds")
-  yield* awaitWithTimeout(fixture.runs.awaitIdle(fixture.root.id), "MC07 parent did not consume R1", "10 seconds")
+  yield* fixture.runs.awaitIdle(fixture.root.id)
+  expect(yield* fixture.llm.requests()).toHaveLength(4)
   const result = yield* mc07Result(fixture, "mc07-implement")
   expect(result.tool.state.status).toBe("completed")
   if (result.tool.state.status !== "completed") return yield* Effect.die(new Error("MC07 implementer failed"))
@@ -5752,7 +5752,10 @@ for (const selection of ["omitted", "explicit"] as const)
           expect((yield* f.sessions.list({ parentID: root.id })).data).toEqual([])
           const database = yield* Database.Service
           expect(
-            yield* database.db.select().from(MetaAgentSessionTable).where(eq(MetaAgentSessionTable.session_id, root.id)),
+            yield* database.db
+              .select()
+              .from(MetaAgentSessionTable)
+              .where(eq(MetaAgentSessionTable.session_id, root.id)),
           ).toEqual([])
           return
         }

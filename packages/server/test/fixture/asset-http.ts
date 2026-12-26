@@ -177,8 +177,7 @@ export const setup = Effect.fnUntraced(function* (input: {
       const targetContext = yield* locations.contextEffect(locationRefForRoute({ directory: target }))
       yield* useOfflineCatalog([offlineModel]).pipe(Effect.provideContext(targetContext))
     })
-  if (input.offlineModel === true)
-    yield* registerOfflineModelAt(directory)
+  if (input.offlineModel === true) yield* registerOfflineModelAt(directory)
   const second = yield* locations.contextEffect(locationRefForRoute({ directory: other }))
   yield* Plugin.awaitActivation.pipe(Effect.provideContext(second))
   const request = (

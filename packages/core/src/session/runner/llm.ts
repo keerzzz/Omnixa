@@ -340,9 +340,9 @@ const layer = Layer.effect(
                   const selected = yield* prepareContext(sessionID)
                   yield* ProductModePolicy.assertRuntimeSupported(selected.session.mode)
                   const promoted = yield* SessionInbox.promote<
-                  | CorrectionStore.InvalidEntryError
-                  | ModelResolver.ModelConfigurationError
-                  | SessionRunnerModel.ModelNotSelectedError
+                    | CorrectionStore.InvalidEntryError
+                    | ModelResolver.ModelConfigurationError
+                    | SessionRunnerModel.ModelNotSelectedError
                   >(
                     db,
                     bus,
