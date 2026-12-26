@@ -14,6 +14,7 @@ import { Watcher } from "@omnixa/core/filesystem/watcher"
 import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-services"
 import { Model } from "@omnixa/core/model"
+import { Provider } from "@omnixa/core/provider"
 import { ApprovalPresence } from "@omnixa/core/permission/approval-presence"
 import { Plugin } from "@omnixa/core/plugin"
 import { SessionShareV2 } from "@omnixa/core/session/share-v2"
@@ -32,6 +33,7 @@ import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, HttpServerRequest }
 import { initRepo } from "../../../core/test/fixture/git"
 import { tempGlobalLayer } from "../../../core/test/fixture/global"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
+import { useOfflineCatalog } from "../../../core/test/fixture/models"
 import { pollWithTimeout } from "../../../core/test/lib/effect"
 import { isAllowedCorsOrigin } from "../../src/cors"
 import { locationRefForRoute } from "../../src/middleware/workspace-routing"
@@ -62,6 +64,8 @@ export const setup = Effect.fnUntraced(function* (input: {
   browserCors?: true
   /** Use the real SessionRunnerModel, ModelResolver, and LLMClient instead of the TestLLM route seam. */
   runtimeModel?: true
+  /** Register the fixture's selected model in the Location-scoped offline catalog. */
+  offlineModel?: true
 }) {
   const temporary = yield* tmpdirScoped(input.prefix)
   const directory = input.directory ?? path.join(temporary.path, "project")
@@ -160,6 +164,20 @@ export const setup = Effect.fnUntraced(function* (input: {
   const locations = Context.get(context, LocationServiceMap.Service)
   const local = yield* locations.contextEffect(locationRefForRoute({ directory }))
   yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
+  const offlineModel = {
+    info: Provider.Info.make({
+      ...Provider.Info.empty(input.model.providerID),
+      activation: "enabled",
+      package: "@omnixa/ai/providers/openai/responses",
+    }),
+    models: [Model.Info.default(input.model.providerID, input.model.id)],
+  }
+  const registerOfflineModelAt = (target: string) =>
+    Effect.gen(function* () {
+      const targetContext = yield* locations.contextEffect(locationRefForRoute({ directory: target }))
+      yield* useOfflineCatalog([offlineModel]).pipe(Effect.provideContext(targetContext))
+    })
+  if (input.offlineModel === true) yield* registerOfflineModelAt(directory)
   const second = yield* locations.contextEffect(locationRefForRoute({ directory: other }))
   yield* Plugin.awaitActivation.pipe(Effect.provideContext(second))
   const request = (
@@ -203,6 +221,7 @@ export const setup = Effect.fnUntraced(function* (input: {
     other,
     local,
     locations,
+    registerOfflineModelAt,
     llm,
     handler,
     request,

@@ -25,12 +25,17 @@ type Active = {
   owner: Owner
   onClose?: () => void
   setClosing: (closing: boolean) => void
+  beforeDismiss?: () => boolean
 }
 
 const Context = createContext<ReturnType<typeof init>>()
 
 // Lets the dialog rendered in a layer opt out of closing on a backdrop click.
-const LayerContext = createContext<{ setBackdropDismiss: (value: boolean) => void }>()
+const LayerContext = createContext<{
+  id: string
+  setBackdropDismiss: (value: boolean) => void
+  setBeforeDismiss: (handler: (() => boolean) | undefined) => void
+}>()
 
 export function useDialogLayer() {
   return useContext(LayerContext)
@@ -98,6 +103,7 @@ function init() {
     const current = stack().at(-1)
 
     if (!current || (id && current.id !== id) || closing.has(current.id) || lock.value) return
+    if (current.beforeDismiss?.() === false) return
     closing.set(current.id, undefined)
     lock.value = true
     finish(current)
@@ -131,6 +137,7 @@ function init() {
     const zIndex = () => String(50 + layer() * 10)
     let dispose: (() => void) | undefined
     let setClosing: ((closing: boolean) => void) | undefined
+    let beforeDismiss: (() => boolean) | undefined
 
     // Stacked dialogs render as sibling portals, so only the top layer may own the focus trap.
     const node = runWithOwner(owner, () =>
@@ -168,7 +175,15 @@ function init() {
                   "pointer-events": "none",
                 }}
               >
-                <LayerContext.Provider value={{ setBackdropDismiss }}>{element()}</LayerContext.Provider>
+                <LayerContext.Provider
+                  value={{
+                    id,
+                    setBackdropDismiss,
+                    setBeforeDismiss: (handler) => (beforeDismiss = handler),
+                  }}
+                >
+                  {element()}
+                </LayerContext.Provider>
               </div>
             </Kobalte.Portal>
           </Kobalte>
@@ -178,7 +193,15 @@ function init() {
 
     if (!dispose || !setClosing) return
 
-    const active: Active = { id, node, dispose, owner, onClose, setClosing }
+    const active: Active = {
+      id,
+      node,
+      dispose,
+      owner,
+      onClose,
+      setClosing,
+      beforeDismiss: () => beforeDismiss?.() ?? true,
+    }
     setStack((items) => [...items, active])
   }
 

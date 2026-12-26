@@ -33,6 +33,8 @@ import { ProjectTable } from "@omnixa/core/project/sql"
 import { App } from "@omnixa/core/app"
 import { Model } from "@omnixa/core/model"
 import { Provider } from "@omnixa/core/provider"
+import { Credential } from "@omnixa/core/credential"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import { AbsolutePath } from "@omnixa/core/schema"
 import { Money } from "@omnixa/schema/money"
 import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
@@ -41,6 +43,7 @@ import { testEffect } from "./lib/effect"
 let requests: LLMRequest[] = []
 let selectedSmall: Model.Info | undefined
 let selections: Array<Session.Info["model"]> = []
+let smallRequests: Array<{ providerID: Provider.ID; connection?: ModelSource.ConnectionRef }> = []
 const model = LanguageModel.make({
   id: "title-model",
   provider: "test",
@@ -98,12 +101,21 @@ const models = Layer.mock(SessionRunnerModel.Service)({
         cost,
         limit: { context: 200_000, output: 32_000 },
         variant: selected?.variant,
+        connection: selected?.connection,
       }),
     )
   },
 })
 const smallModels = Layer.mock(Model.Service, {
-  small: () => Effect.succeed(selectedSmall),
+  revision: () => 0,
+  small: (providerID, connection) => {
+    smallRequests.push({ providerID, connection })
+    return Effect.succeed(selectedSmall)
+  },
+  get: (providerID, modelID) =>
+    Effect.succeed(
+      selectedSmall?.providerID === providerID && selectedSmall.id === modelID ? selectedSmall : undefined,
+    ),
 })
 const it = testEffect(
   AppNodeBuilder.build(
@@ -127,7 +139,7 @@ const it = testEffect(
   ),
 )
 
-const insertSession = (id: Session.ID, title?: string, created?: number, model?: Model.Ref) =>
+const insertSession = (id: Session.ID, title?: string, created?: number, model?: Model.Selection) =>
   Effect.gen(function* () {
     const { db } = yield* Database.Service
     yield* db
@@ -153,14 +165,30 @@ const insertSession = (id: Session.ID, title?: string, created?: number, model?:
       .pipe(Effect.orDie)
   })
 
-const prompt = (sessionID: Session.ID, text: string) =>
+const prompt = (sessionID: Session.ID, text: string, selection?: Model.Intent | null) =>
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const store = yield* SessionStore.Service
+    const session = yield* store.get(sessionID)
     const messageID = SessionMessage.ID.create()
     yield* bus.publish(SessionEvent.InboxEnqueued, {
       sessionID,
       inboxID: messageID,
-      item: { type: "user", payload: { text }, delivery: "steer" },
+      item: {
+        type: "user",
+        payload: {
+          text,
+          selection:
+            selection === null
+              ? undefined
+              : (selection ?? {
+                  model:
+                    session?.model ??
+                    Model.Ref.make({ providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") }),
+                }),
+        },
+        delivery: "steer",
+      },
     })
     yield* bus.publish(SessionEvent.InboxDelivered, {
       sessionID,
@@ -187,6 +215,7 @@ beforeEach(() => {
   requests = []
   selectedSmall = undefined
   selections = []
+  smallRequests = []
   titleStream = successfulTitle
 })
 
@@ -349,6 +378,70 @@ it.effect("uses a small model from the primary provider", () =>
     )
     const store = yield* SessionStore.Service
     expect((yield* store.get(sessionID))?.title).toBe("Generated Title")
+  }),
+)
+
+it.effect("keeps the first input connection for its title after the Session default changes", () =>
+  Effect.gen(function* () {
+    selectedSmall = small
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_input_connection")
+    const a = { type: "credential" as const, id: Credential.ID.make("crd_title_A") }
+    const b = { type: "credential" as const, id: Credential.ID.make("crd_title_B") }
+    const selected = { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model"), connection: a }
+    yield* insertSession(sessionID, undefined, undefined, { ...selected, connection: b })
+    yield* prompt(sessionID, "Title the account A request", { model: selected })
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(smallRequests).toEqual([{ providerID: Provider.ID.make("test"), connection: a }])
+    expect(selections).toHaveLength(2)
+    expect(selections[0]).toMatchObject({ connection: a })
+    expect(selections[1]).toMatchObject({ connection: a })
+    expect(requests.map((request) => String(request.model.id))).toEqual(["title-small"])
+  }),
+)
+
+it.effect("skips an implicit legacy title whose first input has no confirmed account", () =>
+  Effect.gen(function* () {
+    selectedSmall = small
+    yield* enableTitleAgent
+    const sessionID = Session.ID.make("ses_title_legacy_unconfirmed_account")
+    const b = { type: "credential" as const, id: Credential.ID.make("crd_title_later_B") }
+    yield* insertSession(sessionID, undefined, undefined, {
+      providerID: Provider.ID.make("test"),
+      id: Model.ID.make("title-model"),
+      connection: b,
+    })
+    yield* prompt(sessionID, "The old account of this input is unknown", null)
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(requests).toEqual([])
+    expect(selections).toEqual([])
+    expect(smallRequests).toEqual([])
+    const store = yield* SessionStore.Service
+    expect((yield* store.get(sessionID))?.title).toBeUndefined()
+  }),
+)
+
+it.effect("skips a failed explicitly configured title model without using the primary model", () =>
+  Effect.gen(function* () {
+    selectedSmall = small
+    titleStream = () => Stream.make(LLMEvent.providerError({ message: "Independent title model unavailable" }))
+    yield* enableTitleAgent
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) =>
+      editor.update(Agent.ID.make("title"), (agent) => {
+        agent.model = Model.Ref.make({ providerID: small.providerID, id: small.id })
+      }),
+    )
+    const sessionID = Session.ID.make("ses_title_independent_failure")
+    yield* insertSession(sessionID)
+    yield* prompt(sessionID, "Keep independent title failure isolated")
+    const title = yield* SessionTitle.Service
+    yield* title.generate(sessionID)
+    expect(requests.map((request) => String(request.model.id))).toEqual(["title-small"])
+    const store = yield* SessionStore.Service
+    expect((yield* store.get(sessionID))?.title).not.toBe("Generated Title")
   }),
 )
 

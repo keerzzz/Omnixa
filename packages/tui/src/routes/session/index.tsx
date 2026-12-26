@@ -115,7 +115,6 @@ import {
   type SessionRow,
 } from "./rows"
 import { switchLabel } from "../../util/model"
-import { isModelGroup } from "../../model-preference"
 import { findMessageBoundary, messageNavigationSlack } from "./message-navigation"
 import { stringWidth } from "../../util/string-width"
 import { useArgs } from "../../context/args"
@@ -979,18 +978,9 @@ export function Session(props: {
         name: "compact",
       },
       run: () => {
-        const selection = local.model.current()
         void data.session
           .compact({
             sessionID: route.sessionID,
-            model:
-              selection && !isModelGroup(selection)
-                ? {
-                    providerID: selection.providerID,
-                    id: selection.modelID,
-                    variant: local.model.variant.current(),
-                  }
-                : undefined,
           })
           .catch((error) => toast.show({ message: errorMessage(error), variant: "error" }))
         dialog.clear()

@@ -11,14 +11,17 @@ import {
   Exit,
   Fiber,
   Layer,
+  Option,
   Schedule,
   Schema,
+  Semaphore,
   Scope,
   Stream,
   SynchronizedRef,
   Types,
 } from "effect"
 import { Integration } from "@omnixa/schema/integration"
+import { isDeepStrictEqual } from "node:util"
 import type { ModelSource } from "@omnixa/schema/model-source"
 import { Credential } from "./credential.js"
 import { State } from "./state.js"
@@ -27,6 +30,8 @@ import { IntegrationConnection } from "./integration/connection.js"
 import { AppProcess } from "@omnixa/util/process"
 import { ChildProcess } from "effect/process"
 import { Form } from "./form.js"
+import { KV } from "./kv.js"
+import { Database } from "./database/database.js"
 
 export const ID = Integration.ID
 export type ID = Integration.ID
@@ -169,7 +174,7 @@ export type Editor = {
 }
 
 export interface Interface extends State.Transformable<Editor> {
-  /** Revision of integration definitions; credential values remain owned by Credential. */
+  /** Revision of definitions and observed environment identities; stored values remain owned by Credential. */
   readonly revision: () => number
   /** Registers a scoped transform over the integration registry. */
   /** Returns one integration with its methods and current connections. */
@@ -189,6 +194,7 @@ export interface Interface extends State.Transformable<Editor> {
     ) => Effect.Effect<Credential.Value | undefined, AuthorizationError>
     /** Runs a key method and stores the resulting credential. */
     readonly key: (input: {
+      readonly submissionID?: string
       /** Integration receiving the credential. */
       readonly integrationID: ID
       /** Secret entered by the user. */
@@ -197,7 +203,8 @@ export interface Interface extends State.Transformable<Editor> {
       readonly answer?: Form.Answer
       /** User-facing label for the stored credential. */
       readonly label?: string
-    }) => Effect.Effect<void, AuthorizationError>
+      readonly activate?: boolean
+    }) => Effect.Effect<Integration.KeyResult, AuthorizationError>
     /** Runs an external method and stores a reference configured by its form answers. */
     readonly external: (input: {
       /** Integration receiving the credential. */
@@ -306,12 +313,42 @@ type TerminalCommandAttempt = {
 }
 type CommandAttemptEntry = PendingCommandAttempt | TerminalCommandAttempt
 
+// Environment access is process-wide. Public revisions are random identities, never secret digests.
+const environments = new Map<string, { value: string; identityRevision: string }>()
+const keyLocks = new WeakMap<Database.Interface, Semaphore.Semaphore>()
+const KeySubmission = Schema.Struct({
+  credentialID: Credential.ID,
+  instanceID: Schema.String,
+  stage: Schema.Literals(["reserved", "complete"]),
+  label: Schema.optional(Schema.String),
+  activate: Schema.Boolean,
+})
+let environmentRevision = 0
+
+function observeEnvironment(name: string) {
+  const value = process.env[name]
+  if (!value) {
+    if (environments.delete(name)) environmentRevision++
+    return undefined
+  }
+  const previous = environments.get(name)
+  if (previous?.value === value) return previous.identityRevision
+  const identityRevision = crypto.randomUUID()
+  environments.set(name, { value, identityRevision })
+  environmentRevision++
+  return identityRevision
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const credentials = yield* Credential.Service
     const bus = yield* Bus.Service
     const processes = yield* AppProcess.Service
+    const kv = yield* KV.Service
+    const database = yield* Database.Service
+    const keyLock = keyLocks.get(database) ?? Semaphore.makeUnsafe(1)
+    keyLocks.set(database, keyLock)
     const scope = yield* Scope.Scope
     const attempts = SynchronizedRef.makeUnsafe(new Map<AttemptID, AttemptEntry>())
     const commandAttempts = SynchronizedRef.makeUnsafe(new Map<AttemptID, CommandAttemptEntry>())
@@ -399,19 +436,19 @@ const layer = Layer.effect(
     })
 
     const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
-      const credentials = saved
-        .map((credential) => ({
-          type: "credential" as const,
-          id: credential.id,
-          label: credential.label,
-          method: credential.value.type,
-        }))
-        .toReversed()
+      const credentials = IntegrationConnection.stored(saved)
       const env = (entry?.methods ?? [])
         .filter((method) => method.type === "env")
-        .flatMap((method) => method.names.filter((name) => process.env[name]))
-        .map((name) => ({ type: "env" as const, name }))
-      return [...credentials, ...env]
+        .flatMap((method) => method.names)
+        .flatMap((name) => {
+          const identityRevision = observeEnvironment(name)
+          return identityRevision ? [{ type: "env" as const, name, identityRevision }] : []
+        })
+      return [
+        ...credentials.filter((connection) => connection.active !== false),
+        ...env,
+        ...credentials.filter((connection) => connection.active === false),
+      ]
     }
 
     const project = (entry: Entry, connections: IntegrationConnection.Info[]): Info =>
@@ -708,7 +745,10 @@ const layer = Layer.effect(
     return Service.of({
       transform: state.transform,
       reload: state.reload,
-      revision: state.revision,
+      revision: () => {
+        Array.from(environments.keys()).forEach(observeEnvironment)
+        return state.revision() + environmentRevision
+      },
       get: Effect.fn("Integration.get")(function* (id) {
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
@@ -723,7 +763,7 @@ const layer = Layer.effect(
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
-          return resolveConnections(entry, yield* credentials.list(id))[0]
+          return IntegrationConnection.active(resolveConnections(entry, yield* credentials.list(id)))
         }),
         get: Effect.fn("Integration.connection.get")(function* (id, connection) {
           const entry = state.get().integrations.get(id)
@@ -752,28 +792,94 @@ const layer = Layer.effect(
           return value
         }),
         key: Effect.fn("Integration.connection.key")(function* (input) {
-          const method = state
-            .get()
-            .integrations.get(input.integrationID)
-            ?.methods.find((method) => method.type === "key")
-          if (!method) return yield* Effect.die(new Error(`Key method not found: ${input.integrationID}`))
-          const answer = input.answer ?? {}
-          if (method.form) {
-            const invalid = Form.validateFields(method.form) ?? Form.validateAnswer(method.form, answer)
-            if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
-          }
-          if (!method.form && Object.keys(answer).length > 0) {
-            return yield* new AuthorizationError({ cause: new Error("Key method does not accept a form answer") })
-          }
-          yield* createCredential({
-            integrationID: input.integrationID,
-            label: input.label,
-            value: Credential.Key.make({
-              type: "key",
-              key: input.key,
-              ...(Object.keys(answer).length > 0 ? { configuration: answer } : {}),
+          const submissionID = input.submissionID ?? crypto.randomUUID()
+          if (!submissionID.trim() || !input.key.trim())
+            return yield* new AuthorizationError({ cause: new Error("Submission ID and key must be nonempty") })
+          return yield* keyLock.withPermit(
+            Effect.gen(function* () {
+              const receiptKey = `integration-key-submission:${JSON.stringify([input.integrationID, submissionID])}`
+              const previous = Schema.decodeUnknownOption(KeySubmission)(yield* kv.get(receiptKey))
+              const receipt = Option.isSome(previous)
+                ? previous.value
+                : {
+                    credentialID: Credential.ID.create(),
+                    instanceID: crypto.randomUUID(),
+                    stage: "reserved" as const,
+                    label: input.label,
+                    activate:
+                      input.activate ??
+                      (input.submissionID === undefined ||
+                        IntegrationConnection.active(
+                          resolveConnections(
+                            state.get().integrations.get(input.integrationID),
+                            yield* credentials.list(input.integrationID),
+                          ),
+                        ) === undefined),
+                  }
+              const stored = yield* credentials.get(receipt.credentialID)
+              const value = Credential.Key.make({
+                type: "key",
+                key: input.key,
+                ...(Object.keys(input.answer ?? {}).length ? { configuration: input.answer } : {}),
+              })
+              if (
+                (stored &&
+                  (stored.integrationID !== input.integrationID ||
+                    stored.instanceID !== receipt.instanceID ||
+                    !isDeepStrictEqual(stored.value, value))) ||
+                (Option.isSome(previous) &&
+                  ((input.label !== undefined && input.label !== receipt.label) ||
+                    (input.activate !== undefined && input.activate !== receipt.activate)))
+              )
+                return yield* new AuthorizationError({
+                  cause: new Error("This submission ID belongs to a different credential"),
+                })
+              if (receipt.stage === "complete") {
+                if (!stored)
+                  return yield* new AuthorizationError({ cause: new Error("The saved connection was removed") })
+                return {
+                  submissionID,
+                  connection: { type: "credential" as const, id: receipt.credentialID },
+                  stage: "complete" as const,
+                }
+              }
+              const method = state
+                .get()
+                .integrations.get(input.integrationID)
+                ?.methods.find((method) => method.type === "key")
+              if (!method) return yield* Effect.die(new Error(`Key method not found: ${input.integrationID}`))
+              const answer = input.answer ?? {}
+              if (method.form) {
+                const invalid = Form.validateFields(method.form) ?? Form.validateAnswer(method.form, answer)
+                if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
+              }
+              if (!method.form && Object.keys(answer).length > 0) {
+                return yield* new AuthorizationError({ cause: new Error("Key method does not accept a form answer") })
+              }
+              if (Option.isNone(previous)) yield* kv.set(receiptKey, Schema.encodeSync(KeySubmission)(receipt))
+              yield* database.db
+                .transaction(() =>
+                  Effect.gen(function* () {
+                    if (!stored)
+                      yield* createCredential({
+                        id: receipt.credentialID,
+                        instanceID: receipt.instanceID,
+                        integrationID: input.integrationID,
+                        label: receipt.label,
+                        value,
+                        activate: receipt.activate,
+                      })
+                    yield* kv.set(receiptKey, Schema.encodeSync(KeySubmission)({ ...receipt, stage: "complete" }))
+                  }),
+                )
+                .pipe(Effect.orDie)
+              return {
+                submissionID,
+                connection: { type: "credential" as const, id: receipt.credentialID },
+                stage: "complete" as const,
+              }
             }),
-          })
+          )
         }),
         external: Effect.fn("Integration.connection.external")(function* (input) {
           const method = state
@@ -894,5 +1000,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Credential.node, Bus.node, AppProcess.node],
+  deps: [Credential.node, Bus.node, AppProcess.node, KV.node, Database.node],
 })

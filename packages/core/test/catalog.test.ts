@@ -188,11 +188,23 @@ describe("Provider and Model", () => {
         integrationID,
         value: Credential.Key.make({ type: "key", key: "second" }),
       })
-      expect(yield* models.available()).toBe(materialized)
+      const secondView = yield* models.available()
+      expect(secondView).toHaveLength(1)
+      expect({ ...secondView[0], sourceRevision: "same" }).toEqual({ ...materialized[0], sourceRevision: "same" })
+      expect(secondView[0]?.sourceRevision).not.toBe(materialized[0]?.sourceRevision)
+      yield* settle(updates.pipe(Effect.map((count) => count >= 2)))
       yield* credentials.activate(first.id)
-      expect(yield* models.available()).toBe(materialized)
+      const firstAgain = yield* models.available()
+      expect(firstAgain).toHaveLength(1)
+      expect({ ...firstAgain[0], sourceRevision: "same" }).toEqual({ ...materialized[0], sourceRevision: "same" })
+      expect(firstAgain[0]?.sourceRevision).toBe(materialized[0]?.sourceRevision)
+      yield* settle(updates.pipe(Effect.map((count) => count >= 3)))
       yield* credentials.remove(first.id)
-      expect(yield* models.available()).toBe(materialized)
+      const switched = yield* models.available()
+      expect(switched).toHaveLength(1)
+      expect({ ...switched[0], sourceRevision: "same" }).toEqual({ ...materialized[0], sourceRevision: "same" })
+      expect(switched[0]?.sourceRevision).not.toBe(materialized[0]?.sourceRevision)
+      yield* settle(updates.pipe(Effect.map((count) => count >= 4)))
 
       // Disconnecting is a real change whose model.updated follows every earlier one in the log,
       // so once it has arrived the total shows whether any switch above published as well.
@@ -205,7 +217,7 @@ describe("Provider and Model", () => {
           ),
         ),
       )
-      expect(yield* updates).toBe(2)
+      expect(yield* updates).toBe(5)
     }),
   )
 

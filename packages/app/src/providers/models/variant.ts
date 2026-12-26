@@ -35,7 +35,8 @@ export function getConfiguredAgentVariant(input: { agent: Agent | undefined; mod
 
 export function resolveModelVariant(input: VariantInput) {
   if (input.selected === null) return undefined
-  const value = input.selected ?? input.preferred ?? input.configured
+  if (input.selected !== undefined) return input.selected === "default" ? undefined : input.selected
+  const value = input.preferred ?? input.configured
 
   return value && value !== "default" && input.variants.includes(value) ? value : undefined
 }

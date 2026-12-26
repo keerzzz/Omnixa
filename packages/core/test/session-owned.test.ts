@@ -3,10 +3,10 @@ import { and, eq } from "drizzle-orm"
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { Agent } from "@omnixa/schema/agent"
 import { Event } from "@omnixa/schema/event"
-import { Model } from "@omnixa/schema/model"
+import { Model } from "../src/model.js"
 import { Money } from "@omnixa/schema/money"
 import { Project } from "@omnixa/schema/project"
-import { Provider } from "@omnixa/schema/provider"
+import { Provider } from "../src/provider.js"
 import { ID, Info, Output } from "@omnixa/schema/shell"
 import { LayerNode } from "@omnixa/util/effect/layer-node"
 import { FSUtil } from "@omnixa/util/fs-util"
@@ -16,6 +16,7 @@ import { Database } from "../src/database/database.js"
 import { EventTable } from "../src/event/sql.js"
 import { Image } from "../src/image.js"
 import { Instance } from "../src/instance/service.js"
+import { Integration } from "../src/integration.js"
 import { Location } from "../src/location.js"
 import { Plugin } from "../src/plugin.js"
 import { PluginHooks } from "../src/plugin/hooks.js"
@@ -130,6 +131,43 @@ const setup = Effect.fnUntraced(function* (options?: {
     Layer.succeed(PluginHooks.Service, hooks),
     Layer.mock(Image.Service, {}),
     options?.shell ?? Layer.mock(Shell.Service, {}),
+    Layer.mock(Model.Service, {
+      revision: () => 0,
+      selection: () => Effect.undefined,
+      get: (providerID, id) =>
+        Effect.succeed(
+          providerID === "test-provider" && id === "test-model" ? Model.Info.default(providerID, id) : undefined,
+        ),
+    }),
+    Layer.mock(Provider.Service, {
+      revision: () => 0,
+      get: (id) => Effect.succeed(id === "test-provider" ? Provider.Info.empty(id) : undefined),
+    }),
+    Layer.mock(Integration.Service, {
+      revision: () => 0,
+      oauth: {
+        connect: () => Effect.die("Unused fixture OAuth connect"),
+        status: () => Effect.die("Unused fixture OAuth status"),
+        complete: () => Effect.die("Unused fixture OAuth completion"),
+        cancel: () => Effect.die("Unused fixture OAuth cancellation"),
+      },
+      command: {
+        connect: () => Effect.die("Unused fixture command connect"),
+        status: () => Effect.die("Unused fixture command status"),
+        cancel: () => Effect.die("Unused fixture command cancellation"),
+      },
+      connection: {
+        active: () => Effect.undefined,
+        get: () => Effect.undefined,
+        resolve: () => Effect.die("Unused fixture connection resolution"),
+        key: () => Effect.die("Unused fixture key creation"),
+        external: () => Effect.die("Unused fixture external creation"),
+        activate: () => Effect.die("Unused fixture activation"),
+        update: () => Effect.die("Unused fixture connection update"),
+        remove: () => Effect.die("Unused fixture connection removal"),
+        status: () => Effect.die("Unused fixture connection status"),
+      },
+    }),
   )
   const servicesFor = (ref: Location.Ref) => {
     locations.push(ref)
@@ -168,7 +206,7 @@ const setup = Effect.fnUntraced(function* (options?: {
 })
 
 describe("Session-owned handles", () => {
-  it.live("owns state changes and message reads without caller services or Location acquisition", () =>
+  it.live("owns detached handles and validates a model switch at the stored Location", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
       const handle = fixture.sessions.forSession(sessionID)
@@ -199,19 +237,20 @@ describe("Session-owned handles", () => {
       yield* Effect.gen(function* () {
         yield* rename({ title: "Renamed" })
         yield* switchAgent({ agent: Agent.ID.make("review") })
-        yield* switchModel({ model })
-        yield* switchModel({ model })
         yield* view({ idle: 0 })
         yield* view({ idle: 0 })
         expect(yield* message(messageID)).toMatchObject({ type: "assistant", content: [] })
       }).pipe(Effect.satisfiesServicesType<never>(), Effect.setContext(Context.empty()))
+      expect(fixture.locations).toEqual([])
+      yield* switchModel({ model }).pipe(Effect.satisfiesServicesType<never>(), Effect.setContext(Context.empty()))
+      yield* switchModel({ model }).pipe(Effect.satisfiesServicesType<never>(), Effect.setContext(Context.empty()))
 
       const session = yield* handle.get()
       expect(session).toMatchObject({ title: "Renamed", agent: "review", model })
       expect(session.time.viewed && DateTime.toEpochMillis(session.time.viewed)).toBe(0)
       expect(yield* fixture.sessions.forSession(otherID).message(messageID)).toBeUndefined()
       expect((yield* fixture.sessions.forSession(otherID).get()).title).toBe("Owned session")
-      expect(fixture.locations).toEqual([])
+      expect(fixture.locations).toEqual([source, source])
       expect(fixture.wakes).toEqual([])
       const events = yield* fixture.db
         .select()
@@ -226,7 +265,7 @@ describe("Session-owned handles", () => {
     }),
   )
 
-  it.live("acquires Location only for new prompt preparation and persists before waking", () =>
+  it.live("validates and prepares only new prompts at their Location and persists before waking", () =>
     Effect.gen(function* () {
       const fixture = yield* setup()
       const handle = fixture.sessions.forSession(sessionID)
@@ -240,7 +279,7 @@ describe("Session-owned handles", () => {
       const calls: string[] = []
       yield* fixture.hooks.register("session", "prompt", (event) =>
         Effect.sync(() => {
-          expect(fixture.activationWaits).toEqual([source])
+          expect(fixture.activationWaits).toEqual([source, source])
           calls.push(event.prompt.text)
           event.prompt.text += " prepared"
         }),
@@ -264,8 +303,8 @@ describe("Session-owned handles", () => {
         yield* Effect.promise(() => Bun.file(import.meta.path).text()),
       )
       expect(calls).toEqual(["Original"])
-      expect(fixture.locations).toEqual([source])
-      expect(fixture.activationWaits).toEqual([source])
+      expect(fixture.locations).toEqual([source, source, source])
+      expect(fixture.activationWaits).toEqual([source, source])
       expect(fixture.wakes).toEqual([
         { sessionID, pending: [synthetic.id, first.id], enqueued: 2 },
         { sessionID, pending: [synthetic.id, first.id], enqueued: 2 },
@@ -327,7 +366,7 @@ describe("Session-owned handles", () => {
         { id: prompt.id, text: "Keep this", metadata: { source: "first" } },
         { id: synthetic.id, text: "Original completion", description: "Job" },
       ])
-      expect(fixture.locations).toEqual([source])
+      expect(fixture.locations).toEqual([source, source, source])
     }),
   )
 
@@ -348,10 +387,10 @@ describe("Session-owned handles", () => {
       })
 
       expect((yield* get).location).toEqual(destination)
-      expect(fixture.locations).toEqual([source])
+      expect(fixture.locations).toEqual([source, source, source])
       yield* prompt
-      expect(fixture.locations).toEqual([source, destination])
-      expect(fixture.activationWaits).toEqual([source, destination])
+      expect(fixture.locations).toEqual([source, source, source, destination, destination, destination])
+      expect(fixture.activationWaits).toEqual([source, source, destination, destination])
       expect((yield* fixture.sessions.forSession(otherID).get()).location).toEqual(source)
     }),
   )
@@ -606,7 +645,7 @@ describe("Session-owned handles", () => {
       const missing = yield* fixture.sessions.forSession(missingID).inbox().pipe(Effect.flip)
       expect(missing).toBeInstanceOf(NotFoundError)
       expect(missing).toMatchObject({ _tag: "Session.NotFoundError", sessionID: missingID })
-      expect(fixture.locations).toEqual([source])
+      expect(fixture.locations).toEqual([source, source, source, source, source])
     }),
   )
 

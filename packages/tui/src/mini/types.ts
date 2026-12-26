@@ -27,7 +27,7 @@ import type {
 import type { Config } from "../config"
 import type { CliRenderer } from "@opentui/core"
 import type { SessionInbox } from "@omnixa/schema/session-inbox"
-import type { ModelPreferenceModel } from "../model-preference"
+import type { ModelPreferenceSelection } from "../model-preference"
 
 export type RunFilePart = {
   type: "file"
@@ -35,8 +35,6 @@ export type RunFilePart = {
   filename: string
   mime: string
 }
-
-type PromptModel = ModelPreferenceModel
 
 export type RunPromptPart =
   | {
@@ -61,6 +59,7 @@ export type RunCommand = {
 }
 
 type RunProviderModel = {
+  sourceRevision?: string
   name?: string
   cost?: {
     input: number
@@ -111,7 +110,10 @@ export type RunAgent = {
   model?: ModelSelection
 }
 
-export type MiniSessionSelection = Pick<SessionInfo, "agent" | "controller" | "model" | "executorPreference">
+export type MiniSessionSelection = Pick<
+  SessionInfo,
+  "agent" | "controller" | "model" | "executorPreference" | "modelBindings" | "selectionRevision"
+>
 export type MiniModelDomain = "session" | "executor"
 
 export type RunReference = ReferenceListOutput["data"][number]
@@ -120,7 +122,7 @@ export type RunInput = {
   sdk: OmnixaClient
   location: LocationGetOutput
   agent: string | undefined
-  model: PromptModel | undefined
+  model: ModelPreferenceSelection | undefined
   variant: string | undefined
   files: RunFilePart[]
   demo?: boolean

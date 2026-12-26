@@ -79,3 +79,23 @@ test("persists Groups beside physical preferences and keeps member variants sepa
     decodeModelPreference({ recent: [group, { type: "group", groupID: "bad/name" }], favorite: [group] }).recent,
   ).toEqual([group])
 })
+
+test("execution selections preserve connections while model preference identity stays shared", () => {
+  const first = {
+    providerID: "provider",
+    id: "shared",
+    connection: { type: "credential" as const, id: "cred_a" },
+  }
+  const second = { ...first, connection: { type: "credential" as const, id: "cred_b" } }
+  expect(sameModelSelection(first, second)).toBe(false)
+  expect(sameModelSelection(first, { providerID: first.providerID, id: first.id })).toBe(false)
+  expect(sameModelSelection(first, { ...first, variant: "default" })).toBe(true)
+  expect(
+    sameModelSelection(
+      { ...first, connection: { type: "env", name: "ACCOUNT_A" } },
+      { ...first, connection: { type: "env", name: "ACCOUNT_B" } },
+    ),
+  ).toBe(false)
+  expect(toModelSelection(toModelPreference(second))).toEqual(second)
+  expect(modelPreferenceKey(toModelPreference(first))).toBe(modelPreferenceKey(toModelPreference(second)))
+})

@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { AIError, HttpOptions, LLMClient, LanguageModel, Message, TransportError } from "@omnixa/ai"
-import { OpenAIChat, OpenAIResponses } from "@omnixa/ai/protocols"
+import { AnthropicMessages, OpenAIChat, OpenAIResponses } from "@omnixa/ai/protocols"
+import { compileRequest } from "@omnixa/ai/route/client"
 import { RequestExecutor } from "@omnixa/ai/route"
 import type { ChannelObservation, WebSocketChannelExchange, WebSocketConnector } from "@omnixa/ai/route"
 import { Agent } from "@omnixa/schema/agent"
@@ -30,6 +31,7 @@ import { SessionRunnerModel } from "@omnixa/core/session/runner/model"
 import { SessionRunnerRetry } from "@omnixa/core/session/runner/retry"
 import { SessionProviderContext } from "@omnixa/core/session/provider-context"
 import { SessionAttempt } from "@omnixa/schema/session-attempt"
+import { Model } from "@omnixa/schema/model"
 import { Hash } from "@omnixa/util/hash"
 import { Context, DateTime, Deferred, Effect, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import { Headers, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -113,6 +115,64 @@ for (const codemode of [false, true]) {
 }
 
 describe("SessionModelRequest HTTP hooks", () => {
+  for (const kind of ["primary", "compaction"] as const) {
+    it.effect(`keeps the effective ${kind} effort after a context hook overrides its mapped variant`, () =>
+      Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        const requests = yield* SessionModelRequest.Service.pipe(
+          Effect.provide(SessionModelRequest.layer.pipe(Layer.fresh)),
+        )
+        yield* hooks.register("session", kind === "primary" ? "context" : "compaction", (event) =>
+          Effect.sync(() => {
+            event.options.effort = "high"
+          }),
+        )
+        const prepared = yield* requests[kind]({
+          session,
+          agent: Agent.ID.make("build"),
+          model: {
+            ...model,
+            model: LanguageModel.make({
+              id: "claude-opus-5",
+              provider: "anthropic",
+              route: AnthropicMessages.route,
+              defaults: { providerOptions: { effort: "low" } },
+            }),
+            ref: Model.Ref.parse("anthropic/claude-opus-5#low"),
+            effortVariants: [Model.VariantID.make("low"), Model.VariantID.make("high")],
+          },
+          system: [],
+          messages: [
+            Message.assistant("Preserve historical output"),
+            Message.effort({ previous: "high", effort: "low" }),
+            Message.user("Use the current request parameters"),
+          ],
+        })
+        const compiled = yield* compileRequest(prepared.request)
+        expect(compiled.body).toMatchObject({ output_config: { effort: "high" } })
+        expect(compiled.body.messages).not.toContainEqual(expect.objectContaining({ role: "system" }))
+        expect(compiled.body.messages).toContainEqual({
+          role: "assistant",
+          content: [{ type: "text", text: "Preserve historical output" }],
+        })
+        const observations: SessionAttempt.Observation[] = []
+        const options = prepared.optionsForAttempt?.((observation) =>
+          Effect.sync(() => {
+            observations.push(observation)
+          }),
+        )
+        if (!options?.http) throw new Error("Missing attempt observation middleware")
+        yield* options.http(HttpClientRequest.post("https://anthropic-fixture.invalid/v1/messages"), (sent) =>
+          Effect.succeed(HttpClientResponse.fromWeb(sent, new Response("{}", { status: 200 }))),
+        )
+        expect(observations).toMatchObject([
+          { delivery: "unknown", requestBodyModified: true },
+          { delivery: "accepted", requestBodyModified: true },
+        ])
+      }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+    )
+  }
+
   it.effect("request preparation and lazy HTTP callbacks retain the tool snapshot hook generation", () =>
     Effect.gen(function* () {
       const hooks = yield* PluginHooks.Service

@@ -80,7 +80,11 @@ const it = testEffect(
             names: () => Effect.succeed(new Set()),
           }),
         ),
-        Model.node.replace(Layer.mock(Model.Service, {})),
+        Model.node.replace(
+          Layer.mock(Model.Service, {
+            revision: () => 0,
+          }),
+        ),
         SessionRunnerModel.node.replace(Layer.mock(SessionRunnerModel.Service, {})),
         SessionModelRequest.node.replace(Layer.mock(SessionModelRequest.Service, {})),
       ],

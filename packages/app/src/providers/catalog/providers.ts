@@ -4,6 +4,7 @@ import { normalizeProviderList } from "@/runtime/server/global-sync/utils"
 import { Iterable, pipe } from "effect"
 import { createEffect, createMemo, type Accessor } from "solid-js"
 import type { ProviderListResponse } from "@/runtime/server/types"
+import type { SessionInfo } from "@omnixa/client/promise"
 import { useIntegrations } from "./integrations"
 import { isPopularProvider, sortProviders } from "./order"
 
@@ -11,7 +12,10 @@ export { popularProviders } from "./order"
 
 const emptyProviderCatalog: ProviderListResponse = { all: new Map(), connected: [], default: {} }
 
-export function useProviders(directory: Accessor<string | undefined>) {
+export function useProviders(
+  directory: Accessor<string | undefined>,
+  bindings?: Accessor<SessionInfo["modelBindings"]>,
+) {
   const data = useData()
   const sdk = useServerSDK()
 
@@ -30,6 +34,14 @@ export function useProviders(directory: Accessor<string | undefined>) {
       await Promise.all([data.location.provider.sync(resolved), data.location.model.sync(resolved)])
     })().catch(() => undefined)
   })
+
+  createEffect(() => {
+    if (sdk.connection.status() !== "connected") return
+    const ref = location()
+    Object.entries(bindings?.() ?? {}).forEach(([providerID, connection]) => {
+      void data.location.model.catalog.sync(providerID, connection, ref).catch(() => undefined)
+    })
+  })
   const integrations = useIntegrations(directory)
 
   const providers = createMemo(() => {
@@ -39,13 +51,28 @@ export function useProviders(directory: Accessor<string | undefined>) {
 
     if (!provider || !model) return emptyProviderCatalog
 
-    return normalizeProviderList(provider, model)
+    const bound = Object.entries(bindings?.() ?? {})
+
+    if (!bound.length) return normalizeProviderList(provider, model)
+
+    return normalizeProviderList(provider, [
+      ...model.filter((item) => !bound.some(([providerID]) => providerID === item.providerID)),
+      ...bound.flatMap(
+        ([providerID, connection]) => data.location.model.catalog.get(providerID, connection, ref) ?? [],
+      ),
+    ])
   })
 
   const ready = () => {
     const ref = location()
 
-    return data.location.provider.list(ref) !== undefined && data.location.model.list(ref) !== undefined
+    return (
+      data.location.provider.list(ref) !== undefined &&
+      data.location.model.list(ref) !== undefined &&
+      Object.entries(bindings?.() ?? {}).every(
+        ([providerID, connection]) => data.location.model.catalog.get(providerID, connection, ref) !== undefined,
+      )
+    )
   }
 
   return {

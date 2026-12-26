@@ -338,8 +338,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Alussa on oltava http:// tai https://",
   "provider.custom.error.required": "Pakollinen",
   "provider.custom.error.duplicate": "Kaksoiskappale",
-  "provider.disconnect.toast.disconnected.title": "Yhteys palveluntarjoajaan {{provider}} katkaistu",
-  "provider.disconnect.toast.disconnected.description": "{{provider}}-mallit eivät ole enää saatavilla.",
   "model.tag.free": "Ilmainen",
   "model.tag.latest": "Uusin",
   "model.provider.anthropic": "Anthropic",
@@ -678,8 +676,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Kehote",
   "settings.providers.title": "Palveluntarjoajat",
   "settings.providers.description": "Palveluntarjoajan asetukset voidaan määrittää täällä.",
-  "settings.providers.section.connected": "Yhdistetyt palveluntarjoajat",
-  "settings.providers.connected.empty": "Ei yhdistettyjä palveluntarjoajia",
   "settings.providers.connected.environmentDescription": "Yhdistetty ympäristömuuttujien kautta",
   "settings.providers.section.popular": "Suositut palveluntarjoajat",
   "settings.providers.tag.environment": "Ympäristö",
@@ -792,9 +788,6 @@ export const dict = {
   "desktop.picker.error.sizeLimit": "Valitut liitteet ylittävät {{limit}} Mt:n rajan",
   "command.logs.export": "Vie lokit",
 
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}}:lle ei löytynyt irrotettavia kirjautumistietoja.",
-  "provider.disconnect.toast.failed.description": "{{provider}}:n irrottaminen epäonnistui.",
   "toast.migration.failed.title": "Tietojen siirto epäonnistui",
   "command.session.background": "Siirrä taustalle",
   "settings.tab.preferences": "Asetukset",

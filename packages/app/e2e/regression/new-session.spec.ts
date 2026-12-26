@@ -1421,9 +1421,7 @@ test("captures the submitted mode before MCP preparation while the draft selecto
   expect(readback.data.executorPreference).toBeUndefined()
 })
 
-test("a new Session stops an old model selection response after SSH sign-in and admits the current owner's explicit retry", async ({
-  page,
-}) => {
+test("a new Session keeps the current draft when an earlier prompt responds after SSH sign-in", async ({ page }) => {
   const server = "ssh:box"
   const directory = "/home/box/new-session-owner"
   const firstText = "Submit this only for the original SSH owner."
@@ -1480,16 +1478,16 @@ test("a new Session stops an old model selection response after SSH sign-in and 
   const draft = await activeLink.getAttribute("href")
   await expect(page.locator('[data-action="composer-model"]')).toHaveText(/^Owner Model$/)
 
-  const modelChange = await holdRoute(
+  const promptChange = await holdRoute(
     page,
-    (url) => url.origin === REMOTE_SERVER && /^\/api\/session\/[^/]+\/model$/.test(url.pathname),
+    (url) => url.origin === REMOTE_SERVER && /^\/api\/session\/[^/]+\/prompt$/.test(url.pathname),
     { method: "POST" },
   )
 
   try {
     await editor(page).fill(firstText)
     await editor(page).press("Enter")
-    const attempted = await modelChange.arrived
+    const attempted = await promptChange.arrived
     await expect
       .poll(() => creates)
       .toEqual([
@@ -1506,7 +1504,11 @@ test("a new Session stops an old model selection response after SSH sign-in and 
     expect(createdRequest.control).toBeUndefined()
     expect(createdRequest.executorPreference).toBeUndefined()
     const sessionID = String(createdRequest.id)
-    expect(new URL(attempted.url()).pathname).toBe("/api/session/" + sessionID + "/model")
+    expect(new URL(attempted.url()).pathname).toBe("/api/session/" + sessionID + "/prompt")
+    expect(attempted.postDataJSON()).toMatchObject({
+      text: firstText,
+      selection: { model: { id: "owner-model", providerID: "omnixa" }, selectionRevision: 0 },
+    })
     expect(await attempted.headerValue("authorization")).toBe("Basic " + btoa("omnixa:ssh-1"))
     await expectSessionTitle(page, "SSH owner submission")
     await expect(activeLink).toHaveAttribute("href", sessionHref(sessionID, server))
@@ -1546,13 +1548,13 @@ test("a new Session stops an old model selection response after SSH sign-in and 
       (response) => response.request().method() === "POST" && response.url() === attempted.url(),
     )
 
-    modelChange.release()
+    promptChange.release()
     const acknowledgement = await completed
-    expect(acknowledgement.status()).toBe(204)
+    expect(acknowledgement.status()).toBe(200)
     await expect(page.getByText("Failed to send prompt", { exact: true })).toHaveCount(0)
     await expect(editor(page)).toHaveText(nextText)
     await expect(submit(page)).toBeEnabled()
-    expect(prompts).toEqual([])
+    expect(prompts).toEqual([{ sessionID, body: expect.objectContaining({ text: firstText }) }])
     expect(creates).toHaveLength(1)
     await expect(activeLink).toHaveAttribute("href", sessionHref(sessionID, server))
 
@@ -1568,10 +1570,12 @@ test("a new Session stops an old model selection response after SSH sign-in and 
     await expect
       .poll(() => prompts)
       .toEqual([
+        { sessionID, body: expect.objectContaining({ text: firstText }) },
         {
           sessionID,
           body: expect.objectContaining({
             text: nextText,
+            selection: { model: { id: "owner-model", providerID: "omnixa" }, selectionRevision: 0 },
             metadata: expect.objectContaining({
               agent: "build",
               model: expect.objectContaining({ modelID: "owner-model", providerID: "omnixa" }),
@@ -1606,19 +1610,19 @@ test("a new Session stops an old model selection response after SSH sign-in and 
     })
     expect(currentReadback.data.controller).toBeUndefined()
     expect(currentReadback.data.executorPreference).toBeUndefined()
-    const prompt = prompts[0]
+    const prompt = prompts[1]
 
     if (!prompt) throw new Error("Current owner prompt is unavailable")
     const metadata = prompt.body.metadata
 
     if (!Schema.is(Schema.JsonObject)(metadata)) throw new Error("Current owner prompt metadata is unavailable")
     expect(metadata.executorPreference).toBeUndefined()
-    await expect(page.locator('[data-slot="user-message-text"]')).toHaveText(nextText)
+    await expect(page.locator('[data-slot="user-message-text"]')).toHaveText([firstText, nextText])
     await expect(editor(page)).toHaveText("")
     await expect(activeLink).toHaveAttribute("href", sessionHref(sessionID, server))
     expect(creates).toHaveLength(1)
   } finally {
-    modelChange.release()
+    promptChange.release()
   }
 })
 
@@ -1782,7 +1786,7 @@ test("the title and message stay stable through worktree creation", async ({ pag
 for (const row of [
   { failure: "worktree", followUp: true, calls: ["worktree"] },
   { failure: "session", followUp: true, calls: ["worktree", "session"] },
-  { failure: "prompt", followUp: true, calls: ["worktree", "session", "prompt", "prompt"] },
+  { failure: "prompt", followUp: true, calls: ["worktree", "session", "prompt"] },
   { failure: "worktree", followUp: false, calls: ["worktree"] },
 ]) {
   test(`a ${row.failure} failure restores the draft (follow-up: ${row.followUp})`, async ({ page }) => {

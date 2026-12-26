@@ -138,7 +138,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
             const model = selected
               ? isModelGroup(selected)
                 ? selected
-                : { providerID: selected.providerID, id: selected.id, variant: options.variant ?? selected.variant }
+                : { ...selected, variant: options.variant ?? selected.variant }
               : undefined
             if ((options.variant ?? explicit?.variant) && !model)
               throw new RunTargetError("Cannot select a variant before selecting a model", next.session?.id)
@@ -175,7 +175,7 @@ async function execute(input: RunCommandInput, prepared: Prepared, endpoint: End
     message: prepared.message,
     files: prepared.files,
     agent: input.agent,
-    selection: target.session.controller ? target.session : undefined,
+    selection: target.session,
     model,
     variant,
     executionSource,

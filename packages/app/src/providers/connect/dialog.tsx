@@ -16,6 +16,7 @@ import {
   For,
   type JSX,
   Match,
+  onCleanup,
   onMount,
   Show,
   Switch,
@@ -112,6 +113,8 @@ export const DialogConnectProvider: Component<{
             defaultLocation={props.defaultLocation}
             onSaved={props.onConnected}
             onSelectBuiltin={select}
+            onBack={reset}
+            setBack={(handler) => (back.current = handler)}
           />
         </Match>
         <Match
@@ -389,6 +392,10 @@ function ProviderConnection(props: {
   const data = useData()
   const global = useGlobal()
   const tabs = useTabs()
+  const lifetime = { disposed: false, api: sdk.api }
+  onCleanup(() => {
+    lifetime.disposed = true
+  })
   // A sign-in belongs to the Location where it began, even if the route changes underneath it.
   const initialDirectory = props.defaultLocation ? undefined : (props.directory ?? decode64(params.dir))
   const directory = () => initialDirectory
@@ -410,12 +417,23 @@ function ProviderConnection(props: {
   const controller = createProviderConnectionController({
     provider: () => props.provider,
     directory,
-    onComplete: () => {
+    onComplete: async () => {
+      await global.models.ready.promise
+      if (lifetime.disposed || lifetime.api !== sdk.api) return
       const method = controller.currentMethod()
       props.onConnected?.(method?.type === "oauth" ? method.id : undefined)
       // The picker only lists the newest model per family by default, which hides most of
-      // what a new connection just unlocked. Show everything the connected integration offers.
-      global.models.show(connectionModels().map((model) => ({ providerID: model.providerID, modelID: model.id })))
+      // what a new connection just unlocked. Retain the user's explicit hidden preferences.
+      const hidden = new Set(
+        global.models.store.user
+          .filter((model) => model.visibility === "hide")
+          .map((model) => model.providerID + ":" + model.modelID),
+      )
+      global.models.show(
+        connectionModels()
+          .filter((model) => !hidden.has(model.providerID + ":" + model.id))
+          .map((model) => ({ providerID: model.providerID, modelID: model.id })),
+      )
 
       if (state.firstConnection) {
         const first = connectionGroups()[0]?.models[0]
@@ -457,9 +475,12 @@ function ProviderConnection(props: {
   const connectionModels = createMemo(() => {
     const ids = new Set(connectionProviders().map((provider) => provider.id))
 
-    return (data.location.model.list(location()) ?? []).filter(
-      (model) => ids.has(model.providerID) && model.enabled && model.status !== "deprecated",
-    )
+    const connection = controller.auth.connection()
+    const models = connection
+      ? [...ids].flatMap((providerID) => data.location.model.catalog.get(providerID, connection, location()) ?? [])
+      : (data.location.model.list(location()) ?? [])
+
+    return models.filter((model) => ids.has(model.providerID) && model.enabled && model.status !== "deprecated")
   })
 
   const connectionGroups = createMemo(() => {
@@ -831,6 +852,14 @@ function ProviderConnection(props: {
         <Button variant="neutral" onClick={() => void controller.auth.retry()}>
           {language.t("common.retry")}
         </Button>
+        <Show when={controller.currentMethod()?.type === "key" && !controller.auth.connected()}>
+          <p class="text-[13px] leading-5 text-v2-text-text-muted">
+            {language.t("provider.connect.key.restart.description")}
+          </p>
+          <Button variant="neutral" onClick={() => void controller.auth.restartKey()}>
+            {language.t("provider.connect.key.restart.action")}
+          </Button>
+        </Show>
       </div>
     )
   }
@@ -841,10 +870,13 @@ function ProviderConnection(props: {
 
     const [formStore, setFormStore] = createStore<{
       value: string
+      label: string
       error?: string
     }>({
       value: "",
+      label: controller.auth.keyLabel() ?? "",
     })
+    createEffect(() => setFormStore("label", controller.auth.keyLabel() ?? ""))
 
     onMount(() => {
       apiKey?.focus({ preventScroll: true })
@@ -864,7 +896,7 @@ function ProviderConnection(props: {
       }
 
       setFormStore("error", undefined)
-      await controller.auth.connectKey(key)
+      await controller.auth.connectKey(key, formStore.label)
     }
 
     return (
@@ -895,6 +927,14 @@ function ProviderConnection(props: {
               </div>
             )}
           </Show>
+          <TextField
+            class="w-full"
+            label={language.t("provider.custom.credential.accountLabel")}
+            value={formStore.label}
+            placeholder={controller.auth.defaultKeyLabel()}
+            onChange={(label) => setFormStore("label", label)}
+            disabled={submitting() || controller.auth.keyLabel() !== undefined}
+          />
           <Button type="submit" variant="contrast" data-action="provider-connect-submit" disabled={submitting()}>
             {language.t("common.continue")}
           </Button>

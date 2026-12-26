@@ -22,7 +22,6 @@ import { Location } from "@omnixa/core/location"
 import { LocationServiceMap } from "@omnixa/core/location-service-map"
 import { Model } from "@omnixa/core/model"
 import { MetaAgentStepTable } from "@omnixa/core/meta-agent/sql"
-import { Plugin } from "@omnixa/core/plugin"
 import { PluginHooks } from "@omnixa/core/plugin/hooks"
 import { Provider } from "@omnixa/core/provider"
 import { Project } from "@omnixa/core/project"
@@ -57,7 +56,7 @@ import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { SessionEvent } from "@omnixa/core/session/event"
 import { tempGlobalLayer } from "./fixture/global"
 import { isolatedLocation } from "./fixture/isolated-location"
-import { createLegacySession, useOfflineCatalog } from "./fixture/models"
+import { createLegacySession, useTestModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "./lib/effect"
 import { CompositionFixture } from "./lib/composition"
@@ -170,18 +169,7 @@ const externalRecoveryFixture = (
           ]),
         )
         const local = yield* Context.get(context, LocationServiceMap.Service).contextEffect(location)
-        yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
-        if (agent === "meta")
-          yield* useOfflineCatalog([
-            {
-              info: Provider.Info.make({
-                ...Provider.Info.empty(model.providerID),
-                activation: "enabled",
-                package: "@omnixa/ai/providers/openai/responses",
-              }),
-              models: [Model.Info.make(Model.Info.default(model.providerID, model.id))],
-            },
-          ]).pipe(Effect.provideContext(local))
+        yield* useTestModels(model.id).pipe(Effect.provideContext(local))
         return {
           sessions: Context.get(context, Session.Service),
           create: (input: Parameters<typeof createLegacySession>[0]) =>
@@ -1279,7 +1267,7 @@ const setup = (context: "fresh" | "fork" = "fresh", options: { custom?: boolean;
     })
     const locations = yield* LocationServiceMap.Service
     const local = locations.get(parent.location)
-    yield* Plugin.awaitActivation.pipe(Effect.provide(local))
+    yield* useTestModels(model.id).pipe(Effect.provide(local))
     yield* Agent.Service.use((agents) =>
       agents.transform((editor) =>
         editor.update(worker, (agent) => {
@@ -2093,7 +2081,7 @@ describe("DelegationExecution authoritative Session results", () => {
               ),
             )
             const local = yield* Context.get(context, LocationServiceMap.Service).contextEffect(location)
-            yield* Plugin.awaitActivation.pipe(Effect.provideContext(local))
+            yield* useTestModels(model.id).pipe(Effect.provideContext(local))
             const agents = Context.get(local, Agent.Service)
             yield* agents.transform((editor) =>
               editor.update(worker, (agent) => {
@@ -2433,6 +2421,8 @@ describe("DelegationExecution authoritative Session results", () => {
           agent: Agent.defaultID,
           model,
         })
+        yield* useTestModels(model.id).pipe(Effect.provide(original.locations.get(bad.location)))
+        yield* useTestModels(model.id).pipe(Effect.provide(original.locations.get(good.location)))
         yield* original.llm.push(TestLLM.hangAfter())
         const badInput = yield* original.sessions.prompt({ sessionID: bad.id, text: "Bad root original input" })
         yield* awaitWithTimeout(original.llm.wait(1), "Bad root did not start", "10 seconds")
@@ -2475,6 +2465,7 @@ describe("DelegationExecution authoritative Session results", () => {
         const reopened = yield* open(reopenedScope)
         expect(reopened.database).not.toBe(original.database)
         expect(reopened.llm).not.toBe(original.llm)
+        yield* useTestModels(model.id).pipe(Effect.provide(reopened.locations.get(good.location)))
         expect(yield* claims(reopened)).toEqual(before)
         expect(yield* reopened.llm.requests()).toEqual([])
         const gate = yield* reopened.llm.gate().pipe(Effect.provideService(Scope.Scope, reopenedScope))
@@ -2519,6 +2510,7 @@ describe("DelegationExecution authoritative Session results", () => {
         const repairedContext = yield* reopened.locations
           .contextEffect(bad.location)
           .pipe(Effect.provideService(Scope.Scope, reopenedScope))
+        yield* useTestModels(model.id).pipe(Effect.provideContext(repairedContext))
         const config = Context.get(repairedContext, Config.Service)
         expect(Config.latest(yield* config.entries(), "username")).toBe("repaired-user")
         expect(
@@ -3278,6 +3270,9 @@ describe("DelegationExecution authoritative Session results", () => {
       const destination = yield* tmpdirScoped()
       yield* seed.sessions.move({ sessionID: child.id, directory: AbsolutePath.make(destination.path) })
       yield* SessionExecution.Service.use((execution) => execution.awaitIdle(child.id))
+      const locations = yield* LocationServiceMap.Service
+      const moved = yield* seed.sessions.get(child.id)
+      yield* useTestModels(model.id).pipe(Effect.provide(locations.get(moved.location)))
       const turn = yield* seed.service.appendTurn({
         delegationID: seed.delegation.id,
         kind: "task",

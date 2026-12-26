@@ -21,7 +21,7 @@ import { Provider } from "@omnixa/core/provider"
 import { ProviderDiscovery } from "@omnixa/core/provider/discovery"
 import { ProviderDiscoveryHTTP } from "@omnixa/core/provider/discovery-http"
 import { SessionUsage } from "@omnixa/core/session/usage"
-import { isRecord } from "@omnixa/core/util/record"
+import { isRecord } from "@omnixa/util/record"
 import { ConfigProvider } from "@omnixa/schema/config/provider"
 import { Document, Info } from "@omnixa/schema/config"
 import { Money } from "@omnixa/schema/money"
@@ -560,6 +560,39 @@ describe("ProviderDiscovery HTTP adapters", () => {
 })
 
 describe("ProviderDiscovery connection ownership", () => {
+  it.live("does not restore capabilities cached for a replaced credential instance or generation", () =>
+    Effect.gen(function* () {
+      let requests = 0
+      const running = yield* server(() => {
+        requests++
+        return Response.json({
+          data: [{ id: "api-model", metadata: { limit: { context: 900_000 }, capabilities: { tools: false } } }],
+        })
+      })
+      const ctx = yield* setup(definition(`${running.url}v1`))
+      const first = yield* ctx.discovery.refresh({ providerID })
+      expect(first.managed[0].metadata.limit?.context).toBe(900_000)
+      const credentials = yield* Credential.Service
+      yield* credentials.update(ctx.credential.id, {
+        value: Credential.Key.make({ type: "key", key: "account-replaced" }),
+      })
+      const cold = Context.get(yield* Layer.build(Layer.fresh(ProviderDiscovery.layer)), ProviderDiscovery.Service)
+      const changed = yield* cold.get({ providerID })
+      expect(changed.inventory).toBeUndefined()
+      expect(changed.managed[0].origins.limit?.context).toBe("runtime-default")
+      expect(changed.status.identity).not.toEqual(first.status.identity)
+      yield* credentials.remove(ctx.credential.id)
+      yield* credentials.create({
+        id: ctx.credential.id,
+        integrationID,
+        value: Credential.Key.make({ type: "key", key: "account-a" }),
+      })
+      const recreated = Context.get(yield* Layer.build(Layer.fresh(ProviderDiscovery.layer)), ProviderDiscovery.Service)
+      expect((yield* recreated.get({ providerID })).inventory).toBeUndefined()
+      expect(requests).toBe(1)
+    }),
+  )
+
   it.live(
     "routes concurrent explicit account views through their own catalogs and credentials without switching active",
     () =>
@@ -809,6 +842,7 @@ describe("ProviderDiscovery connection ownership", () => {
       })
       expect(googlePreview.status.identity?.protocol).toBe("google")
       expect(googlePreview.status.phase).toBe("ready")
+      expect(googlePreview.inventory?.proofID).toBeString()
       expect(googlePreview.candidates.map((candidate) => candidate.id)).toEqual([Model.ID.make("gemini-2.5-flash")])
       expect(googleRequests[0].headers.get("x-goog-api-key")).toBe("google-key")
       expect(googleRequests[0].headers.get("authorization")).toBeNull()
@@ -824,6 +858,7 @@ describe("ProviderDiscovery connection ownership", () => {
         credential: { type: "none" },
       })
       expect(googleNoKey.status.phase).toBe("ready")
+      expect(googleNoKey.inventory?.proofID).toBeUndefined()
       expect(googleRequests[1].headers.get("x-goog-api-key")).toBeNull()
       for (const packageName of [
         "@omnixa/ai/providers/openai-compatible/responses",
@@ -1081,6 +1116,100 @@ describe("ProviderDiscovery connection ownership", () => {
       yield* awaitWithTimeout(Deferred.await(aborted), "Automatic request was not cancelled")
       release.resolve(Response.json({ data: [{ id: "late-model" }] }))
       expect((yield* automatic.get({ providerID })).inventory).toBeUndefined()
+    }),
+  )
+
+  it.live("isolates an inactive connection's automatic fetch and cancellation from the active account", () =>
+    Effect.gen(function* () {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<Response>()
+      const cancelled = yield* Deferred.make<void>()
+      const requests: { account: string; path: string }[] = []
+      const running = yield* server((request) => {
+        const account =
+          request.headers.get("authorization") === "Bearer account-a"
+            ? "A"
+            : request.headers.get("authorization") === "Bearer account-b"
+              ? "B"
+              : "unknown"
+        requests.push({ account, path: new URL(request.url).pathname })
+        if (account === "B") {
+          entered.resolve()
+          return release.promise
+        }
+        return Response.json({ data: [{ id: "api-model", metadata: { limit: { context: 128_000 } } }] })
+      })
+      const ctx = yield* setup(definition(running.url + "v1"))
+      const credentials = yield* Credential.Service
+      const inactive = yield* credentials.create({
+        integrationID,
+        activate: false,
+        value: Credential.Key.make({ type: "key", key: "account-b" }),
+      })
+      const connection = { type: "credential" as const, id: inactive.id }
+      const client = yield* HttpClient.HttpClient
+      const automatic = Context.get(
+        yield* Layer.build(
+          Layer.fresh(ProviderDiscovery.layer).pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.transform(client, (response) =>
+                  response.pipe(Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined))),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ProviderDiscovery.Service,
+      )
+      const configureAutomatic = (enabled: boolean) =>
+        Effect.gen(function* () {
+          const config = yield* Config.Test
+          yield* config.setEntries([
+            new Document({
+              type: "document",
+              info: Schema.decodeUnknownSync(Info)({
+                providers: {
+                  [providerID]: definition(running.url + "v1", {
+                    discovery: { autoSync: false },
+                    connections: {
+                      ["credential:" + inactive.id]: {
+                        discovery: {
+                          enabled,
+                          autoSync: true,
+                          intervalMs: 60_000,
+                          list: { url: running.url + "b/models" },
+                        },
+                      },
+                    },
+                  }),
+                },
+              }),
+            }),
+          ])
+        })
+      yield* configureAutomatic(true)
+      yield* automatic.start()
+      yield* awaitWithTimeout(
+        Effect.promise(() => entered.promise),
+        "Inactive automatic fetch did not start",
+      )
+      expect(requests).toEqual([{ account: "B", path: "/b/models" }])
+      const active = yield* automatic.refresh({ providerID, connection: { type: "credential", id: ctx.credential.id } })
+      expect(active.inventory?.models[0].metadata.limit?.context).toBe(128_000)
+      yield* configureAutomatic(false)
+      yield* automatic.sync()
+      yield* awaitWithTimeout(Deferred.await(cancelled), "Disabling B did not cancel only its automatic fetch")
+      release.resolve(Response.json({ data: [{ id: "late-b" }] }))
+      expect((yield* automatic.get({ providerID, connection })).status.phase).toBe("disabled")
+      expect((yield* automatic.get({ providerID, connection })).inventory).toBeUndefined()
+      expect((yield* automatic.get({ providerID })).inventory?.models[0].id).toBe(Model.ID.make("api-model"))
+      expect((yield* automatic.get({ providerID })).status.phase).toBe("ready")
+      expect(requests).toEqual([
+        { account: "B", path: "/b/models" },
+        { account: "A", path: "/v1/models" },
+      ])
     }),
   )
 

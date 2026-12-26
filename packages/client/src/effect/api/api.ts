@@ -14,6 +14,8 @@ import type { SessionsCursor } from "@omnixa/protocol/groups/session"
 import type { Money } from "@omnixa/schema/money"
 import type { Model } from "@omnixa/schema/model"
 import type { DateTime } from "effect"
+import type { Provider } from "@omnixa/schema/provider"
+import type { ModelSource } from "@omnixa/schema/model-source"
 import type { Composition } from "@omnixa/schema/composition"
 import type { MetaAgent } from "@omnixa/schema/meta-agent"
 import type { WorkPreset } from "@omnixa/schema/work-preset"
@@ -34,8 +36,6 @@ import type { Form } from "@omnixa/schema/form"
 import type { SessionGoal } from "@omnixa/schema/session-goal"
 import type { SessionCommunication } from "@omnixa/schema/session-communication"
 import type { ModelGroup } from "@omnixa/schema/model-group"
-import type { Provider } from "@omnixa/schema/provider"
-import type { ModelSource } from "@omnixa/schema/model-source"
 import type { ProviderDiscovery } from "@omnixa/schema/provider-discovery"
 import type { ProviderDefinition } from "@omnixa/schema/provider-definition"
 import type { Integration } from "@omnixa/schema/integration"
@@ -582,6 +582,7 @@ export type SessionCreateInput = {
   readonly mode?: ("chat" | "coding" | "work" | "assistant" | "custom") | undefined
   readonly agent?: Agent.ID | undefined
   readonly model?: Model.Selection | undefined
+  readonly modelBindings?: { readonly [x: Provider.ID]: ModelSource.ConnectionRef } | undefined
   readonly location?: Location.PublicRef | undefined
   readonly metadata?: Session.Metadata | undefined
   readonly permissions?: Permission.Ruleset | undefined
@@ -653,11 +654,13 @@ export type SessionCreateConsultationInput = {
   readonly prompt: {
     readonly id: SessionMessage.ID
     readonly text: string
+    readonly context?: ReadonlyArray<string> | undefined
     readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
     readonly agents?: ReadonlyArray<AgentAttachment> | undefined
     readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
     readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
     readonly executionSource?: ExecutionSource.Selection | undefined
+    readonly selection?: Model.Intent | undefined
     readonly metadata?: { readonly [x: string]: unknown } | undefined
     readonly delivery?: SessionInbox.Delivery | undefined
   }
@@ -741,11 +744,29 @@ export type SessionSwitchAgentOperation<E = never> = (
   input: SessionSwitchAgentInput,
 ) => Effect.Effect<SessionSwitchAgentOutput, E>
 
-export type SessionSwitchModelInput = { readonly sessionID: Session.ID; readonly model: Model.Selection }
+export type SessionSwitchModelInput = {
+  readonly sessionID: Session.ID
+  readonly model: Model.Selection
+  readonly apply?: "future" | "current" | undefined
+  readonly selectionRevision?: number | undefined
+  readonly anchorInputID?: SessionMessage.ID | undefined
+  readonly sourceRevision?: string | undefined
+}
 export type SessionSwitchModelOutput = void
 export type SessionSwitchModelOperation<E = never> = (
   input: SessionSwitchModelInput,
 ) => Effect.Effect<SessionSwitchModelOutput, E>
+
+export type SessionBindConnectionInput = {
+  readonly sessionID: Session.ID
+  readonly providerID: Provider.ID
+  readonly connection: ModelSource.ConnectionRef
+  readonly selectionRevision?: number | undefined
+}
+export type SessionBindConnectionOutput = void
+export type SessionBindConnectionOperation<E = never> = (
+  input: SessionBindConnectionInput,
+) => Effect.Effect<SessionBindConnectionOutput, E>
 
 export type SessionPreviewExecutionSourceInput = {
   readonly sessionID: Session.ID
@@ -792,11 +813,13 @@ export type SessionPromptInput = {
   readonly sessionID: Session.ID
   readonly id?: SessionMessage.ID | undefined
   readonly text: string
+  readonly context?: ReadonlyArray<string> | undefined
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
   readonly executionSource?: ExecutionSource.Selection | undefined
+  readonly selection?: Model.Intent | undefined
   readonly metadata?: { readonly [x: string]: unknown } | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
   readonly resume?: boolean | undefined
@@ -808,11 +831,13 @@ export type SessionCommandInput = {
   readonly sessionID: Session.ID
   readonly name: string
   readonly text: string
+  readonly context?: ReadonlyArray<string> | undefined
   readonly files?: ReadonlyArray<PromptInput.FileAttachment> | undefined
   readonly agents?: ReadonlyArray<AgentAttachment> | undefined
   readonly skills?: ReadonlyArray<PromptInput.SkillAttachment> | undefined
   readonly workWorkflow?: PromptInput.WorkWorkflowRequest | undefined
   readonly executionSource?: ExecutionSource.Selection | undefined
+  readonly selection?: Model.Intent | undefined
   readonly delivery?: SessionInbox.Delivery | undefined
 }
 export type SessionCommandOutput = void
@@ -1059,6 +1084,7 @@ export interface SessionApi<E = never> {
   readonly selectExecutor: SessionSelectExecutorOperation<E>
   readonly switchAgent: SessionSwitchAgentOperation<E>
   readonly switchModel: SessionSwitchModelOperation<E>
+  readonly bindConnection: SessionBindConnectionOperation<E>
   readonly previewExecutionSource: SessionPreviewExecutionSourceOperation<E>
   readonly switchExecutionSource: SessionSwitchExecutionSourceOperation<E>
   readonly bindings: SessionBindingsOperation<E>
@@ -1328,7 +1354,10 @@ export type ModelGroupDefinitionRemoveOperation<E = never> = (
   input: ModelGroupDefinitionRemoveInput,
 ) => Effect.Effect<ModelGroupDefinitionRemoveOutput, E>
 
-export type ModelListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ModelListInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly scope?: { readonly providerID: Provider.ID; readonly connection: ModelSource.ConnectionRef } | undefined
+}
 export type ModelListOutput = { readonly location: Location.PublicRef; readonly data: ReadonlyArray<Model.Info> }
 export type ModelListOperation<E = never> = (input?: ModelListInput) => Effect.Effect<ModelListOutput, E>
 
@@ -1423,6 +1452,8 @@ export type ProviderDefinitionSaveInput = {
   readonly target: ProviderDefinition.Target
   readonly expectedDigest: string | null
   readonly patch: ProviderDefinition.Patch
+  readonly connection?: ModelSource.ConnectionRef | undefined
+  readonly connectionPatch?: ProviderDefinition.ConnectionPatch | undefined
   readonly credential: ProviderDefinition.CredentialAction
 }
 export type ProviderDefinitionSaveOutput = {
@@ -1514,11 +1545,16 @@ export type IntegrationWellknownAddOperation<E = never> = (
 export type IntegrationConnectKeyInput = {
   readonly integrationID: Integration.ID
   readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly submissionID: string
   readonly key: string
   readonly answer?: Form.Answer | undefined
   readonly label?: string | undefined
+  readonly activate?: boolean | undefined
 }
-export type IntegrationConnectKeyOutput = void
+export type IntegrationConnectKeyOutput = {
+  readonly location: Location.PublicRef
+  readonly data: Integration.KeyResult
+}
 export type IntegrationConnectKeyOperation<E = never> = (
   input: IntegrationConnectKeyInput,
 ) => Effect.Effect<IntegrationConnectKeyOutput, E>

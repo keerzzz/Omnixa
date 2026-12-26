@@ -41,7 +41,13 @@ const listResponse = Schema.Struct({
   bridged: Schema.Array(BridgeEntry),
 })
 const setup = (files: readonly { relativePath: string; content: string }[] = []) =>
-  AssetHttpFixture.setup({ prefix: "omnixa-plugin-http-", assetDirectory: ".omnixa/plugins", model, files })
+  AssetHttpFixture.setup({
+    prefix: "omnixa-plugin-http-",
+    assetDirectory: ".omnixa/plugins",
+    model,
+    offlineModel: true,
+    files,
+  })
 
 it.live("persists plugin proposal facts and round-trips original YAML with explicit CAS", () =>
   withEnv({ OMNIXA_EXPERIMENTAL_CHAT_ASSET: "true" }, () =>

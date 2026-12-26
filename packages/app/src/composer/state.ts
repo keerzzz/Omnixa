@@ -192,9 +192,9 @@ function createPersistedComposer(
   initial?: InitialPrompt,
   platform?: Platform,
 ) {
-  const [store, setStore, _, ready] = persisted(target, ComposerStore, initialComposerStore(initial), platform)
+  const [store, setStore, _, ready, flush] = persisted(target, ComposerStore, initialComposerStore(initial), platform)
 
-  return { ready, ...createComposerStateValue(store, setStore) }
+  return { ready, flush, ...createComposerStateValue(store, setStore) }
 }
 
 export function createComposerState(
@@ -225,6 +225,7 @@ export function createMemoryComposerState(initial?: InitialPrompt) {
 
   return {
     ready,
+    flush: async () => {},
     ...createComposerStateValue(store, setStore),
   }
 }

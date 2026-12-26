@@ -1,7 +1,7 @@
 export * as Model from "./model.js"
 
 import { Schema } from "effect"
-import { optional, statics } from "./schema.js"
+import { NonNegativeInt, optional, statics } from "./schema.js"
 import { Provider } from "./provider.js"
 import { ModelSource, Family, Compatibility, Capabilities, Cost } from "./model-source.js"
 import { ephemeral, inventory } from "./event.js"
@@ -54,7 +54,13 @@ export class GroupRef extends Schema.Class<GroupRef>("Model.GroupRef")({
   groupID: GroupID,
 }) {}
 
-export const Selection = Schema.Union([Ref, GroupRef])
+export const DirectSelection = Schema.Struct({
+  ...Ref.fields,
+  connection: ModelSource.ConnectionRef.pipe(optional),
+}).annotate({ identifier: "Model.DirectSelection" })
+export interface DirectSelection extends Schema.Schema.Type<typeof DirectSelection> {}
+
+export const Selection = Schema.Union([DirectSelection, GroupRef])
   .annotate({ identifier: "Model.Selection" })
   .pipe(
     statics(() => ({
@@ -65,7 +71,15 @@ export const Selection = Schema.Union([Ref, GroupRef])
       isGroup: (input: Selection): input is GroupRef => "type" in input && input.type === "group",
     })),
   )
-export type Selection = Ref | GroupRef
+export type Selection = DirectSelection | GroupRef
+
+/** Client-observed intent, fixed by Core at admission. Revisions never identify a config file. */
+export const Intent = Schema.Struct({
+  model: Selection,
+  selectionRevision: NonNegativeInt.pipe(optional),
+  sourceRevision: Schema.String.pipe(optional),
+}).annotate({ identifier: "Model.Intent" })
+export interface Intent extends Schema.Schema.Type<typeof Intent> {}
 
 export { Family, ReasoningField, MaxTokensField, Compatibility, Capabilities, Cost } from "./model-source.js"
 
@@ -102,6 +116,8 @@ export const Info = Schema.Struct({
   metadata: ModelSource.Metadata.pipe(optional),
   origins: ModelSource.Origins.pipe(optional),
   package: Provider.Package.pipe(optional),
+  /** Opaque revision of the effective execution source, including its selected credential generation. */
+  sourceRevision: Schema.String.pipe(optional),
   ...Overlays,
   capabilities: Capabilities,
   variants: Schema.Array(Variant),

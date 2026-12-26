@@ -57,6 +57,8 @@ describe("public event manifest", () => {
     expect(EventManifest.Server.get("session.executor.selected")).toBe(SessionEvent.ExecutorSelected)
     expect(EventManifest.Latest.get("session.executor.selected")).toBe(SessionEvent.ExecutorSelected)
     expect(EventManifest.Durable.get("session.executor.selected.1")).toBe(SessionEvent.ExecutorSelected)
+    expect(EventManifest.Server.get("session.model.binding.selected")).toBe(SessionEvent.ModelBindingSelected)
+    expect(EventManifest.Durable.get("session.model.binding.selected.1")).toBe(SessionEvent.ModelBindingSelected)
     expect(SessionEvent.ExecutorSelected.data.fields.executorPreference).toBe(Session.ExecutorPreference)
     expect(Session.Event).toBe(SessionEvent)
     expect(Session.Event.Definitions).toBe(SessionEvent.Definitions)
@@ -121,6 +123,7 @@ describe("public event manifest", () => {
         "session.attempt.observed.1",
         "session.attempt.ended.1",
         "session.model.selected.1",
+        "session.model.binding.selected.1",
         "session.execution_source.selected.1",
         "session.native_binding.recorded.1",
         "session.handoff_receipt.recorded.1",

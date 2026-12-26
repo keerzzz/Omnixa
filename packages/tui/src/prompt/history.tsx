@@ -1,8 +1,12 @@
 import path from "path"
 import { onMount } from "solid-js"
 import { createStore, produce, unwrap } from "solid-js/store"
-import type { PromptInput } from "@omnixa/schema"
-import type { Types } from "effect"
+import { PromptInput } from "@omnixa/schema/prompt-input"
+import { Session } from "@omnixa/schema/session"
+import { SessionMessage } from "@omnixa/schema/session-message"
+import { SessionInbox } from "@omnixa/schema/session-inbox"
+import { Schema, type Types } from "effect"
+import type { SessionPromptInput } from "@omnixa/client/promise"
 import { createSimpleContext } from "../context/helper"
 import { useTuiPaths } from "../context/runtime"
 import { appendText, readText, writeText } from "../util/persistence"
@@ -17,9 +21,40 @@ type PastedText = {
   }
 }
 
-export type PromptInfo = Types.DeepMutable<Pick<PromptInput.Prompt, "text" | "files" | "agents" | "skills">> & {
+type PromptDraft = Types.DeepMutable<Pick<PromptInput.Prompt, "text" | "files" | "agents" | "skills">> & {
   pasted: PastedText[]
   mode?: "normal" | "shell"
+}
+
+const Retry = Schema.Struct({
+  server: Schema.String,
+  request: Schema.Struct({
+    ...PromptInput.Prompt.fields,
+    id: SessionMessage.ID,
+    sessionID: Session.ID,
+    delivery: SessionInbox.Delivery,
+  }),
+  draft: Schema.Struct({
+    text: Schema.String,
+    files: PromptInput.Prompt.fields.files,
+    agents: PromptInput.Prompt.fields.agents,
+    skills: PromptInput.Prompt.fields.skills,
+    pasted: Schema.Array(
+      Schema.Struct({
+        text: Schema.String,
+        source: Schema.Struct({ start: Schema.Number, end: Schema.Number, text: Schema.String }),
+      }),
+    ),
+    mode: Schema.optional(Schema.Literals(["normal", "shell"])),
+  }),
+})
+
+export type PromptInfo = PromptDraft & {
+  retry?: {
+    server: string
+    request: SessionPromptInput & { id: string; delivery: SessionInbox.Delivery }
+    draft: PromptDraft
+  }
 }
 
 export type PromptPartRef = {
@@ -83,6 +118,7 @@ export function parsePromptInfo(value: unknown): PromptInfo | undefined {
   if (!value || typeof value !== "object") return
   const input = value as Record<string, unknown>
   if (typeof input.text !== "string" || !Array.isArray(input.pasted)) return
+  if (input.retry !== undefined && !Schema.is(Retry)(input.retry)) return
   return input as PromptInfo
 }
 

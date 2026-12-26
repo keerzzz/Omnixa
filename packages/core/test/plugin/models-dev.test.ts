@@ -251,7 +251,9 @@ describe("ModelsDevPlugin", () => {
 
       // Removing both mutating transforms replays the shared definitions.
       yield* Scope.close(scope, Exit.void)
-      expect(yield* first.models.get(providerID, modelID)).toEqual(sibling)
+      const restored = required(yield* first.models.get(providerID, modelID))
+      expect({ ...restored, sourceRevision: undefined }).toEqual({ ...sibling, sourceRevision: undefined })
+      expect(restored.sourceRevision).not.toBe(sibling.sourceRevision)
       expect(required(yield* first.providers.get(providerID)).settings).toEqual(snapshot[0].info.settings)
       expect(JSON.stringify(snapshot)).toBe(pristine)
     }),

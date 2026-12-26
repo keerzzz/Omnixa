@@ -3138,6 +3138,12 @@
                       }
                     ]
                   },
+                  "modelBindings": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+                    }
+                  },
                   "location": {
                     "anyOf": [
                       {
@@ -4573,7 +4579,7 @@
             }
           }
         },
-        "description": "Switch the model used by subsequent provider turns.",
+        "description": "Change the future model selection or apply it to the selected active input at a safe Step boundary.",
         "summary": "Switch session model",
         "requestBody": {
           "content": {
@@ -4583,9 +4589,115 @@
                 "properties": {
                   "model": {
                     "$ref": "#/components/schemas/Model.Selection"
+                  },
+                  "apply": {
+                    "type": "string",
+                    "enum": ["future", "current"]
+                  },
+                  "selectionRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "anchorInputID": {
+                    "$ref": "#/components/schemas/Session.Message.ID"
+                  },
+                  "sourceRevision": {
+                    "type": "string"
                   }
                 },
                 "required": ["model"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/session/{sessionID}/model/binding": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.bindConnection",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "<No Content>"
+          },
+          "400": {
+            "description": "InvalidRequestError | UnsupportedProductModeError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnsupportedProductModeErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Update one platform binding while preserving queued inputs and the active execution source.",
+        "summary": "Select a platform connection for future inputs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "providerID": {
+                    "$ref": "#/components/schemas/Provider.ID"
+                  },
+                  "connection": {
+                    "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+                  },
+                  "selectionRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": ["providerID", "connection"],
                 "additionalProperties": false
               }
             }
@@ -5064,6 +5176,12 @@
                   "text": {
                     "type": "string"
                   },
+                  "context": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "files": {
                     "type": "array",
                     "items": {
@@ -5087,6 +5205,9 @@
                   },
                   "executionSource": {
                     "$ref": "#/components/schemas/ExecutionSource.Selection_5"
+                  },
+                  "selection": {
+                    "$ref": "#/components/schemas/Model.Intent"
                   },
                   "metadata": {
                     "type": "object"
@@ -5212,6 +5333,12 @@
                   "text": {
                     "type": "string"
                   },
+                  "context": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "files": {
                     "type": "array",
                     "items": {
@@ -5235,6 +5362,9 @@
                   },
                   "executionSource": {
                     "$ref": "#/components/schemas/ExecutionSource.Selection_5"
+                  },
+                  "selection": {
+                    "$ref": "#/components/schemas/Model.Intent"
                   },
                   "delivery": {
                     "anyOf": [
@@ -6412,9 +6542,19 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
           }
         },
-        "description": "Cancel an inbox item that has not yet been delivered. Unavailable items are a no-op.",
+        "description": "Cancel a pending inbox item. Already cancelled user inputs are a no-op. Delivered or unavailable inputs return a conflict.",
         "summary": "Cancel inbox input"
       },
       "patch": {
@@ -10024,6 +10164,16 @@
             "required": false,
             "style": "deepObject",
             "explode": true
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Model.ListScope"
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
           }
         ],
         "security": [],
@@ -10092,7 +10242,7 @@
             }
           }
         },
-        "description": "Retrieve the current snapshot of available models ordered by release date. The snapshot may precede initial plugin settlement.",
+        "description": "Retrieve the current snapshot of available models ordered by release date. An explicit scope reads one provider connection without changing the active connection or starting discovery. Omitting scope preserves the default catalog.",
         "summary": "List models"
       }
     },
@@ -11682,8 +11832,25 @@
         ],
         "security": [],
         "responses": {
-          "204": {
-            "description": "<No Content>"
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Integration.KeyResult"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
           "400": {
             "description": "InvalidRequestError",
@@ -11729,34 +11896,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "key": {
-                    "type": "string"
-                  },
-                  "answer": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Form.Answer"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "label": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": ["key"],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/Integration.KeyInput"
               }
             }
           },
@@ -13384,7 +13524,7 @@
             }
           }
         },
-        "description": "Store an integration credential. It becomes the integration's active credential unless activate is false and the integration already has one. Fails with a conflict when the requested ID already exists.",
+        "description": "Store an integration credential. It becomes the integration's active credential unless activate is false, including for the first credential. Fails with a conflict when the requested ID already exists.",
         "summary": "Create credential",
         "requestBody": {
           "content": {
@@ -51840,6 +51980,9 @@
                   "variant": {
                     "type": "string",
                     "pattern": "^[^#]+$"
+                  },
+                  "connection": {
+                    "$ref": "#/components/schemas/ModelSource.ConnectionRef"
                   }
                 },
                 "required": ["providerID", "model"],
@@ -51951,6 +52094,9 @@
                   "variant": {
                     "type": "string",
                     "pattern": "^[^#]+$"
+                  },
+                  "connection": {
+                    "$ref": "#/components/schemas/ModelSource.ConnectionRef"
                   }
                 },
                 "required": ["providerID", "model"],
@@ -52108,6 +52254,9 @@
                   "variant": {
                     "type": "string",
                     "pattern": "^[^#]+$"
+                  },
+                  "connection": {
+                    "$ref": "#/components/schemas/ModelSource.ConnectionRef"
                   }
                 },
                 "required": ["providerID", "model"],
@@ -52773,6 +52922,9 @@
           "credentialID": {
             "$ref": "#/components/schemas/Credential.ID"
           },
+          "credentialInstanceID": {
+            "type": "string"
+          },
           "credentialLabel": {
             "type": "string"
           },
@@ -52795,6 +52947,31 @@
           "activate",
           "addedModelIDs"
         ],
+        "additionalProperties": false
+      },
+      "Config.Provider.Connection": {
+        "type": "object",
+        "properties": {
+          "modelsMode": {
+            "type": "string",
+            "enum": ["inherit", "explicit"]
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Config.ModelEncoded"
+            }
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/ModelSource.Discovery"
+          },
+          "adoption": {
+            "$ref": "#/components/schemas/Config.Provider.Adoption"
+          }
+        },
         "additionalProperties": false
       },
       "Config.Provider.Settings": {
@@ -52897,6 +53074,12 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/Config.ModelEncoded"
+            }
+          },
+          "connections": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Config.Provider.Connection"
             }
           }
         },
@@ -56836,6 +57019,16 @@
                 "type": "null"
               }
             ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["_tag", "message"],
@@ -56858,6 +57051,16 @@
             "type": "string",
             "enum": ["key", "oauth", "external"]
           },
+          "active": {
+            "type": "boolean"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "instanceID": {
+            "type": "string"
+          },
           "status": {
             "$ref": "#/components/schemas/Connection.Status"
           }
@@ -56873,6 +57076,9 @@
             "enum": ["env"]
           },
           "name": {
+            "type": "string"
+          },
+          "identityRevision": {
             "type": "string"
           },
           "status": {
@@ -57074,7 +57280,7 @@
             "type": "object"
           },
           "configuration": {
-            "$ref": "#/components/schemas/Form.Answer_1"
+            "$ref": "#/components/schemas/Form.Answer_2"
           }
         },
         "required": ["type", "key"],
@@ -61810,6 +62016,12 @@
           "$ref": "#/components/schemas/Form.Value"
         }
       },
+      "Form.Answer_2": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/Form.Value"
+        }
+      },
       "Form.BooleanField": {
         "type": "object",
         "properties": {
@@ -63406,6 +63618,28 @@
         "required": ["id", "name", "methods", "connections"],
         "additionalProperties": false
       },
+      "Integration.KeyInput": {
+        "type": "object",
+        "properties": {
+          "submissionID": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/Form.Answer_1"
+          },
+          "label": {
+            "type": "string"
+          },
+          "activate": {
+            "type": "boolean"
+          }
+        },
+        "required": ["submissionID", "key"],
+        "additionalProperties": false
+      },
       "Integration.KeyMethod": {
         "type": "object",
         "properties": {
@@ -63421,6 +63655,34 @@
           }
         },
         "required": ["type"],
+        "additionalProperties": false
+      },
+      "Integration.KeyResult": {
+        "type": "object",
+        "properties": {
+          "submissionID": {
+            "type": "string"
+          },
+          "connection": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["credential"]
+              },
+              "id": {
+                "$ref": "#/components/schemas/Credential.ID"
+              }
+            },
+            "required": ["type", "id"],
+            "additionalProperties": false
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["complete"]
+          }
+        },
+        "required": ["submissionID", "connection", "stage"],
         "additionalProperties": false
       },
       "Integration.Method": {
@@ -65219,6 +65481,25 @@
         "required": ["input", "output", "cache"],
         "additionalProperties": false
       },
+      "Model.DirectSelection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Model.ID"
+          },
+          "providerID": {
+            "$ref": "#/components/schemas/Provider.ID"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+          }
+        },
+        "required": ["id", "providerID"],
+        "additionalProperties": false
+      },
       "Model.GroupID": {
         "type": "string",
         "minLength": 1,
@@ -65272,6 +65553,9 @@
             "$ref": "#/components/schemas/ModelSource.Origins"
           },
           "package": {
+            "type": "string"
+          },
+          "sourceRevision": {
             "type": "string"
           },
           "settings": {
@@ -65350,6 +65634,36 @@
         ],
         "additionalProperties": false
       },
+      "Model.Intent": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Model.Selection"
+          },
+          "selectionRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sourceRevision": {
+            "type": "string"
+          }
+        },
+        "required": ["model"],
+        "additionalProperties": false
+      },
+      "Model.ListScope": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "$ref": "#/components/schemas/Provider.ID"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+          }
+        },
+        "required": ["providerID", "connection"],
+        "additionalProperties": false
+      },
       "Model.MaxTokensField": {
         "type": "string",
         "enum": ["max_completion_tokens", "max_tokens"]
@@ -65384,7 +65698,7 @@
       "Model.Selection": {
         "anyOf": [
           {
-            "$ref": "#/components/schemas/Model.Ref"
+            "$ref": "#/components/schemas/Model.DirectSelection"
           },
           {
             "$ref": "#/components/schemas/Model.GroupRefEncoded"
@@ -65856,6 +66170,9 @@
           "connection": {
             "$ref": "#/components/schemas/ModelSource.ConnectionRef"
           },
+          "connectionRevision": {
+            "type": "string"
+          },
           "listURL": {
             "type": "string"
           },
@@ -66145,6 +66462,9 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/ModelSource.Metadata"
+          },
+          "proofID": {
+            "type": "string"
           }
         },
         "required": ["identity", "inventoryDigest", "observedAt", "metadata"],
@@ -69934,6 +70254,342 @@
         "required": ["status"],
         "additionalProperties": false
       },
+      "ProviderDefinition.ConnectionEditable": {
+        "type": "object",
+        "properties": {
+          "modelsMode": {
+            "type": "string",
+            "enum": ["inherit", "explicit"]
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Config.ModelEncoded"
+            }
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/ModelSource.Discovery"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderDefinition.ConnectionPatch": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "$ref": "#/components/schemas/ProviderDefinition.ConnectionEditable"
+          },
+          "unset": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["modelsMode", "models", "disabled", "discovery"]
+                    }
+                  ],
+                  "maxItems": 1,
+                  "minItems": 1
+                },
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["discovery"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["enabled", "autoSync", "intervalMs", "list"]
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["discovery"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["protocol", "url"]
+                    }
+                  ],
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "maxItems": 2,
+                      "minItems": 2
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "modelID",
+                            "family",
+                            "name",
+                            "compatibility",
+                            "package",
+                            "settings",
+                            "headers",
+                            "body",
+                            "capabilities",
+                            "variants",
+                            "variantsMode",
+                            "cost",
+                            "quote",
+                            "disabled",
+                            "limit",
+                            "seed"
+                          ]
+                        }
+                      ],
+                      "maxItems": 3,
+                      "minItems": 3
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["quote"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["validFrom", "validUntil", "source", "observedAt"]
+                        }
+                      ],
+                      "maxItems": 4,
+                      "minItems": 4
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["settings", "headers", "body", "capabilities", "limit", "compatibility"]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "maxItems": 4,
+                      "minItems": 4
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderDefinition.ConnectionPatch_1": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "$ref": "#/components/schemas/ProviderDefinition.ConnectionEditable"
+          },
+          "unset": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["modelsMode", "models", "disabled", "discovery"]
+                    }
+                  ],
+                  "maxItems": 1,
+                  "minItems": 1
+                },
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["discovery"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["enabled", "autoSync", "intervalMs", "list"]
+                    }
+                  ],
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "enum": ["discovery"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["list"]
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["protocol", "url"]
+                    }
+                  ],
+                  "maxItems": 3,
+                  "minItems": 3
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "maxItems": 2,
+                      "minItems": 2
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "modelID",
+                            "family",
+                            "name",
+                            "compatibility",
+                            "package",
+                            "settings",
+                            "headers",
+                            "body",
+                            "capabilities",
+                            "variants",
+                            "variantsMode",
+                            "cost",
+                            "quote",
+                            "disabled",
+                            "limit",
+                            "seed"
+                          ]
+                        }
+                      ],
+                      "maxItems": 3,
+                      "minItems": 3
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["quote"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["validFrom", "validUntil", "source", "observedAt"]
+                        }
+                      ],
+                      "maxItems": 4,
+                      "minItems": 4
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "enum": ["models"]
+                        },
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["settings", "headers", "body", "capabilities", "limit", "compatibility"]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "maxItems": 4,
+                      "minItems": 4
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "ProviderDefinition.CredentialAction": {
         "anyOf": [
           {
@@ -70316,6 +70972,12 @@
           "patch": {
             "$ref": "#/components/schemas/ProviderDefinition.Patch"
           },
+          "connection": {
+            "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+          },
+          "connectionPatch": {
+            "$ref": "#/components/schemas/ProviderDefinition.ConnectionPatch_1"
+          },
           "credential": {
             "$ref": "#/components/schemas/ProviderDefinition.CredentialAction"
           }
@@ -70340,6 +71002,9 @@
           },
           "catalog": {
             "$ref": "#/components/schemas/ProviderDefinition.CatalogResult"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/ModelSource.ConnectionRef"
           },
           "info": {
             "$ref": "#/components/schemas/ProviderDefinition.Info_1"
@@ -70473,96 +71138,100 @@
             "minItems": 3
           },
           {
-            "type": "array",
-            "prefixItems": [
+            "anyOf": [
               {
-                "type": "string",
-                "enum": ["models"]
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "enum": ["models"]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "maxItems": 2,
+                "minItems": 2
               },
               {
-                "type": "string"
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "enum": ["models"]
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "modelID",
+                      "family",
+                      "name",
+                      "compatibility",
+                      "package",
+                      "settings",
+                      "headers",
+                      "body",
+                      "capabilities",
+                      "variants",
+                      "variantsMode",
+                      "cost",
+                      "quote",
+                      "disabled",
+                      "limit",
+                      "seed"
+                    ]
+                  }
+                ],
+                "maxItems": 3,
+                "minItems": 3
+              },
+              {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "enum": ["models"]
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["quote"]
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["validFrom", "validUntil", "source", "observedAt"]
+                  }
+                ],
+                "maxItems": 4,
+                "minItems": 4
+              },
+              {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "enum": ["models"]
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["settings", "headers", "body", "capabilities", "limit", "compatibility"]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "maxItems": 4,
+                "minItems": 4
               }
-            ],
-            "maxItems": 2,
-            "minItems": 2
-          },
-          {
-            "type": "array",
-            "prefixItems": [
-              {
-                "type": "string",
-                "enum": ["models"]
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "string",
-                "enum": [
-                  "modelID",
-                  "family",
-                  "name",
-                  "compatibility",
-                  "package",
-                  "settings",
-                  "headers",
-                  "body",
-                  "capabilities",
-                  "variants",
-                  "variantsMode",
-                  "cost",
-                  "quote",
-                  "disabled",
-                  "limit",
-                  "seed"
-                ]
-              }
-            ],
-            "maxItems": 3,
-            "minItems": 3
-          },
-          {
-            "type": "array",
-            "prefixItems": [
-              {
-                "type": "string",
-                "enum": ["models"]
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "string",
-                "enum": ["quote"]
-              },
-              {
-                "type": "string",
-                "enum": ["validFrom", "validUntil", "source", "observedAt"]
-              }
-            ],
-            "maxItems": 4,
-            "minItems": 4
-          },
-          {
-            "type": "array",
-            "prefixItems": [
-              {
-                "type": "string",
-                "enum": ["models"]
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "string",
-                "enum": ["settings", "headers", "body", "capabilities", "limit", "compatibility"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "maxItems": 4,
-            "minItems": 4
+            ]
           }
         ]
       },
@@ -70689,6 +71358,9 @@
               "required": ["id", "metadata"],
               "additionalProperties": false
             }
+          },
+          "proofID": {
+            "type": "string"
           }
         },
         "required": ["identity", "complete", "digest", "observedAt", "models"],
@@ -70812,6 +71484,12 @@
               },
               "patch": {
                 "$ref": "#/components/schemas/ProviderDefinition.Patch"
+              },
+              "connection": {
+                "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+              },
+              "connectionPatch": {
+                "$ref": "#/components/schemas/ProviderDefinition.ConnectionPatch"
               }
             },
             "required": ["type", "target", "expectedDigest", "patch"],
@@ -73321,9 +73999,13 @@
         "additionalProperties": false
       },
       "Session.Inbox.CompactionPayload": {
-        "not": {
-          "type": "null"
-        }
+        "type": "object",
+        "properties": {
+          "selection": {
+            "$ref": "#/components/schemas/Model.Intent"
+          }
+        },
+        "additionalProperties": false
       },
       "Session.Inbox.Delivery": {
         "type": "string",
@@ -73482,6 +74164,12 @@
           "text": {
             "type": "string"
           },
+          "context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "files": {
             "type": "array",
             "items": {
@@ -73502,6 +74190,9 @@
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection_3"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Model.Intent"
           },
           "metadata": {
             "type": "object"
@@ -73564,6 +74255,16 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "selectionRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelBindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+            }
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection"
@@ -73696,6 +74397,16 @@
           },
           "model": {
             "$ref": "#/components/schemas/Model.Selection"
+          },
+          "selectionRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelBindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+            }
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection"
@@ -74761,6 +75472,12 @@
           "text": {
             "type": "string"
           },
+          "context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "files": {
             "type": "array",
             "items": {
@@ -74781,6 +75498,9 @@
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection_4"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Model.Intent"
           },
           "type": {
             "type": "string",
@@ -74831,6 +75551,9 @@
           },
           "connection": {
             "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+          },
+          "sourceRevision": {
+            "type": "string"
           },
           "deployment": {
             "type": "string"
@@ -75012,6 +75735,26 @@
           },
           "connection": {
             "$ref": "#/components/schemas/ModelSource.ConnectionRef"
+          },
+          "connectionAlias": {
+            "type": "string"
+          },
+          "sourceRevision": {
+            "type": "string"
+          },
+          "selectionRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "step": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "logicalStepID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "resultAnchorInputID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
           },
           "preparedDeployment": {
             "$ref": "#/components/schemas/Session.ProviderContext.Provenance"
@@ -75984,6 +76727,12 @@
           "text": {
             "type": "string"
           },
+          "context": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "files": {
             "type": "array",
             "items": {
@@ -76007,6 +76756,9 @@
           },
           "executionSource": {
             "$ref": "#/components/schemas/ExecutionSource.Selection_5"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Model.Intent"
           },
           "metadata": {
             "type": "object"

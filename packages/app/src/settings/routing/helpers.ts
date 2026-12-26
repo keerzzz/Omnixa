@@ -6,16 +6,17 @@ import type {
   ModelGroupRead,
   ModelSourceConnectionRef,
 } from "@omnixa/client/promise"
+import { connectionRefKey } from "@/providers/models/key"
 import { activeProviderAccount } from "@/settings/providers/accounts"
 
-export type QuotaObservation = {
+type QuotaObservation = {
   readonly status: string
   readonly observedAt?: number
   readonly freshUntil?: number
   readonly connection?: ModelSourceConnectionRef
 }
 
-export type QuoteObservation = {
+type QuoteObservation = {
   readonly status: string
   readonly validFrom?: number
   readonly validUntil?: number
@@ -49,10 +50,6 @@ export function computeWeightShares(weights: readonly (number | undefined)[]): r
   if (resolved.some((weight) => !Number.isFinite(weight) || weight <= 0)) return weights.map(() => undefined)
   const total = resolved.reduce((sum, weight) => sum + weight, 0)
   return resolved.map((weight) => Math.round((weight / total) * 100))
-}
-
-export function connectionRefKey(connection: ModelSourceConnectionRef) {
-  return connection.type === "credential" ? `credential:${connection.id}` : `env:${connection.name}`
 }
 
 export function activeConnectionRef(integration: IntegrationInfo | undefined): ModelSourceConnectionRef | undefined {
@@ -155,7 +152,7 @@ export function effectiveDefaultGroup(read: ModelGroupRead | undefined): ModelGr
   )
 }
 
-export type DefaultSelectionSummary =
+type DefaultSelectionSummary =
   | { kind: "group"; groupID: string; name: string }
   | { kind: "model"; providerID: string; modelID: string; name: string; variant?: string }
 

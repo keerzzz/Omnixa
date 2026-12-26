@@ -17,7 +17,7 @@ const messages = Schema.toCodecJson(Schema.Array(Message))
 
 /** No guessed endpoints. Dynamic URL builders cannot establish a durable deployment identity here. */
 export function provenance(
-  resolved: Pick<SessionRunnerModel.Resolved, "model" | "ref" | "connection">,
+  resolved: Pick<SessionRunnerModel.Resolved, "model" | "ref" | "connection" | "sourceRevision">,
   sentURL?: string,
   request?: Pick<LLMRequest, "http">,
 ): Provenance | undefined {
@@ -50,6 +50,7 @@ export function provenance(
     protocol: model.route.protocol,
     endpoint: Hash.sha256(url.toString()),
     ...(resolved.connection === undefined ? {} : { connection: resolved.connection }),
+    ...(resolved.sourceRevision === undefined ? {} : { sourceRevision: resolved.sourceRevision }),
   }
   return { ...proof, deployment: Hash.sha256(JSON.stringify(proof)) }
 }

@@ -204,8 +204,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "Бояд бо http:// ё https:// оғоз шавад",
   "provider.custom.error.required": "Талаб карда мешавад",
   "provider.custom.error.duplicate": "Дубликат",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} ҷудо карда шудааст",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} моделҳо дигар дастрас нестанд.",
   "model.tag.free": "Озод",
   "model.tag.latest": "Охирин",
   "model.provider.anthropic": "Anthropic",
@@ -542,8 +540,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "Промпт",
   "settings.providers.title": "Таъминкунандагон",
   "settings.providers.description": "Танзимоти провайдер дар ин ҷо танзим карда мешавад.",
-  "settings.providers.section.connected": "Провайдерҳои пайвастшуда",
-  "settings.providers.connected.empty": "Провайдерҳои пайвастшуда нест",
   "settings.providers.connected.environmentDescription": "Аз тағирёбандаҳои муҳити шумо пайваст карда шудааст",
   "settings.providers.section.popular": "Провайдерҳои машҳур",
   "settings.providers.tag.environment": "Муҳити зист",
@@ -648,9 +644,6 @@ export const dict = {
   "workspace.onboarding.description":
     "Ҳар кадом checkout-и худро дорад, бинобар ин ҳеҷ чиз ба анбори маҳаллии шумо халал намерасонад",
   "session.summary.basedOn": "Бар асоси {{branch}}",
-  "provider.disconnect.toast.noCredentials.description":
-    "Барои {{provider}} маълумоти эътимодномаи ҳазфшаванда ёфт нашуд.",
-  "provider.disconnect.toast.failed.description": "Қатъ кардани пайвасти {{provider}} муяссар нашуд.",
   "desktop.menu.installCli": "Насб кардани CLI...",
   "desktop.cli.installed.title": "CLI насб шуд",
   "desktop.cli.installed.message":

@@ -8,7 +8,7 @@ export const providerProtocols = ["chat", "responses", "messages", "google"] as 
 
 export type ProviderProtocol = (typeof providerProtocols)[number]
 
-export const providerPackages = {
+const providerPackages = {
   chat: "@omnixa/ai/providers/openai-compatible",
   responses: "@omnixa/ai/providers/openai-compatible/responses",
   messages: "@omnixa/ai/providers/anthropic-compatible",
@@ -45,13 +45,13 @@ export function editableProtocolFromPackage(packageName: string | undefined): Pr
   return packageProtocols[packageName]
 }
 
-export type BaseURLSuggestion = {
+type BaseURLSuggestion = {
   readonly suggested: string
   readonly reason: "endpoint-suffix" | "trailing-slash" | "missing-v1" | "protocol-switch"
   readonly inferredProtocol?: ProviderProtocol
 }
 
-export type BuiltinProviderMatch = {
+type BuiltinProviderMatch = {
   readonly id: string
   readonly name: string
 }
@@ -184,6 +184,7 @@ type ModelErr = {
   cost?: string
   quoteValidFrom?: string
   quoteValidUntil?: string
+  thinking?: string
 }
 
 export type ModelOverrides = {
@@ -201,8 +202,12 @@ export type ModelOverrides = {
   quoteReset?: boolean
   thinkingMode?: "auto" | "preserve" | "custom" | "hidden"
   thinkingLevels?: readonly string[]
+  thinkingValues?: Readonly<Record<string, string>>
+  customLevelProtocols?: Readonly<Record<string, ProviderProtocol>>
   preservedVariantCount?: number
 }
+
+const standardLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 export const thinkingLevelsByProtocol: Record<ProviderProtocol, readonly string[]> = {
   chat: ["none", "low", "medium", "high", "xhigh", "max"],
@@ -218,24 +223,64 @@ export const defaultThinkingLevelsByProtocol: Record<ProviderProtocol, readonly 
   google: ["low", "medium", "high"],
 }
 
+// The model reference uses # as a delimiter and the picker reserves default for automatic selection.
+export function validThinkingLevelID(id: string) {
+  return id.length > 0 && !/[\s#]/u.test(id) && id !== "default" && !Object.hasOwn(Object.prototype, id)
+}
+
+export function orderedThinkingLevels(levels: readonly string[]) {
+  return [...standardLevels.filter((id) => levels.includes(id)), ...levels.filter((id) => !standardLevels.includes(id))]
+}
+
+export function validateThinkingLevels(
+  protocol: ProviderProtocol | undefined,
+  levels: readonly string[],
+  values: Readonly<Record<string, string>> | undefined,
+  t: Translator,
+  customLevelProtocols?: ModelOverrides["customLevelProtocols"],
+) {
+  if (!levels.length) return t("provider.thinking.levels.empty")
+
+  if (!levels.every(validThinkingLevelID)) return t("provider.thinking.levels.invalid")
+
+  if (new Set(levels).size !== levels.length) return t("provider.thinking.levels.unique")
+
+  if (
+    !protocol ||
+    levels.some(
+      (level) => !thinkingLevelsByProtocol[protocol].includes(level) && customLevelProtocols?.[level] !== protocol,
+    )
+  )
+    return t("provider.thinking.levels.incompatible")
+
+  if (levels.some((level) => values?.[level] !== undefined && !values[level].trim()))
+    return t("provider.thinking.values.empty")
+
+  if (protocol !== "chat" && levels.some((level) => values?.[level] !== undefined && values[level] !== level))
+    return t("provider.thinking.values.incompatible")
+
+  return undefined
+}
+
 type ProtocolVariantSettings = NonNullable<
   NonNullable<NonNullable<ProviderDefinitionSaveInput["patch"]["set"]>["models"]>[string]["variants"]
 >[number]["settings"]
 
-export type ProtocolVariant = {
+type ProtocolVariant = {
   readonly id: string
   readonly settings: ProtocolVariantSettings
 }
 
-/** Builds protocol-template variants in low-to-high effort order; unknown levels are dropped. */
+/** Builds validated protocol-template variants in low-to-high effort order. */
 export function buildProtocolVariants(
   protocol: ProviderProtocol | undefined,
   levels: readonly string[],
+  values?: Readonly<Record<string, string>>,
 ): readonly ProtocolVariant[] {
   if (!protocol) return []
-  const ordered = thinkingLevelsByProtocol[protocol].filter((level) => levels.includes(level))
-  return ordered.map((id): ProtocolVariant => {
-    if (protocol === "chat") return { id, settings: { reasoningEffort: id } }
+
+  return orderedThinkingLevels(levels).map((id): ProtocolVariant => {
+    if (protocol === "chat") return { id, settings: { reasoningEffort: values?.[id]?.trim() ?? id } }
     if (protocol === "responses")
       return {
         id,
@@ -304,6 +349,7 @@ export type FormState = {
     name?: string
     baseURL?: string
     credentialID?: string
+    apiKey?: string
     discoveryURL?: string
   }
 }
@@ -315,6 +361,7 @@ type ValidateArgs = {
   t: Translator
   existingProviderIDs: Set<string>
   editingProviderID?: string
+  addingKey?: boolean
   definition?: ProviderDefinitionInfo["definition"]
   redactedPaths?: ReadonlyArray<ReadonlyArray<string>>
 }
@@ -383,6 +430,7 @@ export function validateCustomProvider(input: ValidateArgs) {
       ? input.t("provider.custom.error.providerID.exists")
       : undefined
 
+  const requiredKey = input.addingKey && !key ? input.t("provider.connect.apiKey.required") : undefined
   const credentialError =
     input.form.credentialAction === "use" && !input.form.credentialID
       ? input.t("provider.custom.error.credential.required")
@@ -400,8 +448,6 @@ export function validateCustomProvider(input: ValidateArgs) {
 
     const id = m.id.trim()
     const catalogID = m.configID ?? id
-
-    if (!id && !m.name.trim() && input.editingProviderID) return { err: {}, definition: {}, unset: [] }
 
     const idError = !id
       ? input.t("provider.custom.error.required")
@@ -587,9 +633,13 @@ export function validateCustomProvider(input: ValidateArgs) {
     if (thinkingMode === "hidden") {
       definition.variants = []
       definition.variantsMode = "replace"
-    } else if (thinkingMode === "custom" && overrides?.thinkingLevels?.length) {
-      const variants = buildProtocolVariants(input.protocol ?? input.form.protocol, overrides.thinkingLevels)
-      if (variants.length) {
+    } else if (thinkingMode === "custom") {
+      const protocol = input.protocol ?? input.form.protocol
+      const levels = overrides?.thinkingLevels ?? []
+      const values = overrides?.thinkingValues
+      err.thinking = validateThinkingLevels(protocol, levels, values, input.t, overrides?.customLevelProtocols)
+      if (!err.thinking) {
+        const variants = buildProtocolVariants(protocol, levels, values)
         definition.variants = variants.map((variant) => ({ id: variant.id, settings: variant.settings }))
         definition.variantsMode = "replace"
       }
@@ -661,7 +711,9 @@ export function validateCustomProvider(input: ValidateArgs) {
   })
 
   const models = parsedModels.map((m) => m.err)
-  const modelsValid = models.every((m) => Object.values(m).every((error) => !error))
+  const modelsValid =
+    (input.intent === "preview" || (input.editingProviderID && !input.addingKey) || models.length > 0) &&
+    models.every((m) => Object.values(m).every((error) => !error))
 
   const modelConfig = Object.fromEntries(
     input.intent === "preview"
@@ -739,6 +791,7 @@ export function validateCustomProvider(input: ValidateArgs) {
     name: nameError,
     baseURL: urlError,
     credentialID: credentialError,
+    apiKey: requiredKey,
     discoveryURL,
   }
 
@@ -748,6 +801,7 @@ export function validateCustomProvider(input: ValidateArgs) {
     !nameError &&
     !urlError &&
     !credentialError &&
+    !requiredKey &&
     !discoveryURL &&
     modelsValid &&
     headersValid

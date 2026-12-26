@@ -15,7 +15,7 @@ import { EOL } from "node:os"
 import { readFile } from "node:fs/promises"
 import { nonEmptyToolContent, toolOutputText, type MiniToolPart } from "@omnixa/tui/mini/tool"
 import { UI } from "./ui"
-import { isModelGroup, toModelSelection, type ModelPreferenceModel } from "@omnixa/tui/model-preference"
+import { isModelGroup, toModelSelection, type ModelPreferenceSelection } from "@omnixa/tui/model-preference"
 
 type File = {
   url: string
@@ -30,8 +30,11 @@ type Input = {
   message: string
   files: File[]
   agent?: string
-  selection?: Pick<SessionInfo, "controller" | "model" | "executorPreference">
-  model?: ModelPreferenceModel
+  selection?: Pick<
+    SessionInfo,
+    "agent" | "controller" | "model" | "executorPreference" | "modelBindings" | "selectionRevision"
+  >
+  model?: ModelPreferenceSelection
   variant?: string
   executionSource?: ExecutionSourceSelection
   thinking: boolean
@@ -75,6 +78,7 @@ const PERMISSION_REJECTED_FEEDBACK =
   "This non-interactive run cannot ask the user for permission, so the request was rejected. Continue without this action."
 
 export async function runNonInteractivePrompt(input: Input) {
+  const initialSelection = input.selection && structuredClone(input.selection)
   const controller = new AbortController()
   const stream = input.client.event.subscribe({ signal: controller.signal })[Symbol.asyncIterator]()
   const connected = await stream.next()
@@ -688,11 +692,14 @@ export async function runNonInteractivePrompt(input: Input) {
 
   let completed: Promise<void> | undefined
   try {
-    if (input.agent && !input.selection?.controller) {
-      await input.client.session.switchAgent({ sessionID: input.sessionID, agent: input.agent })
+    const changingAgent =
+      !initialSelection?.controller && initialSelection?.agent !== input.agent ? input.agent : undefined
+    if (changingAgent) {
+      await input.client.session.switchAgent({ sessionID: input.sessionID, agent: changingAgent })
     }
-    const selected = input.selection?.controller
-      ? input.selection.model
+    const selection = changingAgent ? await input.client.session.get({ sessionID: input.sessionID }) : initialSelection
+    const selected = selection?.controller
+      ? selection.model
       : input.model
         ? toModelSelection(input.model, input.variant)
         : input.variant
@@ -706,16 +713,35 @@ export async function runNonInteractivePrompt(input: Input) {
                 return fallback
                   ? isModelGroup(fallback)
                     ? fallback
-                    : { providerID: fallback.providerID, id: fallback.id, variant: input.variant }
+                    : { ...fallback, variant: input.variant }
                   : undefined
               })
-          : undefined
+          : selection?.model
     if (input.variant && !selected) throw new Error("Cannot select a variant before selecting a model")
     if (input.variant && selected && isModelGroup(selected))
       throw new Error("Model groups use each member's configured variant")
-    if (selected) {
+    const ordinary =
+      !selection?.controller && !input.executionSource && selected && !isModelGroup(selected)
+        ? structuredClone({
+            ...selected,
+            connection: selected.connection ?? selection?.modelBindings?.[selected.providerID],
+          })
+        : undefined
+    if (selected && !ordinary) {
       await input.client.session.switchModel({ sessionID: input.sessionID, model: selected })
     }
+    const catalog = ordinary
+      ? await input.client.model.list({
+          location: input.location,
+          ...(ordinary.connection
+            ? { scope: { providerID: ordinary.providerID, connection: ordinary.connection } }
+            : {}),
+        })
+      : undefined
+    const sourceRevision =
+      ordinary &&
+      catalog?.data.find((model) => model.providerID === ordinary.providerID && model.id === ordinary.id)
+        ?.sourceRevision
 
     const prepared = await Promise.all(input.files.map(prepareFile))
     if (interrupted) return
@@ -729,6 +755,9 @@ export async function runNonInteractivePrompt(input: Input) {
       text: [input.message, ...prepared.flatMap((file) => (file.text ? [file.text] : []))].join("\n\n"),
       files: prepared.flatMap((file) => (file.attachment ? [file.attachment] : [])),
       delivery: "steer" as const,
+      ...(ordinary
+        ? { selection: { model: ordinary, selectionRevision: selection?.selectionRevision, sourceRevision } }
+        : {}),
       ...(input.executionSource ? { executionSource: input.executionSource } : {}),
     }
     const response = await input.client.session

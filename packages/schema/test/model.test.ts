@@ -18,6 +18,35 @@ describe("Model.Selection", () => {
     expect(() => Model.GroupID.make("vendor/model")).toThrow()
   })
 
+  test("retains connection intent without changing physical references", () => {
+    const selection = {
+      providerID: "openai",
+      id: "shared",
+      connection: { type: "env" as const, name: "OPENAI_API_KEY" },
+    }
+    const decode = Schema.decodeUnknownSync(Model.Selection)
+    const encode = Schema.encodeSync(Model.Selection)
+    expect(encode(decode(selection))).toEqual(selection)
+    expect(Schema.encodeSync(Model.Ref)(Schema.decodeUnknownSync(Model.Ref)(selection))).toEqual({
+      providerID: "openai",
+      id: "shared",
+    })
+    expect(encode(decode({ providerID: "openai", id: "shared" }))).toEqual({ providerID: "openai", id: "shared" })
+    expect(
+      Schema.encodeSync(ConfigModel.Selection)(
+        Schema.decodeUnknownSync(ConfigModel.Selection)({
+          providerID: "openai",
+          model: "shared",
+          connection: selection.connection,
+        }),
+      ),
+    ).toEqual({
+      providerID: "openai",
+      model: "shared",
+      connection: selection.connection,
+    })
+  })
+
   test("normalizes group and legacy config inputs at the original boundary", () => {
     const decode = Schema.decodeUnknownSync(ConfigModel.Selection)
     expect(Schema.encodeSync(ConfigModel.Selection)(decode("group:primary"))).toEqual({

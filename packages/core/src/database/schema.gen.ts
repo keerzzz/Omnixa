@@ -280,6 +280,8 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`connector_id\` text,
           \`method_id\` text,
           \`active\` integer,
+          \`generation\` integer DEFAULT 0 NOT NULL,
+          \`instance_id\` text,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL
         );
@@ -634,6 +636,13 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
         );
       `)
       yield* tx.run(`
+        CREATE TABLE \`session_inbox_cancelled\` (
+          \`id\` text PRIMARY KEY,
+          \`session_id\` text NOT NULL,
+          CONSTRAINT \`fk_session_inbox_cancelled_session_id_session_v2_id_fk\` FOREIGN KEY (\`session_id\`) REFERENCES \`session_v2\`(\`id\`) ON DELETE CASCADE
+        );
+      `)
+      yield* tx.run(`
         CREATE TABLE \`session_inbox\` (
           \`id\` text PRIMARY KEY,
           \`session_id\` text NOT NULL,
@@ -767,6 +776,9 @@ const schema: Omit<DatabaseMigration.Migration, "id"> = {
           \`controller\` text,
           \`executor_preference\` text,
           \`model\` text,
+          \`selection_revision\` integer DEFAULT 0 NOT NULL,
+          \`model_bindings\` text,
+          \`execution_model\` text,
           \`execution_source\` text,
           \`time_created\` integer NOT NULL,
           \`time_updated\` integer NOT NULL,

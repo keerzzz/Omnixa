@@ -25,6 +25,7 @@ import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { llmClient } from "../effect/app-node-platform.js"
 import { Model } from "../model.js"
+import { ModelResolver } from "../model-resolver.js"
 import { State } from "../state.js"
 import { Token } from "../util/token.js"
 import type { SessionContext } from "./context.js"
@@ -216,13 +217,15 @@ const layer = Layer.effect(
         return { status: "skipped" }
       const native = context.model.compaction?.type === "native"
       const agent = native ? undefined : yield* agents.get(Agent.ID.make("compaction"))
-      const model =
-        (agent?.model &&
-          (yield* models.resolve({ ...context.session, model: agent.model }, catalog.available).pipe(
-            PluginHooks.withSnapshot(context.tools.hooks),
-            Effect.orElseSucceed(() => undefined),
-          ))) ??
-        context.model
+      const resolved = agent?.model
+        ? yield* models
+            .resolve({ ...context.session, model: agent.model }, catalog.available)
+            .pipe(PluginHooks.withSnapshot(context.tools.hooks), Effect.result)
+        : undefined
+      if (resolved && Result.isFailure(resolved)) {
+        return yield* publish(trigger, { error: toSessionError(resolved.failure) })
+      }
+      const model = resolved && Result.isSuccess(resolved) ? resolved.success : context.model
       const ceiling = calculateCeiling(model.limit, settings.buffer)
       // An unknown window never triggers auto compaction, but the compaction request still needs a size to aim for.
       const cap = Number.isFinite(ceiling)
@@ -341,7 +344,12 @@ const layer = Layer.effect(
       const provenance = SessionProviderContext.provenance(context.model)
       if (!provenance) return yield* unsupported("Provider compaction requires a stable, configured endpoint")
       const routed = SessionProviderContext.provenance(
-        { model: prepared.request.model, ref: context.model.ref, connection: context.model.connection },
+        {
+          model: prepared.request.model,
+          ref: context.model.ref,
+          connection: context.model.connection,
+          sourceRevision: context.model.sourceRevision,
+        },
         undefined,
         prepared.request,
       )
@@ -375,7 +383,12 @@ const layer = Layer.effect(
             url === undefined
               ? undefined
               : SessionProviderContext.provenance(
-                  { model: prepared.request.model, ref: context.model.ref, connection: context.model.connection },
+                  {
+                    model: prepared.request.model,
+                    ref: context.model.ref,
+                    connection: context.model.connection,
+                    sourceRevision: context.model.sourceRevision,
+                  },
                   url,
                 )
           observed = undefined
@@ -399,6 +412,7 @@ const layer = Layer.effect(
           return Effect.gen(function* () {
             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
             const retained = recentUserMessages(history, context.model, keep)
+            yield* validateSource(context)
             const refs = yield* goals
               .beforeAttempt({ sessionID: context.session.id, kind: "compaction" })
               .pipe(Effect.mapError((error): Failure => ({ error: { type: "goal.budget", message: error.reason } })))
@@ -420,6 +434,7 @@ const layer = Layer.effect(
         }
         if (LLMClient.canCompact(request)) {
           return Effect.gen(function* () {
+            yield* validateSource(context)
             const refs = yield* goals
               .beforeAttempt({ sessionID: context.session.id, kind: "compaction" })
               .pipe(Effect.mapError((error): Failure => ({ error: { type: "goal.budget", message: error.reason } })))
@@ -586,6 +601,7 @@ const layer = Layer.effect(
       const metadataKey = context.model.model.route.providerMetadataKey ?? context.model.model.provider
       const unusable = (error: SessionError.Error) => Effect.fail<Failure>({ error })
 
+      yield* validateSource(context)
       const refs = yield* goals
         .beforeAttempt({ sessionID, kind: "compaction" })
         .pipe(Effect.mapError((error): Failure => ({ error: { type: "goal.budget", message: error.reason } })))
@@ -652,6 +668,15 @@ const layer = Layer.effect(
         ),
       )
     })
+
+    const validateSource = (context: SessionContext.Loaded) =>
+      ModelResolver.validateSource({
+        model: { ...context.model.ref, connection: context.model.connection },
+        sourceRevision: context.model.sourceRevision,
+      }).pipe(
+        Effect.provideService(Model.Service, catalog),
+        Effect.mapError((error): Failure => ({ error: toSessionError(error) })),
+      )
 
     /**
      * The conversation as the runner would send it, after request hooks.

@@ -120,7 +120,6 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const sdk = useWorkspaceLocation()
     const data = useData()
     const serverSDK = useServerSDK()
-    const providers = useProviders(() => sdk().directory)
     const models = useModels()
     const settings = useSettings()
     const configuredModel = useConfiguredModel()
@@ -133,6 +132,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const id = createMemo(() => params.id || undefined)
     const durable = () => (id() ? data.session.get(id()!) : undefined)
     const draft = () => (!id() ? props.draft?.() : undefined)
+    const providers = useProviders(
+      () => sdk().directory,
+      () => durable()?.modelBindings ?? draft()?.modelBindings,
+    )
     const mode = () =>
       durable()?.mode ?? (draft() ? TabStorage.genericMode(draft()) : undefined) ?? props.mode?.() ?? "coding"
     const workDraft = () => (mode() === "work" ? draft()?.work : undefined)
@@ -885,6 +888,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       variant: {
         configured,
         selected,
+        unavailable() {
+          const value = this.selected()
+
+          if (!value || value === "default" || !model.ready() || !current()) return undefined
+
+          return this.list().includes(value) ? undefined : value
+        },
         current() {
           const selectedKey = key()
 
@@ -916,14 +926,15 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
           return Object.keys(item.variants)
         },
-        set(value: string | undefined) {
+        set(value: string | undefined, options?: { preference?: boolean }) {
           if (locked()) return
           batch(() => {
             const model = current()
 
             if (!model) return
             write({ model: { providerID: model.provider.id, modelID: model.id }, variant: value ?? null })
-            models.variant.set({ providerID: model.provider.id, modelID: model.id }, value)
+            if (options?.preference !== false)
+              models.variant.set({ providerID: model.provider.id, modelID: model.id }, value)
           })
         },
         cycle() {
@@ -1198,8 +1209,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
 
 type SessionCommit = ReturnType<typeof useLocal>["model"]["trackSessionCommit"]
 
-export type ModelSelection = Omit<ReturnType<typeof useLocal>["model"], "trackSessionCommit" | "identity"> & {
+export type ModelSelection = Omit<
+  ReturnType<typeof useLocal>["model"],
+  "trackSessionCommit" | "identity" | "variant"
+> & {
   identity?: ReturnType<typeof useLocal>["model"]["identity"]
+  variant: Omit<ReturnType<typeof useLocal>["model"]["variant"], "unavailable"> & {
+    unavailable?: ReturnType<typeof useLocal>["model"]["variant"]["unavailable"]
+  }
   trackSessionCommit?: (
     ...args: Parameters<SessionCommit>
   ) => (...args: Parameters<ReturnType<SessionCommit>>) => ReturnType<ReturnType<SessionCommit>> | void

@@ -55,6 +55,7 @@ export const WorkspaceTipSchema = ProviderTipSchema
 
 export function NewSessionView(props: {
   composer: ComposerModel
+  recovery?: { sessionID: string; confirmed: boolean; title?: string }
   target: ComposerTarget
   onAgentAdoption: (adoption: NewSessionAgentAdoption | undefined) => void
   pendingAgent?: { readonly relativePath: string; readonly revision: string }
@@ -113,7 +114,7 @@ export function NewSessionView(props: {
   const agentAssetRequest = createMemo(() => {
     const directory = agentDirectory()
 
-    if (props.mode.current() !== "coding" || !directory) return undefined
+    if (props.recovery || props.mode.current() !== "coding" || !directory) return undefined
 
     return { directory, api: serverSDK.api }
   })
@@ -292,9 +293,25 @@ export function NewSessionView(props: {
         />
         <div class="absolute inset-x-0 top-[25.375%] bottom-0 flex justify-center overflow-y-auto px-6">
           <div class={NEW_SESSION_CONTENT_WIDTH}>
-            <NewSessionWordmark />
+            <Show
+              when={!props.recovery}
+              fallback={
+                <div class="flex flex-col gap-2 text-[13px] leading-text-compact text-v2-text-text-base">
+                  <p>
+                    {language.t("session.queue.recoveryTarget", {
+                      session: props.recovery?.title ?? props.recovery?.sessionID ?? "",
+                    })}
+                  </p>
+                  <Show when={!props.recovery?.confirmed}>
+                    <p class="text-v2-text-text-muted">{language.t("session.queue.recoveryPending")}</p>
+                  </Show>
+                </div>
+              }
+            >
+              <NewSessionWordmark />
+            </Show>
             <div class="mt-8 flex flex-col gap-8">
-              <Show when={props.mode.current() === "work" && props.work?.draft()}>
+              <Show when={!props.recovery && props.mode.current() === "work" && props.work?.draft()}>
                 {(draft) => (
                   <WorkDraftContractPreview
                     draft={draft()}
@@ -304,246 +321,252 @@ export function NewSessionView(props: {
                 )}
               </Show>
               <Composer model={props.composer} target={props.target} />
-              <Show when={props.project.empty()}>
+              <Show when={!props.recovery && props.project.empty()}>
                 <PromptProjectAddButton controller={props.project} />
               </Show>
-              <div class="flex flex-col gap-2">
-                <div class="flex min-h-7 min-w-0 flex-row flex-wrap items-center justify-center gap-0 text-v2-text-text-faint">
-                  <Select
-                    aria-label={language.t("newSession.mode.label")}
-                    placeholder={language.t("newSession.mode.placeholder")}
-                    options={modes}
-                    current={props.mode.current()}
-                    label={(mode) => language.t(`newSession.mode.${mode}`)}
-                    invalid={!props.mode.current()}
-                    placement="bottom"
-                    onSelect={(mode) => {
-                      if (!mode) return
-                      props.mode.select(mode)
-                    }}
-                  />
-                  <Show when={props.project.selected()}>
-                    <PromptProjectSelector controller={props.project} placement="bottom" />
-                    <Show
-                      when={
-                        props.mode.current() !== "work" ||
-                        (props.workspace.bar.visible() && props.workspace.selection.value() !== "main")
-                      }
-                    >
-                      <Show
-                        when={props.workspace.bar.visible()}
-                        fallback={
-                          <PromptGitStatus
-                            branch={props.workspace.bar.branch()}
-                            noGit={!props.workspace.project.git()}
-                            class="ms-1"
-                          />
-                        }
-                      >
-                        <PromptWorkspaceSelector
-                          value={props.workspace.selection.value()}
-                          projectRoot={props.workspace.project.root()}
-                          workspaces={props.workspace.project.workspaces()}
-                          branches={props.workspace.project.branches()}
-                          branch={props.workspace.bar.branch()}
-                          onboarding={onboardingReady() && !onboarding.used}
-                          onChange={select}
-                          onCreate={props.workspace.selection.create}
-                          onSearch={props.workspace.project.searchBranches}
-                          onDone={props.composer.restoreFocus}
-                          onViewAll={props.workspace.project.openAll}
-                        />
-                      </Show>
-                    </Show>
-                  </Show>
-                  <Show
-                    when={
-                      props.mode.current() === "assistant" && serverSDK.scope === ServerScope.local && props.assistant
-                    }
-                  >
+              <Show when={!props.recovery}>
+                <div class="flex flex-col gap-2">
+                  <div class="flex min-h-7 min-w-0 flex-row flex-wrap items-center justify-center gap-0 text-v2-text-text-faint">
                     <Select
-                      aria-label={language.t("newSession.assistant.label")}
-                      options={assistantSelectOptions()}
-                      current={props.assistant?.draft()?.presetID ?? DEFAULT_ASSISTANT_OPTION}
-                      label={(id) => {
-                        if (id === DEFAULT_ASSISTANT_OPTION) return language.t("newSession.assistant.default")
-                        const match = availableAssistantPresets().find((item) => item.id === id)
-                        if (match) return match.title
-                        return props.assistant?.draft()?.presetID === id ? props.assistant.draft()!.presetTitle : id
-                      }}
+                      aria-label={language.t("newSession.mode.label")}
+                      placeholder={language.t("newSession.mode.placeholder")}
+                      options={modes}
+                      current={props.mode.current()}
+                      label={(mode) => language.t(`newSession.mode.${mode}`)}
+                      invalid={!props.mode.current()}
                       placement="bottom"
-                      onSelect={(id) => {
-                        if (!id || id === DEFAULT_ASSISTANT_OPTION) {
-                          props.assistant?.select(undefined)
-                          return
-                        }
-                        const match = availableAssistantPresets().find((item) => item.id === id)
-                        if (!match) return
-                        props.assistant?.select({
-                          presetID: match.id,
-                          presetRevision: match.revision,
-                          presetTitle: match.title,
-                          recommendedAgent: match.recommendedAgent,
-                        })
+                      onSelect={(mode) => {
+                        if (!mode) return
+                        props.mode.select(mode)
                       }}
                     />
-                  </Show>
-                </div>
-                <Show when={props.mode.current()}>
-                  {(mode) => (
-                    <p class="mx-auto max-w-[520px] text-center text-[13px] leading-5 text-v2-text-text-muted">
-                      {language.t(`newSession.modeHint.${mode()}`)}
-                    </p>
-                  )}
-                </Show>
-                <Show when={props.mode.current() === "coding"}>
-                  <section
-                    data-component="coding-agent-adoption"
-                    aria-label={language.t("newSession.agent.section")}
-                    class="mx-auto flex w-full max-w-[520px] flex-col gap-2 rounded-lg border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3 text-[12px] leading-text-compact"
-                  >
-                    <p class="font-medium text-v2-text-text-base">{language.t("newSession.agent.title")}</p>
-                    <div class="flex flex-wrap items-center gap-2">
+                    <Show when={props.project.selected()}>
+                      <PromptProjectSelector controller={props.project} placement="bottom" />
+                      <Show
+                        when={
+                          props.mode.current() !== "work" ||
+                          (props.workspace.bar.visible() && props.workspace.selection.value() !== "main")
+                        }
+                      >
+                        <Show
+                          when={props.workspace.bar.visible()}
+                          fallback={
+                            <PromptGitStatus
+                              branch={props.workspace.bar.branch()}
+                              noGit={!props.workspace.project.git()}
+                              class="ms-1"
+                            />
+                          }
+                        >
+                          <PromptWorkspaceSelector
+                            value={props.workspace.selection.value()}
+                            projectRoot={props.workspace.project.root()}
+                            workspaces={props.workspace.project.workspaces()}
+                            branches={props.workspace.project.branches()}
+                            branch={props.workspace.bar.branch()}
+                            onboarding={onboardingReady() && !onboarding.used}
+                            onChange={select}
+                            onCreate={props.workspace.selection.create}
+                            onSearch={props.workspace.project.searchBranches}
+                            onDone={props.composer.restoreFocus}
+                            onViewAll={props.workspace.project.openAll}
+                          />
+                        </Show>
+                      </Show>
+                    </Show>
+                    <Show
+                      when={
+                        props.mode.current() === "assistant" && serverSDK.scope === ServerScope.local && props.assistant
+                      }
+                    >
                       <Select
-                        aria-label={language.t("newSession.agent.selectLabel")}
-                        placeholder={language.t("newSession.agent.selectPlaceholder")}
-                        options={availableAgents().map((asset) => asset.relativePath)}
-                        current={agentState.path || undefined}
-                        label={(path) => availableAgents().find((asset) => asset.relativePath === path)?.name ?? path}
-                        invalid={Boolean(agentState.error)}
+                        aria-label={language.t("newSession.assistant.label")}
+                        options={assistantSelectOptions()}
+                        current={props.assistant?.draft()?.presetID ?? DEFAULT_ASSISTANT_OPTION}
+                        label={(id) => {
+                          if (id === DEFAULT_ASSISTANT_OPTION) return language.t("newSession.assistant.default")
+                          const match = availableAssistantPresets().find((item) => item.id === id)
+                          if (match) return match.title
+                          return props.assistant?.draft()?.presetID === id ? props.assistant.draft()!.presetTitle : id
+                        }}
                         placement="bottom"
-                        onSelect={(path) => {
-                          props.onPendingAgentClear?.()
-                          clearAgentPreview()
-                          setAgentState("path", path ?? "")
-                          props.onAgentAdoption(path ? { status: "pending" } : undefined)
+                        onSelect={(id) => {
+                          if (!id || id === DEFAULT_ASSISTANT_OPTION) {
+                            props.assistant?.select(undefined)
+                            return
+                          }
+                          const match = availableAssistantPresets().find((item) => item.id === id)
+                          if (!match) return
+                          props.assistant?.select({
+                            presetID: match.id,
+                            presetRevision: match.revision,
+                            presetTitle: match.title,
+                            recommendedAgent: match.recommendedAgent,
+                          })
                         }}
                       />
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="outline"
-                        disabled={
-                          !agentState.path ||
-                          !agentModel() ||
-                          agentInventory()?.status !== "ready" ||
-                          agentState.loading
-                        }
-                        onClick={() => void previewAgent()}
-                      >
-                        {language.t(agentState.loading ? "newSession.agent.previewing" : "newSession.agent.preview")}
-                      </Button>
-                      <Show when={agentState.adopted || props.pendingAgent}>
+                    </Show>
+                  </div>
+                  <Show when={props.mode.current()}>
+                    {(mode) => (
+                      <p class="mx-auto max-w-[520px] text-center text-[13px] leading-5 text-v2-text-text-muted">
+                        {language.t(`newSession.modeHint.${mode()}`)}
+                      </p>
+                    )}
+                  </Show>
+                  <Show when={props.mode.current() === "coding"}>
+                    <section
+                      data-component="coding-agent-adoption"
+                      aria-label={language.t("newSession.agent.section")}
+                      class="mx-auto flex w-full max-w-[520px] flex-col gap-2 rounded-lg border border-v2-border-border-base bg-v2-background-bg-layer-01 p-3 text-[12px] leading-text-compact"
+                    >
+                      <p class="font-medium text-v2-text-text-base">{language.t("newSession.agent.title")}</p>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <Select
+                          aria-label={language.t("newSession.agent.selectLabel")}
+                          placeholder={language.t("newSession.agent.selectPlaceholder")}
+                          options={availableAgents().map((asset) => asset.relativePath)}
+                          current={agentState.path || undefined}
+                          label={(path) => availableAgents().find((asset) => asset.relativePath === path)?.name ?? path}
+                          invalid={Boolean(agentState.error)}
+                          placement="bottom"
+                          onSelect={(path) => {
+                            props.onPendingAgentClear?.()
+                            clearAgentPreview()
+                            setAgentState("path", path ?? "")
+                            props.onAgentAdoption(path ? { status: "pending" } : undefined)
+                          }}
+                        />
                         <Button
                           type="button"
                           size="small"
-                          variant="ghost"
-                          onClick={() => {
-                            props.onPendingAgentClear?.()
-                            clearAgentPreview()
-                            setAgentState("path", "")
-                            props.onAgentAdoption(undefined)
-                          }}
+                          variant="outline"
+                          disabled={
+                            !agentState.path ||
+                            !agentModel() ||
+                            agentInventory()?.status !== "ready" ||
+                            agentState.loading
+                          }
+                          onClick={() => void previewAgent()}
                         >
-                          {language.t("newSession.agent.remove")}
+                          {language.t(agentState.loading ? "newSession.agent.previewing" : "newSession.agent.preview")}
                         </Button>
+                        <Show when={agentState.adopted || props.pendingAgent}>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="ghost"
+                            onClick={() => {
+                              props.onPendingAgentClear?.()
+                              clearAgentPreview()
+                              setAgentState("path", "")
+                              props.onAgentAdoption(undefined)
+                            }}
+                          >
+                            {language.t("newSession.agent.remove")}
+                          </Button>
+                        </Show>
+                      </div>
+                      <Show when={agentAssets.loading}>
+                        <p>{language.t("newSession.agent.loading")}</p>
                       </Show>
-                    </div>
-                    <Show when={agentAssets.loading}>
-                      <p>{language.t("newSession.agent.loading")}</p>
-                    </Show>
-                    <Show when={agentInventory()?.status === "failed"}>
-                      <p role="alert">{language.t("newSession.agent.listFailed")}</p>
-                    </Show>
-                    <Show when={agentInventory()?.status === "ready" && availableAgents().length === 0}>
-                      <p>{language.t("newSession.agent.empty")}</p>
-                    </Show>
-                    <Show when={!agentDirectory()}>
-                      <p>{language.t("newSession.agent.locationRequired")}</p>
-                    </Show>
-                    <Show when={agentState.error}>
-                      <p role="alert">{agentState.error}</p>
-                    </Show>
-                    <Show when={agentState.plan} keyed>
-                      {(plan) => {
-                        const asset = availableAgents().find((item) => item.relativePath === agentState.path)
+                      <Show when={agentInventory()?.status === "failed"}>
+                        <p role="alert">{language.t("newSession.agent.listFailed")}</p>
+                      </Show>
+                      <Show when={agentInventory()?.status === "ready" && availableAgents().length === 0}>
+                        <p>{language.t("newSession.agent.empty")}</p>
+                      </Show>
+                      <Show when={!agentDirectory()}>
+                        <p>{language.t("newSession.agent.locationRequired")}</p>
+                      </Show>
+                      <Show when={agentState.error}>
+                        <p role="alert">{agentState.error}</p>
+                      </Show>
+                      <Show when={agentState.plan} keyed>
+                        {(plan) => {
+                          const asset = availableAgents().find((item) => item.relativePath === agentState.path)
 
-                        return (
-                          <div class="flex flex-col gap-1 rounded border border-v2-border-border-base p-2">
-                            <p>{language.t("newSession.agent.previewDetails")}</p>
-                            <p class="text-v2-text-text-muted">
-                              {asset?.name} · {asset?.relativePath}
-                            </p>
-                            <p class="text-v2-text-text-muted">
-                              {language.t("newSession.agent.target", { directory: agentDirectory() ?? "" })} ·{" "}
-                              {language.t("newSession.agent.model", { model: agentModelLabel() })}
-                            </p>
-                            <Collapsible variant="ghost">
-                              <Collapsible.Trigger type="button">
-                                <Collapsible.Arrow />
-                                <span>{language.t("newSession.agent.versionDetails")}</span>
-                              </Collapsible.Trigger>
-                              <Collapsible.Content class="min-w-0 break-all pb-2 text-v2-text-text-muted">
-                                <p>{language.t("newSession.agent.revision", { revision: asset?.revision ?? "" })}</p>
-                                <p>{language.t("newSession.agent.planDigest", { digest: plan.digest })}</p>
-                                <Show when={plan.executionDigest}>
-                                  {(digest) => <p>{language.t("newSession.agent.execution", { digest: digest() })}</p>}
-                                </Show>
-                              </Collapsible.Content>
-                            </Collapsible>
-                            <Show when={plan.orchestrator?.system}>
-                              {(system) => (
-                                <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-v2-background-bg-base p-2">
-                                  {system()}
-                                </pre>
-                              )}
-                            </Show>
-                            <Show when={!plan.valid}>
-                              <For each={plan.diagnostics}>
-                                {(diagnostic) => <p role="alert">{diagnostic.message}</p>}
-                              </For>
-                            </Show>
-                            <Show when={plan.valid && !plan.adoption}>
-                              <p role="alert">{language.t("newSession.agent.confirmationUnavailable")}</p>
-                            </Show>
-                            <Show when={plan.valid && plan.adoption}>
-                              <Button
-                                type="button"
-                                size="small"
-                                variant="contrast"
-                                disabled={agentState.adopted}
-                                onClick={adoptAgent}
-                              >
-                                {language.t(
-                                  agentState.adopted ? "newSession.agent.adopted" : "newSession.agent.confirm",
+                          return (
+                            <div class="flex flex-col gap-1 rounded border border-v2-border-border-base p-2">
+                              <p>{language.t("newSession.agent.previewDetails")}</p>
+                              <p class="text-v2-text-text-muted">
+                                {asset?.name} · {asset?.relativePath}
+                              </p>
+                              <p class="text-v2-text-text-muted">
+                                {language.t("newSession.agent.target", { directory: agentDirectory() ?? "" })} ·{" "}
+                                {language.t("newSession.agent.model", { model: agentModelLabel() })}
+                              </p>
+                              <Collapsible variant="ghost">
+                                <Collapsible.Trigger type="button">
+                                  <Collapsible.Arrow />
+                                  <span>{language.t("newSession.agent.versionDetails")}</span>
+                                </Collapsible.Trigger>
+                                <Collapsible.Content class="min-w-0 break-all pb-2 text-v2-text-text-muted">
+                                  <p>{language.t("newSession.agent.revision", { revision: asset?.revision ?? "" })}</p>
+                                  <p>{language.t("newSession.agent.planDigest", { digest: plan.digest })}</p>
+                                  <Show when={plan.executionDigest}>
+                                    {(digest) => (
+                                      <p>{language.t("newSession.agent.execution", { digest: digest() })}</p>
+                                    )}
+                                  </Show>
+                                </Collapsible.Content>
+                              </Collapsible>
+                              <Show when={plan.orchestrator?.system}>
+                                {(system) => (
+                                  <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-v2-background-bg-base p-2">
+                                    {system()}
+                                  </pre>
                                 )}
-                              </Button>
-                            </Show>
-                          </div>
-                        )
-                      }}
-                    </Show>
-                  </section>
-                </Show>
-                <Show when={!props.mode.current()}>
-                  <p role="alert" class="text-center text-[13px] leading-text-compact text-v2-state-fg-danger">
-                    {language.t("newSession.mode.unsupported")}
-                  </p>
-                </Show>
-              </div>
+                              </Show>
+                              <Show when={!plan.valid}>
+                                <For each={plan.diagnostics}>
+                                  {(diagnostic) => <p role="alert">{diagnostic.message}</p>}
+                                </For>
+                              </Show>
+                              <Show when={plan.valid && !plan.adoption}>
+                                <p role="alert">{language.t("newSession.agent.confirmationUnavailable")}</p>
+                              </Show>
+                              <Show when={plan.valid && plan.adoption}>
+                                <Button
+                                  type="button"
+                                  size="small"
+                                  variant="contrast"
+                                  disabled={agentState.adopted}
+                                  onClick={adoptAgent}
+                                >
+                                  {language.t(
+                                    agentState.adopted ? "newSession.agent.adopted" : "newSession.agent.confirm",
+                                  )}
+                                </Button>
+                              </Show>
+                            </div>
+                          )
+                        }}
+                      </Show>
+                    </section>
+                  </Show>
+                  <Show when={!props.mode.current()}>
+                    <p role="alert" class="text-center text-[13px] leading-text-compact text-v2-state-fg-danger">
+                      {language.t("newSession.mode.unsupported")}
+                    </p>
+                  </Show>
+                </div>
+              </Show>
             </div>
-            <NewSessionTips
-              selection={props.composer.model.selection}
-              onDone={props.composer.restoreFocus}
-              workspaceEligible={
-                props.mode.current() !== "work" &&
-                !!props.project.selected() &&
-                props.workspace.bar.visible() &&
-                props.workspace.selection.value() !== "create" &&
-                props.workspace.project.managed() === 0
-              }
-              onWorkspace={() => select("create")}
-            />
+            <Show when={!props.recovery}>
+              <NewSessionTips
+                selection={props.composer.model.selection}
+                onDone={props.composer.restoreFocus}
+                workspaceEligible={
+                  props.mode.current() !== "work" &&
+                  !!props.project.selected() &&
+                  props.workspace.bar.visible() &&
+                  props.workspace.selection.value() !== "create" &&
+                  props.workspace.project.managed() === 0
+                }
+                onWorkspace={() => select("create")}
+              />
+            </Show>
           </div>
         </div>
       </div>

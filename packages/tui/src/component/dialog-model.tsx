@@ -30,7 +30,7 @@ function DialogModelContent(props: { providerID?: string; domain?: "session" | "
   const providers = createMemo(
     () => new Map((data.location.provider.list(location.ref) ?? []).map((item) => [item.id, item])),
   )
-  const models = createMemo(() => data.location.model.list(location.ref) ?? [])
+  const models = createMemo(() => local.model.list() ?? [])
   const groups = createMemo(() => data.location.model.group.definition.list(location.ref)?.effective ?? [])
 
   const showExtra = createMemo(() => connected() && !props.providerID)

@@ -105,6 +105,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
       "session.next.verify.passed": () => Effect.void,
       "session.next.verify.failed": () => Effect.void,
       "session.executor.selected": () => Effect.void,
+      "session.model.binding.selected": () => Effect.void,
       "session.agent.selected": (event) =>
         Effect.gen(function* () {
           const previous = event.data.previous ?? (yield* adapter.getAgent())

@@ -103,6 +103,9 @@ export const SessionTable = sqliteTable(
     controller: text({ mode: "json" }).$type<Session.Controller>(),
     executor_preference: text({ mode: "json" }).$type<Session.ExecutorPreference>(),
     model: text({ mode: "json" }).$type<typeof Model.Selection.Encoded>(),
+    selection_revision: integer().notNull().default(0),
+    model_bindings: text({ mode: "json" }).$type<NonNullable<Session.Info["modelBindings"]>>(),
+    execution_model: text({ mode: "json" }).$type<typeof Model.Intent.Encoded>(),
     execution_source: text({ mode: "json" }).$type<typeof ExecutionSource.Selection.Encoded>(),
     ...Timestamps,
     time_idle: integer(),
@@ -239,7 +242,11 @@ export const SessionPendingTable = sqliteTable(
       .notNull()
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     type: text().$type<SessionInbox.Info["type"]>().notNull(),
-    data: text({ mode: "json" }).$type<UserPayload | SyntheticPayload | Record<string, never>>().notNull(),
+    data: text({ mode: "json" })
+      .$type<
+        Schema.Codec.Encoded<typeof UserPayload> | Schema.Codec.Encoded<typeof SyntheticPayload> | Record<string, never>
+      >()
+      .notNull(),
     delivery: text().$type<SessionInbox.Delivery>(),
     admitted_seq: integer().notNull(),
     time_created: integer()
@@ -264,7 +271,15 @@ export const SessionInboxTable = sqliteTable(
       .notNull()
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     type: text().$type<SessionInbox.Info["type"]>().notNull(),
-    payload: text({ mode: "json" }).$type<UserPayload | SyntheticPayload | CompactionPayload | MovePayload>().notNull(),
+    payload: text({ mode: "json" })
+      .$type<
+        | Schema.Codec.Encoded<typeof UserPayload>
+        | Schema.Codec.Encoded<typeof SyntheticPayload>
+        | Schema.Codec.Encoded<typeof CompactionPayload>
+        | Schema.Codec.Encoded<typeof MovePayload>
+        | Record<string, never>
+      >()
+      .notNull(),
     delivery: text().$type<SessionInbox.Delivery>().notNull(),
     enqueued_seq: integer().notNull(),
     time_created: integer()
@@ -276,6 +291,14 @@ export const SessionInboxTable = sqliteTable(
     uniqueIndex("session_inbox_session_enqueued_seq_idx").on(table.session_id, table.enqueued_seq),
   ],
 )
+
+export const SessionInboxCancelledTable = sqliteTable("session_inbox_cancelled", {
+  id: text().$type<SessionMessage.ID>().primaryKey(),
+  session_id: text()
+    .$type<SessionSchema.ID>()
+    .notNull()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+})
 
 export const SessionConsultationTable = sqliteTable("session_consultation", {
   session_id: text()

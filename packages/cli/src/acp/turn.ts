@@ -1,6 +1,7 @@
 import type { CancelNotification, PromptRequest, PromptResponse, RequestError } from "@agentclientprotocol/sdk"
 import type { OmnixaClient, OmnixaEvent } from "@omnixa/client/effect"
 import { TokenUsage } from "@omnixa/schema/token-usage"
+import { Model } from "@omnixa/schema/model"
 import {
   Cause,
   Context,
@@ -221,9 +222,13 @@ export const make = Effect.fnUntraced(function* (input: {
     }
   })
 
-  const submit = Effect.fnUntraced(function* (attached: Attached, prompt: ACPPrompt.Prepared) {
+  const submit = Effect.fnUntraced(function* (
+    attached: Attached,
+    prompt: ACPPrompt.Prepared,
+    selection?: Model.Intent,
+  ) {
     const sessionID = attached.id
-    if (prompt.synthetic.length > 0) {
+    if (prompt.synthetic.length > 0 && (prompt.start.type === "compaction" || prompt.command)) {
       yield* input.client.session
         .synthetic({
           sessionID,
@@ -251,9 +256,18 @@ export const make = Effect.fnUntraced(function* (input: {
         .pipe(Effect.catch(ACPClient.classify))
       return
     }
-    yield* input.client.session
-      .prompt({ sessionID, id: prompt.start.id, text: prompt.text, files: prompt.files, delivery: "steer" })
+    const admission = input.client.session
+      .prompt({
+        sessionID,
+        id: prompt.start.id,
+        text: prompt.text,
+        files: prompt.files,
+        context: prompt.synthetic.length ? prompt.synthetic : undefined,
+        selection,
+        delivery: "steer",
+      })
       .pipe(Effect.catch(ACPClient.classify))
+    yield* admission.pipe(Effect.catchTag("ACPServerUnavailableError", () => admission))
   })
 
   const windDown = Effect.fnUntraced(function* (
@@ -276,7 +290,7 @@ export const make = Effect.fnUntraced(function* (input: {
     yield* Effect.forEach(abandoned.outputs, (output) => interpret(turn, output), { discard: true }).pipe(Effect.ignore)
   })
 
-  const execute = (attached: Attached, prompt: ACPPrompt.Prepared, turn: Turn) =>
+  const execute = (attached: Attached, prompt: ACPPrompt.Prepared, turn: Turn, selection?: Model.Intent) =>
     Effect.gen(function* () {
       // The feed opens with `server.connected`, so every event the submission causes comes after it.
       const connected = yield* take(turn.subscription)
@@ -284,7 +298,7 @@ export const make = Effect.fnUntraced(function* (input: {
         return yield* Effect.die(new Error(`expected server.connected, got ${connected.type}`))
       const events = yield* consume(turn).pipe(Effect.forkScoped)
       return yield* Effect.gen(function* () {
-        yield* submit(attached, prompt)
+        yield* submit(attached, prompt, selection)
         if (prompt.command) return "succeeded" as const
         return yield* Fiber.join(events)
       }).pipe(Effect.onInterrupt(() => windDown(turn, events)))
@@ -327,8 +341,9 @@ export const make = Effect.fnUntraced(function* (input: {
     function* (attached: Attached, state: ACPTranslate.TurnState) {
       const used = state.usage ? TokenUsage.total(state.usage.last) : 0
       if (!used) return
-      const catalog = yield* input.catalog.get(attached.cwd)
-      const selected = currentModel(catalog, yield* Ref.get(attached.selection))
+      const selection = yield* Ref.get(attached.selection)
+      const catalog = yield* input.catalog.get(attached.cwd, selection.modelBindings)
+      const selected = currentModel(catalog, selection)
       if (!selected) return
       const model = findModel(catalog.models, selected)
       if (!model?.limit.context) return
@@ -351,7 +366,18 @@ export const make = Effect.fnUntraced(function* (input: {
   // Forked uninterruptible: interruption lands only in `execute` and the last check in `settle`, so a response follows.
   const run = Effect.fn("cli.acp.turn.run")(function* (params: PromptRequest) {
     const attached = yield* input.sessions.require(params.sessionId)
-    const prompt = yield* ACPPrompt.prepare(yield* input.catalog.get(attached.cwd), params.prompt)
+    const selected = structuredClone(yield* Ref.get(attached.selection))
+    const catalog = yield* input.catalog.get(attached.cwd, selected.modelBindings)
+    const model = currentModel(catalog, selected)
+    const selection =
+      !selected.controller && model && !Model.Selection.isGroup(model)
+        ? {
+            model: { ...model, connection: model.connection ?? selected.modelBindings?.[model.providerID] },
+            selectionRevision: selected.selectionRevision,
+            sourceRevision: findModel(catalog.models, model)?.sourceRevision,
+          }
+        : undefined
+    const prompt = yield* ACPPrompt.prepare(catalog, params.prompt)
     const capabilities = yield* Ref.get(input.capabilities)
     const state = yield* Ref.make(ACPTranslate.initial)
     const exit = yield* Effect.acquireUseRelease(
@@ -365,7 +391,7 @@ export const make = Effect.fnUntraced(function* (input: {
         },
         state,
       ),
-      (turn) => execute(attached, prompt, turn),
+      (turn) => execute(attached, prompt, turn, selection),
       (turn, exit) => handoff(attached, turn, exit),
     ).pipe(Effect.interruptible, Effect.exit)
     return yield* settle(attached, yield* Ref.get(state), exit)

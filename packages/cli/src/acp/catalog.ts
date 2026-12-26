@@ -4,6 +4,8 @@ import type { Command } from "@omnixa/schema/command"
 import { Model } from "@omnixa/schema/model"
 import type { ModelGroup } from "@omnixa/schema/model-group"
 import type { ProductMode } from "@omnixa/schema/product-mode"
+import { Provider } from "@omnixa/schema/provider"
+import type { Session } from "@omnixa/schema/session"
 import { FSUtil } from "@omnixa/util/fs-util"
 import { Cause, Deferred, Effect, Exit, Schedule, Semaphore, Stream, SubscriptionRef } from "effect"
 import { ACPError } from "./error"
@@ -39,13 +41,17 @@ export function findModel(models: ReadonlyArray<Model.Info>, ref: Model.Selectio
 }
 
 export interface Interface {
-  readonly get: (cwd: string) => Effect.Effect<Catalog, ACPError.CatalogError>
-  readonly reload: (cwd: string) => Effect.Effect<void, ACPError.CatalogError>
-  readonly changes: (cwd: string) => Stream.Stream<Catalog, ACPError.CatalogError>
+  readonly get: (cwd: string, bindings?: Session.Info["modelBindings"]) => Effect.Effect<Catalog, ACPError.CatalogError>
+  readonly reload: (cwd: string, bindings?: Session.Info["modelBindings"]) => Effect.Effect<void, ACPError.CatalogError>
+  readonly changes: (
+    cwd: string,
+    bindings?: Session.Info["modelBindings"],
+  ) => Stream.Stream<Catalog, ACPError.CatalogError>
 }
 
 type Entry = {
   readonly cwd: string
+  readonly bindings?: Session.Info["modelBindings"]
   readonly catalog: SubscriptionRef.SubscriptionRef<Catalog>
   readonly lock: Semaphore.Semaphore
   requestedGeneration: number
@@ -67,7 +73,7 @@ export const make = Effect.fnUntraced(function* (client: OmnixaClient) {
         Effect.suspend(() => {
           if (entry.loadedGeneration >= target) return Effect.void
           const generation = entry.requestedGeneration
-          return load(client, entry.cwd).pipe(
+          return load(client, entry.cwd, entry.bindings).pipe(
             Effect.flatMap((next) => SubscriptionRef.set(entry.catalog, next)),
             Effect.ignore,
             Effect.andThen(
@@ -86,10 +92,18 @@ export const make = Effect.fnUntraced(function* (client: OmnixaClient) {
       if (event.type === "server.connected") return Deferred.succeed(connected, undefined)
       if (!reloadOn.has(event.type)) return Effect.void
       const directory = event.location?.directory
-      const targets = directory === undefined ? [...entries.values()] : [entries.get(FSUtil.resolve(directory))]
       return Effect.forEach(
-        targets.filter((entry) => entry !== undefined),
-        (entry) => Deferred.await(entry).pipe(Effect.flatMap(reload), Effect.ignore, Effect.forkIn(scope)),
+        [...entries.values()],
+        (entry) =>
+          Deferred.await(entry).pipe(
+            Effect.flatMap((loaded) =>
+              directory === undefined || FSUtil.resolve(loaded.cwd) === FSUtil.resolve(directory)
+                ? reload(loaded)
+                : Effect.void,
+            ),
+            Effect.ignore,
+            Effect.forkIn(scope),
+          ),
         { discard: true },
       )
     }),
@@ -100,25 +114,29 @@ export const make = Effect.fnUntraced(function* (client: OmnixaClient) {
     Effect.forkScoped,
   )
 
-  const create = Effect.fnUntraced(function* (cwd: string) {
+  const create = Effect.fnUntraced(function* (cwd: string, bindings?: Session.Info["modelBindings"]) {
     yield* Deferred.await(connected)
     return {
       cwd,
-      catalog: yield* SubscriptionRef.make<Catalog>(yield* load(client, cwd)),
+      bindings,
+      catalog: yield* SubscriptionRef.make<Catalog>(yield* load(client, cwd, bindings)),
       lock: Semaphore.makeUnsafe(1),
       requestedGeneration: 0,
       loadedGeneration: 0,
     } satisfies Entry
   })
 
-  const entry = (cwd: string) =>
+  const entry = (cwd: string, bindings?: Session.Info["modelBindings"]) =>
     Effect.suspend(() => {
-      const key = FSUtil.resolve(cwd)
+      const key = JSON.stringify([
+        FSUtil.resolve(cwd),
+        Object.entries(bindings ?? {}).toSorted(([left], [right]) => left.localeCompare(right)),
+      ])
       const cached = entries.get(key)
       if (cached) return Deferred.await(cached)
       const loading = Deferred.makeUnsafe<Entry, ACPError.CatalogError>()
       entries.set(key, loading)
-      return create(cwd).pipe(
+      return create(cwd, bindings && structuredClone(bindings)).pipe(
         Effect.onExit((exit) => {
           if (Exit.isFailure(exit)) entries.delete(key)
           return Deferred.done(loading, exit)
@@ -129,52 +147,75 @@ export const make = Effect.fnUntraced(function* (client: OmnixaClient) {
     })
 
   return {
-    get: Effect.fnUntraced(function* (cwd) {
-      const loaded = yield* entry(cwd)
+    get: Effect.fnUntraced(function* (cwd: string, bindings?: Session.Info["modelBindings"]) {
+      const loaded = yield* entry(cwd, bindings)
       return yield* SubscriptionRef.get(loaded.catalog)
     }),
-    reload: Effect.fn("cli.acp.catalog.reload")(function* (cwd) {
-      yield* reload(yield* entry(cwd))
+    reload: Effect.fn("cli.acp.catalog.reload")(function* (cwd: string, bindings?: Session.Info["modelBindings"]) {
+      yield* reload(yield* entry(cwd, bindings))
     }),
-    changes: (cwd) => Stream.unwrap(entry(cwd).pipe(Effect.map((loaded) => SubscriptionRef.changes(loaded.catalog)))),
+    changes: (cwd: string, bindings?: Session.Info["modelBindings"]) =>
+      Stream.unwrap(entry(cwd, bindings).pipe(Effect.map((loaded) => SubscriptionRef.changes(loaded.catalog)))),
   } satisfies Interface
 })
 
 const poll = Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "5 seconds" }))
 
 // A cold Location lists no plugins until activation finishes, and providers may still discover models after that.
-const load = Effect.fn("cli.acp.catalog.load")(function* (client: OmnixaClient, cwd: string) {
+const load = Effect.fn("cli.acp.catalog.load")(function* (
+  client: OmnixaClient,
+  cwd: string,
+  bindings?: Session.Info["modelBindings"],
+) {
   yield* client.plugin
     .list({ location: { directory: cwd } })
     .pipe(Effect.repeat({ until: (plugins) => plugins.data.length > 0, schedule: poll }), Effect.ignore)
-  return yield* read(client, cwd).pipe(
+  return yield* read(client, cwd, bindings).pipe(
     Effect.retry({ while: (error) => error._tag === "ACPCatalogNotReadyError", schedule: poll }),
   )
 })
 
-const read = Effect.fnUntraced(function* (client: OmnixaClient, cwd: string) {
+const read = Effect.fnUntraced(function* (client: OmnixaClient, cwd: string, bindings?: Session.Info["modelBindings"]) {
   const location = { directory: cwd }
   const [modelResult, defaultResult, agentResult, commandResult] = yield* Effect.all(
     [
-      client.model.list({ location }),
+      Effect.all(
+        [
+          client.model
+            .list({ location })
+            .pipe(Effect.map((result) => result.data.filter((model) => !bindings?.[model.providerID]))),
+          ...Object.entries(bindings ?? {}).map(([providerID, connection]) =>
+            client.model.list({ location, scope: { providerID: Provider.ID.make(providerID), connection } }).pipe(
+              Effect.map((result) => result.data),
+              Effect.orElseSucceed(() => []),
+            ),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      ),
       client.model.group.definition.get({ location }),
       client.agent.list({ location }),
       client.command.list({ location }),
     ],
     { concurrency: "unbounded" },
   ).pipe(Effect.mapError((cause) => new ACPError.CatalogLoadError({ cause })))
-  const models = modelResult.data.filter((model) => model.enabled)
-  const preferred = defaultResult.data.defaultSelection
+  const models = modelResult.flat().filter((model) => model.enabled)
+  const configured = defaultResult.data.defaultSelection
+  const preferred =
+    configured && !Model.Selection.isGroup(configured)
+      ? { ...configured, ...(bindings?.[configured.providerID] ? { connection: bindings[configured.providerID] } : {}) }
+      : configured
   // The parallel default read can name a model missing from this list.
   const physical = preferred && !Model.Selection.isGroup(preferred) ? findModel(models, preferred) : models[0]
   const defaultModel =
-    preferred && (Model.Selection.isGroup(preferred) || physical)
+    preferred && (Model.Selection.isGroup(preferred) || physical || Object.keys(bindings ?? {}).length > 0)
       ? preferred
       : physical &&
-        Model.Ref.make({
+        Model.DirectSelection.make({
           providerID: physical.providerID,
           id: physical.id,
           variant: physical.variants.find((variant) => variant.id === "default")?.id,
+          ...(bindings?.[physical.providerID] ? { connection: bindings[physical.providerID] } : {}),
         })
   if (!defaultModel) return yield* new ACPError.CatalogNotReadyError({ reason: "models" })
   const agents = agentResult.data.filter((agent) => agent.mode !== "subagent" && !agent.hidden)

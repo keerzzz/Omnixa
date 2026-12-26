@@ -62,7 +62,11 @@ export default defineMain({
       },
       // Browser-only imports are outside the story index. Root-relative globs avoid Windows path separators.
       optimizeDeps: {
-        entries: ["../app/component-tests/extension-host.fixture.tsx", "../gui-extensions/src/renderer.ts"],
+        entries: [
+          "../app/component-tests/extension-host.fixture.tsx",
+          "../gui-extensions/src/renderer.ts",
+          "../session-ui/src/components/markdown.worker.ts",
+        ],
       },
       worker: {
         format: "es",

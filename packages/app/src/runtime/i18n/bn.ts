@@ -207,8 +207,6 @@ export const dict = {
   "provider.custom.error.baseURL.format": "http:// অথবা https:// দিয়ে শুরু করতে হবে",
   "provider.custom.error.required": "প্রয়োজন",
   "provider.custom.error.duplicate": "ডুপ্লিকেট",
-  "provider.disconnect.toast.disconnected.title": "{{provider}} সংযোগ বিচ্ছিন্ন",
-  "provider.disconnect.toast.disconnected.description": "{{provider}} মডেল আর উপলব্ধ নেই৷",
   "model.tag.free": "বিনামূল্যে",
   "model.tag.latest": "সর্বশেষ",
   "model.provider.anthropic": "Anthropic",
@@ -543,8 +541,6 @@ export const dict = {
   "settings.shortcuts.group.prompt": "প্রম্পট",
   "settings.providers.title": "প্রদানকারী",
   "settings.providers.description": "প্রদানকারী সেটিংস এখানে কনফিগারযোগ্য হবে।",
-  "settings.providers.section.connected": "সংযুক্ত প্রদানকারী",
-  "settings.providers.connected.empty": "কোন সংযুক্ত প্রদানকারী",
   "settings.providers.connected.environmentDescription": "আপনার পরিবেশ ভেরিয়েবল থেকে সংযুক্ত",
   "settings.providers.section.popular": "জনপ্রিয় প্রদানকারী",
   "settings.providers.tag.environment": "পরিবেশ",
@@ -647,9 +643,6 @@ export const dict = {
   "workspace.onboarding.description":
     "প্রতিটি নিজস্ব চেকআউট পায়, তাই আপনার স্থানীয় রিপোজিটরিতে কোনো হস্তক্ষেপ হয় না",
   "session.summary.basedOn": "{{branch}}-এর ভিত্তিতে",
-  "provider.disconnect.toast.noCredentials.description":
-    "{{provider}}-এর জন্য অপসারণযোগ্য কোনো শংসাপত্র পাওয়া যায়নি।",
-  "provider.disconnect.toast.failed.description": "{{provider}}-এর সংযোগ বিচ্ছিন্ন করা যায়নি।",
   "desktop.menu.installCli": "CLI ইনস্টল করুন...",
   "desktop.cli.installed.title": "CLI ইনস্টল হয়েছে",
   "desktop.cli.installed.message":

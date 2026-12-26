@@ -266,7 +266,7 @@ export const ChatGPTPlugin = define({
       )
       accounts.clear()
       for (const [key, account] of next.flat()) accounts.set(key, account)
-      active = connections[0]
+      active = IntegrationConnection.active(connections)
     })
 
     const refreshModels = Effect.fn("ChatGPTPlugin.refreshModels")(function* () {

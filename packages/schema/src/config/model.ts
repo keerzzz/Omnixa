@@ -2,6 +2,7 @@ export * as ConfigModel from "./model.js"
 
 import { Schema, SchemaGetter } from "effect"
 import { Model } from "../model.js"
+import { ModelSource } from "../model-source.js"
 import { Provider } from "../provider.js"
 import { optional } from "../schema.js"
 
@@ -13,6 +14,7 @@ const Explicit = Schema.Struct({
   providerID: ProviderID,
   model: ModelID,
   variant: VariantID.pipe(optional),
+  connection: ModelSource.ConnectionRef.pipe(optional),
 })
 
 const Short = Schema.String.check(Schema.isPattern(/^[^/#]+\/[^#]+(?:#[^#]+)?$/u))

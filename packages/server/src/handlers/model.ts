@@ -1,7 +1,8 @@
 import { Model } from "@omnixa/core/model"
 import { ModelGroup } from "@omnixa/core/model-group"
 import { InvalidRequestError, ServiceUnavailableError } from "@omnixa/protocol/errors"
-import { Effect } from "effect"
+import { ModelListScope } from "@omnixa/protocol/groups/model"
+import { Effect, Schema } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { awaitPlugins, response } from "../location"
@@ -68,10 +69,26 @@ export const ModelHandler = HttpApiBuilder.group(Api, "server.model", (handlers)
       )
       .handle(
         "model.list",
-        Effect.fn(function* () {
+        Effect.fn(function* (ctx) {
           yield* awaitPlugins
+          const query = new URL(ctx.request.url, "http://localhost").searchParams
+          // ParsedSearchParams keeps bracket keys flat while clients emit deepObject.
+          const scope = Array.from(query.keys()).some((key) => key.startsWith("scope["))
+            ? yield* Schema.decodeUnknownEffect(ModelListScope)({
+                providerID: query.get("scope[providerID]"),
+                connection: {
+                  type: query.get("scope[connection][type]"),
+                  id: query.get("scope[connection][id]") ?? undefined,
+                  name: query.get("scope[connection][name]") ?? undefined,
+                },
+              }).pipe(
+                Effect.mapError(
+                  () => new InvalidRequestError({ message: "Invalid model connection scope", field: "scope" }),
+                ),
+              )
+            : ctx.query.scope
           const models = yield* Model.Service
-          return yield* response(models.available())
+          return yield* response(models.available(scope))
         }),
       )
       .handle(

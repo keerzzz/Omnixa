@@ -16,6 +16,7 @@ export const Provenance = Schema.Struct({
   /** Digest of the configured endpoint; raw URLs and query values are not persisted. */
   endpoint: Schema.String,
   connection: ModelSource.ConnectionRef.pipe(optional),
+  sourceRevision: Schema.String.pipe(optional),
   /** Proof of the producing deployment; absent on historical records. */
   deployment: Schema.String.pipe(optional),
 }).annotate({ identifier: "Session.ProviderContext.Provenance" })

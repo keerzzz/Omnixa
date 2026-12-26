@@ -15,6 +15,22 @@ import {
 } from "./helpers"
 
 describe("settings routing helpers", () => {
+  test("does not bind an inactive account when the default is an environment connection or absent", () => {
+    const account = {
+      type: "credential" as const,
+      id: "cred_spare",
+      label: "Spare",
+      method: "key" as const,
+      active: false,
+    }
+    const value = { id: "provider", name: "Provider", methods: [], connections: [account] }
+    expect(activeConnectionRef(value)).toBeUndefined()
+    expect(activeConnectionRef({ ...value, connections: [{ type: "env", name: "PROVIDER_KEY" }, account] })).toEqual({
+      type: "env",
+      name: "PROVIDER_KEY",
+    })
+  })
+
   test("enforces a strictly positive weight slider floor and clamps display bounds", () => {
     expect(WEIGHT_SLIDER_MIN).toBeGreaterThan(0)
     expect(clampWeightSlider(undefined)).toBe(1)

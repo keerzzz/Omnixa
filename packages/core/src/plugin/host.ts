@@ -274,6 +274,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
           return save.pipe(
             Effect.provideService(Credential.Service, credentials),
             Effect.provideService(Bus.Service, bus),
+            Effect.provideService(KV.Service, kv),
             Effect.provide(locations.get(ref ?? location)),
             Effect.orDie,
           )
@@ -438,12 +439,16 @@ export const make = Effect.fn("PluginHost.make")(function* (
       }),
       connect: {
         key: (input) =>
-          integration.connection.key({
-            integrationID: Integration.ID.make(input.integrationID),
-            key: input.key,
-            answer: input.answer,
-            label: input.label,
-          }),
+          integration.connection
+            .key({
+              integrationID: Integration.ID.make(input.integrationID),
+              submissionID: input.submissionID,
+              key: input.key,
+              answer: input.answer,
+              label: input.label,
+              activate: input.activate,
+            })
+            .pipe(Effect.flatMap((data) => response(Effect.succeed(data)))),
         external: (input) =>
           integration.connection.external({
             integrationID: Integration.ID.make(input.integrationID),

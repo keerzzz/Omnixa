@@ -440,9 +440,6 @@ export const dict = {
   "provider.custom.error.required": "Obligatorio",
   "provider.custom.error.duplicate": "Duplicado",
 
-  "provider.disconnect.toast.disconnected.title": "{{provider}} desconectado",
-  "provider.disconnect.toast.disconnected.description": "Los modelos de {{provider}} ya no están disponibles.",
-
   "model.tag.free": "Gratis",
   "model.tag.latest": "Más reciente",
   "model.provider.anthropic": "Anthropic",
@@ -784,8 +781,6 @@ export const dict = {
 
   "settings.providers.title": "Proveedores",
   "settings.providers.description": "La configuración de proveedores estará disponible aquí.",
-  "settings.providers.section.connected": "Proveedores conectados",
-  "settings.providers.connected.empty": "No hay proveedores conectados",
   "settings.providers.section.popular": "Proveedores populares",
   "settings.providers.tag.environment": "Entorno",
   "settings.providers.tag.config": "Configuración",
@@ -876,8 +871,6 @@ export const dict = {
   "error.childStore.persistedProjectIconCreateFailed": "Error al crear icono de proyecto persistente",
   "error.childStore.storeCreateFailed": "Error al crear almacén",
 
-  "provider.disconnect.toast.noCredentials.description": "No se encontraron credenciales extraíbles para {{provider}}.",
-  "provider.disconnect.toast.failed.description": "No se pudo desconectar {{provider}}.",
   "toast.migration.failed.title": "La migración de datos falló",
   "command.session.background": "Pasar al fondo",
   "settings.tab.preferences": "Preferencias",

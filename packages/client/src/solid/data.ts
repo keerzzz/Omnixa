@@ -21,7 +21,6 @@ import type {
   McpServer,
   ModelInfo,
   ModelGroupRead,
-  ModelRef,
   ModelSelection,
   PermissionSavedInfo,
   PermissionRequest,
@@ -225,6 +224,7 @@ type Store = {
     permission: Record<string, PermissionSavedInfo[]>
   }
   location: Record<string, LocationData>
+  modelCatalog: Record<string, ModelInfo[]>
   executionSource: { preferences?: ExecutionSourcePreferences }
   memory: { items?: PersonalMemoryInfo[]; pending?: PersonalMemoryInfo[] }
 }
@@ -381,6 +381,7 @@ export function createData(config: CreateDataInput) {
       permission: {},
     },
     location: {},
+    modelCatalog: {},
     executionSource: {},
     memory: {},
   })
@@ -446,6 +447,18 @@ export function createData(config: CreateDataInput) {
       slot: string
       providerID: string
       connection?: ModelSourceConnectionRef
+    }
+  >()
+  const modelCatalogClients = new WeakMap<OmnixaClient, number>()
+  let modelCatalogClientID = 0
+  const modelCatalogOwners = new Map<
+    string,
+    {
+      client: OmnixaClient
+      location: LocationRef
+      canonical?: string
+      providerID: string
+      connection: ModelSourceConnectionRef
     }
   >()
   let memoryOwner: OmnixaClient | undefined
@@ -1581,8 +1594,27 @@ export function createData(config: CreateDataInput) {
           previous,
           time: { created: event.created },
         })
+        if (store.session.info[event.data.sessionID]?.selectionRevision !== undefined)
+          refresh(() => result.session.sync(event.data.sessionID))
         return
       }
+      case "session.model.binding.selected":
+        result.session.invalidate(event.data.sessionID)
+        sync.invalidate(`session.family:${resolveRoot(event.data.sessionID)}`)
+        if (store.session.info[event.data.sessionID]) {
+          const session = store.session.info[event.data.sessionID]
+          setStore("session", "info", event.data.sessionID, {
+            modelBindings: { ...session.modelBindings, [event.data.providerID]: event.data.connection },
+            ...(session.model && "providerID" in session.model && session.model.providerID === event.data.providerID
+              ? {
+                  model: { ...session.model, connection: event.data.connection },
+                }
+              : {}),
+            time: { ...session.time, updated: Math.max(session.time.updated, event.created) },
+          })
+          refresh(() => result.session.sync(event.data.sessionID))
+        }
+        return
       case "session.model.selected":
         result.session.invalidate(event.data.sessionID)
         sync.invalidate(`session.family:${resolveRoot(event.data.sessionID)}`)
@@ -1594,6 +1626,8 @@ export function createData(config: CreateDataInput) {
               updated: Math.max(store.session.info[event.data.sessionID].time.updated, event.created),
             },
           })
+        if (store.session.info[event.data.sessionID]?.selectionRevision !== undefined)
+          refresh(() => result.session.sync(event.data.sessionID))
         if (!store.session.message[event.data.sessionID]) return
         message.insert(event.data.sessionID, {
           id: messageIDFromEvent(event.id),
@@ -1624,6 +1658,8 @@ export function createData(config: CreateDataInput) {
               updated: Math.max(store.session.info[event.data.sessionID].time.updated, event.created),
             },
           })
+        if (store.session.info[event.data.sessionID]?.selectionRevision !== undefined)
+          refresh(() => result.session.sync(event.data.sessionID))
         return
       case "session.execution_source.selected":
         result.session.invalidate(event.data.sessionID)
@@ -1708,6 +1744,7 @@ export function createData(config: CreateDataInput) {
         return
       case "session.moved": {
         result.session.identity.invalidate(event.data.sessionID)
+        result.session.invalidate(event.data.sessionID)
         const current = store.session.info[event.data.sessionID]
         if (current) {
           const previous = {
@@ -1727,6 +1764,7 @@ export function createData(config: CreateDataInput) {
             previous,
             time: { created: event.created },
           })
+          if (current.selectionRevision !== undefined) refresh(() => result.session.sync(event.data.sessionID))
         }
         return
       }
@@ -2388,6 +2426,7 @@ export function createData(config: CreateDataInput) {
 
     if (event.type === "credential.updated" || event.type === "credential.switched") {
       refreshDiscovery()
+      refreshModelCatalog()
       Object.keys(store.location).forEach((key) => {
         const ref = decodeLocationKey(key)
         const location = { directory: ref[0], workspaceID: ref[1] ?? undefined }
@@ -2397,21 +2436,25 @@ export function createData(config: CreateDataInput) {
           sync.has(`location.providerDefinition:${locationKey(location)}`)
         )
           refresh(() => result.location.provider.definition.sync(location))
-        if (event.type === "credential.updated") {
-          result.location.integration.invalidate(location)
+        result.location.integration.invalidate(location)
+        // A switch can follow deletion while the updated list is still in flight.
+        if (event.type === "credential.updated" || sync.pending(`location.integration:${key}`))
           refresh(() => result.location.integration.sync(location))
-          return
-        }
+        if (event.type === "credential.updated") return
         setStore("location", key, (data) => ({
           integration: data?.integration?.map((integration) => {
             if (integration.id !== event.data.integrationID) return integration
-            const active = integration.connections.find(
-              (connection) => connection.type === "credential" && connection.id === event.data.credentialID,
+            const connections = integration.connections.map((connection) =>
+              connection.type === "credential"
+                ? { ...connection, active: connection.id === event.data.credentialID }
+                : connection,
             )
-            if (!active) return integration
+            const active = connections.find((connection) => connection.type === "credential" && connection.active)
             return {
               ...integration,
-              connections: [active, ...integration.connections.filter((connection) => connection !== active)],
+              connections: active
+                ? [active, ...connections.filter((connection) => connection !== active)]
+                : connections,
             }
           }),
         }))
@@ -2457,12 +2500,14 @@ export function createData(config: CreateDataInput) {
     switch (event.type) {
       case "provider.discovery.updated":
         refreshDiscovery(location, event.data.providerID, event.data.connection)
+        refreshModelCatalog(location, event.data.providerID, event.data.connection)
         break
       case "provider.updated":
         result.location.provider.invalidate(location)
         refresh(() => result.location.provider.sync(location))
         break
       case "model.updated":
+        refreshModelCatalog(location)
         result.location.model.invalidate(location)
         refresh(() => result.location.model.sync(location))
         result.location.model.group.definition.invalidate(location)
@@ -2525,6 +2570,7 @@ export function createData(config: CreateDataInput) {
         break
       case "integration.updated":
         refreshDiscovery(location)
+        refreshModelCatalog(location)
         result.location.integration.invalidate(location)
         result.location.model.invalidate(location)
         result.location.provider.invalidate(location)
@@ -2538,6 +2584,7 @@ export function createData(config: CreateDataInput) {
         break
       case "config.updated":
         refreshDiscovery(location)
+        refreshModelCatalog(location)
         result.location.model.group.definition.invalidate(location)
         if (
           result.location.model.group.definition.list(location) !== undefined ||
@@ -2616,6 +2663,71 @@ export function createData(config: CreateDataInput) {
   const discoverySlot = (providerID: string, connection?: ModelSourceConnectionRef) =>
     JSON.stringify([providerID, connection?.type, connection?.type === "credential" ? connection.id : connection?.name])
 
+  function modelCatalogKey(
+    client: OmnixaClient,
+    location: LocationRef,
+    providerID: string,
+    connection: ModelSourceConnectionRef,
+  ) {
+    const server = modelCatalogClients.get(client) ?? ++modelCatalogClientID
+    modelCatalogClients.set(client, server)
+    return JSON.stringify([server, locationKey(location), discoverySlot(providerID, connection)])
+  }
+
+  function modelCatalogReads(ref?: LocationRef, providerID?: string, connection?: ModelSourceConnectionRef) {
+    const location = ref && locationKey(ref)
+    return [...modelCatalogOwners.entries()].filter(
+      ([, owner]) =>
+        owner.client === api() &&
+        (!location || locationKey(owner.location) === location || owner.canonical === location) &&
+        (providerID === undefined || owner.providerID === providerID) &&
+        (!connection ||
+          discoverySlot(owner.providerID, owner.connection) === discoverySlot(owner.providerID, connection)),
+    )
+  }
+
+  function refreshModelCatalog(ref?: LocationRef, providerID?: string, connection?: ModelSourceConnectionRef) {
+    modelCatalogReads(ref, providerID, connection).forEach(([key, owner]) => {
+      sync.invalidate(key)
+      refresh(() => modelCatalog.sync(owner.providerID, owner.connection, owner.location))
+    })
+  }
+
+  // An opt-in connection view stays separate from the default composer catalog.
+  const modelCatalog = {
+    get(providerID: string, connection: ModelSourceConnectionRef, ref?: LocationRef) {
+      return store.modelCatalog[modelCatalogKey(api(), ref ?? defaultLocation(), providerID, connection)]
+    },
+    sync(providerID: string, source: ModelSourceConnectionRef, ref?: LocationRef) {
+      if (disposed) return Promise.resolve()
+      const client = api()
+      const location = { ...(ref ?? defaultLocation()) }
+      const connection = { ...source }
+      const slot = modelCatalogKey(client, location, providerID, connection)
+      const key = `modelCatalog:${slot}`
+      const owner = modelCatalogOwners.get(key) ?? { client, location, providerID, connection, canonical: undefined }
+      modelCatalogOwners.set(key, owner)
+      return sync.run(key, async (current) => {
+        const input = { location: locationQuery(location), scope: { providerID, connection } }
+        const response = await client.model.list(input)
+        if (
+          disposed ||
+          !current() ||
+          api() !== client ||
+          (config.connection && config.connection.status() !== "connected")
+        )
+          return
+        owner.canonical = location.workspaceID === undefined ? locationKey(response.location) : undefined
+        const aliases =
+          location.workspaceID === undefined ? [modelCatalogKey(client, response.location, providerID, connection)] : []
+        new Set([slot, ...aliases]).forEach((key) => setStore("modelCatalog", key, response.data))
+      })
+    },
+    invalidate(providerID?: string, connection?: ModelSourceConnectionRef, ref?: LocationRef) {
+      modelCatalogReads(ref ?? defaultLocation(), providerID, connection).forEach(([key]) => sync.invalidate(key))
+    },
+  }
+
   function discoveryReads(ref?: LocationRef, providerID?: string, connection?: ModelSourceConnectionRef) {
     const location = ref && locationKey(ref)
     return [...discoveryOwners.entries()].filter(
@@ -2639,9 +2751,12 @@ export function createData(config: CreateDataInput) {
     get(providerID: string, connection?: ModelSourceConnectionRef, ref?: LocationRef) {
       const location = ref ?? defaultLocation()
       const slot = discoverySlot(providerID, connection)
-      if (!discoveryReads(location, providerID).some(([, owner]) => owner.slot === slot && owner.client === api()))
-        return undefined
-      return store.location[locationKey(location)]?.providerDiscovery?.[slot]
+      const read = store.location[locationKey(location)]?.providerDiscovery?.[slot]
+      if (!read) return undefined
+      const client = api()
+      return discoveryReads(location, providerID).some(([, owner]) => owner.slot === slot && owner.client === client)
+        ? read
+        : undefined
     },
     sync(providerID: string, connection?: ModelSourceConnectionRef, ref?: LocationRef) {
       if (disposed) return Promise.resolve()
@@ -3587,6 +3702,7 @@ export function createData(config: CreateDataInput) {
         control?: "meta"
         executorPreference?: SessionExecutorPreference
         model?: ModelSelection
+        modelBindings?: SessionInfo["modelBindings"]
         location?: LocationRef
         projectID?: string
       }) {
@@ -3605,6 +3721,7 @@ export function createData(config: CreateDataInput) {
             ...(payload.workContract === undefined ? {} : { workContract: payload.workContract }),
             agent: payload.agent,
             model: payload.model,
+            modelBindings: payload.modelBindings,
             executorPreference: payload.executorPreference,
             cost: 0,
             tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -3638,7 +3755,7 @@ export function createData(config: CreateDataInput) {
         if (fresh) track(creating, id, request)
         return { id, request }
       },
-      compact(input: { sessionID: string; model?: ModelRef }) {
+      compact(input: { sessionID: string }) {
         const active = compacting.get(input.sessionID)
         if (active) return active.request
         // A known pending control ID may be consumed while setup waits. Propose
@@ -3659,10 +3776,7 @@ export function createData(config: CreateDataInput) {
         // speculative row on an echo, and remember consumed IDs until the POST
         // settles so its older response cannot resurrect a queued row.
         const observed = new Set<string>()
-        const request = sendAdmission(input.sessionID, async () => {
-          if (input.model) await api().session.switchModel({ sessionID: input.sessionID, model: input.model })
-          return api().session.compact({ sessionID: input.sessionID, id })
-        })
+        const request = sendAdmission(input.sessionID, () => api().session.compact({ sessionID: input.sessionID, id }))
           .then((item) => {
             batch(() => {
               outbox.delete(id)
@@ -3709,8 +3823,10 @@ export function createData(config: CreateDataInput) {
             // fill in when the echo upserts the row.
             payload: {
               text: request.text,
+              context: request.context?.slice(),
               agents: request.agents?.map((agent) => ({ ...agent })),
               metadata: request.metadata,
+              ...(request.selection ? { selection: request.selection } : {}),
               ...(request.executionSource ? { executionSource: request.executionSource } : {}),
             },
           })
@@ -4352,6 +4468,7 @@ export function createData(config: CreateDataInput) {
       },
       model: {
         ...locationResource("model", (location, client) => client.model.list({ location }), { alias: true }),
+        catalog: modelCatalog,
         group: {
           definition: locationResource(
             "modelGroup",
@@ -4450,6 +4567,7 @@ export function createData(config: CreateDataInput) {
     communicationLane.invalidateAll()
     scheduleLane.invalidateAll()
     discoveryOwners.forEach((_owner, key) => sync.invalidate(key))
+    modelCatalogOwners.forEach((_owner, key) => sync.invalidate(key))
   })
 
   createEffect(() => {

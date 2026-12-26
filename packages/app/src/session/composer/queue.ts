@@ -1,5 +1,5 @@
 import { createEffect, createMemo, onCleanup, type Accessor } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, unwrap } from "solid-js/store"
 import { useMutation } from "@tanstack/solid-query"
 import { Option, Schema } from "effect"
 import type { SessionInboxInfo } from "@omnixa/client/promise"
@@ -12,11 +12,15 @@ import { buildPromptRequest } from "@/composer/request"
 import { blobDataUrl, createLegacyBlobReference } from "@/runtime/persistence/drafts"
 import { readPromptPresentation } from "@/composer/comment-note"
 import { extractPromptContext, extractPromptFromMessage } from "@/composer/prompt"
-import { useData } from "@/runtime/server/current"
+import { useData, useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
+import { formatServerError } from "@/runtime/server/errors"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
+import { useTabs } from "@/shell/tabs/tabs"
+import { fromSelection } from "@/providers/models/key"
+import { ProductMode } from "@omnixa/schema/product-mode"
 
 type QueuedPrompt = Extract<SessionInboxInfo, { type: "user" }>
 
@@ -36,6 +40,8 @@ export function createSessionQueue(input: {
 }) {
   const data = useData()
   const server = useServerSDK()
+  const owner = useServer()
+  const tabs = useTabs()
   const location = useWorkspaceLocation()
   const language = useLanguage()
   const [state, setState] = createStore<{ editing?: { id: string; stash: EditStash } }>({})
@@ -60,7 +66,71 @@ export function createSessionQueue(input: {
       if (change.type === "reorder") return rewrite(change.inboxIDs)
 
       if (change.type === "undo") {
-        await server.api.session.inbox.cancel({ sessionID: input.sessionID, inboxID: change.item.id })
+        const api = server.api
+        const serverKey = owner.key
+        const sessionID = input.sessionID
+        const selection = change.item.payload.selection?.model
+        const session = data.session.get(sessionID)
+        const mode = session?.mode ?? "coding"
+        if (selection && ProductMode.isGenericSessionMode(mode) && !session?.parentID && !session?.controller) {
+          const bindings = {
+            ...structuredClone(unwrap(session?.modelBindings ?? {})),
+            ...("type" in selection || !selection.connection
+              ? {}
+              : { [selection.providerID]: { ...selection.connection } }),
+          }
+          const recovery = {
+            sessionID,
+            inboxID: change.item.id,
+            confirmed: false,
+            title: session?.title,
+            context: change.item.payload.context ? [...change.item.payload.context] : undefined,
+          }
+          const saved = tabs.store.find(
+            (tab) =>
+              tab.type === "draft" &&
+              tab.server === serverKey &&
+              tab.recovery?.sessionID === sessionID &&
+              tab.recovery.inboxID === recovery.inboxID,
+          )
+          const draft =
+            saved?.type === "draft"
+              ? saved
+              : await tabs.newDraft(
+                  {
+                    server: serverKey,
+                    directory: session?.location.directory ?? location().directory,
+                    location: session?.location ? { ...session.location } : { ...location().ref },
+                    mode,
+                    recommendedAgent:
+                      Option.getOrUndefined(
+                        Schema.decodeUnknownOption(Schema.String)(change.item.payload.metadata?.agent),
+                      ) ?? session?.agent,
+                    modelBindings: bindings,
+                    recovery,
+                  },
+                  change.prompt,
+                  fromSelection(selection),
+                  { focus: false, context: change.context },
+                )
+          if (saved) await tabs.flush()
+          const result = await api.session.inbox.cancel({ sessionID, inboxID: recovery.inboxID }).then(
+            () => ({ confirmed: true as const }),
+            (error: unknown) => ({ confirmed: false as const, error }),
+          )
+          if (result.confirmed) {
+            await tabs.updateDraft(draft.draftID, { recovery: { ...recovery, ...draft.recovery, confirmed: true } })
+            await tabs.flush()
+          }
+          showToast({
+            title: language.t(result.confirmed ? "session.queue.recoverySaved" : "session.queue.recoveryUnconfirmed"),
+            description: result.confirmed ? undefined : formatServerError(result.error, language.t),
+            persistent: true,
+            actions: [{ label: language.t("session.queue.openRecoveredDraft"), onClick: () => tabs.select(draft) }],
+          })
+          return
+        }
+        await api.session.inbox.cancel({ sessionID, inboxID: change.item.id })
         const draft = input.draft.current()
 
         // A prompt of only comments or attachments adds no text, so it needs no paragraph break.
@@ -99,6 +169,8 @@ export function createSessionQueue(input: {
       // Like a queued edit, an original the server delivered meanwhile keeps the edit draft instead of sending twice.
       const pending = await server.api.session.inbox.list({ sessionID: input.sessionID })
 
+      if (pending.some((item) => item.type === "user" && item.delivery === "queue" && item.payload.selection))
+        throw new Error(language.t("session.queue.fixedSelection"))
       if (!pending.some((item) => item.id === change.original && item.type === "user" && item.delivery === "queue"))
         throw new Error("Queued prompt was delivered before the edit")
       await data.session.prompt(admission)
@@ -114,6 +186,7 @@ export function createSessionQueue(input: {
       .list(input.sessionID)
       .filter((item): item is QueuedPrompt => item.type === "user" && item.delivery === "queue"),
   )
+  const rewritable = createMemo(() => !queued().some((item) => item.payload.selection))
 
   const rows = createMemo(() => {
     const replacement = mutation.isPending ? mutation.variables : undefined
@@ -142,6 +215,8 @@ export function createSessionQueue(input: {
     if (pending.some((item) => item.delivery === "queue" && item.type !== "user"))
       throw new Error("Queued control items block reordering")
     const current = pending.filter((item): item is QueuedPrompt => item.type === "user" && item.delivery === "queue")
+    // Rebuilding a bound suffix cannot atomically replace its original admissions.
+    if (current.some((item) => item.payload.selection)) throw new Error(language.t("session.queue.fixedSelection"))
     const ordered = inboxIDs.flatMap((id) => current.filter((item) => item.id === id))
 
     // An edited prompt delivered meanwhile is no longer queued; fail so the edit draft stays.
@@ -244,13 +319,13 @@ export function createSessionQueue(input: {
   }
 
   const reorder = (inboxIDs: string[]) => {
-    if (mutation.isPending || refuseReverted()) return Promise.resolve()
+    if (mutation.isPending || !rewritable() || refuseReverted()) return Promise.resolve()
 
     return mutation.mutateAsync({ type: "reorder", inboxIDs }).catch(() => undefined)
   }
 
   const edit = (id: string) => {
-    if (mutation.isPending || refuseReverted()) return false
+    if (mutation.isPending || !rewritable() || refuseReverted()) return false
 
     if (state.editing?.id === id) return true
     const item = queued().find((entry) => entry.id === id)
@@ -296,7 +371,7 @@ export function createSessionQueue(input: {
   const confirmEdit = (delivery: ComposerDelivery) => {
     const editing = state.editing
 
-    if (!editing || mutation.isPending || refuseReverted()) return
+    if (!editing || mutation.isPending || !rewritable() || refuseReverted()) return
     const prompt = clonePrompt(input.draft.current())
     const text = prompt.map((part) => ("content" in part ? part.content : "")).join("")
     const attachments = prompt.filter(isAttachment)
@@ -347,6 +422,7 @@ export function createSessionQueue(input: {
     cancelEdit,
     editFirst,
     rows,
+    rewritable,
     busy: () => mutation.isPending,
     undoing: () => mutation.isPending && mutation.variables?.type === "undo",
     working: input.working,
@@ -363,7 +439,7 @@ type SessionQueue = ReturnType<typeof createSessionQueue>
 // The slice of the queue the panel renders and drives.
 export type SessionQueueView = Pick<
   SessionQueue,
-  "rows" | "editing" | "working" | "busy" | "steer" | "remove" | "undo" | "edit" | "reorder"
+  "rows" | "editing" | "working" | "busy" | "rewritable" | "steer" | "remove" | "undo" | "edit" | "reorder"
 >
 
 export function queuedPromptRows(items: QueuedPrompt[], replacement?: { original: string; replacement: string }) {

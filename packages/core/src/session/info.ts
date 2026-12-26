@@ -51,6 +51,7 @@ export function fromRow(
         : {
             id: model.id,
             providerID: model.providerID,
+            ...(model.connection === undefined ? {} : { connection: model.connection }),
             variant: row.controller
               ? model.variant === undefined
                 ? undefined
@@ -58,6 +59,8 @@ export function fromRow(
               : Model.VariantID.make(model.variant ?? "default"),
           }
       : undefined,
+    selectionRevision: row.selection_revision,
+    modelBindings: row.model_bindings ?? undefined,
     executionSource: row.execution_source ? decodeExecutionSource(row.execution_source) : undefined,
     requiresAdoptionConfirmation:
       row.has_composition_snapshot === undefined || row.has_composition_snapshot === null

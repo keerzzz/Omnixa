@@ -84,6 +84,7 @@ export type Agent = {
 export type Model = {
   id: string
   providerID: string
+  sourceRevision?: ModelListOutput["data"][number]["sourceRevision"]
   api: {
     id: string
     url: string

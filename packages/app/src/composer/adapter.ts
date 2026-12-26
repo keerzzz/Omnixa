@@ -43,6 +43,8 @@ export type ComposerSelection = {
   variant?: string
   executorPreference?: SessionExecutorPreference
   executionSource?: ExecutionSourceSelection
+  modelBindings?: SessionInfo["modelBindings"]
+  sourceRevision?: NonNullable<SessionMessageUser["selection"]>["sourceRevision"]
 }
 
 export type ComposerDelivery = "steer" | "queue"
@@ -110,6 +112,8 @@ export type ComposerSession = {
         controller?: SessionController
         executorPreference?: SessionExecutorPreference
         model?: SessionInfo["model"]
+        selectionRevision?: SessionInfo["selectionRevision"]
+        modelBindings?: SessionInfo["modelBindings"]
         revert?: { messageID: string }
       }
     | undefined
@@ -134,6 +138,8 @@ export type ActiveComposerAdapter = ComposerAdapterBase & {
 
 export type NewSessionComposerAdapter = ComposerAdapterBase & {
   kind: "new-session"
+  bindings?: Accessor<SessionInfo["modelBindings"]>
+  context?: Accessor<SessionMessageUser["context"]>
   start: (
     selection: ComposerSelection,
     submission: ReturnType<typeof createComposerSubmission>,

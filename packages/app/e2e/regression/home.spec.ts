@@ -3755,9 +3755,9 @@ test("Chat home Asset library pins draft Location against worktree preferences, 
     mode: "chat",
     location: { directory: dirA },
   })
-  expect(prompts[0]?.body).toMatchObject({
-    skills: [{ id: "skl_audit_active", name: "AuditSkill" }],
-  })
+  expect(prompts[0]?.body.skills).toEqual([
+    { id: "skl_audit_active", mention: expect.objectContaining({ text: "@skl_audit_active" }) },
+  ])
 
   // Verify nested SKILL.md without frontmatter name (listed as "SKILL" at review-helper/SKILL.md) opens Chat draft with @review-helper.
   await page.goto("/mode/chat?view=assets")

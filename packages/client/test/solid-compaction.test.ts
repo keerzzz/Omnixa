@@ -4,9 +4,10 @@ import { unwrap } from "solid-js/store"
 import { createData, type CreateDataInput } from "../src/solid"
 import { Omnixa, type OmnixaEvent, type SessionInboxCompaction, type SessionInboxInfo } from "../src/promise"
 
-test("admits compaction before model setup and serializes the following prompt", async () => {
+test("admits compaction without changing the model and serializes the following prompt", async () => {
   using fixture = setup()
-  const compact = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })
+  const input = { sessionID, model: { providerID: "demo", id: "draft" } }
+  const compact = fixture.data.session.compact(input)
   const proposed = fixture.data.session.pending.list(sessionID)[0]
   expect(proposed).toMatchObject({ type: "compaction", sessionID })
   expect(fixture.calls).toEqual([])
@@ -16,13 +17,10 @@ test("admits compaction before model setup and serializes the following prompt",
   const prompt = fixture.data.session.prompt({ sessionID, text: "Follow up" })
   expect(unwrap(fixture.data.session.message.list(sessionID))).toMatchObject([{ type: "user", text: "Follow up" }])
   await wait(() => fixture.calls.length === 1)
-  expect(fixture.calls).toEqual(["model"])
-  fixture.model.resolve()
-  await wait(() => fixture.calls.length === 2)
-  expect(fixture.calls).toEqual(["model", "compact"])
+  expect(fixture.calls).toEqual(["compact"])
   fixture.response.resolve(Response.json({ data: item(proposed.id) }))
   await Promise.all([compact, prompt])
-  expect(fixture.calls).toEqual(["model", "compact", "prompt"])
+  expect(fixture.calls).toEqual(["compact", "prompt"])
   expect(fixture.proposals).toEqual([proposed.id])
 })
 
@@ -145,16 +143,12 @@ test.each(["started", "cancelled", "failed"])(
   },
 )
 
-test.each(["model", "compact"])("rolls back a rejected %s RPC and releases the following prompt", async (rpc) => {
+test("rolls back a rejected compaction RPC and releases the following prompt", async () => {
   using fixture = setup()
-  const request = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })
+  const request = fixture.data.session.compact({ sessionID })
   const failed = request.catch((error: unknown) => error)
   const prompt = fixture.data.session.prompt({ sessionID, text: "Follow up" })
-  if (rpc === "model") fixture.model.reject(new Error("Model setup failed"))
-  if (rpc === "compact") {
-    fixture.model.resolve()
-    fixture.response.resolve(new Response("Admission failed", { status: 500 }))
-  }
+  fixture.response.resolve(new Response("Admission failed", { status: 500 }))
   expect(await failed).toBeInstanceOf(Error)
   await prompt
   expect(fixture.data.session.pending.list(sessionID).map((row) => row.type)).toEqual(["user"])
@@ -178,8 +172,9 @@ test.each(["proposed", "canonical", "existing"])(
   },
 )
 
-test("uses a fresh control ID when the known pending compaction starts during model setup", async () => {
+test("uses a fresh control ID when the known pending compaction starts behind an earlier admission", async () => {
   const proposed = Promise.withResolvers<string>()
+  const gate = Promise.withResolvers<void>()
   using fixture = setup(async (request) => {
     if (!request.url.endsWith("/compact")) return undefined
     const body = await request.json()
@@ -187,23 +182,29 @@ test("uses a fresh control ID when the known pending compaction starts during mo
     if (body.id === "msg_existing") return Response.json({ message: "Control ID already consumed" }, { status: 409 })
     return Response.json({ data: item(body.id) })
   })
+  const prompt = fixture.data.session.prompt({ sessionID, text: "Follow up", gate: gate.promise })
   fixture.enqueue("msg_existing")
-  const request = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })
+  const request = fixture.data.session.compact({ sessionID })
   const result = request.catch((error: unknown) => error)
-  expect(fixture.data.session.pending.list(sessionID)).toEqual([item("msg_existing")])
-  await wait(() => fixture.calls.includes("model"))
+  expect(fixture.data.session.pending.list(sessionID).filter((row) => row.type === "compaction")).toEqual([
+    item("msg_existing"),
+  ])
+  expect(fixture.calls).toEqual([])
   fixture.emit({
     ...event,
     type: "session.compaction.started",
     data: { sessionID, inputID: "msg_existing", reason: "manual" },
   })
-  fixture.model.resolve()
+  gate.resolve()
+  await prompt
   expect(await proposed.promise).not.toBe("msg_existing")
   expect(await result).toEqual(item(await proposed.promise))
-  expect(fixture.data.session.pending.list(sessionID)).toEqual([item(await proposed.promise)])
-  expect(unwrap(fixture.data.session.message.list(sessionID))).toMatchObject([
-    { id: "msg_existing", type: "compaction", status: "running" },
+  expect(fixture.data.session.pending.list(sessionID).filter((row) => row.type === "compaction")).toEqual([
+    item(await proposed.promise),
   ])
+  expect(
+    unwrap(fixture.data.session.message.list(sessionID)).filter((message) => message.type === "compaction"),
+  ).toMatchObject([{ id: "msg_existing", type: "compaction", status: "running" }])
 })
 
 test.each(["compaction", "canonical compaction", "user"])(
@@ -292,7 +293,7 @@ test.each(["gate", "prepare"])(
         },
       })
       .catch((error: unknown) => error)
-    const compact = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "first" } })
+    const compact = fixture.data.session.compact({ sessionID })
     const following = fixture.data.session.prompt({
       sessionID,
       text: "Follow up",
@@ -304,12 +305,13 @@ test.each(["gate", "prepare"])(
     if (kind === "prepare") await wait(() => prepared.includes("first"))
     gate.reject(new Error("Preparation failed"))
     expect(await first).toBeInstanceOf(Error)
-    await wait(() => fixture.calls.includes("model"))
+    await wait(() => fixture.calls.includes("compact"))
+    expect(fixture.calls).toEqual(["compact"])
     expect(prepared).toEqual(kind === "prepare" ? ["first"] : [])
     fixture.model.resolve()
     fixture.response.resolve(Response.json({ data: item("msg_canonical") }))
     await Promise.all([compact, following])
-    expect(fixture.calls).toEqual(["model", "compact", "model", "prompt"])
+    expect(fixture.calls).toEqual(["compact", "model", "prompt"])
     expect(prepared.at(-1)).toBe("following")
     expect(unwrap(fixture.data.session.message.list(sessionID))).toMatchObject([{ type: "user", text: "Follow up" }])
   },
@@ -327,7 +329,7 @@ test("creation failure rejects gated prompt, compaction, and following preparati
   const prepared: string[] = []
   const created = fixture.data.session.create({ id: sessionID })
   const first = fixture.data.session.prompt({ sessionID, text: "First", gate: gate.promise })
-  const compact = fixture.data.session.compact({ sessionID, model: { providerID: "demo", id: "model" } })
+  const compact = fixture.data.session.compact({ sessionID })
   const following = fixture.data.session.prompt({
     sessionID,
     text: "Follow up",

@@ -1,14 +1,17 @@
 export * as Session from "./session.js"
 
-import { DateTime, Effect, Fiber, Option, Scope } from "effect"
+import { Cause, DateTime, Effect, Fiber, Option, Scope } from "effect"
 import { SessionCommunication } from "@omnixa/schema/session-communication"
 import type { Agent } from "@omnixa/schema/agent"
-import type { ExecutionSource } from "@omnixa/schema/execution-source"
-import type { Model } from "@omnixa/schema/model"
+import { ExecutionSource } from "@omnixa/schema/execution-source"
+import { Model } from "@omnixa/schema/model"
+import type { ModelSource } from "@omnixa/schema/model-source"
+import type { Provider } from "@omnixa/schema/provider"
 import type { ModelGroup } from "@omnixa/schema/model-group"
 import type { Permission } from "@omnixa/schema/permission"
 import { Event } from "@omnixa/schema/event"
 import { FSUtil } from "@omnixa/util/fs-util"
+import { eq } from "drizzle-orm"
 import { Bus } from "../bus.js"
 import { Database } from "../database/database.js"
 import { Instance } from "../instance/service.js"
@@ -32,11 +35,14 @@ import { SessionExecution } from "./execution.js"
 import { SessionInbox } from "./inbox.js"
 import { SessionMessage } from "./message.js"
 import { SessionPrompt } from "./prompt.js"
+import { SessionModelSelection } from "./model-selection.js"
+import { SessionInputResult } from "./input-result.js"
 import { SessionRevert } from "./revert.js"
 import { SessionShell } from "./shell.js"
 import { SessionSkill } from "./skill.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
+import { SessionTable } from "./sql.js"
 import { SessionComposition } from "./composition.js"
 import { SessionWorkSnapshot } from "./work-snapshot.js"
 import { WorkflowRun } from "../workflow/workflow-run.js"
@@ -170,7 +176,14 @@ export const make = Effect.fn("Session.make")(function* () {
   )
   const switchModel = Effect.fn("Session.switchModel")(function* (
     sessionID: SessionSchema.ID,
-    input: { model: Model.Selection; groupBehavior?: ModelGroup.BehaviorSnapshot },
+    input: {
+      model: Model.Selection
+      groupBehavior?: ModelGroup.BehaviorSnapshot
+      apply?: "future" | "current"
+      selectionRevision?: number
+      anchorInputID?: SessionMessage.ID
+      sourceRevision?: string
+    },
   ) {
     const session = yield* get(sessionID)
     yield* ProductModePolicy.assertRuntimeSupported(session.mode)
@@ -178,7 +191,7 @@ export const make = Effect.fn("Session.make")(function* () {
       yield* SessionComposition.selectSessionAgent(compositions, session)
     if (session.controller?.kind === "child") {
       if (!bindingMatches(session) || !sameModel(input.model, session.controller.executor.model))
-        return yield* new ControllerConflictError({
+        yield* new ControllerConflictError({
           sessionID,
           field: "model",
           kind: "meta_binding_conflict",
@@ -186,14 +199,153 @@ export const make = Effect.fn("Session.make")(function* () {
         })
       return
     }
-    if (sameModel(session.model, input.model)) return
-    yield* bus.publish(SessionEvent.ModelSelected, {
-      sessionID,
-      model: input.model,
-      previous: session.model,
-      groupBehavior: input.groupBehavior,
-    })
+    if (input.selectionRevision !== undefined && input.selectionRevision !== (session.selectionRevision ?? 0))
+      yield* new ControllerConflictError({
+        sessionID,
+        field: "model",
+        kind: "selection_changed",
+        message: "The Session model selection changed. Review the current selection before applying",
+      })
+    const current = input.apply === "current" ? yield* SessionInputResult.current(database.db, sessionID) : undefined
+    if (
+      input.apply === "current" &&
+      (!current || (input.anchorInputID !== undefined && input.anchorInputID !== current.anchorInputID))
+    )
+      yield* new ControllerConflictError({
+        sessionID,
+        field: "model",
+        kind: "current_input_changed",
+        message: "The selected input is no longer being processed. Review the current work before applying",
+      })
+    if (sameModel(session.model, input.model) && input.apply !== "current") return
+    const messageID = current?.anchorInputID ?? SessionMessage.ID.create()
+    yield* Effect.gen(function* () {
+      const selection = yield* SessionModelSelection.capture(
+        session,
+        {
+          model: input.model,
+          sourceRevision: input.sourceRevision,
+        },
+        messageID,
+      ).pipe(instances.provide(session))
+      const beforeCommit = yield* SessionModelSelection.prepareCommit(session, selection, messageID).pipe(
+        Effect.provideService(Database.Service, database),
+        instances.provide(session),
+      )
+      yield* bus.publish(
+        SessionEvent.ModelSelected,
+        {
+          sessionID,
+          model: selection?.model ?? input.model,
+          previous: session.model,
+          groupBehavior: input.groupBehavior,
+          apply: input.apply,
+          anchorInputID: current?.anchorInputID,
+          sourceRevision: selection?.sourceRevision,
+        },
+        { commit: commitSelection(session, beforeCommit) },
+      )
+    }).pipe(
+      Effect.catchTag(
+        "Session.PromptConflictError",
+        () =>
+          new ControllerConflictError({
+            sessionID,
+            field: "model",
+            kind: "source_changed",
+            message: "The confirmed model source changed",
+          }),
+      ),
+      Effect.catchDefect((defect) => selectionConflict(sessionID, defect)),
+    )
   })
+  const bindConnection = Effect.fn("Session.bindConnection")(function* (
+    sessionID: SessionSchema.ID,
+    input: { providerID: Provider.ID; connection: ModelSource.ConnectionRef; selectionRevision?: number },
+  ) {
+    const session = yield* get(sessionID)
+    yield* ProductModePolicy.assertRuntimeSupported(session.mode)
+    if (
+      session.controller?.kind === "child" ||
+      (session.model && Model.Selection.isGroup(session.model)) ||
+      (session.executionSource && session.executionSource.source !== ExecutionSource.BuiltinID)
+    )
+      yield* new ControllerConflictError({
+        sessionID,
+        field: "model",
+        kind: "model_binding_unavailable",
+        message: "This Session uses a fixed executor, model group, or external execution source",
+      })
+    if (yield* SessionComposition.hasFrozenSelection(compositions, session))
+      yield* SessionComposition.selectSessionAgent(compositions, session)
+    if (input.selectionRevision !== undefined && input.selectionRevision !== (session.selectionRevision ?? 0))
+      yield* new ControllerConflictError({
+        sessionID,
+        field: "model",
+        kind: "selection_changed",
+        message: "The Session model selection changed. Review its connection before applying",
+      })
+    const messageID = SessionMessage.ID.create()
+    yield* Effect.gen(function* () {
+      const beforeCommit = yield* SessionModelSelection.prepareCommit(session, undefined, messageID, input).pipe(
+        Effect.provideService(Database.Service, database),
+        instances.provide(session),
+      )
+      yield* bus.publish(
+        SessionEvent.ModelBindingSelected,
+        {
+          sessionID,
+          providerID: input.providerID,
+          connection: input.connection,
+        },
+        { commit: commitSelection(session, beforeCommit) },
+      )
+    }).pipe(
+      Effect.catchTag(
+        "Session.PromptConflictError",
+        () =>
+          new ControllerConflictError({
+            sessionID,
+            field: "model",
+            kind: "source_changed",
+            message: "The confirmed model source changed",
+          }),
+      ),
+      Effect.catchDefect((defect) => selectionConflict(sessionID, defect)),
+    )
+  })
+  const commitSelection = (session: SessionSchema.Info, beforeCommit: Effect.Effect<void>) => () =>
+    Effect.gen(function* () {
+      const row = yield* database.db
+        .select({ revision: SessionTable.selection_revision })
+        .from(SessionTable)
+        .where(eq(SessionTable.id, session.id))
+        .get()
+        .pipe(Effect.orDie)
+      if (row?.revision !== (session.selectionRevision ?? 0) + 1)
+        yield* Effect.die(
+          new ControllerConflictError({
+            sessionID: session.id,
+            field: "model",
+            kind: "selection_changed",
+            message: "The Session model selection changed before this choice was applied",
+          }),
+        )
+      yield* beforeCommit
+    })
+  const selectionConflict = (sessionID: SessionSchema.ID, defect: unknown) =>
+    defect instanceof ControllerConflictError
+      ? Effect.fail(defect)
+      : defect instanceof SessionInbox.LifecycleConflict
+        ? Effect.fail(
+            new ControllerConflictError({
+              sessionID,
+              field: "model",
+              kind: defect.reason ?? "source_changed",
+              message: "The confirmed model source changed before it was applied",
+            }),
+          )
+        : Effect.die(defect)
   const switchExecutionSource = Effect.fn("Session.switchExecutionSource")(function* (
     sessionID: SessionSchema.ID,
     input: { executionSource: ExecutionSource.Selection },
@@ -223,10 +375,10 @@ export const make = Effect.fn("Session.make")(function* () {
     }) => Effect.Effect<void, SessionInbox.LifecycleConflict>,
   ) =>
     mutation({ sessionID, id: inboxID }).pipe(
-      Effect.catchTag("SessionInbox.LifecycleConflict", () =>
+      Effect.catchTag("SessionInbox.LifecycleConflict", (error) =>
         Effect.gen(function* () {
           yield* get(sessionID)
-          return yield* new InboxConflictError({ sessionID, inboxID })
+          return yield* new InboxConflictError({ sessionID, inboxID, reason: error.reason })
         }),
       ),
     )
@@ -264,7 +416,26 @@ export const make = Effect.fn("Session.make")(function* () {
             delivery: input.delivery ?? "steer",
           })
           if (existing) return existing
-          const preparedPrompt = SessionPrompt.prepare({ session, messageID, input }).pipe(
+          if (
+            input.selection?.selectionRevision !== undefined &&
+            input.selection.selectionRevision !== (session.selectionRevision ?? 0)
+          )
+            return yield* new PromptConflictError({ sessionID, messageID, reason: "selection_changed" })
+          const selection = yield* SessionModelSelection.capture(session, input.selection, messageID).pipe(
+            instances.provide(session),
+          )
+          if (
+            selection &&
+            session.controller?.kind === "child" &&
+            !sameModel(selection.model, session.controller.executor.model)
+          )
+            return yield* new ControllerConflictError({
+              sessionID,
+              field: "model",
+              kind: "meta_binding_conflict",
+              message: "Delegated child binding is immutable",
+            })
+          const preparedPrompt = SessionPrompt.prepare({ session, messageID, input: { ...input, selection } }).pipe(
             Effect.provideService(Instance.Service, instances),
             Effect.provideService(FSUtil.Service, fs),
             Effect.provideService(SessionComposition.Service, compositions),
@@ -276,14 +447,42 @@ export const make = Effect.fn("Session.make")(function* () {
           )
           // Commit a staged revert only after preparation succeeds, before admitting new work.
           const latest = yield* get(sessionID)
+          if ((session.selectionRevision ?? 0) !== (latest.selectionRevision ?? 0))
+            return yield* new PromptConflictError({ sessionID, messageID, reason: "selection_changed" })
+          const beforeCommit = yield* SessionModelSelection.prepareCommit(session, selection, messageID).pipe(
+            Effect.provideService(Database.Service, database),
+            instances.provide(session),
+          )
           if (latest.revert) yield* SessionRevert.commit(bus, latest, database.db)
           return yield* admission.admit({
             id: messageID,
             sessionID: session.id,
             item,
+            beforeCommit,
           })
         }).pipe(
-          Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+            return admission
+              .reconcile({
+                id: messageID,
+                sessionID,
+                type: "user",
+                delivery: input.delivery ?? "steer",
+              })
+              .pipe(
+                Effect.flatMap((stored) => (stored === undefined ? Effect.failCause(cause) : Effect.succeed(stored))),
+              )
+          }),
+          Effect.catchTag(
+            "SessionInbox.LifecycleConflict",
+            (error) =>
+              new PromptConflictError({
+                sessionID,
+                messageID,
+                reason: error.reason === "delivered" ? undefined : error.reason,
+              }),
+          ),
         )
         if (input.resume !== false) yield* execution.wake(sessionID)
         return admitted
@@ -373,9 +572,36 @@ export const make = Effect.fn("Session.make")(function* () {
         id: inputID,
         sessionID,
         delivery: input.delivery ?? "steer",
+        // Existing controls reconcile before reading a source that may since have changed.
+        prepare: Effect.gen(function* () {
+          const current = yield* get(sessionID)
+          const active = yield* SessionInputResult.current(database.db, sessionID)
+          const previous = active
+            ? (yield* store.messages({ sessionID, type: "assistant", order: "desc", limit: 1 }))[0]
+            : undefined
+          const attempt = previous?.type === "assistant" ? previous.attempts?.at(-1) : undefined
+          const original = active ? (yield* store.message(active.anchorInputID))?.message : undefined
+          const intent =
+            attempt?.resultAnchorInputID === active?.anchorInputID && attempt !== undefined
+              ? { model: { ...attempt.model, connection: attempt.connection }, sourceRevision: attempt.sourceRevision }
+              : original?.type === "user"
+                ? original.selection
+                : undefined
+          const selection = yield* SessionModelSelection.capture(current, intent, inputID).pipe(
+            instances.provide(current),
+          )
+          const beforeCommit = yield* SessionModelSelection.prepareCommit(current, selection, inputID).pipe(
+            Effect.provideService(Database.Service, database),
+            instances.provide(current),
+          )
+          return { selection, beforeCommit }
+        }),
       })
       .pipe(
         Effect.catchTag("SessionInbox.LifecycleConflict", () => new CompactionConflictError({ sessionID, inputID })),
+        Effect.catchTag("Session.ControllerConflictError", () => new CompactionConflictError({ sessionID, inputID })),
+        Effect.catchTag("Session.PromptConflictError", () => new CompactionConflictError({ sessionID, inputID })),
+        Effect.catchTag("Session.MessageDecodeError", () => new CompactionConflictError({ sessionID, inputID })),
       )
     yield* execution.wake(sessionID)
     return admitted
@@ -473,6 +699,7 @@ export const make = Effect.fn("Session.make")(function* () {
     setPermissions,
     switchAgent,
     switchModel,
+    bindConnection,
     switchExecutionSource,
     inbox,
     prompt,
@@ -498,6 +725,7 @@ export const make = Effect.fn("Session.make")(function* () {
     const setPermissions = operations.setPermissions.bind(undefined, sessionID)
     const switchAgent = operations.switchAgent.bind(undefined, sessionID)
     const switchModel = operations.switchModel.bind(undefined, sessionID)
+    const bindConnection = operations.bindConnection.bind(undefined, sessionID)
     const switchExecutionSource = operations.switchExecutionSource.bind(undefined, sessionID)
     const inbox = operations.inbox.bind(undefined, sessionID)
     const prompt = operations.prompt.bind(undefined, sessionID)
@@ -526,6 +754,7 @@ export const make = Effect.fn("Session.make")(function* () {
       setPermissions,
       switchAgent,
       switchModel,
+      bindConnection,
       switchExecutionSource,
       inbox,
       prompt,
