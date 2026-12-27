@@ -1351,7 +1351,10 @@ async function ordinaryPair(storage?: Parameters<typeof createPackageManager>[0]
   }
 }
 
-test("without native storage controls an ordinary package manager cannot clear data or issue a package write", async () => {
+// Only the ordinary pair opens private on-disk channel databases on both sides.
+const it = test.skipIf(process.platform === "win32")
+
+it("without native storage controls an ordinary package manager cannot clear data or issue a package write", async () => {
   const pair = await ordinaryPair()
 
   try {
@@ -1366,7 +1369,7 @@ test("without native storage controls an ordinary package manager cannot clear d
   }
 })
 
-test("only a live confirming window can commit its private preview of retained storage", async () => {
+it("only a live confirming window can commit its private preview of retained storage", async () => {
   const subject = { kind: "purge" as const, id: "retained", digest: "a".repeat(64) }
   const ticket = randomUUID()
   const calls: LifecycleCommand[] = []
@@ -1432,7 +1435,7 @@ test("only a live confirming window can commit its private preview of retained s
   }
 })
 
-test("ordinary first install approves the native capability snapshot without admitting executable activation or a legacy renderer", async () => {
+it("ordinary first install approves the native capability snapshot without admitting executable activation or a legacy renderer", async () => {
   const pair = await ordinaryPair()
 
   try {
@@ -1466,7 +1469,7 @@ test("ordinary first install approves the native capability snapshot without adm
   }
 })
 
-test("ordinary document activation remains available without admitting executable packages", async () => {
+it("ordinary document activation remains available without admitting executable packages", async () => {
   const pair = await ordinaryPair()
 
   try {
@@ -1483,7 +1486,7 @@ test("ordinary document activation remains available without admitting executabl
   }
 })
 
-test("ordinary executable switch and restore are rejected before native confirmation or either selection changes", async () => {
+it("ordinary executable switch and restore are rejected before native confirmation or either selection changes", async () => {
   const pair = await ordinaryPair()
 
   try {
@@ -1541,7 +1544,7 @@ test("ordinary executable switch and restore are rejected before native confirma
   }
 })
 
-test("ordinary cancellation or a replaced private lease during confirmation grants no approval and writes neither selection", async () => {
+it("ordinary cancellation or a replaced private lease during confirmation grants no approval and writes neither selection", async () => {
   const pkg = await packDual("1", "canceled")
 
   for (const scenario of ["cancel", "lease"] as const) {
@@ -1571,7 +1574,7 @@ test("ordinary cancellation or a replaced private lease during confirmation gran
   }
 })
 
-test("ordinary refusal retains explicit local approval and pending state; a lost successful install is never replayed", async () => {
+it("ordinary refusal retains explicit local approval and pending state; a lost successful install is never replayed", async () => {
   const pkg = await packDual("1", "pending")
 
   for (const failure of ["refused", "lost"] as const) {
@@ -1609,7 +1612,7 @@ test("ordinary refusal retains explicit local approval and pending state; a lost
   }
 })
 
-test("ordinary install recovery binds the originally confirmed directory or Git source", async () => {
+it("ordinary install recovery binds the originally confirmed directory or Git source", async () => {
   const pkg = await packDual("1", "resumable")
 
   const sources: LocalPackage.Origin[] = [
@@ -1638,7 +1641,7 @@ test("ordinary install recovery binds the originally confirmed directory or Git 
   }
 })
 
-test("fresh native withdrawal atomically cancels an ordinary refused install or enable without repeating the remote write", async () => {
+it("fresh native withdrawal atomically cancels an ordinary refused install or enable without repeating the remote write", async () => {
   for (const action of ["install", "enable"] as const) {
     const pair = await ordinaryPair()
 
@@ -1680,7 +1683,7 @@ test("fresh native withdrawal atomically cancels an ordinary refused install or 
   }
 })
 
-test("ordinary disable and remove retain the local pending fence after a lost remote receipt and reconcile without another write", async () => {
+it("ordinary disable and remove retain the local pending fence after a lost remote receipt and reconcile without another write", async () => {
   for (const action of ["disable", "remove"] as const) {
     const pair = await ordinaryPair()
 
@@ -1706,7 +1709,7 @@ test("ordinary disable and remove retain the local pending fence after a lost re
   }
 })
 
-test("ordinary fresh disable or restore replaces a refused document switch without an intermediate rollback", async () => {
+it("ordinary fresh disable or restore replaces a refused document switch without an intermediate rollback", async () => {
   for (const action of ["disable", "restore"] as const) {
     const pair = await ordinaryPair()
 

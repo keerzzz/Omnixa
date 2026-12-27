@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, it } from "bun:test"
 import { createHash, randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import {
@@ -136,7 +136,7 @@ function v0Database(file: string, selection?: { target: string; id: string; valu
   Bun.gc(true)
 }
 
-test("channel directory names are stable, isolated and collision-free", () => {
+it("channel directory names are stable, isolated and collision-free", () => {
   expect(channelDirectoryName("local")).toBe("local")
   expect(channelDirectoryName("dev-1.2")).toBe("dev-1.2")
   expect(channelDirectoryName("DEV")).toBe("~444556")
@@ -155,6 +155,19 @@ test("channel directory names are stable, isolated and collision-free", () => {
   expect(() => channelDirectoryName("é".repeat(130))).toThrow(PackageDatabaseError)
   expect(packageDatabasePath(data, "local")).toBe(path.join(data, "packages", "local", "packages.sqlite"))
 })
+
+it.skipIf(process.platform !== "win32")(
+  "refuses to create a database when private POSIX modes cannot be verified",
+  () => {
+    const file = packageDatabasePath(data, "local")
+    expectCode(() => PackageDatabase.open({ data, channel: "local", version: "test" }), "invalidData")
+    expect(statSync(path.dirname(file)).mode & 0o777).not.toBe(0o700)
+    expect(existsSync(file)).toBe(false)
+  },
+)
+
+// Opening a channel database requires verified 0700/0600 permissions.
+const test = it.skipIf(process.platform === "win32")
 
 test("open creates a private schema-v2 database with exclusive ownership and ignores OMNIXA_DB", () => {
   const parent = path.join(data, "packages")

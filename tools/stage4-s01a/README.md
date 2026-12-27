@@ -7,14 +7,14 @@ fence/drain/teardown 与协议违规硬撤回。原型只做隔离与协议探�
 
 ## 文件
 
-| 文件 | 作用 |
-| --- | --- |
-| `protocol.ts` | 共享帧编解码（4 字节大端长度前缀）、`FrameReader`、严格 JSON 解析（拒绝 NaN/Infinity、重复键、`__proto__`/`constructor`/`prototype`、超深/超宽、非法 UTF-8）。 |
-| `probe-child.ts` | 沙箱子进程运行时：启动即安装第二层 seccomp 与 rlimit，stdin/stdout 跑帧循环；支持 OS 报告、握手、协议、资源与违规场景。 |
-| `probe-host.ts` | 宿主侧编排：创建 fixtures、起 TCP/Unix 监听、经 `systemd-run` + `bwrap` 启动子进程、执行各场景断言、写证据。 |
-| `gen-seccomp.py` | 生成两个经典 BPF 过滤器：`seccomp-bwrap.bpf`（第一层，bwrap 加载）与 `seccomp-runtime.bpf`（第二层，子进程加载）。 |
-| `run-in-vm.sh` | VM 内执行脚本：准备目录、生成 BPF、跑 `probe-host.ts`、输出前后状态与残留检查。 |
-| `run-vm.sh` | 宿主侧入口：上传工具、SSH 执行、取回证据到 `docs/review/evidence/stage4-sandbox/s01a/`、检查宿主工作树。 |
+| 文件             | 作用                                                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol.ts`    | 共享帧编解码（4 字节大端长度前缀）、`FrameReader`、严格 JSON 解析（拒绝 NaN/Infinity、重复键、`__proto__`/`constructor`/`prototype`、超深/超宽、非法 UTF-8）。 |
+| `probe-child.ts` | 沙箱子进程运行时：启动即安装第二层 seccomp 与 rlimit，stdin/stdout 跑帧循环；支持 OS 报告、握手、协议、资源与违规场景。                                        |
+| `probe-host.ts`  | 宿主侧编排：创建 fixtures、起 TCP/Unix 监听、经 `systemd-run` + `bwrap` 启动子进程、执行各场景断言、写证据。                                                   |
+| `gen-seccomp.py` | 生成两个经典 BPF 过滤器：`seccomp-bwrap.bpf`（第一层，bwrap 加载）与 `seccomp-runtime.bpf`（第二层，子进程加载）。                                             |
+| `run-in-vm.sh`   | VM 内执行脚本：准备目录、生成 BPF、跑 `probe-host.ts`、输出前后状态与残留检查。                                                                                |
+| `run-vm.sh`      | 宿主侧入口：上传工具、SSH 执行、取回证据到 `docs/review/evidence/stage4-sandbox/s01a/`、检查宿主工作树。                                                       |
 
 ## 运行
 

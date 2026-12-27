@@ -205,7 +205,8 @@ function rawDatabase(database: PackageDatabase) {
   return db
 }
 
-describe("PackageRecovery", () => {
+// Recovery requires an opened channel database with verified 0700/0600 permissions.
+describe.skipIf(process.platform === "win32")("PackageRecovery", () => {
   it.live(
     "activates a verified enabled server package once with a fresh generation and guards its management RPC",
     () =>

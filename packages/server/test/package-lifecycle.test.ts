@@ -275,7 +275,10 @@ const storageSetup = Effect.fnUntraced(function* () {
   return { ...f, a, b, source, destination, other, get, set, install, list, purge, migrate, preview, approve, serverID }
 })
 
-it.live("native storage copies only within the same service and folder and can clear retained data after removal", () =>
+// The real channel database requires private POSIX directory and file modes.
+const posix = process.platform === "win32" ? it.live.skip : it.live
+
+posix("native storage copies only within the same service and folder and can clear retained data after removal", () =>
   Effect.gen(function* () {
     const f = yield* storageSetup()
     const { id, digest } = f.purge
@@ -328,7 +331,7 @@ it.live("native storage copies only within the same service and folder and can c
   }),
 )
 
-it.live("native import binds every part to one reviewed record and never replaces existing data", () =>
+posix("native import binds every part to one reviewed record and never replaces existing data", () =>
   Effect.gen(function* () {
     const f = yield* storageSetup()
     const value = "账".repeat(4096)
@@ -396,7 +399,7 @@ it.live("native import binds every part to one reviewed record and never replace
   }),
 )
 
-it.live("a private storage approval is one-use and bound to the window, lease, content and destination approval", () =>
+posix("a private storage approval is one-use and bound to the window, lease, content and destination approval", () =>
   Effect.gen(function* () {
     const f = yield* storageSetup()
     const ticket = (yield* f.preview(f.purge)).ticket
@@ -440,7 +443,7 @@ it.live("a private storage approval is one-use and bound to the window, lease, c
   }),
 )
 
-it.live("a rejected storage audit rolls back both overwrite and purge and records only version metadata", () =>
+posix("a rejected storage audit rolls back both overwrite and purge and records only version metadata", () =>
   Effect.gen(function* () {
     const f = yield* storageSetup()
     yield* f.set(f.destination, "original-value")
@@ -472,7 +475,7 @@ it.live("a rejected storage audit rolls back both overwrite and purge and record
   }),
 )
 
-it.live("ordinary lifecycle writes bind native capabilities, reserve before async validation, and reject replay", () =>
+posix("ordinary lifecycle writes bind native capabilities, reserve before async validation, and reject replay", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     const install = { ...f.base, command: f.command("install"), source: f.bytes.toString("base64") }
@@ -493,7 +496,7 @@ it.live("ordinary lifecycle writes bind native capabilities, reserve before asyn
   }),
 )
 
-it.live("a lifecycle approval never admits server execution or materializes unadmitted bytes", () =>
+posix("a lifecycle approval never admits server execution or materializes unadmitted bytes", () =>
   Effect.gen(function* () {
     const f = yield* setup(true)
     expect((yield* f.apply("install")).status).toBe(200)
@@ -504,7 +507,7 @@ it.live("a lifecycle approval never admits server execution or materializes unad
   }),
 )
 
-it.live("the runtime generation survives a confirming lease and is permanently fenced before withdrawal", () =>
+posix("the runtime generation survives a confirming lease and is permanently fenced before withdrawal", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     expect((yield* f.apply("install")).status).toBe(200)
@@ -530,7 +533,7 @@ it.live("the runtime generation survives a confirming lease and is permanently f
   }),
 )
 
-it.live("a rejected switch preserves the live generation until the replacement commits", () =>
+posix("a rejected switch preserves the live generation until the replacement commits", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     expect((yield* f.apply("install")).status).toBe(200)
@@ -559,7 +562,7 @@ it.live("a rejected switch preserves the live generation until the replacement c
   }),
 )
 
-it.live("withdrawal of a missing stored target never creates a Location graph", () =>
+posix("withdrawal of a missing stored target never creates a Location graph", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     expect((yield* f.apply("install")).status).toBe(200)
@@ -577,7 +580,7 @@ it.live("withdrawal of a missing stored target never creates a Location graph", 
   }),
 )
 
-it.live("ordinary management reads require an exact registered target and physical identity", () =>
+posix("ordinary management reads require an exact registered target and physical identity", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     const child = path.join(f.target.directory, "child")
@@ -612,7 +615,7 @@ it.live("ordinary management reads require an exact registered target and physic
   }),
 )
 
-it.live("a confirmed preference cannot cross a release, activation, disable or a replacement registration", () =>
+posix("a confirmed preference cannot cross a release, activation, disable or a replacement registration", () =>
   Effect.gen(function* () {
     const f = yield* setup(true)
     const rpc = Context.get(f.test.local, Rpc.Service)
@@ -753,7 +756,7 @@ it.live("a confirmed preference cannot cross a release, activation, disable or a
   }),
 )
 
-it.live("management execution rechecks the complete registered target before the selected handler dispatches", () =>
+posix("management execution rechecks the complete registered target before the selected handler dispatches", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     const rpc = Context.get(f.test.local, Rpc.Service)
@@ -847,7 +850,7 @@ it.live("management execution rechecks the complete registered target before the
   }),
 )
 
-it.live("listing, binding and static installation leave a cold target cold", () =>
+posix("listing, binding and static installation leave a cold target cold", () =>
   Effect.gen(function* () {
     const f = yield* setup(true)
     const ref = Location.Ref.make({ directory: f.target.directory })
@@ -877,7 +880,7 @@ it.live("listing, binding and static installation leave a cold target cold", () 
   }),
 )
 
-it.live(
+posix(
   "private registration freezes the selected directory and retires each changed scope without building a graph",
   () =>
     Effect.gen(function* () {
@@ -922,7 +925,7 @@ it.live(
     }),
 )
 
-it.live("registration refuses an oversized target list before commit and still allows withdrawal", () =>
+posix("registration refuses an oversized target list before commit and still allows withdrawal", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     const root = yield* tmpdirScoped("omnixa-target-limit-")
@@ -960,7 +963,7 @@ it.live("registration refuses an oversized target list before commit and still a
   }),
 )
 
-it.live("re-registering a replaced directory removes old contributions without reviving their generation", () =>
+posix("re-registering a replaced directory removes old contributions without reviving their generation", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     expect((yield* f.apply("install")).status).toBe(200)
@@ -993,7 +996,7 @@ it.live("re-registering a replaced directory removes old contributions without r
   }),
 )
 
-it.live("private approval withdrawal fences a live package and leaves its stored selection disabled", () =>
+posix("private approval withdrawal fences a live package and leaves its stored selection disabled", () =>
   Effect.gen(function* () {
     const f = yield* setup()
     expect((yield* f.apply("install")).status).toBe(200)

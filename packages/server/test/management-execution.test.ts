@@ -312,7 +312,10 @@ function targetOf(host: Host) {
   return { activationGeneration: target.activationGeneration, registrationID: target.registrationID }
 }
 
-it.live(
+// The real channel database requires private POSIX directory and file modes.
+const posix = process.platform === "win32" ? it.live.skip : it.live
+
+posix(
   "admitted R dispatches once; W, unclassified, missing, stale, and mismatched execution authorizations never reach a handler",
   () =>
     Effect.gen(function* () {
@@ -496,7 +499,7 @@ it.live(
   { timeout: 120_000 },
 )
 
-it.live(
+posix(
   "the read binding accepts only the lease read key for the exact instance and permitted root",
   () =>
     Effect.gen(function* () {
@@ -550,7 +553,7 @@ it.live(
   { timeout: 120_000 },
 )
 
-it.live(
+posix(
   "re-checks the execution authorization immediately before dispatch so an expired claim reaches no handler",
   () =>
     Effect.gen(function* () {
@@ -593,7 +596,7 @@ it.live(
   { timeout: 120_000 },
 )
 
-it.live(
+posix(
   "ordinary W requires a separate single-use confirmation and fences an already running handler on revocation",
   () =>
     Effect.gen(function* () {

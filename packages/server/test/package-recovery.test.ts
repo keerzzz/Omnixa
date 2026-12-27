@@ -224,7 +224,10 @@ async function rpc(
   return { status: response.status, body: await response.json() }
 }
 
-it.live(
+// The real channel database requires private POSIX directory and file modes.
+const posix = process.platform === "win32" ? it.live.skip : it.live
+
+posix(
   "restarting the same offline host reactivates once, invalidates old guards and never replays writes",
   () =>
     Effect.gen(function* () {

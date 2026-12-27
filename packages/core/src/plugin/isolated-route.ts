@@ -166,7 +166,7 @@ export function create(input: Input): IsolatedContributions.Route {
     context: IsolatedSession.Context,
     connectionID: string,
     action: "chat/completions" | "models" | "balance" | "renew",
-    body?: Uint8Array<ArrayBuffer>,
+    body?: Uint8Array,
   ) => {
     assertLive(context)
     const url = base(connectionID) + "/" + action

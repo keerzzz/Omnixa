@@ -90,49 +90,50 @@ export default {id: "acme.ordinary.server", async setup(){ await appendFile(${JS
   120_000,
 )
 
-test.skipIf(process.platform === "win32")(
-  "ordinary service creates a private channel database, stays closed to management and activates nothing",
-  async () => {
-    await using home = await serviceHome()
-    const server = startService(home)
-    const database = path.join(home.root, "data", "omnixa", "packages", "local", "packages.sqlite")
-    try {
-      const info = await ready(home)
-      expect(info.pid).toBe(server.pid)
-      expect(await infoEndpoint(info)).toMatchObject({ pid: server.pid })
-      const stat = await fs.stat(database)
-      expect(stat.mode & 0o777).toBe(0o600)
+test("ordinary service stays available with management closed and only creates a verifiably private database", async () => {
+  await using home = await serviceHome()
+  const server = startService(home)
+  const database = path.join(home.root, "data", "omnixa", "packages", "local", "packages.sqlite")
+  try {
+    const info = await ready(home)
+    expect(info.pid).toBe(server.pid)
+    expect(await infoEndpoint(info)).toMatchObject({ pid: server.pid })
+    if (process.platform !== "win32") {
+      expect((await fs.stat(database)).mode & 0o777).toBe(0o600)
       expect((await fs.stat(path.dirname(database))).mode & 0o777).toBe(0o700)
-      // Management writes and reads stay closed for ordinary sessions without a grant.
-      for (const route of ["/api/local-package", "/api/local-package-binding"]) {
-        const response = await fetch(new URL(route, info.url), {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Basic ${btoa(`omnixa:${info.password}`)}` },
-          body: JSON.stringify({ directory: home.root, instance: "ordinary", command: undefined }),
-        })
-        expect(response.status).toBe(401)
-      }
-      // Zero backend activation: no managed package cache and no setup output.
-      expect(await fs.readdir(path.join(home.root, "cache", "omnixa", "managed-packages")).catch(() => [])).toEqual([])
-    } finally {
-      await stop(server)
     }
-    // Ordinary startup creates storage without registering a target or recording a user action.
-    const check = new DatabaseSync(database, { readOnly: true })
-    try {
-      expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_target").get()).toEqual({ count: 0 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_audit").get()).toEqual({ count: 0 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_root").get()).toEqual({ count: 0 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_approval").get()).toEqual({ count: 0 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_selection").get()).toEqual({ count: 0 })
-      expect(check.prepare("SELECT count(*) AS count FROM package_pending").get()).toEqual({ count: 0 })
-    } finally {
-      check.close()
+    // Management writes and reads stay closed for ordinary sessions without a grant.
+    for (const route of ["/api/local-package", "/api/local-package-binding"]) {
+      const response = await fetch(new URL(route, info.url), {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Basic ${btoa(`omnixa:${info.password}`)}` },
+        body: JSON.stringify({ directory: home.root, instance: "ordinary", command: undefined }),
+      })
+      expect(response.status).toBe(401)
     }
-  },
-  120_000,
-)
+    // Zero backend activation: no managed package cache and no setup output.
+    expect(await fs.readdir(path.join(home.root, "cache", "omnixa", "managed-packages")).catch(() => [])).toEqual([])
+  } finally {
+    await stop(server)
+  }
+  if (process.platform === "win32") {
+    await expect(fs.stat(database)).rejects.toMatchObject({ code: "ENOENT" })
+    return
+  }
+  // Ordinary startup creates storage without registering a target or recording a user action.
+  const check = new DatabaseSync(database, { readOnly: true })
+  try {
+    expect(check.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_target").get()).toEqual({ count: 0 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_audit").get()).toEqual({ count: 0 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_root").get()).toEqual({ count: 0 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_approval").get()).toEqual({ count: 0 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_selection").get()).toEqual({ count: 0 })
+    expect(check.prepare("SELECT count(*) AS count FROM package_pending").get()).toEqual({ count: 0 })
+  } finally {
+    check.close()
+  }
+}, 120_000)
 
 test.skipIf(process.platform === "win32")(
   "SIGKILL handoff: a second real service takes the same channel database with a new identity and stays closed",
